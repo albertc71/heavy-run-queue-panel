@@ -244,4 +244,4 @@ export function restOf(...parts: (string | undefined)[]): string | undefined {
 }
 
 export const UNREADABLE = "Can't read this computer's heavy-run line";
-export const UNREADABLE_NOTE = "Its saved file can't be read or changed shape";
+export const UNREADABLE_NOTE = "Its saved file can't be read or has changed shape";
