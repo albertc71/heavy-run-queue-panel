@@ -68,8 +68,8 @@ panels folder is `fleet/personal` in the app's data folder:
 | Linux   | `~/.config/infinitary/fleet/personal/heavy-run-queue` |
 
 You only need the panel's own files: `manifest.json`, `panel.tsx`, `server.ts`, `line.ts`,
-`use-line.ts`, `queue.css` and the `cards` folder. The `docs` folder, this README and the
-license can stay out.
+`use-line.ts`, `queue.css` and the `cards` folder, plus `LICENSE`, which the MIT license asks
+every copy to keep. The `docs` folder and this README can stay out.
 
 Or ask Infinitary to build it for you from these files, for example:
 
