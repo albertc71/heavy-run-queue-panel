@@ -81,6 +81,8 @@ Infinitary can add a panel from a git address, but it refuses any added panel th
 `server.ts`: a panel added from elsewhere may not run code of its own in the app. This panel gets
 its data only through `server.ts`, because no panel read the app offers today serves the heavy-run
 line. So it has to live in your personal panels, where its `server.ts` runs as yours.
+Infinitary does not check your personal panels' code, so read `server.ts` before you copy it in
+or ask for it to be built: it runs inside the app as your own code.
 
 ## What it reads
 
