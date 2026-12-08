@@ -211,7 +211,7 @@ export default function LineCard({ store, invoke, reads }: PanelProps) {
       <div className="hrq-card">
         <style>{styles}</style>
         <Empty>{UNREADABLE}</Empty>
-        <div className="hrq-note">Its saved file is missing or changed shape after an app update.</div>
+        <div className="hrq-note">Its saved file can't be read or changed shape after an app update.</div>
       </div>
     );
   }

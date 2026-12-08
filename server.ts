@@ -166,8 +166,15 @@ async function readLine(context: ServerContext): Promise<LineReading> {
       words = "heavy-run line file is not the expected shape";
     }
   } catch (error) {
-    reading = { at: Date.now(), unreadable: true };
-    words = `heavy-run line file could not be read: ${(error as { code?: string }).code ?? String(error)}`;
+    const code = (error as { code?: string }).code;
+    if (code === "ENOENT") {
+      // The app writes holds.json only on the line's first change, so a computer that has never had a heavy run has none.
+      reading = { at: Date.now(), runs: [] };
+      words = "heavy-run line file not written yet: no heavy runs";
+    } else {
+      reading = { at: Date.now(), unreadable: true };
+      words = `heavy-run line file could not be read: ${code ?? String(error)}`;
+    }
   }
   if (words !== lastWords) context.log(words);
   lastWords = words;
