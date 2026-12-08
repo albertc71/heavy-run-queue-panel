@@ -4,11 +4,7 @@ A small side-rail panel for Infinitary that shows which heavy runs are going on 
 and which are waiting in line for room. It answers "what is actually running right now, and why
 is my run still waiting?" at a glance, and opens into a card with the whole line.
 
-<p align="center">
-  <img src="docs/intro.webp" alt="A short silent preview: the Heavy-run queue panel on the side rail with 2 runs going and 5 in line, the first waiting run's hover with the size it needs and the free room it met, a run's program exiting and its row dimming, the next run moving up, then the whole-line card with its order strip and table" width="800">
-</p>
-
-<p align="center"><a href="https://github.com/albertc71/heavy-run-queue-panel/releases/download/v1.0.0/heavy-run-queue-intro.mp4"><b>Watch with sound</b></a> (30 seconds, with background music)</p>
+https://github.com/user-attachments/assets/6fb201d7-1aec-44f5-ba97-e7404c72d479
 
 ## What it shows
 
