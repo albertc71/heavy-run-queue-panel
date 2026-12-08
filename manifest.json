@@ -1,0 +1,49 @@
+{
+  "name": "albertc71",
+  "version": "1.0.0",
+  "api": 2,
+  "title": "Heavy-run queue",
+  "placement": {
+    "x": "right",
+    "y": "top"
+  },
+  "order": 111,
+  "size": "content",
+  "presence": {
+    "code": true
+  },
+  "reads": [
+    "tasks.board",
+    "computers.resources"
+  ],
+  "cards": {
+    "line": {
+      "view": "line",
+      "title": "Heavy-run queue · this computer",
+      "width": "wide"
+    }
+  },
+  "header": [
+    {
+      "id": "line",
+      "icon": "list",
+      "label": "Open the whole line",
+      "emits": "line"
+    }
+  ],
+  "commands": [
+    {
+      "id": "line",
+      "label": "Open the whole heavy-run line",
+      "emits": "line",
+      "words": [
+        "queue",
+        "heavy",
+        "runs",
+        "load",
+        "waiting",
+        "line"
+      ]
+    }
+  ]
+}

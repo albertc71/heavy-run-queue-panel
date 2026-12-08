@@ -1,0 +1,89 @@
+.hrq-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  color: var(--fg-2);
+  font-size: var(--text-sm);
+}
+.hrq-strip text {
+  font-size: var(--text-sm);
+  fill: var(--fg-1);
+}
+.hrq-strip .hrq-micro {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  fill: var(--fg-3);
+}
+.hrq-strip .hrq-micro-run {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  fill: var(--fg-2);
+}
+.hrq-strip .hrq-soft {
+  fill: var(--fg-2);
+}
+.hrq-strip .hrq-display {
+  font-size: var(--text-lg);
+  font-weight: 600;
+  fill: var(--fg-1);
+}
+.hrq-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.hrq-table th {
+  padding: 0 var(--space-2) var(--space-1) 0;
+  border-bottom: 1px solid var(--line-1);
+  color: var(--fg-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: 400;
+  text-align: left;
+}
+.hrq-table td {
+  padding: 5px var(--space-2) 5px 0;
+  border-bottom: 1px solid var(--line-1);
+  color: var(--fg-1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hrq-table th:nth-child(2),
+.hrq-table th:nth-child(4) {
+  width: 70px;
+}
+.hrq-table th:nth-child(3) {
+  width: 48px;
+}
+.hrq-table th:nth-child(5) {
+  width: 118px;
+}
+.hrq-table th:nth-child(6) {
+  width: 76px;
+}
+.hrq-table th:nth-child(7) {
+  width: 118px;
+}
+.hrq-table td:nth-child(n + 3) {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+.hrq-table td.hrq-running {
+  color: var(--ok);
+}
+.hrq-table tr.hrq-exited td {
+  color: var(--fg-3);
+}
+.hrq-key {
+  margin-right: var(--space-2);
+  color: var(--fg-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+.hrq-foot,
+.hrq-note {
+  color: var(--fg-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}

@@ -1,0 +1,39 @@
+.hrq {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.hrq-group + .hrq-group {
+  margin-top: var(--space-2);
+}
+.hrq-more {
+  align-self: flex-start;
+  margin-top: var(--space-1);
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-s);
+  background: none;
+  color: var(--fg-3);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.hrq-more:hover {
+  color: var(--fg-2);
+}
+.hrq-more:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.hrq-note {
+  color: var(--fg-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+.hrq-row > button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.hrq-exited {
+  opacity: 0.6;
+}
