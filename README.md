@@ -36,7 +36,7 @@ priority or set of waits clears the review. Reviews expire after a minute.
 - **Review override** lists all waiting declarations. Choose the current recorded version
   only or the rest of the task across versions. Neither is a one-run exception. All
   applicable current and later runs could bypass queue order, processor and memory limits,
-  pressure or missing readings. The computer may slow down or run out of memory. Process
+  pressure or missing readings. The computer running the task may slow down or run out of memory. Process
   verification and task moves still apply. An override cannot promise a start time.
 
 **Cancel** discards the review. **Draft** puts one editable line before your typed text

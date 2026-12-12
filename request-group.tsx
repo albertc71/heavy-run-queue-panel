@@ -3,10 +3,10 @@ import { useEffect, useRef, useState } from "react";
 import { asLineReading, declaredWords } from "./line";
 import { type Choice, type Target, requestText, targets } from "./cards/requests";
 
-type Props = Pick<PanelProps, "invoke" | "reads" | "point"> & { target: Target };
+type Props = Pick<PanelProps, "invoke" | "reads" | "point"> & { target: Target; readAt: number };
 type Review = "urgent" | "override";
 
-export function RequestGroup({ target, invoke, reads, point }: Props) {
+export function RequestGroup({ target, readAt, invoke, reads, point }: Props) {
   const { task, waits, signature } = target;
   const [review, setReview] = useState<Review | null>(null);
   const [confirmed, setConfirmed] = useState<string | null>(null);
@@ -14,6 +14,7 @@ export function RequestGroup({ target, invoke, reads, point }: Props) {
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
+  const reviewedAt = useRef(readAt);
   const opener = useRef<HTMLButtonElement | null>(null);
   const heading = useRef<HTMLDivElement>(null);
 
@@ -38,10 +39,10 @@ export function RequestGroup({ target, invoke, reads, point }: Props) {
     const timer = setTimeout(fail, 60_000);
     async function refresh() {
       try {
-        const started = Date.now();
+        // Both timestamps come from home; the viewing window can have a different clock.
         const line = asLineReading(await invoke("read", null));
         if (!live) return;
-        if (!line || !("runs" in line) || line.at < started) return fail();
+        if (!line || !("runs" in line) || line.at < reviewedAt.current) return fail();
         stop = reads.subscribe("tasks.board", { closed: false }, board => {
           if (!live) return;
           const match = targets(board.tasks, line.runs).find(item => item.signature === signature);
@@ -80,6 +81,7 @@ export function RequestGroup({ target, invoke, reads, point }: Props) {
   }
 
   function start(kind: Review, button: HTMLButtonElement) {
+    reviewedAt.current = readAt;
     opener.current = button;
     setNotice("");
     setReview(kind);
@@ -98,10 +100,10 @@ export function RequestGroup({ target, invoke, reads, point }: Props) {
         <div tabIndex={-1} ref={heading} role="status">
           {!confirmed ? `Checking ${task.key}…` : review === "urgent"
             ? `Urgent (P0) applies to ${task.key} until changed. Capacity checks stay on. This does not guarantee the next slot.`
-            : `${task.key} · ${waits.length} waiting · ${waits.map(declaredWords).join("; ")}`}
+            : `${task.key} · ${waits.length} waiting on the home computer · ${waits.map(declaredWords).join("; ")}`}
         </div>
         {confirmed && review === "override" && <>
-          <div className="hrq-risk">Bypassing queue order and capacity checks can overload this computer, slow work or exhaust memory. No start time is guaranteed.</div>
+          <div className="hrq-risk">Bypassing queue order and capacity checks can overload the computer running the task, slow work or exhaust memory. No start time is guaranteed.</div>
           <fieldset>
             <legend>Apply to all current and later runs of {task.key}</legend>
             <label><input type="radio" name={task.id} checked={scope === "version"} onChange={() => setScope("version")} /> Current recorded version only</label>

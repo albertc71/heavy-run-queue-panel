@@ -115,7 +115,7 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
       {groups.length > 0 && <>
         <div><strong>Task requests</strong> · Review first. Only you can send the editable message to the first mate.</div>
         {groups.map(target => (
-          <RequestGroup key={target.signature} target={target} invoke={invoke} reads={reads} point={point} />
+          <RequestGroup key={target.signature} target={target} readAt={line.at} invoke={invoke} reads={reads} point={point} />
         ))}
       </>}
     </div>
