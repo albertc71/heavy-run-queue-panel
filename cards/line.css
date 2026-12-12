@@ -1,4 +1,6 @@
 .hrq-card {
+  /* Rows stack by the card's own width, not the window's. */
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
@@ -12,22 +14,8 @@
   justify-content: space-between;
   color: var(--fg-1);
 }
-.hrq-record {
-  padding: 0;
-  border: none;
-  background: none;
-  color: var(--accent);
-  font: inherit;
-  cursor: pointer;
-}
-.hrq-record:hover {
-  text-decoration: underline;
-}
-.hrq-record:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
 .hrq-history {
+  margin-top: 2px;
   color: var(--fg-2);
   font-size: var(--text-xs);
 }
@@ -52,7 +40,7 @@
   vertical-align: top;
 }
 .hrq-table th:first-child {
-  width: 38%;
+  width: 52%;
 }
 .hrq-table td:nth-child(n + 3) {
   font-family: var(--font-mono);
@@ -64,53 +52,58 @@
 .hrq-table tr.hrq-exited td {
   color: var(--fg-3);
 }
+.hrq-line,
+.hrq-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+.hrq-who {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+/* A fixed slot keeps every key in one column, marked or not. */
+.hrq-mark {
+  display: inline-flex;
+  flex: 0 0 14px;
+  justify-content: center;
+  align-self: center;
+}
 .hrq-key {
-  margin-right: var(--space-2);
-  color: var(--fg-2);
+  white-space: nowrap;
   font-family: var(--font-mono);
   font-size: var(--text-xs);
 }
+.hrq-title {
+  min-width: 0;
+}
+.hrq-already,
 .hrq-foot,
 .hrq-note {
   color: var(--fg-3);
+}
+.hrq-foot,
+.hrq-note {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
 }
-.hrq-request {
-  border-top: 1px solid var(--line-1);
-  padding-top: var(--space-2);
+/* The row under a run with buttons is always there for its notice, and takes no room until then. */
+.hrq-table tr.hrq-below td {
+  padding: var(--space-2) 0 var(--space-3);
+  color: var(--fg-2);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
 }
-.hrq-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-.hrq-actions strong {
-  margin-right: auto;
-  color: var(--fg-1);
-}
-.hrq-actions button {
-  font: inherit;
-  color: var(--accent);
-  background: var(--bg-2);
-  border: 1px solid var(--line-1);
-  border-radius: 6px;
-  padding: 5px 10px;
-  cursor: pointer;
-}
-.hrq-actions button:disabled {
-  color: var(--fg-3);
-  cursor: default;
-}
-.hrq-request :focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+.hrq-table tr.hrq-quiet td {
+  padding: 0;
+  border: 0;
 }
 .hrq-review {
   display: grid;
   gap: var(--space-2);
-  padding: var(--space-3) 0;
 }
 .hrq-risk {
   color: var(--warn);
@@ -123,4 +116,77 @@
 .hrq-review label {
   display: block;
   padding: var(--space-1) 0;
+}
+
+/* Narrow: each run is a block of who, its mono facts, its block, then its buttons. */
+@container (width < 560px) {
+  .hrq-table thead {
+    display: none;
+  }
+  .hrq-table tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    row-gap: 3px;
+    border-bottom: 1px solid var(--line-1);
+    padding: 6px 0;
+  }
+  .hrq-table td {
+    order: 1;
+    border: 0;
+    padding: 0;
+    color: var(--fg-2);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+  }
+  .hrq-table td:first-child:not([colspan]),
+  .hrq-line {
+    display: contents;
+  }
+  .hrq-who {
+    order: 0;
+    flex: 1 0 100%;
+    color: var(--fg-1);
+    font-family: var(--font-ui);
+    font-size: var(--text-sm);
+  }
+  .hrq-history {
+    order: 2;
+    flex: 1 0 100%;
+    margin: 0;
+    font-family: var(--font-ui);
+  }
+  .hrq-line > .hrq-actions {
+    order: 3;
+    flex: 1 0 100%;
+    margin-top: 3px;
+    font-family: var(--font-ui);
+    font-size: var(--text-sm);
+  }
+  .hrq-table td:nth-child(n + 3)::before {
+    content: "\00a0·\00a0";
+  }
+  .hrq-table td[data-label]::before {
+    content: "\00a0·\00a0" attr(data-label) " ";
+  }
+  .hrq-table td.hrq-none {
+    display: none;
+  }
+  .hrq-table td.hrq-running {
+    color: var(--ok);
+  }
+  .hrq-table tr.hrq-exited td,
+  .hrq-table tr.hrq-exited .hrq-who {
+    color: var(--fg-3);
+  }
+  .hrq-table tr.hrq-below td {
+    flex: 1 0 100%;
+    padding: 0;
+    font-family: var(--font-ui);
+    font-size: var(--text-sm);
+  }
+  .hrq-table tr.hrq-quiet {
+    padding: 0;
+    border: 0;
+  }
 }

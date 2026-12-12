@@ -1,18 +1,24 @@
 # Heavy-run queue
 
 See this computer’s saved heavy runs on the Infinitary side rail. Open **Whole line** for all
-runs, then **Open record** for the app’s Run row. The panel shows a snapshot, not a prediction.
+runs, then click a task key for its record and the app’s Run row. The panel shows a snapshot, not
+a prediction.
 
 ## What it shows
 
 - **Running** counts saved running entries except those with a recorded program exit.
   Exited entries follow as dimmed rows. Rest on one for its exit time.
-- **Arrival order** shows up to three waiting runs in saved order, with board priorities when
-  known and task keys at the end. Click a row to open its task.
+- **Arrival order** shows up to three waiting runs in saved order. Click a row to open its task.
   Task and record links are available only for tasks listed on the board.
+- Each side-rail row starts with its status dot, the task’s priority mark and the task key,
+  then the title. Rest on the mark or Tab to it for Urgent, High, Normal or Low.
 - **Whole line** keeps a row per run, even when a task has several. It shows declared resources,
-  age and repeated requests of the same size. Priorities update from the board independently
-  of the file read time. A dash in the priority column means unknown.
+  age and repeated requests of the same size.
+- In Whole line each task key opens the task’s record, by click or Enter, and resting on it shows
+  the app’s summary. The mark before the key is the task’s priority: rest on it or Tab to it for
+  Urgent, High, Normal or Low. Priorities update from the board independently of the file read
+  time. A run whose task is not on the board has no mark, link or buttons.
+- On a narrow card each run stacks: its task, then its facts, then its buttons.
 - A timestamped block on a waiting row describes what the journal recorded for that run,
   not why it waits now. Memory pressure and a missing capacity reading are different observations.
   Rest on a waiting rail row for its recorded block and retries, when available.
@@ -25,9 +31,10 @@ a start time. See [heavy runs](https://github.com/infinitary-labs/infinitary-app
 
 ### Request a change from Whole line
 
-Below the table, each active task on the home computer with a known key, priority and
-identified waiting runs has one set of buttons. Tab to a button and press Enter or Space.
-The panel rereads the line and checks the board before offering a draft. A changed task,
+Each active task on the home computer with a known key, priority and identified waiting runs
+has one pair of buttons, on the row of its first waiting run. They cover all of its waiting
+runs. Tab to a button and press Enter or Space. The review opens under that row. The panel
+rereads the line and checks the board before offering a draft. A changed task,
 priority or set of waits clears the review. Reviews expire after a minute.
 
 - **Request urgent** asks for task priority 0 until changed. This affects board and card
@@ -88,7 +95,7 @@ panels folder is `fleet/personal` in the app's data folder:
 | Linux   | `~/.config/infinitary/fleet/personal/heavy-run-queue` |
 
 You only need the panel's own files: `manifest.json`, `panel.tsx`, `server.ts`, `line.ts`,
-`use-line.ts`, `request-group.tsx`, `queue.css` and the `cards` folder, plus `LICENSE`, which the MIT license asks
+`use-line.ts`, `request-group.tsx`, `priority-mark.tsx`, `queue.css` and the `cards` folder, plus `LICENSE`, which the MIT license asks
 every copy to keep. The `docs` folder and this README can stay out.
 
 Or ask Infinitary to build it for you from these files, for example:
@@ -118,7 +125,7 @@ It keeps its latest reading in its own panel storage and never sends a message i
 
 `panel.tsx` draws the rail, `cards/line.tsx` draws the whole-line card, `server.ts` reads the
 files, `line.ts` checks their shape and words what the panel shows, and `use-line.ts` holds the
-panel's reads. `request-group.tsx` handles review and `cards/requests.ts` matches waits and
+panel's reads. `priority-mark.tsx` draws the priority marks, `request-group.tsx` handles review and `cards/requests.ts` matches waits and
 formats requests. `manifest.json` names the panel, its maker and version, its card, its header
 button and its command.
 

@@ -1,5 +1,5 @@
 import type { PanelProps } from "@infinitary/contracts";
-import { Empty, MicroLabel, Row, useRestLabel } from "@infinitary/ui";
+import { Empty, MicroLabel, StatusDot, useRestLabel } from "@infinitary/ui";
 import { type ReactNode, useEffect } from "react";
 import {
   CARD_ID,
@@ -14,6 +14,7 @@ import {
   restOf,
   triesRest,
 } from "./line";
+import { PriorityMark } from "./priority-mark";
 import styles from "./queue.css";
 import { priorityOf, useLine, useMinuteClock, useTasks } from "./use-line";
 
@@ -27,6 +28,38 @@ function History({ words, label, children }: { words: string; label: string; chi
     <div {...rest} tabIndex={0} role="group" aria-label={label} aria-description={words}>
       {children}
     </div>
+  );
+}
+
+type RailRowProps = {
+  id: string;
+  title: string;
+  tone: "ok" | "ring" | "idle";
+  word: string | undefined;
+  rest: string | undefined;
+  label: string;
+  onOpen: (() => void) | undefined;
+};
+
+// The app's Row has no place before its title, so this draws the dot, mark slot and key there.
+function RailRow({ id, title, tone, word, rest, label, onOpen }: RailRowProps) {
+  const hint = useRestLabel(onOpen ? rest : undefined, { fact: true });
+  const body = (
+    <>
+      <StatusDot tone={tone} label={tone} />
+      <span />
+      <span className="hrq-id">{id}</span>
+      <span className="hrq-title">
+        {title}
+        {word && <span className="hrq-word"> {word}</span>}
+      </span>
+    </>
+  );
+  if (!onOpen) return <div className="hrq-run">{body}</div>;
+  return (
+    <button {...hint} type="button" className="hrq-run" aria-label={label} onClick={onOpen}>
+      {body}
+    </button>
   );
 }
 
@@ -60,22 +93,28 @@ export default function Panel({ store, invoke, reads, rail, cards, point }: Pane
   const row = (run: LineRun, tone: "ok" | "ring" | "idle", word: string | undefined, rest: string | undefined) => {
     const task = tasks.get(run.taskId);
     const key = task?.key || run.taskId;
-    const title = task?.title || run.taskId;
-    const priority = priorityOf(task);
+    const title = task?.title ?? "";
+    const open = task && (() => void point.openTask(task.id));
     const content = (
-      <Row
+      <RailRow
+        id={key}
         title={title}
         tone={tone}
         word={word}
-        trailing={priority ? `${priority} · ${key}` : key}
         rest={rest}
-        ariaLabel={restOf(task ? `Open ${key}: ${title}` : title, priority, word, rest)}
-        onClick={task ? () => void point.openTask(task.id) : undefined}
+        label={restOf(`Open ${key}: ${title}`, priorityOf(task), word, rest) ?? key}
+        onOpen={open}
       />
     );
     return (
       <div key={run.rowKey} className={run.exitedAt === undefined ? "hrq-row" : "hrq-row hrq-exited"}>
-        {!task && rest ? <History words={rest} label={restOf(title, word) ?? title}>{content}</History> : content}
+        {task && (
+          // Over the row's empty column rather than inside its button: the mark is a stop of its own.
+          <span className="hrq-mark" onClick={open}>
+            <PriorityMark task={task} />
+          </span>
+        )}
+        {!task && rest ? <History words={rest} label={restOf(key, word) ?? key}>{content}</History> : content}
       </div>
     );
   };
