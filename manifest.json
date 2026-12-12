@@ -13,8 +13,7 @@
     "code": true
   },
   "reads": [
-    "tasks.board",
-    "computers.resources"
+    "tasks.board"
   ],
   "cards": {
     "line": {

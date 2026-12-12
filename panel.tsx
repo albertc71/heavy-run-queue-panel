@@ -9,28 +9,26 @@ import {
   type LineRun,
   deriveLine,
   exitedRest,
-  firstWord,
-  frontOf,
-  frontRest,
+  blockWords,
+  readWords,
   restOf,
   triesRest,
 } from "./line";
 import styles from "./queue.css";
-import { nameOf, useHasReading, useLine, useTaskNames } from "./use-line";
+import { priorityOf, useLine, useMinuteClock, useTasks } from "./use-line";
 
 /** How many waiting runs the rail lists before "Whole line": the captain chose 3. */
 const RAIL_ROWS = 3;
 
 export default function Panel({ store, invoke, reads, rail, cards, point }: PanelProps) {
   const line = useLine(store, invoke);
-  const names = useTaskNames(reads);
-  const hasReading = useHasReading(reads);
+  const tasks = useTasks(reads);
+  const now = useMinuteClock();
 
   const unreadable = line !== null && "unreadable" in line;
   const runs = line && "runs" in line ? line.runs : [];
-  const { running, exited, waiting } = deriveLine(runs, hasReading);
-  const front = frontOf(line && "runs" in line ? line.front : undefined, waiting[0]);
-  const empty = !unreadable && runs.length === 0;
+  const { running, exited, waiting } = deriveLine(runs);
+  const empty = line !== null && !unreadable && runs.length === 0;
 
   const loaded = line !== null;
   useEffect(() => {
@@ -42,29 +40,34 @@ export default function Panel({ store, invoke, reads, rail, cards, point }: Pane
   const summarize = rail?.summarize;
   const summary = unreadable ? "line unreadable" : `${running.length} running · ${waiting.length} waiting`;
   useEffect(() => {
-    summarize?.(empty ? null : [{ text: summary }]);
-  }, [summarize, summary, empty]);
+    summarize?.(!loaded || empty ? null : [{ text: summary }]);
+  }, [summarize, summary, empty, loaded]);
   useEffect(() => () => summarize?.(null), [summarize]);
 
   const openLine = () => void cards.emit({ id: CARD_ID, view: "line", title: CARD_TITLE, width: "wide" });
 
   /** One run's row: a click opens its task; its hover carries what the journal adds. */
   const row = (run: LineRun, tone: "ok" | "ring" | "idle", word: string | undefined, rest: string | undefined) => {
-    const name = nameOf(names, run.taskId);
+    const task = tasks.get(run.taskId);
+    const key = task?.key || run.taskId;
+    const title = task?.title || run.taskId;
+    const priority = priorityOf(task);
     return (
-      <div key={run.index} className={run.exitedAt === undefined ? "hrq-row" : "hrq-row hrq-exited"}>
+      <div key={run.rowKey} className={run.exitedAt === undefined ? "hrq-row" : "hrq-row hrq-exited"}>
         <Row
-          title={name.title}
+          title={title}
           tone={tone}
           word={word}
-          trailing={name.key}
+          trailing={priority ? `${priority} · ${key}` : key}
           rest={rest}
-          ariaLabel={restOf(`Open ${name.key}: ${name.title}`, word, rest)}
+          ariaLabel={restOf(`Open ${key}: ${title}`, priority, word, rest)}
           onClick={() => void point.openTask(run.taskId)}
         />
       </div>
     );
   };
+
+  if (!line) return <Empty>No reading of the line yet</Empty>;
 
   if (unreadable) {
     return (
@@ -90,20 +93,16 @@ export default function Panel({ store, invoke, reads, rail, cards, point }: Pane
         {exited.map((run) => row(run, "idle", "exited", exitedRest(run)))}
       </div>
       <div className="hrq-group">
-        <MicroLabel count={waiting.length}>In line</MicroLabel>
+        <MicroLabel count={waiting.length}>Arrival order</MicroLabel>
         {waiting.length === 0 ? (
           <Empty>Nothing waiting</Empty>
         ) : (
-          shown.map((run, place) =>
-            row(
-              run,
-              "ring",
-              place === 0 ? firstWord(run.reason) : undefined,
-              restOf(place === 0 && front ? frontRest(run, front) : undefined, triesRest(run)),
-            ),
+          shown.map((run) =>
+            row(run, "ring", undefined, restOf(run.block && blockWords(run.block), triesRest(run))),
           )
         )}
       </div>
+      <div className="hrq-note">{readWords(line.at, now)}</div>
       <button type="button" className="hrq-more" onClick={openLine}>
         {rest > 0 ? `Whole line · ${rest} more` : "Whole line"}
       </button>
