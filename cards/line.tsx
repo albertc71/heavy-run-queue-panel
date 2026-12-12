@@ -79,16 +79,18 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
                 <td>
                   <span className="hrq-key">{key}</span>
                   {task?.title}
-                  <div>
-                    <button
-                      type="button"
-                      className="hrq-record"
-                      aria-label={`Open record for ${key}`}
-                      onClick={() => void point.openRecord(run.taskId)}
-                    >
-                      Open record
-                    </button>
-                  </div>
+                  {task && (
+                    <div>
+                      <button
+                        type="button"
+                        className="hrq-record"
+                        aria-label={`Open record for ${key}`}
+                        onClick={() => void point.openRecord(task.id)}
+                      >
+                        Open record
+                      </button>
+                    </div>
+                  )}
                   {run.block && <div className="hrq-history">{blockWords(run.block)}</div>}
                 </td>
                 <td className={isRunning ? "hrq-running" : undefined}>{isExited ? "exited" : run.state}</td>

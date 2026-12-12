@@ -9,6 +9,7 @@ runs, then **Open record** for the app’s Run row. The panel shows a snapshot, 
   Exited entries follow as dimmed rows. Rest on one for its exit time.
 - **Arrival order** shows up to three waiting runs in saved order, with board priorities when
   known and task keys at the end. Click a row to open its task.
+  Task and record links are available only for tasks listed on the board.
 - **Whole line** keeps a row per run, even when a task has several. It shows declared resources,
   age and repeated requests of the same size. Priorities update from the board independently
   of the file read time. A dash in the priority column means unknown.
@@ -48,7 +49,7 @@ app does not promise to keep:
   Infinitary update changes them, the panel says it can't read the line until it is updated.
   If only the journal changes, the panel keeps working without the exited, block and tries details.
 - It shows this computer's line only, not other computers the app works with.
-- It reads the files once a minute, and once more when the panel opens.
+- It reads the files once a minute, and on mount or rail expansion.
 - It only reads. It never starts, stops, reorders or overrides a run.
 
 ## Add it to Infinitary

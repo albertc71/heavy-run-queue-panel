@@ -1,9 +1,9 @@
 import type { PanelProps, PanelTaskBoard } from "@infinitary/contracts";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { LINE_KEY, type LineReading, asLineReading } from "./line";
 
 /** The saved line as the server last kept it, asking for a fresh read once on open. */
-export function useLine(store: PanelProps["store"], invoke: PanelProps["invoke"]): LineReading | null {
+export function useLine(store: PanelProps["store"], invoke: PanelProps["invoke"], collapsed = false): LineReading | null {
   const [line, setLine] = useState<LineReading | null>(null);
   useEffect(() => {
     let live = true;
@@ -16,16 +16,23 @@ export function useLine(store: PanelProps["store"], invoke: PanelProps["invoke"]
     };
     read();
     const stop = store.subscribe((key) => key === LINE_KEY && read());
+    return () => {
+      live = false;
+      stop();
+    };
+  }, [store]);
+
+  // The host keeps the rail mounted while collapsed, including on a cold start.
+  const mounted = useRef(false);
+  useEffect(() => {
+    if (mounted.current && collapsed) return;
+    mounted.current = true;
     try {
       void Promise.resolve(invoke("read", null)).catch(() => undefined);
     } catch {
       // The background read keeps the line fresh even when this ask is refused.
     }
-    return () => {
-      live = false;
-      stop();
-    };
-  }, [store, invoke]);
+  }, [invoke, collapsed]);
   return line;
 }
 

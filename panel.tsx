@@ -21,7 +21,7 @@ import { priorityOf, useLine, useMinuteClock, useTasks } from "./use-line";
 const RAIL_ROWS = 3;
 
 export default function Panel({ store, invoke, reads, rail, cards, point }: PanelProps) {
-  const line = useLine(store, invoke);
+  const line = useLine(store, invoke, rail?.collapsed);
   const tasks = useTasks(reads);
   const now = useMinuteClock();
 
@@ -46,7 +46,7 @@ export default function Panel({ store, invoke, reads, rail, cards, point }: Pane
 
   const openLine = () => void cards.emit({ id: CARD_ID, view: "line", title: CARD_TITLE, width: "wide" });
 
-  /** One run's row: a click opens its task; its hover carries what the journal adds. */
+  /** Only tasks listed on the board can be opened through the host. */
   const row = (run: LineRun, tone: "ok" | "ring" | "idle", word: string | undefined, rest: string | undefined) => {
     const task = tasks.get(run.taskId);
     const key = task?.key || run.taskId;
@@ -60,8 +60,8 @@ export default function Panel({ store, invoke, reads, rail, cards, point }: Pane
           word={word}
           trailing={priority ? `${priority} · ${key}` : key}
           rest={rest}
-          ariaLabel={restOf(`Open ${key}: ${title}`, priority, word, rest)}
-          onClick={() => void point.openTask(run.taskId)}
+          ariaLabel={restOf(task ? `Open ${key}: ${title}` : title, priority, word, rest)}
+          onClick={task ? () => void point.openTask(task.id) : undefined}
         />
       </div>
     );
