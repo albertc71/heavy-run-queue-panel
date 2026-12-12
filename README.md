@@ -4,6 +4,13 @@ A side-rail panel for Infinitary that shows this computer's saved heavy runs: wh
 what is waiting in arrival order, and what each task's waiting runs ask for. It reads the app's
 own saved files, shows a snapshot, and never starts, stops, reorders or overrides a run.
 
+<p align="center">
+  <img src="docs/clip-rail-sections.webp" alt="The panel on a dark rail: Running 1 with one live run and one dimmed exited run, Arrival order 6 with the first three waiting runs, then Whole line · 3 more, where the pointer comes to rest" width="420">
+</p>
+
+The clips below show the panel's features. They are rendered by the panel's own code in a
+headless browser, with made-up tasks and times.
+
 ## Add it to Infinitary
 
 This panel can't be added from its git address. Infinitary mounts no added panel that ships a
@@ -47,14 +54,32 @@ Infinitary if the panel still shows the old version.
   Click a row to open the task. A run whose task is not on the board shows its ID and no link.
 - **Priority marks.** Urgent, High, Normal or Low. Rest on the mark, or Tab to it, to read its
   name. Priority and titles update from the board as they change, not on the file read.
-- **Whole line.** A card with one row per run: its task key and title, its state, its declared
-  processors and memory, its age and its tries. Running runs come first, then exited, then waiting.
+
+  <img src="docs/clip-priority-mark.webp" alt="Resting on the Urgent mark of the waiting task OPS-12 shows the label Urgent; resting on the mark of DOC-3 shows Normal; then keyboard focus moves between the marks" width="420">
+
 - **Blocks.** A waiting run can show the latest block the journal recorded for it, with the time
   and the reason: memory pressure, the room available, or no capacity reading. A block is what
   was observed then, not why the run waits now.
 - **Tries.** How many times the task asked for a run of that size since it last started one. It
-  shows only from two asks on.
+  shows only from two asks on. Resting on a row shows its exit time or its block and tries.
+
+  <img src="docs/clip-rail-rest.webp" alt="Resting on the exited run ENG-44 shows when its program exited; resting on the waiting run DOC-3 shows its recorded memory-pressure block and that its task asked three times" width="420">
+
+- **Whole line.** A card with one row per run: its task key and title, its state, its declared
+  processors and memory, its age and its tries. Running runs come first, then exited, then waiting.
+  A task at Urgent shows **Already urgent**, and a block sits under its task.
+
+  <img src="docs/clip-whole-line.webp" alt="The Whole line card: a row for each run with its state, declared processors and memory, age and tries; OPS-12 shows Already urgent; blocks sit under their tasks" width="760">
+
 - **Narrow cards.** Each run stacks into its task, then its facts, then its buttons.
+
+  <img src="docs/clip-narrow-card.webp" alt="The Whole line card at about 470 pixels wide: each run stacks into its task, then a line of facts, then its buttons" width="420">
+
+- **Empty and unreadable states.** With no runs in the line, the rail hides itself, and the card
+  says there are no heavy runs. If the saved file can't be read, the rail says so.
+
+  <img src="docs/clip-unreadable.webp" alt="The rail when the saved line can't be read: This computer, Can't read this computer's heavy-run line, and a note that its saved file can't be read or has changed shape" width="420">
+
 
 ## Requests from Whole line
 
@@ -67,10 +92,15 @@ the review, and a review closes after a minute with a notice to review again.
 - **Request urgent** asks for priority 0 (Urgent) on the task until it is changed. Capacity
   checks still apply, and the next slot is not guaranteed. A task already at Urgent shows
   **Already urgent**.
+
+  <img src="docs/clip-request-urgent.webp" alt="Request urgent on DOC-3 opens a review that names its two waiting runs and warns about the change; Draft urgent request puts one line in the message field, which says Draft only" width="760">
+
 - **Review override** lists every waiting declaration. Choose either the current recorded version
   only, or the rest of the task across versions. An override is not a one-run exception. It can
   bypass queue order, processor and memory limits, and missing readings, so the computer running
   the task may slow down or run out of memory. No start time is promised.
+
+  <img src="docs/clip-review-override.webp" alt="Review override on ENG-60 opens a review and Cancel closes it; then the review on DOC-3 shows the bypass warning and the two scope choices, and drafting the rest-of-task override puts its line in the message field" width="760">
 
 **Cancel** discards the review. **Draft** puts one editable line at the head of the main message
 field, and nothing is sent until you send it. The draft asks Infinitary to recheck the wait first
