@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { requestText, targets } from "../cards/requests.ts";
+import { requestRows, requestText, targets } from "../cards/requests.ts";
 
 const task = { id: "C", key: "DOC-3", title: "Compile assets", priority: 2, status: "active" };
 const joined = Date.parse("2026-01-15T11:48:00Z");
@@ -48,5 +48,50 @@ test("only the reviewed task, priority and waiting holds can produce the chosen 
         }
       }
     }
+  }
+});
+
+// Requested with the in-row buttons: they sit on a task's first waiting row only, and a row's
+// buttons draft only for that row's own task, covering all its identified waits.
+test("in every short line, only a task's first waiting row drafts, for that task and all its waits", () => {
+  const board = [
+    { id: "A", key: "DOC-1", title: "Index pages", priority: 1, status: "active" },
+    { id: "B", key: "DOC-2", title: "Check links", priority: 3, status: "active" },
+    { id: "O", key: "DOC-9", title: "Not started", priority: 2, status: "open" },
+  ];
+  const kinds = [
+    { taskId: "A", state: "waiting", identified: true },
+    { taskId: "B", state: "waiting", identified: true },
+    { taskId: "B", state: "waiting", identified: false },
+    { taskId: "A", state: "running", identified: true },
+    { taskId: "O", state: "waiting", identified: true },
+  ];
+  let lines = [[]];
+  for (let length = 0; length <= 5; length++) {
+    for (const line of lines) {
+      const rows = line.map((kind, i) => ({
+        ...(kind.identified ? { id: `run-${i}` } : {}),
+        taskId: kind.taskId,
+        state: kind.state,
+        joined: joined + i,
+        demand: wait.demand,
+      }));
+      const requests = requestRows(board, rows);
+      const carried = rows.filter(row => requests.has(row.id));
+      const waiting = id => rows.filter(row => row.taskId === id && row.state === "waiting");
+      const eligible = ["A", "B"].filter(id => waiting(id).length && waiting(id).every(row => row.id));
+      const first = eligible.map(id => waiting(id)[0]).sort((a, b) => a.joined - b.joined);
+      const shown = JSON.stringify(rows);
+      assert.deepEqual(carried, first, shown);
+      assert.equal(requests.size, first.length, shown);
+      for (const row of carried) {
+        const target = requests.get(row.id);
+        assert.equal(target.task.id, row.taskId, shown);
+        assert.deepEqual(target.waits, waiting(row.taskId), shown);
+        const text = requestText(target, target.signature, "task");
+        assert.deepEqual([...new Set(text.match(/DOC-\d/g))], [row.taskId === "A" ? "DOC-1" : "DOC-2"], shown);
+      }
+    }
+    lines = lines.flatMap(line => kinds.map(kind => [...line, kind]));
   }
 });

@@ -30,6 +30,60 @@
   font-family: var(--font-mono);
   font-size: var(--text-xs);
 }
+.hrq-row {
+  position: relative;
+}
+.hrq-run {
+  display: grid;
+  /* Dot, mark slot, key, title: only the title gives way on a narrow rail. */
+  grid-template-columns: 6px 14px auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 8px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+button.hrq-run {
+  cursor: pointer;
+}
+.hrq-row:hover > button.hrq-run {
+  background: var(--bg-3);
+}
+.hrq-mark {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  /* The row's padding, the dot and one gap. */
+  left: 20px;
+  width: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.hrq-id {
+  color: var(--fg-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+.hrq-title {
+  overflow: hidden;
+  color: var(--fg-2);
+  font-size: var(--text-sm);
+  line-height: var(--leading-body);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hrq-word {
+  color: var(--fg-3);
+}
 .hrq-row > :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;

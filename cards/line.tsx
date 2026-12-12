@@ -1,6 +1,7 @@
 import type { PanelProps } from "@infinitary/contracts";
-import { Empty } from "@infinitary/ui";
+import { Empty, PanelTaskKeyText } from "@infinitary/ui";
 import {
+  type LineRun,
   blockWords,
   UNREADABLE,
   declaredWords,
@@ -10,10 +11,65 @@ import {
   timeWords,
   triesWords,
 } from "../line";
-import { priorityOf, useLine, useMinuteClock, useTasks } from "../use-line";
-import { RequestGroup } from "../request-group";
-import { targets } from "./requests";
+import { type TaskInfo, useLine, useMinuteClock, useTasks } from "../use-line";
+import { PriorityMark } from "../priority-mark";
+import { useRequest } from "../request-group";
+import { type Target, requestRows } from "./requests";
 import styles from "./line.css";
+
+type RowProps = Pick<PanelProps, "invoke" | "reads" | "point"> & {
+  run: LineRun;
+  task: TaskInfo | undefined;
+  target: Target | undefined;
+  readAt: number;
+  now: number;
+};
+
+function RunRow({ run, task, target, readAt, now, invoke, reads, point }: RowProps) {
+  const { actions, below, shown } = useRequest(target, readAt, { invoke, reads, point });
+  const key = task?.key || run.taskId;
+  const isExited = run.exitedAt !== undefined;
+  const isRunning = run.state === "running" && !isExited;
+  return (
+    <>
+      <tr className={isExited ? "hrq-exited" : undefined}>
+        <td>
+          <div className="hrq-line">
+            <span className="hrq-who">
+              <span className="hrq-mark">{task && <PriorityMark task={task} />}</span>
+              <span className="hrq-key">
+                {task ? (
+                  <PanelTaskKeyText
+                    text={key}
+                    // Only this row's own task: a key is never looked up across rows.
+                    taskOf={written => written === task.key ? task.id : undefined}
+                    point={point}
+                    look="quiet"
+                  />
+                ) : key}
+              </span>
+              <span className="hrq-title">{task?.title}</span>
+            </span>
+            {actions}
+          </div>
+          {run.block && <div className="hrq-history">{blockWords(run.block)}</div>}
+        </td>
+        <td className={isRunning ? "hrq-running" : undefined}>{isExited ? "exited" : run.state}</td>
+        <td>{declaredWords(run)}</td>
+        <td data-label="age" title={run.exitedAt !== undefined ? `Exited at ${timeWords(run.exitedAt)}` : undefined}>
+          {runAge(run, now)}
+        </td>
+        <td data-label="tries" className={run.tries === undefined ? "hrq-none" : undefined}>{triesWords(run)}</td>
+      </tr>
+      {/* Stays mounted on a row with buttons, so its notice is announced. */}
+      {target && (
+        <tr className={shown ? "hrq-below" : "hrq-below hrq-quiet"}>
+          <td colSpan={5}>{below}</td>
+        </tr>
+      )}
+    </>
+  );
+}
 
 export default function LineCard({ store, invoke, reads, point }: PanelProps) {
   const line = useLine(store, invoke);
@@ -48,7 +104,7 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
   }
 
   const { running, exited, waiting } = deriveLine(line.runs);
-  const groups = targets(tasks.values(), waiting);
+  const requests = requestRows(tasks.values(), waiting);
   return (
     <div className="hrq-card">
       <style>{styles}</style>
@@ -58,66 +114,39 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
       </div>
       <div>
         Waiting runs appear in saved order. Infinitary ranks them by priority, then least memory held by the task,
-        then arrival. Open a task’s record for its Run row.
+        then arrival. Click a task key for its record and Run row. Requests review first and only draft a message you
+        send.
       </div>
       <table className="hrq-table">
         <thead>
           <tr>
             <th>task</th>
             <th>state</th>
-            <th>priority</th>
             <th>declared</th>
             <th>age</th>
             <th>tries</th>
           </tr>
         </thead>
         <tbody>
-          {[...running, ...exited, ...waiting].map((run) => {
-            const task = tasks.get(run.taskId);
-            const key = task?.key || run.taskId;
-            const isExited = run.exitedAt !== undefined;
-            const isRunning = run.state === "running" && !isExited;
-            return (
-              <tr key={run.rowKey} className={isExited ? "hrq-exited" : undefined}>
-                <td>
-                  <span className="hrq-key">{key}</span>
-                  {task?.title}
-                  {task && (
-                    <div>
-                      <button
-                        type="button"
-                        className="hrq-record"
-                        aria-label={`Open record for ${key}`}
-                        onClick={() => void point.openRecord(task.id)}
-                      >
-                        Open record
-                      </button>
-                    </div>
-                  )}
-                  {run.block && <div className="hrq-history">{blockWords(run.block)}</div>}
-                </td>
-                <td className={isRunning ? "hrq-running" : undefined}>{isExited ? "exited" : run.state}</td>
-                <td>{priorityOf(task) ?? "–"}</td>
-                <td>{declaredWords(run)}</td>
-                <td title={run.exitedAt !== undefined ? `Exited at ${timeWords(run.exitedAt)}` : undefined}>
-                  {runAge(run, now)}
-                </td>
-                <td>{triesWords(run)}</td>
-              </tr>
-            );
-          })}
+          {[...running, ...exited, ...waiting].map((run) => (
+            <RunRow
+              key={run.rowKey}
+              run={run}
+              task={tasks.get(run.taskId)}
+              target={run.id ? requests.get(run.id) : undefined}
+              readAt={line.at}
+              now={now}
+              invoke={invoke}
+              reads={reads}
+              point={point}
+            />
+          ))}
         </tbody>
       </table>
       <div className="hrq-foot">
         Blocks are journal observations, not current status. Age is time waiting, running or since exit.
         Tries count requests since the task last started a run of that size.
       </div>
-      {groups.length > 0 && <>
-        <div><strong>Task requests</strong> · Review first. Only you can send the editable message to the first mate.</div>
-        {groups.map(target => (
-          <RequestGroup key={target.signature} target={target} readAt={line.at} invoke={invoke} reads={reads} point={point} />
-        ))}
-      </>}
     </div>
   );
 }

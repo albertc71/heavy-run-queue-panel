@@ -28,6 +28,12 @@ export function targets(tasks: Iterable<TaskInfo>, runs: ReadRun[]): Target[] {
   return result;
 }
 
+/** Keyed by the run that carries a task's buttons: its first waiting row. */
+export function requestRows(tasks: Iterable<TaskInfo>, runs: ReadRun[]): Map<string, Target> {
+  // targets() keeps the saved order and drops a task with an unidentified wait.
+  return new Map(targets(tasks, runs).map(target => [target.waits[0].id!, target]));
+}
+
 export function requestText(target: Target, reviewed: string, choice: Choice | null): string | null {
   if (target.signature !== reviewed || !choice) return null;
   const { key, priority } = target.task;
