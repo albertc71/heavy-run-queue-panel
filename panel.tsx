@@ -1,6 +1,6 @@
 import type { PanelProps } from "@infinitary/contracts";
-import { Empty, MicroLabel, Row } from "@infinitary/ui";
-import { useEffect } from "react";
+import { Empty, MicroLabel, Row, useRestLabel } from "@infinitary/ui";
+import { type ReactNode, useEffect } from "react";
 import {
   CARD_ID,
   CARD_TITLE,
@@ -19,6 +19,16 @@ import { priorityOf, useLine, useMinuteClock, useTasks } from "./use-line";
 
 /** How many waiting runs the rail lists before "Whole line": the captain chose 3. */
 const RAIL_ROWS = 3;
+
+// A non-interactive Row drops its rest handlers, but journal facts still need a focus target.
+function History({ words, label, children }: { words: string; label: string; children: ReactNode }) {
+  const rest = useRestLabel(words, { fact: true });
+  return (
+    <div {...rest} tabIndex={0} role="group" aria-label={label} aria-description={words}>
+      {children}
+    </div>
+  );
+}
 
 export default function Panel({ store, invoke, reads, rail, cards, point }: PanelProps) {
   const line = useLine(store, invoke, rail?.collapsed);
@@ -52,17 +62,20 @@ export default function Panel({ store, invoke, reads, rail, cards, point }: Pane
     const key = task?.key || run.taskId;
     const title = task?.title || run.taskId;
     const priority = priorityOf(task);
+    const content = (
+      <Row
+        title={title}
+        tone={tone}
+        word={word}
+        trailing={priority ? `${priority} · ${key}` : key}
+        rest={rest}
+        ariaLabel={restOf(task ? `Open ${key}: ${title}` : title, priority, word, rest)}
+        onClick={task ? () => void point.openTask(task.id) : undefined}
+      />
+    );
     return (
       <div key={run.rowKey} className={run.exitedAt === undefined ? "hrq-row" : "hrq-row hrq-exited"}>
-        <Row
-          title={title}
-          tone={tone}
-          word={word}
-          trailing={priority ? `${priority} · ${key}` : key}
-          rest={rest}
-          ariaLabel={restOf(task ? `Open ${key}: ${title}` : title, priority, word, rest)}
-          onClick={task ? () => void point.openTask(task.id) : undefined}
-        />
+        {!task && rest ? <History words={rest} label={restOf(title, word) ?? title}>{content}</History> : content}
       </div>
     );
   };
