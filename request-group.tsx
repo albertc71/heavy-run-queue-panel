@@ -12,31 +12,54 @@ type State = {
   confirmed: string | null;
   scope: "version" | "task" | null;
   notice: string;
-  busy: boolean;
 };
 
-const idle = (signature: string): State =>
-  ({ signature, review: null, confirmed: null, scope: null, notice: "", busy: false });
+const UNCONFIRMED = "Could not confirm this wait. Review again.";
+
+const idle = (signature: string, notice = ""): State =>
+  ({ signature, review: null, confirmed: null, scope: null, notice });
+
+// The recheck saves the line before it answers, so the change can arrive first: the notice still shows.
+const changed = (old: State, signature: string) => idle(signature, old.review ? UNCONFIRMED : old.notice);
+
+/** Pending drafts by task: a changed line can move a task's buttons to another row meanwhile. */
+export function useDrafts() {
+  const pending = useRef(new Set<string>());
+  const [, redraw] = useState(0);
+  return {
+    has: (task: string) => pending.current.has(task),
+    set(task: string, on: boolean) {
+      if (on) pending.current.add(task);
+      else pending.current.delete(task);
+      redraw(count => count + 1);
+    },
+  };
+}
 
 /**
  * One row's request buttons, and the review or notice drawn under that row. A hook rather than a
  * component: the two render in different table rows, and keying a component by the signature
  * would redraw the row's key and mark, dropping their focus.
  */
-export function useRequest(target: Target | undefined, readAt: number, { invoke, reads, point }: Host) {
+export function useRequest(
+  target: Target | undefined,
+  readAt: number,
+  drafts: ReturnType<typeof useDrafts>,
+  { invoke, reads, point }: Host,
+) {
   const signature = target?.signature ?? "";
   const [stored, setState] = useState(() => idle(signature));
   // Any change to the task or its waits discards the review, before it can be drawn.
-  if (stored.signature !== signature) setState(idle(signature));
-  const { review, confirmed, scope, notice, busy } = stored.signature === signature ? stored : idle(signature);
+  if (stored.signature !== signature) setState(changed(stored, signature));
+  const { review, confirmed, scope, notice } = stored.signature === signature ? stored : changed(stored, signature);
+  const busy = !!target && drafts.has(target.task.id);
   // A late answer for an earlier set of waits must not touch this one.
   const update = (patch: Partial<State>) =>
     setState(current => current.signature === signature ? { ...current, ...patch } : current);
-  const sending = useRef<string | null>(null);
   const reviewedAt = useRef(readAt);
   const opener = useRef<HTMLButtonElement | null>(null);
   const heading = useRef<HTMLDivElement>(null);
-  const restore = useRef(false);
+  const reviewed = useRef(false);
 
   function close(message: string) {
     update({ review: null, confirmed: null, scope: null, notice: message });
@@ -44,11 +67,14 @@ export function useRequest(target: Target | undefined, readAt: number, { invoke,
 
   // The opener is disabled until the review and draft are over, so focus returns after that draw.
   useEffect(() => {
-    if (!restore.current || review || busy) return;
-    restore.current = false;
+    if (review) reviewed.current = true;
+    if (!reviewed.current || review || busy) return;
+    reviewed.current = false;
     const button = opener.current;
-    // An accepted draft puts the keyboard in the app's message field; leave it there.
-    if (button?.ownerDocument.hasFocus()) button.focus();
+    // Only focus that fell to the body returns: not from another control, nor from the app's
+    // message field, where an accepted draft puts the keyboard.
+    const page = button?.ownerDocument;
+    if (page?.hasFocus() && page.activeElement === page.body) button?.focus();
   });
 
   useEffect(() => {
@@ -59,8 +85,7 @@ export function useRequest(target: Target | undefined, readAt: number, { invoke,
     const fail = () => {
       if (!live) return;
       live = false;
-      restore.current = true;
-      close("Could not confirm this wait. Review again.");
+      close(UNCONFIRMED);
     };
     // A user can leave the card open between refresh and the final gesture.
     const timer = setTimeout(fail, 60_000);
@@ -88,38 +113,35 @@ export function useRequest(target: Target | undefined, readAt: number, { invoke,
     };
   }, [review, signature, invoke, reads]);
 
-  if (!target) return { actions: null, below: null, shown: false };
-
-  const { task, waits } = target;
+  const task = target?.task;
+  const waits = target?.waits ?? [];
   const choice: Choice | null = review === "urgent" ? "urgent" : scope;
-  const text = confirmed && requestText(target, confirmed, choice);
+  const text = target && confirmed && requestText(target, confirmed, choice);
   async function draft() {
-    if (!text || sending.current === signature) return;
-    sending.current = signature;
+    if (!task || !text || drafts.has(task.id)) return;
+    drafts.set(task.id, true);
     close("");
-    update({ busy: true });
-    let notice: string;
+    let result: string;
     try {
       // The host only accepts a gesture, not a continuation of the refresh promise.
       const accepted = await point.draft(text);
-      notice = accepted ? "Draft only. Check the message before sending." : "Draft refused. Review again to retry.";
+      result = accepted ? "Draft only. Check the message before sending." : "Draft refused. Review again to retry.";
     } catch {
-      notice = "Could not confirm the draft. Check the message field.";
+      result = "Could not confirm the draft. Check the message field.";
     }
-    sending.current = null;
-    restore.current = true;
-    update({ notice, busy: false });
+    // It reports on the message field, so it holds even if this row's waits have changed.
+    setState(current => ({ ...current, notice: result }));
+    drafts.set(task.id, false);
   }
 
   function start(kind: Review, button: HTMLButtonElement) {
     reviewedAt.current = readAt;
     opener.current = button;
-    restore.current = false;
     update({ review: kind, notice: "" });
   }
 
-  const note = `For ${task.key} and ${waits.length === 1 ? "its one waiting run" : `all ${waits.length} of its waiting runs`}`;
-  const button = (kind: Review, label: string) => (
+  const note = task && `For ${task.key} and ${waits.length === 1 ? "its one waiting run" : `all ${waits.length} of its waiting runs`}`;
+  const button = (kind: Review, label: string) => task && (
     <Button
       variant="secondary"
       size="sm"
@@ -132,7 +154,7 @@ export function useRequest(target: Target | undefined, readAt: number, { invoke,
     </Button>
   );
 
-  const actions = (
+  const actions = task && (
     <span className="hrq-actions" role="group" aria-label={`Requests for ${task.key}`}>
       {task.priority === 0 ? <span className="hrq-already">Already urgent</span> : button("urgent", "Request urgent")}
       {button("override", "Review override")}
@@ -140,7 +162,7 @@ export function useRequest(target: Target | undefined, readAt: number, { invoke,
   );
 
   const below = <>
-    {review && <div className="hrq-review">
+    {task && review && <div className="hrq-review">
       <div tabIndex={-1} ref={heading} role="status">
         {!confirmed ? `Checking ${task.key}…` : review === "urgent"
           ? `Urgent (P0) applies to ${task.key} until changed. Capacity checks stay on. This does not guarantee the next slot.`
@@ -156,10 +178,7 @@ export function useRequest(target: Target | undefined, readAt: number, { invoke,
       </>}
       <div className="hrq-actions">
         <Button size="sm" disabled={!text} onClick={draft}>Draft {review} request</Button>
-        <Button variant="secondary" size="sm" onClick={() => {
-          restore.current = true;
-          close("");
-        }}>Cancel</Button>
+        <Button variant="secondary" size="sm" onClick={() => close("")}>Cancel</Button>
       </div>
     </div>}
     <div role="status">{notice}</div>

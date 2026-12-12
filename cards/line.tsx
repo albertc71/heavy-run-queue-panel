@@ -13,7 +13,7 @@ import {
 } from "../line";
 import { type TaskInfo, useLine, useMinuteClock, useTasks } from "../use-line";
 import { PriorityMark } from "../priority-mark";
-import { useRequest } from "../request-group";
+import { useDrafts, useRequest } from "../request-group";
 import { type Target, requestRows } from "./requests";
 import styles from "./line.css";
 
@@ -21,12 +21,13 @@ type RowProps = Pick<PanelProps, "invoke" | "reads" | "point"> & {
   run: LineRun;
   task: TaskInfo | undefined;
   target: Target | undefined;
+  drafts: ReturnType<typeof useDrafts>;
   readAt: number;
   now: number;
 };
 
-function RunRow({ run, task, target, readAt, now, invoke, reads, point }: RowProps) {
-  const { actions, below, shown } = useRequest(target, readAt, { invoke, reads, point });
+function RunRow({ run, task, target, drafts, readAt, now, invoke, reads, point }: RowProps) {
+  const { actions, below, shown } = useRequest(target, readAt, drafts, { invoke, reads, point });
   const key = task?.key || run.taskId;
   const isExited = run.exitedAt !== undefined;
   const isRunning = run.state === "running" && !isExited;
@@ -61,8 +62,8 @@ function RunRow({ run, task, target, readAt, now, invoke, reads, point }: RowPro
         </td>
         <td data-label="tries" className={run.tries === undefined ? "hrq-none" : undefined}>{triesWords(run)}</td>
       </tr>
-      {/* Stays mounted on a row with buttons, so its notice is announced. */}
-      {target && (
+      {/* Stays mounted on a row with buttons, so its notice is announced; a notice outlives them. */}
+      {(target || shown) && (
         <tr className={shown ? "hrq-below" : "hrq-below hrq-quiet"}>
           <td colSpan={5}>{below}</td>
         </tr>
@@ -75,6 +76,7 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
   const line = useLine(store, invoke);
   const tasks = useTasks(reads);
   const now = useMinuteClock();
+  const drafts = useDrafts();
 
   if (line === null) {
     return (
@@ -134,6 +136,7 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
               run={run}
               task={tasks.get(run.taskId)}
               target={run.id ? requests.get(run.id) : undefined}
+              drafts={drafts}
               readAt={line.at}
               now={now}
               invoke={invoke}
