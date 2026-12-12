@@ -11,6 +11,8 @@ import {
   triesWords,
 } from "../line";
 import { priorityOf, useLine, useMinuteClock, useTasks } from "../use-line";
+import { RequestGroup } from "../request-group";
+import { targets } from "./requests";
 import styles from "./line.css";
 
 export default function LineCard({ store, invoke, reads, point }: PanelProps) {
@@ -46,6 +48,7 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
   }
 
   const { running, exited, waiting } = deriveLine(line.runs);
+  const groups = targets(tasks.values(), waiting);
   return (
     <div className="hrq-card">
       <style>{styles}</style>
@@ -109,6 +112,12 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
         Blocks are journal observations, not current status. Age is time waiting, running or since exit.
         Tries count requests since the task last started a run of that size.
       </div>
+      {groups.length > 0 && <>
+        <div><strong>Task requests</strong> · Review first. Only you can send the editable message to the first mate.</div>
+        {groups.map(target => (
+          <RequestGroup key={target.signature} target={target} invoke={invoke} reads={reads} point={point} />
+        ))}
+      </>}
     </div>
   );
 }

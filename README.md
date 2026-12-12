@@ -23,6 +23,29 @@ the first five minutes at the front, passing requires equal priority, no more me
 by the passing task and a measured fit. Priority does not interrupt running work or promise
 a start time. See [heavy runs](https://github.com/infinitary-labs/infinitary-apps/blob/v0.8.18/docs/heavy-runs.md).
 
+### Request a change from Whole line
+
+Below the table, each active task on the home computer with a known key, priority and
+identified waiting runs has one set of buttons. Tab to a button and press Enter or Space.
+The panel rereads the line and checks the board before offering a draft. A changed task,
+priority or set of waits clears the review. Reviews expire after a minute.
+
+- **Request urgent** asks for task priority 0 until changed. This affects board and card
+  order too. Capacity checks still apply; the next slot is not guaranteed. Tasks at P0
+  show **Already urgent**.
+- **Review override** lists all waiting declarations. Choose the current recorded version
+  only or the rest of the task across versions. Neither is a one-run exception. All
+  applicable current and later runs could bypass queue order, processor and memory limits,
+  pressure or missing readings. The computer may slow down or run out of memory. Process
+  verification and task moves still apply. An override cannot promise a start time.
+
+**Cancel** discards the review. **Draft** puts one editable line before your typed text
+in the main message field. Review the whole message, then edit, discard or send it yourself.
+The first mate must recheck the named wait on receipt. Override requests say to stop rather
+than replace another exception or widen scope, including when no requested version exists.
+Ask the first mate to withdraw an override to restore checks for later admissions; this
+does not stop work already running.
+
 ### Historical examples · panel 1.0.0
 
 The video and pictures below use sample tasks and the old layout. Disregard their position,
@@ -49,8 +72,8 @@ app does not promise to keep:
   Infinitary update changes them, the panel says it can't read the line until it is updated.
   If only the journal changes, the panel keeps working without the exited, block and tries details.
 - It shows this computer's line only, not other computers the app works with.
-- It reads the files once a minute, and on mount or rail expansion.
-- It only reads. It never starts, stops, reorders or overrides a run.
+- It reads the files once a minute, and on mount, rail expansion or request review.
+- It reads the queue and can draft a message. It never starts, stops, reorders or overrides a run.
 
 ## Add it to Infinitary
 
@@ -65,7 +88,7 @@ panels folder is `fleet/personal` in the app's data folder:
 | Linux   | `~/.config/infinitary/fleet/personal/heavy-run-queue` |
 
 You only need the panel's own files: `manifest.json`, `panel.tsx`, `server.ts`, `line.ts`,
-`use-line.ts`, `queue.css` and the `cards` folder, plus `LICENSE`, which the MIT license asks
+`use-line.ts`, `request-group.tsx`, `queue.css` and the `cards` folder, plus `LICENSE`, which the MIT license asks
 every copy to keep. The `docs` folder and this README can stay out.
 
 Or ask Infinitary to build it for you from these files, for example:
@@ -89,13 +112,14 @@ or ask for it to be built: it runs inside the app as your own code.
   how often a task asked for a run, and the latest block recorded for each current wait.
 - From the app: open tasks’ IDs, keys, titles, status, priority and placement.
 
-It keeps its latest reading in its own panel storage and sends nothing anywhere.
+It keeps its latest reading in its own panel storage and never sends a message itself.
 
 ## Files
 
 `panel.tsx` draws the rail, `cards/line.tsx` draws the whole-line card, `server.ts` reads the
 files, `line.ts` checks their shape and words what the panel shows, and `use-line.ts` holds the
-panel's reads. `manifest.json` names the panel, its maker and version, its card, its header
+panel's reads. `request-group.tsx` handles review and `cards/requests.ts` matches waits and
+formats requests. `manifest.json` names the panel, its maker and version, its card, its header
 button and its command.
 
 ## Checks
