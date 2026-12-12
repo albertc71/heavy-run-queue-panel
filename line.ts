@@ -14,6 +14,7 @@ export type SavedRun = {
 
 /** What the line's journal adds to a run, each fact optional and checked on its own. */
 export type RunFacts = {
+  block?: Block;
   /** A running run's program exited at this time, and no later admit or lapse undid it. */
   exitedAt?: number;
   /** Times this task asked for a run of this size since it last started one; only 2 or more. */
@@ -24,18 +25,16 @@ export type RunFacts = {
 
 export type ReadRun = SavedRun & RunFacts;
 
-/** The latest blocked line for the 1st waiting run: what it met, when, and the passing rule. */
-export type Front = {
+export type Block = {
   hold: string;
+  taskId: string;
+  demand: Demand;
   at: number;
-  /** Free room the line had then, or null without a fresh reading. */
   capacity: Demand | null;
-  /** window: a smaller run that fits may pass; closed: nothing behind the 1st starts. */
-  passing?: "window" | "closed";
+  pressure?: "warning" | "critical";
 };
 
-/** What the server writes to the store under `line`. */
-export type LineReading = { at: number; runs: ReadRun[]; front?: Front } | { at: number; unreadable: true };
+export type LineReading = { at: number; runs: ReadRun[] } | { at: number; unreadable: true };
 
 export const LINE_KEY = "line";
 export const CARD_ID = "line";
@@ -45,10 +44,15 @@ function isNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
+function timestamp(value: unknown): value is number {
+  return isNumber(value) && Number.isSafeInteger(value) && value >= 0 && value <= 8.64e15;
+}
+
 export function asDemand(value: unknown): Demand | null {
   if (!value || typeof value !== "object") return null;
   const demand = value as Record<string, unknown>;
-  return isNumber(demand.cpu) && isNumber(demand.memoryBytes) ? { cpu: demand.cpu, memoryBytes: demand.memoryBytes } : null;
+  if (!isNumber(demand.cpu) || !isNumber(demand.memoryBytes) || !Number.isSafeInteger(demand.memoryBytes)) return null;
+  return { cpu: demand.cpu, memoryBytes: demand.memoryBytes };
 }
 
 /** One saved entry in the shape the panel relies on, or null when it is not that shape. */
@@ -56,13 +60,13 @@ export function asSavedRun(value: unknown): SavedRun | null {
   if (!value || typeof value !== "object") return null;
   const entry = value as Record<string, unknown>;
   const demand = asDemand(entry.demand);
-  if (typeof entry.taskId !== "string" || !entry.taskId) return null;
+  if (typeof entry.taskId !== "string" || !entry.taskId.trim()) return null;
   if (entry.state !== "running" && entry.state !== "waiting") return null;
-  if (!demand) return null;
-  if (!isNumber(entry.joined)) return null;
-  if (entry.admitted !== undefined && !isNumber(entry.admitted)) return null;
+  if (!demand || demand.cpu <= 0 || demand.memoryBytes <= 0) return null;
+  if (!timestamp(entry.joined)) return null;
+  if (entry.admitted !== undefined && !timestamp(entry.admitted)) return null;
   return {
-    ...(typeof entry.id === "string" && entry.id ? { id: entry.id } : {}),
+    ...(typeof entry.id === "string" && entry.id.trim() ? { id: entry.id } : {}),
     taskId: entry.taskId,
     state: entry.state,
     demand,
@@ -75,89 +79,82 @@ export function asSavedRun(value: unknown): SavedRun | null {
 export function asSavedRuns(value: unknown): SavedRun[] | null {
   if (!Array.isArray(value)) return null;
   const runs: SavedRun[] = [];
+  const seen = new Set<string>();
   for (const entry of value) {
     const run = asSavedRun(entry);
-    if (!run) return null;
+    if (!run || (run.id && seen.has(run.id))) return null;
+    if (run.id) seen.add(run.id);
     runs.push(run);
   }
   return runs;
 }
 
 /** The journal's facts on one stored run, each kept only when it is the right shape. */
-function asRunFacts(value: Record<string, unknown>, run: SavedRun): RunFacts {
+function asRunFacts(value: Record<string, unknown>, run: SavedRun, at: number): RunFacts {
   const facts: RunFacts = {};
-  if (run.state === "running" && isNumber(value.exitedAt)) facts.exitedAt = value.exitedAt;
+  if (
+    run.state === "running" && timestamp(value.exitedAt) &&
+    value.exitedAt >= (run.admitted ?? run.joined) && value.exitedAt <= at
+  ) {
+    facts.exitedAt = value.exitedAt;
+  }
   if (isNumber(value.tries) && Number.isInteger(value.tries) && value.tries >= 2) facts.tries = value.tries;
-  if (isNumber(value.firstAsked)) facts.firstAsked = value.firstAsked;
+  if (timestamp(value.firstAsked) && value.firstAsked <= at) facts.firstAsked = value.firstAsked;
   return facts;
 }
 
-function asFront(value: unknown): Front | undefined {
-  if (!value || typeof value !== "object") return undefined;
-  const front = value as Record<string, unknown>;
-  if (typeof front.hold !== "string" || !front.hold || !isNumber(front.at)) return undefined;
-  const capacity = front.capacity === null ? null : asDemand(front.capacity);
-  if (capacity === null && front.capacity !== null) return undefined;
-  const passing = front.passing === "window" || front.passing === "closed" ? front.passing : undefined;
-  return { hold: front.hold, at: front.at, capacity, ...(passing && capacity ? { passing } : {}) };
+function asBlock(value: unknown, run: SavedRun, readAt: number): Block | undefined {
+  if (!value || typeof value !== "object" || run.state !== "waiting" || !run.id) return;
+  const { hold, taskId, at, capacity, demand, pressure } = value as Record<string, unknown>;
+  if (hold !== run.id || taskId !== run.taskId || !timestamp(at) || at < run.joined || at > readAt) return;
+  const asked = asDemand(demand);
+  if (!asked || asked.cpu !== run.demand.cpu || asked.memoryBytes !== run.demand.memoryBytes) return;
+  const fact = { hold, taskId, at, demand: asked };
+  if (pressure === "warning" || pressure === "critical") {
+    if (capacity === null) return { ...fact, capacity, pressure };
+    return;
+  }
+  if (pressure !== undefined && pressure !== "normal") return;
+  if (capacity === null) return { ...fact, capacity };
+  const room = asDemand(capacity);
+  if (room) return { ...fact, capacity: room };
 }
 
-/** The store value, or null before the first reading. A bad journal fact is dropped alone. */
+/** The last entry for this hold supersedes earlier blocks, even on a lapse or an unreadable observation. */
+export function latestBlock(run: SavedRun, lines: { hold?: string; event: string }[], readAt: number) {
+  if (!run.id || run.state !== "waiting") return;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i];
+    if (line.hold === run.id) return line.event === "blocked" ? asBlock(line, run, readAt) : undefined;
+  }
+}
+
 export function asLineReading(value: unknown): LineReading | null {
   if (!value || typeof value !== "object") return null;
   const reading = value as Record<string, unknown>;
-  if (!isNumber(reading.at)) return null;
-  if (reading.unreadable === true) return { at: reading.at, unreadable: true };
-  if (!Array.isArray(reading.runs)) return null;
-  const runs: ReadRun[] = [];
-  for (const entry of reading.runs) {
-    const run = asSavedRun(entry);
-    if (!run) return null;
-    runs.push({ ...run, ...asRunFacts(entry as Record<string, unknown>, run) });
-  }
-  const front = asFront(reading.front);
-  return front ? { at: reading.at, runs, front } : { at: reading.at, runs };
+  const at = reading.at;
+  if (!timestamp(at) || at > Date.now()) return null;
+  const entries = reading.runs;
+  const saved = asSavedRuns(entries);
+  if (reading.unreadable === true || !saved || !Array.isArray(entries)) return { at, unreadable: true };
+  const runs = saved.map((run, i) => {
+    const block = asBlock(entries[i].block, run, at);
+    return { ...run, ...asRunFacts(entries[i], run, at), ...(block ? { block } : {}) };
+  });
+  return { at, runs };
 }
 
-export type Reason = "capacity" | "unavailable" | "line";
+export type LineRun = ReadRun & { rowKey: string };
 
-/** A run with what the line says about it, as the app's own snapshot derives it. */
-export type LineRun = ReadRun & {
-  /** Its place in the saved order, for a stable React key. */
-  index: number;
-  /** Waiting runs ahead of it, counted in saved order; 0 for a running run. */
-  ahead: number;
-  reason: Reason | null;
-};
-
-/**
- * Splits the saved line into live running runs, running runs whose program
- * exited, and waiting runs, each in saved order. The 1st waiting run waits for
- * capacity, or for a reading when this computer's reading is unknown; every
- * later one waits for the line.
- */
-export function deriveLine(
-  runs: ReadRun[],
-  hasReading: boolean,
-): { running: LineRun[]; exited: LineRun[]; waiting: LineRun[] } {
+export function deriveLine(runs: ReadRun[]) {
   const running: LineRun[] = [];
   const exited: LineRun[] = [];
   const waiting: LineRun[] = [];
   runs.forEach((run, index) => {
-    if (run.state === "running") {
-      (run.exitedAt === undefined ? running : exited).push({ ...run, index, ahead: 0, reason: null });
-      return;
-    }
-    const ahead = waiting.length;
-    const reason: Reason = ahead === 0 ? (hasReading ? "capacity" : "unavailable") : "line";
-    waiting.push({ ...run, index, ahead, reason });
+    const group = run.state === "waiting" ? waiting : run.exitedAt === undefined ? running : exited;
+    group.push({ ...run, rowKey: JSON.stringify([run.taskId, run.id ?? index]) });
   });
   return { running, exited, waiting };
-}
-
-/** The front's facts when they belong to this 1st waiting run, else undefined. */
-export function frontOf(front: Front | undefined, first: LineRun | undefined): Front | undefined {
-  return front && first && first.id === front.hold ? front : undefined;
 }
 
 /** How long a run has waited, or has run: now, 4m, 1h 5m. */
@@ -197,24 +194,15 @@ export function declaredWords(run: SavedRun): string {
   return demandWords(run.demand);
 }
 
-/** The word after the title on the 1st waiting row. */
-export function firstWord(reason: Reason | null): string | undefined {
-  if (reason === "capacity") return "no room";
-  if (reason === "unavailable") return "no reading";
-  return undefined;
+export function blockWords(block: Block): string {
+  const reason = block.pressure ? `memory pressure (${block.pressure})`
+    : block.capacity ? `${demandWords(block.capacity)} available` : "no capacity reading";
+  return `Blocked ${new Date(block.at).toLocaleString()}: ${reason}`;
 }
 
-/** The free room the 1st met, and when: free 0.25 proc · 0 GB at 4:46 AM. */
-export function freeWords(front: Front): string {
-  return front.capacity
-    ? `free ${demandWords(front.capacity)} at ${timeWords(front.at)}`
-    : `no reading at ${timeWords(front.at)}`;
-}
-
-/** The 1st run's hover: what it needs, the room it met, and whether smaller runs may pass. */
-export function frontRest(run: LineRun, front: Front): string {
-  const passing = front.passing === "window" ? "; passing open" : front.passing === "closed" ? "; passing closed" : "";
-  return `Needs ${declaredWords(run)}; ${freeWords(front)}${passing}`;
+export function readWords(at: number, now: number): string {
+  const age = ageWords(now - at);
+  return `Read ${timeWords(at)} · ${age === "now" ? "under 1m ago" : `${age} ago`}`;
 }
 
 /** A run's tries in the card's table: 19 since 8:20 PM. */

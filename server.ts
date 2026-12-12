@@ -2,7 +2,7 @@ import type { BackgroundTask, ServerContext } from "@infinitary/contracts";
 import { readFile } from "node:fs/promises";
 import { homedir, platform } from "node:os";
 import { join } from "node:path";
-import { type Demand, type Front, LINE_KEY, type LineReading, type ReadRun, type SavedRun, asDemand, asSavedRuns } from "./line";
+import { type Demand, latestBlock, LINE_KEY, type LineReading, type ReadRun, type SavedRun, asDemand, asSavedRuns } from "./line";
 
 /** The app's data folder: INFINITARY_DATA when set, else the platform's own place for it. */
 function dataFolder(): string {
@@ -24,10 +24,10 @@ type JournalLine = {
   hold?: string;
   demand?: Demand;
   capacity?: Demand | null;
-  passing?: "window" | "closed";
+  pressure?: unknown;
 };
 
-/** Each line parsed alone; a line that is not JSON or lacks a time and an event is skipped. */
+/** A damaged timestamp must not bring an earlier block back into view. */
 function parseJournal(text: string): JournalLine[] {
   const lines: JournalLine[] = [];
   for (const raw of text.split("\n")) {
@@ -41,7 +41,11 @@ function parseJournal(text: string): JournalLine[] {
     if (!value || typeof value !== "object") continue;
     const entry = value as Record<string, unknown>;
     const at = typeof entry.at === "string" ? Date.parse(entry.at) : Number.NaN;
-    if (!Number.isFinite(at) || typeof entry.event !== "string") continue;
+    if (typeof entry.event !== "string") continue;
+    if (!Number.isFinite(at) || new Date(at).toISOString() !== entry.at || at > Date.now()) {
+      if (typeof entry.hold === "string") lines.push({ at: 0, hold: entry.hold, event: "invalid" });
+      continue;
+    }
     const demand = asDemand(entry.demand);
     const capacity = entry.capacity === null ? null : asDemand(entry.capacity);
     lines.push({
@@ -51,7 +55,7 @@ function parseJournal(text: string): JournalLine[] {
       ...(typeof entry.hold === "string" ? { hold: entry.hold } : {}),
       ...(demand ? { demand } : {}),
       ...(capacity !== null || entry.capacity === null ? { capacity } : {}),
-      ...(entry.passing === "window" || entry.passing === "closed" ? { passing: entry.passing } : {}),
+      pressure: entry.pressure,
     });
   }
   return lines;
@@ -66,7 +70,7 @@ function exitedAt(run: SavedRun, lines: JournalLine[]): number | undefined {
   if (run.state !== "running" || !run.id) return undefined;
   let at: number | undefined;
   for (const line of lines) {
-    if (line.hold !== run.id) continue;
+    if (line.hold !== run.id || line.taskId !== run.taskId) continue;
     if (line.event === "exited") at = line.at;
     else if (line.event === "admit" || line.event === "lapse") at = undefined;
   }
@@ -102,33 +106,12 @@ function tries(run: SavedRun, lines: JournalLine[]): { tries: number; firstAsked
   return count >= 2 ? { tries: count, firstAsked } : undefined;
 }
 
-/** The latest blocked line for the 1st waiting run. */
-function frontFacts(runs: SavedRun[], lines: JournalLine[]): Front | undefined {
-  const first = runs.find((run) => run.state === "waiting");
-  if (!first?.id) return undefined;
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const line = lines[i];
-    if (line.event !== "blocked" || line.hold !== first.id) continue;
-    if (line.capacity === undefined) return undefined;
-    return {
-      hold: first.id,
-      at: line.at,
-      capacity: line.capacity,
-      ...(line.passing && line.capacity ? { passing: line.passing } : {}),
-    };
-  }
-  return undefined;
-}
-
-/** The saved runs with what the journal adds to them. */
-function withJournal(runs: SavedRun[], lines: JournalLine[]): { runs: ReadRun[]; front?: Front } {
-  const read = runs.map((run): ReadRun => {
+function withJournal(runs: SavedRun[], lines: JournalLine[], at: number): ReadRun[] {
+  return runs.map((run) => {
     const exited = exitedAt(run, lines);
-    const asked = tries(run, lines);
-    return { ...run, ...(exited !== undefined ? { exitedAt: exited } : {}), ...(asked ?? {}) };
+    const block = latestBlock(run, lines, at);
+    return { ...run, ...(exited !== undefined ? { exitedAt: exited } : {}), ...tries(run, lines), ...(block ? { block } : {}) };
   });
-  const front = frontFacts(runs, lines);
-  return front ? { runs: read, front } : { runs: read };
 }
 
 /** The journal's lines, or the words for why there are none to read. */
@@ -159,7 +142,8 @@ async function readLine(context: ServerContext): Promise<LineReading> {
       const journal = await readJournal(folder);
       if (journal.words !== lastJournalWords) context.log(journal.words);
       lastJournalWords = journal.words;
-      reading = { at: Date.now(), ...withJournal(runs, journal.lines) };
+      const at = Date.now();
+      reading = { at, runs: withJournal(runs, journal.lines, at) };
       words = "heavy-run line read";
     } else {
       reading = { at: Date.now(), unreadable: true };
