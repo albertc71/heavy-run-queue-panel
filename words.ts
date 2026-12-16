@@ -11,7 +11,8 @@ export const ENDED = "ended";
 export const CARD_ID = "line";
 export const CARD_TITLE = "Heavy-run queue · this computer";
 export const PACE_KEY = "pace";
-export const PACE_BUTTON = "Choose how often to check";
+/** The header button's id in manifest.json, heard as an ask. */
+export const PACE_ASK = "pace";
 export const PACE_MENU = "How often to check";
 export const PACE_LABEL = "Check every";
 export const PACE_DEFAULT = "Default";

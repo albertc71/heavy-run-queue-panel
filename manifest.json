@@ -25,6 +25,11 @@
   },
   "header": [
     {
+      "id": "pace",
+      "icon": "clock",
+      "label": "Choose how often to check"
+    },
+    {
       "id": "line",
       "icon": "list",
       "label": "Show details",
