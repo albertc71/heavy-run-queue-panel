@@ -1,67 +1,81 @@
-import type { PanelProps, PanelTaskBoard } from "@infinitary/contracts";
-import { useEffect, useRef, useState } from "react";
-import { LINE_KEY, type LineReading, asLineReading } from "./line";
+import type { PanelProps, PanelTaskBoard, PanelTaskDetail } from "@infinitary/contracts";
+import { useEffect, useState } from "react";
+import { LINE_KEY, type Reading, shownReading } from "./line.ts";
 
-/** The saved line as the server last kept it, asking for a fresh read once on open. */
-export function useLine(store: PanelProps["store"], invoke: PanelProps["invoke"], collapsed = false): LineReading | null {
-  const [line, setLine] = useState<LineReading | null>(null);
+/** The line as the server last saved it. A time ahead of this window still shows. */
+export function useLine({ store, invoke }: Pick<PanelProps, "store" | "invoke">): Reading | null {
+  const [line, setLine] = useState<Reading | null>(null);
   useEffect(() => {
     let live = true;
-    let revision = 0;
-    const read = () => {
-      const current = ++revision;
+    const load = () => {
       void store.get(LINE_KEY).then((value) => {
-        if (live && current === revision) setLine(asLineReading(value));
+        if (live) setLine(shownReading(value));
       });
     };
-    read();
-    const stop = store.subscribe((key) => key === LINE_KEY && read());
+    load();
+    const stop = store.subscribe((key) => key === LINE_KEY && load());
+    // The background read keeps the line fresh even when this ask is refused.
+    void invoke("read", null).catch(() => undefined);
     return () => {
       live = false;
       stop();
     };
-  }, [store]);
-
-  // The host keeps the rail mounted while collapsed, including on a cold start.
-  const mounted = useRef(false);
-  useEffect(() => {
-    if (mounted.current && collapsed) return;
-    mounted.current = true;
-    try {
-      void Promise.resolve(invoke("read", null)).catch(() => undefined);
-    } catch {
-      // The background read keeps the line fresh even when this ask is refused.
-    }
-  }, [invoke, collapsed]);
+  }, [store, invoke]);
   return line;
 }
 
 type BoardTask = PanelTaskBoard["tasks"][number];
-export type TaskInfo = Pick<BoardTask, "id" | "key" | "title" | "status" | "priority" | "place">;
+export type TaskInfo = Pick<BoardTask, "id" | "key" | "title" | "shortTitle" | "status" | "priority" | "place">;
 
-export function useTasks(reads: PanelProps["reads"]): Map<string, TaskInfo> {
+const pick = ({ id, key, title, shortTitle, status, priority, place }: BoardTask | PanelTaskDetail): TaskInfo =>
+  ({ id, key, title, shortTitle, status, priority, place });
+
+/** The tasks of these ids, closed ones included. Other tasks' changes redraw nothing. */
+export function useTasks(reads: PanelProps["reads"], ids: string[]): Map<string, TaskInfo> {
   const [tasks, setTasks] = useState<Map<string, TaskInfo>>(() => new Map());
-  useEffect(
-    () =>
-      reads.subscribe("tasks.board", { closed: false }, (board: PanelTaskBoard) => {
-        setTasks(new Map(board.tasks.map(({ id, key, title, status, priority, place }) =>
-          [id, { id, key, title, status, priority, place }])));
-      }),
-    [reads],
-  );
+  const wanted = [...new Set(ids)].sort().join("\n");
+  useEffect(() => {
+    const found = new Map<string, TaskInfo>();
+    const closed = new Map<string, () => void>();
+    const open = new Set<string>();
+    let shown = "";
+    const show = () => {
+      const next = JSON.stringify([...found]);
+      if (next !== shown) {
+        shown = next;
+        setTasks(new Map(found));
+      }
+    };
+    const stop = reads.subscribe("tasks.board", { closed: false }, (board: PanelTaskBoard) => {
+      open.clear();
+      const listed = new Map(board.tasks.map((task) => [task.id, task]));
+      for (const id of listed.keys()) open.add(id);
+      for (const id of wanted ? wanted.split("\n") : []) {
+        const task = listed.get(id);
+        if (task) found.set(id, pick(task));
+        // The board lists open work only, so a closed task's name is read once by its id.
+        else if (!closed.has(id)) {
+          found.delete(id);
+          closed.set(id, reads.subscribe("tasks.detail", { id }, (task: PanelTaskDetail) => {
+            if (!open.has(id)) {
+              found.set(id, pick(task));
+              show();
+            }
+          }));
+        }
+      }
+      show();
+    });
+    return () => {
+      stop();
+      closed.forEach((end) => end());
+    };
+  }, [reads, wanted]);
   return tasks;
 }
 
-export function priorityOf(task?: TaskInfo): string | undefined {
-  if (task && Number.isInteger(task.priority)) return ["Urgent", "High", "Normal", "Low"][task.priority];
-}
+export const PRIORITY = ["Urgent", "High", "Normal", "Low"];
 
-/** The clock ages are told by, moved on each minute. */
-export function useMinuteClock(): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(timer);
-  }, []);
-  return now;
+export function priorityOf(task?: TaskInfo): string | undefined {
+  return task && PRIORITY[task.priority];
 }

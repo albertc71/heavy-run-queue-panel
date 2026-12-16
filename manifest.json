@@ -1,6 +1,6 @@
 {
   "name": "albertc71",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "api": 2,
   "title": "Heavy-run queue",
   "placement": {
@@ -13,7 +13,8 @@
     "code": true
   },
   "reads": [
-    "tasks.board"
+    "tasks.board",
+    "tasks.detail"
   ],
   "cards": {
     "line": {
@@ -26,14 +27,14 @@
     {
       "id": "line",
       "icon": "list",
-      "label": "Open the whole line",
+      "label": "Show details",
       "emits": "line"
     }
   ],
   "commands": [
     {
       "id": "line",
-      "label": "Open the whole heavy-run line",
+      "label": "Show heavy-run details",
       "emits": "line",
       "words": [
         "queue",

@@ -1,5 +1,5 @@
 import { TaskPriorityMark, useRestLabel } from "@infinitary/ui";
-import { type TaskInfo, priorityOf } from "./use-line";
+import { type TaskInfo, priorityOf } from "./use-line.ts";
 
 // The app's mark draws nothing for Normal, so this one stands in its place.
 function NormalMark() {

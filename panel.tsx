@@ -1,163 +1,123 @@
 import type { PanelProps } from "@infinitary/contracts";
-import { Empty, MicroLabel, StatusDot, useRestLabel } from "@infinitary/ui";
-import { type ReactNode, useEffect } from "react";
-import {
-  CARD_ID,
-  CARD_TITLE,
-  UNREADABLE,
-  UNREADABLE_NOTE,
-  type LineRun,
-  deriveLine,
-  exitedRest,
-  blockWords,
-  readWords,
-  restOf,
-  triesRest,
-} from "./line";
-import { PriorityMark } from "./priority-mark";
+import { Empty, MicroLabel, StatusDot, useMinute, useRestLabel } from "@infinitary/ui";
+import { useEffect, useRef } from "react";
+import { type Group, byTask, openSince, sections } from "./line.ts";
+import { PaceControl } from "./pace.tsx";
+import { PriorityMark } from "./priority-mark.tsx";
 import styles from "./queue.css";
-import { priorityOf, useLine, useMinuteClock, useTasks } from "./use-line";
+import { type TaskInfo, priorityOf, useLine, useTasks } from "./use-line.ts";
+import { UNREADABLE, notes, rowAge, shortName, staleLabel } from "./words.ts";
 
-/** How many waiting runs the rail lists before "Whole line": the captain chose 3. */
-const RAIL_ROWS = 3;
+const ROWS = 3;
+const LINGER = 2 * 60_000;
 
-// A non-interactive Row drops its rest handlers, but journal facts still need a focus target.
-function History({ words, label, children }: { words: string; label: string; children: ReactNode }) {
-  const rest = useRestLabel(words, { fact: true });
+function TaskRow({ group, task, tone, now, open }: {
+  group: Group;
+  task?: TaskInfo;
+  tone: "ok" | "ring" | "idle";
+  now: number;
+  open?: () => void;
+}) {
+  const key = task?.key || "Closed task";
+  const title = shortName(task);
+  const time = tone === "idle" ? "ended" : rowAge(group.runs, now);
+  const count = group.runs.length > 1 ? `${group.runs.length} runs` : "";
+  const lead = group.runs.reduce((best, run) => (openSince(run) < openSince(best) ? run : best));
+  const hint = useRestLabel([task?.title, ...notes(lead)].filter(Boolean).join(" · "), { fact: true });
   return (
-    <div {...rest} tabIndex={0} role="group" aria-label={label} aria-description={words}>
-      {children}
+    <div className={tone === "idle" ? "hrq-row hrq-ended" : "hrq-row"}>
+      <span className="hrq-mark">{task && <PriorityMark task={task} />}</span>
+      <button
+        {...hint}
+        type="button"
+        className="hrq-run"
+        disabled={!open}
+        onClick={open}
+        aria-label={[key, title, priorityOf(task), count, time, ...notes(lead)].filter(Boolean).join(". ")}
+      >
+        <StatusDot tone={tone} label={tone} />
+        <span />
+        <span className="hrq-key">{key}</span>
+        <span className="hrq-title">{title}</span>
+        <span className="hrq-time">{count && <b>×{group.runs.length}</b>} {time}</span>
+      </button>
     </div>
   );
 }
 
-type RailRowProps = {
-  id: string;
-  title: string;
-  tone: "ok" | "ring" | "idle";
-  word: string | undefined;
-  rest: string | undefined;
-  label: string;
-  onOpen: (() => void) | undefined;
-};
-
-// The app's Row has no place before its title, so this draws the dot, mark slot and key there.
-function RailRow({ id, title, tone, word, rest, label, onOpen }: RailRowProps) {
-  const hint = useRestLabel(onOpen ? rest : undefined, { fact: true });
-  const body = (
-    <>
-      <StatusDot tone={tone} label={tone} />
-      <span />
-      <span className="hrq-id">{id}</span>
-      <span className="hrq-title">
-        {title}
-        {word && <span className="hrq-word"> {word}</span>}
-      </span>
-    </>
-  );
-  if (!onOpen) return <div className="hrq-run">{body}</div>;
-  return (
-    <button {...hint} type="button" className="hrq-run" aria-label={label} onClick={onOpen}>
-      {body}
-    </button>
-  );
-}
-
 export default function Panel({ store, invoke, reads, rail, cards, point }: PanelProps) {
-  const line = useLine(store, invoke, rail?.collapsed);
-  const tasks = useTasks(reads);
-  const now = useMinuteClock();
-
-  const unreadable = line !== null && "unreadable" in line;
+  const line = useLine({ store, invoke });
   const runs = line && "runs" in line ? line.runs : [];
-  const { running, exited, waiting } = deriveLine(runs);
-  const empty = line !== null && !unreadable && runs.length === 0;
+  const tasks = useTasks(reads, runs.map((run) => run.taskId));
+  const now = useMinute();
+  const { live, ended, waiting } = sections(runs);
+  const unreadable = !!line && "unreadable" in line;
 
-  const loaded = line !== null;
+  // Most runs last seconds, so the panel stays up for two minutes after the last one leaves.
+  const visible = unreadable || runs.length > 0;
+  const shown = useRef(false);
   useEffect(() => {
-    if (!rail || !loaded) return;
-    if (empty) rail.show(false, "No heavy runs in line");
-    else rail.show(true);
-  }, [rail, loaded, empty]);
+    if (!rail || !line) return;
+    if (visible) {
+      shown.current = true;
+      rail.show(true);
+      return;
+    }
+    const hide = () => rail.show(false, "No heavy runs");
+    if (!shown.current) return hide();
+    const timer = setTimeout(hide, LINGER);
+    return () => clearTimeout(timer);
+  }, [rail, line, visible]);
 
+  const summary = unreadable ? "Can't read runs" : `${live.length} running · ${waiting.length} waiting`;
   const summarize = rail?.summarize;
-  const summary = unreadable ? "line unreadable" : `${running.length} running · ${waiting.length} waiting`;
   useEffect(() => {
-    summarize?.(!loaded || empty ? null : [{ text: summary }]);
-  }, [summarize, summary, empty, loaded]);
+    summarize?.(visible ? [{ text: summary }] : null);
+  }, [summarize, visible, summary]);
   useEffect(() => () => summarize?.(null), [summarize]);
 
-  const openLine = () => void cards.emit({ id: CARD_ID, view: "line", title: CARD_TITLE, width: "wide" });
-
-  /** Only tasks listed on the board can be opened through the host. */
-  const row = (run: LineRun, tone: "ok" | "ring" | "idle", word: string | undefined, rest: string | undefined) => {
-    const task = tasks.get(run.taskId);
-    const key = task?.key || run.taskId;
-    const title = task?.title ?? "";
-    const open = task && (() => void point.openTask(task.id));
-    const content = (
-      <RailRow
-        id={key}
-        title={title}
-        tone={tone}
-        word={word}
-        rest={rest}
-        label={restOf(`Open ${key}: ${title}`, priorityOf(task), word, rest) ?? key}
-        onOpen={open}
-      />
-    );
+  const openLine = () => void cards.emit({ id: "line", view: "line", title: "Heavy-run queue · this computer", width: "wide" });
+  if (!line || unreadable) {
     return (
-      <div key={run.rowKey} className={run.exitedAt === undefined ? "hrq-row" : "hrq-row hrq-exited"}>
-        {task && (
-          // Over the row's empty column rather than inside its button: the mark is a stop of its own.
-          <span className="hrq-mark" onClick={open}>
-            <PriorityMark task={task} />
-          </span>
-        )}
-        {!task && rest ? <History words={rest} label={restOf(key, word) ?? key}>{content}</History> : content}
-      </div>
-    );
-  };
-
-  if (!line) return <Empty>No reading of the line yet</Empty>;
-
-  if (unreadable) {
-    return (
-      <div className="hrq">
+      <>
         <style>{styles}</style>
-        <MicroLabel>This computer</MicroLabel>
-        <Empty>{UNREADABLE}</Empty>
-        <div className="hrq-note">{UNREADABLE_NOTE}</div>
-      </div>
+        <Empty>{line ? UNREADABLE : "Reading heavy runs"}</Empty>
+        {line && <PaceControl store={store} invoke={invoke} />}
+      </>
     );
   }
 
-  const shown = waiting.slice(0, RAIL_ROWS);
-  const rest = waiting.length - shown.length;
+  const rows = (groups: Group[], tone: "ok" | "ring" | "idle") => groups.map((group) => {
+    const task = tasks.get(group.taskId);
+    return (
+      <TaskRow
+        key={group.taskId}
+        group={group}
+        task={task}
+        tone={tone}
+        now={now}
+        open={task && (() => void point.openTask(task.id))}
+      />
+    );
+  });
+  const queue = byTask(waiting);
+  const stale = staleLabel(line.at, now);
 
   return (
     <div className="hrq">
       <style>{styles}</style>
-      <div className="hrq-group">
-        <MicroLabel count={running.length}>Running</MicroLabel>
-        {running.length === 0 ? <Empty>Nothing running</Empty> : null}
-        {running.map((run) => row(run, "ok", undefined, triesRest(run)))}
-        {exited.map((run) => row(run, "idle", "exited", exitedRest(run)))}
-      </div>
-      <div className="hrq-group">
-        <MicroLabel count={waiting.length}>Arrival order</MicroLabel>
-        {waiting.length === 0 ? (
-          <Empty>Nothing waiting</Empty>
-        ) : (
-          shown.map((run) =>
-            row(run, "ring", undefined, restOf(run.block && blockWords(run.block), triesRest(run))),
-          )
-        )}
-      </div>
-      <div className="hrq-note">{readWords(line.at, now)}</div>
+      <MicroLabel count={live.length}>Running</MicroLabel>
+      {live.length + ended.length === 0 && <Empty>Nothing running</Empty>}
+      {rows(byTask(live), "ok")}
+      {rows(byTask(ended), "idle")}
+      <MicroLabel count={waiting.length}>Waiting</MicroLabel>
+      {waiting.length === 0 && <Empty>Nothing waiting</Empty>}
+      {rows(queue.slice(0, ROWS), "ring")}
+      {stale && <div className="hrq-note">{stale}</div>}
       <button type="button" className="hrq-more" onClick={openLine}>
-        {rest > 0 ? `Whole line · ${rest} more` : "Whole line"}
+        {queue.length > ROWS ? `Show all ${queue.length} waiting tasks` : "Show details"}
       </button>
+      <PaceControl store={store} invoke={invoke} />
     </div>
   );
 }

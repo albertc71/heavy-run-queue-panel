@@ -1,0 +1,126 @@
+import type { PanelProps } from "@infinitary/contracts";
+import { Button } from "@infinitary/ui";
+import { useEffect, useRef, useState } from "react";
+import { shownReading } from "../line.ts";
+import { type Choice, type Target, requestText, targets } from "./requests.ts";
+
+type Host = Pick<PanelProps, "invoke" | "reads" | "point">;
+type Step = { for: string; open: boolean; confirmed: boolean; choice: Choice | null; notice: string };
+const CHANGED = "This task's runs changed. Open it again to check.";
+const CHOICES: [Choice, string, string][] = [
+  ["urgent", "Make the task urgent", "Its runs go ahead of less urgent ones, and still wait for room."],
+  ["version", "Skip the wait for this version of its work", "Its runs start even when the computer is full."],
+  ["task", "Skip the wait until the task ends", "Every later run of this task starts even when the computer is full."],
+];
+
+/** One task's Ask to start sooner button, and the choice that opens under its runs. */
+export function useAsk(target: Target | undefined, { invoke, reads, point }: Host) {
+  const signature = target?.signature ?? "";
+  const fresh = (notice = ""): Step => ({ for: signature, open: false, confirmed: false, choice: null, notice });
+  const [saved, setStep] = useState(fresh);
+  // Any change to the task or its waits closes the choice before it can be drawn.
+  const step = saved.for === signature ? saved : fresh(saved.open ? CHANGED : saved.notice);
+  if (step !== saved) setStep(step);
+  const update = (patch: Partial<Step>) => setStep((now) => (now.for === signature ? { ...now, ...patch } : now));
+  const opener = useRef<HTMLButtonElement | null>(null);
+  const heading = useRef<HTMLDivElement>(null);
+
+  function close(notice = "") {
+    setStep(fresh(notice));
+    requestAnimationFrame(() => document.activeElement === document.body && opener.current?.focus());
+  }
+
+  // Reads the line and the board again, and allows a message only while both still match.
+  useEffect(() => {
+    if (!step.open) return;
+    heading.current?.focus();
+    let live = true;
+    let stop: (() => void) | undefined;
+    const fail = () => {
+      if (live) {
+        live = false;
+        close(CHANGED);
+      }
+    };
+    const timer = setTimeout(fail, 60_000);
+    invoke("read", null).then((value) => {
+      const line = shownReading(value);
+      if (!live) return;
+      if (!line || !("runs" in line)) return fail();
+      stop = reads.subscribe("tasks.board", { closed: false }, (board) => {
+        if (!live) return;
+        if (targets(board.tasks, line.runs).some((item) => item.signature === signature)) update({ confirmed: true });
+        else fail();
+      });
+    }).catch(fail);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+      stop?.();
+    };
+  }, [step.open, signature, invoke, reads]);
+
+  const text = target && step.confirmed ? requestText(target, signature, step.choice) : null;
+  async function write() {
+    if (!text) return;
+    close();
+    const taken = await point.draft(text).catch(() => false);
+    setStep((now) => ({
+      ...now,
+      notice: taken
+        ? "Your message is ready in the message box. Nothing happens until you send it."
+        : "The message box didn't take it. Try again.",
+    }));
+  }
+
+  const button = target && (
+    <Button
+      ref={opener}
+      variant="ghost"
+      size="sm"
+      aria-label={`Ask to start ${target.task.key} sooner`}
+      disabled={step.open}
+      onClick={() => update({ open: true, notice: "" })}
+    >
+      Ask to start sooner
+    </Button>
+  );
+  const runs = target?.waits.length === 1 ? "its waiting run" : `all ${target?.waits.length} of its waiting runs`;
+  const review = (
+    <>
+      {target && step.open && (
+        <fieldset className="hrq-ask" disabled={!step.confirmed}>
+          <div tabIndex={-1} ref={heading} role="status">
+            <strong>{step.confirmed ? `How should ${target.task.key} start sooner?` : `Checking ${target.task.key}`}</strong>
+            {" "}This covers {runs}.
+          </div>
+          {CHOICES.map(([choice, label, effect]) => {
+            const off = choice === "urgent" && target.task.priority === 0;
+            return (
+              <label key={choice}>
+                <input
+                  type="radio"
+                  name={target.task.id}
+                  disabled={off}
+                  checked={step.choice === choice}
+                  onChange={() => update({ choice })}
+                />
+                {label}
+                <small>{off ? "Already urgent." : effect}</small>
+              </label>
+            );
+          })}
+          {(step.choice === "version" || step.choice === "task") && (
+            <div className="hrq-risk">The computer may slow down or run out of memory.</div>
+          )}
+          <div className="hrq-buttons">
+            <Button size="sm" disabled={!text} onClick={write}>Write the message</Button>
+            <Button size="sm" variant="secondary" onClick={() => close()}>Cancel</Button>
+          </div>
+        </fieldset>
+      )}
+      <div role="status" className="hrq-said">{step.notice}</div>
+    </>
+  );
+  return { button, review };
+}
