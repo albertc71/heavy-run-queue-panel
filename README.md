@@ -5,12 +5,13 @@ test suites. It lists what is running, which tasks are waiting for room and why,
 waiting run asked for. From the full list you can ask for a waiting task to start sooner.
 
 <p align="center">
-  <img src="docs/rail.png" alt="Heavy-run queue on the side rail, with a clock button and a list button in its title row: Running 1 with ENG-41 Compile bundle and a dimmed DOC-2 Index search marked ended; Waiting 6 with OPS-12 Full test suite marked ×2 and 14m, WEB-19 Narrow layout and API-8 Release notes, then Show all 5 waiting tasks" width="320">
+  <img src="docs/rail.png" alt="Heavy-run queue on the side rail in its default Room map view, with clock, chart and list buttons in its title row, Running 1 and Waiting 6 bars for processors and memory, and Show details" width="320">
+  <img src="docs/view-menu.png" alt="The chart menu shows Room map marked Default and ticked, Tiles, Timeline and Table, then Show in with Rail and full list marked Default and ticked, Full list only and Rail only" width="320">
   <img src="docs/pace.png" alt="The clock menu shows Check every 5 seconds, marked Default and ticked, then a field for a custom number of seconds and a Save button" width="320">
 </p>
 
 <p align="center">
-  <img src="docs/full-list.png" alt="The full list card with Running 1 and Waiting 6, longest wait first. Each task has a block with its asked for, running for or waiting for, and plain-word notes; OPS-12 has two runs at 14m and 9m, ENG-9 is a closed task, and eligible waiting tasks have outlined Ask to start sooner buttons" width="800">
+  <img src="docs/full-list.png" alt="The full list card in Room map view with Running 1 and Waiting 6, showing processor and memory bars scaled to the computer, plus pinned details for OPS-12 with Open task and Ask to start sooner" width="800">
 </p>
 
 <p align="center">
@@ -26,7 +27,8 @@ instead:
 > Build a personal panel named heavy-run-queue from the files in https://github.com/albertc71/heavy-run-queue-panel
 
 To add it by hand, copy `manifest.json`, `panel.tsx`, `server.ts`, `line.ts`, `journal.ts`,
-`words.ts`, `use-line.ts`, `pace.tsx`, `priority-mark.tsx`, `queue.css`, the `cards/` folder and
+`words.ts`, `use-line.ts`, `pace.tsx`, `view-menu.tsx`, `menu-popover.tsx`, `blocks.tsx`,
+`priority-mark.tsx`, `queue.css`, the `cards/` folder and
 `LICENSE` into a folder named `heavy-run-queue` in your personal panels folder, which is
 `fleet/personal` inside Infinitary's data folder. The MIT license asks every copy to keep
 `LICENSE`. The `docs/` and `tests/` folders and this README can stay out.
@@ -47,9 +49,10 @@ in Infinitary's data folder and never sends a message itself:
   for when a run's program ended, how often a task asked for a run, and the latest block
   recorded for each waiting run.
 
-From the app it reads your open tasks on the board (`tasks.board`) and closed tasks by id
-(`tasks.detail`), for each task's key, title, status and priority. All it keeps is its latest
-reading of the line and how often to check.
+From the app it reads this computer's processors and memory (`computers.resources`), your open
+tasks on the board (`tasks.board`) and closed tasks by id (`tasks.detail`), for each task's key,
+title, status and priority. All it keeps is its latest reading of the line, how often to check,
+and your chosen view and placement.
 
 The panel stays hidden on the rail while nothing runs or waits. If a heavy run is active or
 waiting and the panel still does not appear, quit and reopen Infinitary.
@@ -78,11 +81,30 @@ still shows an older version. If you are updating from 1.0.0, remove `request-gr
   then: only so many processors and GB were free, the computer was low on memory, or Infinitary
   could not tell how much was free. It can also say `Asked N times since` a time. A note is what
   was recorded then, not a prediction.
+- **How runs are shown.** The chart button in the panel's title row, between the clock and
+  **Show details**, opens **How runs are shown** with four views and a **Show in** placement
+  choice:
+  - **Room map (default).** Draws processor and memory bars for `Running` and `Waiting`, sized
+    by each run's share of this computer's processors and installed memory (`computers.resources`),
+    with remaining unallocated capacity shown as `not asked for`. If this computer's size cannot
+    be read right now, the bars scale to what the runs asked for and say so.
+  - **Tiles.** Draws one block per run, grown by the memory it asked for.
+  - **Timeline.** Draws one lane per run over the last 15 minutes, with dashed waiting time,
+    filled running time (faded at the left when started earlier) and diamond markers where a
+    waiting run was first in line with no room.
+  - **Table.** Groups runs by task, showing up to three waiting tasks on the rail behind **Show
+    all N waiting tasks**, and full details in the card.
+  - **Show in.** Choose **Rail and full list** (default), **Full list only**, or **Rail only**
+    to pick where the selected block view appears while the other surface keeps the table.
+  - **Block details.** Hover over or focus any block in Room map, Tiles or Timeline to see its
+    task key, title, priority, running or waiting status, what it asked for, its share of this
+    computer, when it joined and started, time in line before starting and any wait note. Click
+    or press Enter on a block to keep the details open with **Open task** and, in the full list,
+    **Ask to start sooner**; press Escape or click elsewhere to close.
 - **The full list.** **Show details**, the list button in the panel's title row, or **Show all N
-  waiting tasks** opens `Heavy-run queue · this computer`, with one block per task. Each run
-  gets its own line with what it `asked for` and how long it has been going: `running for`
-  counts from when the run started, and `waiting for` from when it joined the line. A run whose
-  program ended says `ended`. Under 560 pixels wide, those facts stack.
+  waiting tasks** opens `Heavy-run queue · this computer` in the active view for the full list.
+  In Table view, each task gets a block with each run's `asked for` and `running for` or
+  `waiting for` time (stacking under 560 pixels wide).
 - **Ask to start sooner.** Each active task on this computer with a valid key, a priority and
   identified waiting runs gets one outlined button covering all its waiting runs.
   **Make this task urgent** moves its runs ahead of less urgent ones, but they still wait for
@@ -116,25 +138,29 @@ slightly behind the clock that took it.
 
 ## Keys and commands
 
-Tab reaches the panel's buttons, priority marks and task keys. Enter or Space presses a button,
-and Enter on a task key in the full list opens that task's record. In **How often to check**,
+Tab reaches the panel's blocks, buttons, priority marks and task keys. Enter or Space presses a
+button or pins a block's details open, and Enter on a task key in the full list opens that
+task's record. In **How runs are shown**, use Up or Down arrows or Tab to move between views and
+placement choices, and Enter or Space to save. In **How often to check**,
 use Tab or Shift+Tab to move between the default, the seconds field and **Save**. Enter in the
-field saves the interval. Escape closes the menu without saving. After saving with the keyboard
-or pressing Escape, focus returns to the first row, or the bottom button if no row shows.
+field saves the interval. Escape closes either menu without saving or closes open block details,
+returning focus to the panel.
 
 The panel also answers the command **Show heavy-run details**, which opens the full list.
 
 ## Files
 
 The panel is plain TypeScript and CSS. `panel.tsx` draws the rail, `pace.tsx` the
-**How often to check** menu, `cards/line.tsx` the full list and `cards/ask.tsx` the
-**Ask to start sooner** choices, with their message words in `cards/requests.ts`.
-`server.ts` reads and watches the two saved files, `journal.ts` reads the journal in one pass,
-`line.ts` checks and groups a reading, `use-line.ts` subscribes to the line and your tasks,
-`priority-mark.tsx` draws the priority marks, `words.ts` holds the shared words and `queue.css`
-the styles. `manifest.json` names the panel, its maker and version, its full-list card, its two
-title-row buttons and its command. The pictures in `docs/` are drawn by the panel's own code
-with made-up tasks.
+**How often to check** menu, `view-menu.tsx` the **How runs are shown** menu, `menu-popover.tsx`
+shared header menu behavior, `blocks.tsx` the Room map, Tiles, Timeline and block details box,
+`cards/line.tsx` the full list and `cards/ask.tsx` the **Ask to start sooner** choices, with
+their message words in `cards/requests.ts`. `server.ts` reads and watches the two saved files,
+`journal.ts` reads the journal in one pass, `line.ts` checks and groups a reading, `use-line.ts`
+subscribes to the line, computer size, view settings and your tasks, `priority-mark.tsx` draws
+the priority marks, `words.ts` holds shared words, view fallbacks and bar math, and `queue.css`
+the styles. `manifest.json` names the panel, its maker and version, its full-list card, its
+three title-row buttons, its reads and its command. The pictures in `docs/` are drawn by the
+panel's own code with made-up tasks.
 
 The checks in `tests/` use no live queue. Run them with `node --test tests/*.test.mjs` on
 Node 24 or later.

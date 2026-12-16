@@ -1,12 +1,29 @@
 import type { PanelProps } from "@infinitary/contracts";
 import { Empty, MicroLabel, StatusDot, useMinute, useRestLabel } from "@infinitary/ui";
 import { useEffect, useRef } from "react";
+import { BlockView } from "./blocks.tsx";
 import { type Group, byTask, openSince, sections } from "./line.ts";
 import { PaceMenu } from "./pace.tsx";
 import { PriorityMark } from "./priority-mark.tsx";
 import styles from "./queue.css";
-import { type TaskInfo, priorityOf, useLine, useTasks } from "./use-line.ts";
-import { CARD_ID, CARD_TITLE, CLOSED, CLOSED_TASK, ENDED, NOTHING_RUNNING, NOTHING_WAITING, READING, UNREADABLE, notes, rowAge, shortName, staleLabel } from "./words.ts";
+import { type TaskInfo, priorityOf, useComputerSize, useLine, useTasks, useViewSetting } from "./use-line.ts";
+import { ViewMenu } from "./view-menu.tsx";
+import {
+  CARD_ID,
+  CARD_TITLE,
+  CLOSED,
+  CLOSED_TASK,
+  ENDED,
+  NOTHING_RUNNING,
+  NOTHING_WAITING,
+  READING,
+  UNREADABLE,
+  activeViewFor,
+  notes,
+  rowAge,
+  shortName,
+  staleLabel,
+} from "./words.ts";
 
 const ROWS = 3;
 const LINGER = 2 * 60_000;
@@ -51,6 +68,9 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point }
   const runs = line && "runs" in line ? line.runs : [];
   const tasks = useTasks(reads, runs.map((run) => run.taskId));
   const now = useMinute();
+  const viewSetting = useViewSetting(store);
+  const mode = activeViewFor(viewSetting, "rail");
+  const computer = useComputerSize(reads, mode === "room");
   const { live, ended, waiting } = sections(runs);
   const unreadable = !!line && "unreadable" in line;
 
@@ -97,12 +117,13 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point }
   const stale = line && !unreadable ? staleLabel(line.at, now) : undefined;
   const root = useRef<HTMLDivElement>(null);
 
-  // One tree in every state, so the pace menu stays open while the first reading arrives.
+  // One tree in every state, so header menus stay open while the first reading arrives.
   return (
     <div className="hrq" ref={root}>
       <style>{styles}</style>
       <PaceMenu store={store} invoke={invoke} asks={asks} root={root} />
-      {!line || unreadable ? <Empty>{line ? UNREADABLE : READING}</Empty> : (
+      <ViewMenu store={store} asks={asks} root={root} />
+      {!line || unreadable ? <Empty>{line ? UNREADABLE : READING}</Empty> : mode === "table" ? (
         <>
           <MicroLabel count={live.length}>Running</MicroLabel>
           {live.length + ended.length === 0 && <Empty>{NOTHING_RUNNING}</Empty>}
@@ -113,9 +134,24 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point }
           {rows(queue.slice(0, ROWS), "ring")}
           {stale && <div className="hrq-note">{stale}</div>}
         </>
+      ) : (
+        <>
+          <BlockView
+            mode={mode}
+            rail
+            runs={runs}
+            tasks={tasks}
+            now={now}
+            readAt={line.at ?? now}
+            computer={computer}
+            point={point}
+            rootRef={root}
+          />
+          {stale && <div className="hrq-note">{stale}</div>}
+        </>
       )}
       <button type="button" className="hrq-more" onClick={openLine}>
-        {queue.length > ROWS ? `Show all ${queue.length} waiting tasks` : "Show details"}
+        {mode === "table" && queue.length > ROWS ? `Show all ${queue.length} waiting tasks` : "Show details"}
       </button>
     </div>
   );

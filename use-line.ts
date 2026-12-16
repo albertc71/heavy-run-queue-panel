@@ -1,6 +1,7 @@
-import type { PanelProps, PanelTaskBoard, PanelTaskDetail } from "@infinitary/contracts";
+import type { PanelComputerResources, PanelProps, PanelStore, PanelTaskBoard, PanelTaskDetail } from "@infinitary/contracts";
 import { useEffect, useState } from "react";
 import { LINE_KEY, type Shown, shownReading } from "./line.ts";
+import { type ComputerSize, DEFAULT_VIEW, DEFAULT_WHERE, VIEW_KEY, type ViewSetting, homeComputerSize, parseViewSetting } from "./words.ts";
 
 /** The line as the server last saved it. A time ahead of this window still shows. */
 export function useLine({ store, invoke }: Pick<PanelProps, "store" | "invoke">): Shown | null {
@@ -78,4 +79,40 @@ export const PRIORITY = ["Urgent", "High", "Normal", "Low"];
 
 export function priorityOf(task?: TaskInfo): string | undefined {
   return task && PRIORITY[task.priority];
+}
+
+export type { ComputerSize };
+
+/** Live processor and memory capacity of this computer while Room map is active. */
+export function useComputerSize(reads: PanelProps["reads"], active: boolean): ComputerSize | null {
+  const [size, setSize] = useState<ComputerSize | null>(null);
+  useEffect(() => {
+    if (!active) return;
+    return reads.subscribe("computers.resources", (value: PanelComputerResources) => {
+      setSize(homeComputerSize(value));
+    });
+  }, [reads, active]);
+  return active ? size : null;
+}
+
+/** View mode and placement preference saved in the panel's shared store. */
+export function useViewSetting(store: PanelStore): ViewSetting {
+  const [setting, setSetting] = useState<ViewSetting>({ view: DEFAULT_VIEW, where: DEFAULT_WHERE });
+  useEffect(() => {
+    let live = true;
+    const load = () => {
+      void store.get(VIEW_KEY).then((value) => {
+        if (live) setSetting(parseViewSetting(value));
+      }).catch(() => {
+        if (live) setSetting({ view: DEFAULT_VIEW, where: DEFAULT_WHERE });
+      });
+    };
+    load();
+    const stop = store.subscribe((key) => key === VIEW_KEY && load());
+    return () => {
+      live = false;
+      stop();
+    };
+  }, [store]);
+  return setting;
 }
