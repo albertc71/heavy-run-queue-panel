@@ -108,7 +108,6 @@ export function PaceMenu({ store, invoke, root, open, askedSeq, onClose, registe
           inputMode="decimal"
           step="any"
           min="0"
-          placeholder="X"
           value={value}
           aria-label="Seconds between checks"
           aria-invalid={invalid}
