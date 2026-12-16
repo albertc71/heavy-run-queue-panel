@@ -512,6 +512,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
           <div className="hrq-legend">
             <span><i className="run" />running</span>
             <span><i className="wait" />waiting</span>
+            <span><i className="urgent" />urgent task</span>
             <span>Hover over a block for its details; click it to keep them open.</span>
           </div>
         )}

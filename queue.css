@@ -253,6 +253,7 @@
 .hrq-legend i { display: inline-block; width: 14px; height: 10px; border-radius: var(--radius-xs); margin-inline-end: 5px; vertical-align: -1px; }
 .hrq-legend i.run { background: var(--accent-dim); border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); }
 .hrq-legend i.wait { border: 1px dashed var(--fg-3); }
+.hrq-legend i.urgent { border: 1px solid var(--warn); }
 .hrq-legend i.blk { width: 8px; height: 8px; transform: rotate(45deg); background: var(--warn); margin-inline: 2px 7px; }
 
 .hrq-blocks .lit { outline: 2px solid var(--accent); outline-offset: -1px; }
