@@ -46,7 +46,7 @@ function TaskRow({ group, task, tone, now, open }: {
   );
 }
 
-export default function Panel({ store, invoke, reads, rail, cards, point }: PanelProps) {
+export default function Panel({ store, invoke, reads, asks, rail, cards, point }: PanelProps) {
   const line = useLine({ store, invoke });
   const runs = line && "runs" in line ? line.runs : [];
   const tasks = useTasks(reads, runs.map((run) => run.taskId));
@@ -95,11 +95,13 @@ export default function Panel({ store, invoke, reads, rail, cards, point }: Pane
   });
   const queue = byTask(waiting);
   const stale = line && !unreadable ? staleLabel(line.at, now) : undefined;
+  const root = useRef<HTMLDivElement>(null);
 
-  // One tree in every state, so the ⋯ menu stays open while the first reading arrives.
+  // One tree in every state, so the pace menu stays open while the first reading arrives.
   return (
-    <div className="hrq">
+    <div className="hrq" ref={root}>
       <style>{styles}</style>
+      <PaceMenu store={store} invoke={invoke} asks={asks} root={root} />
       {!line || unreadable ? <Empty>{line ? UNREADABLE : READING}</Empty> : (
         <>
           <MicroLabel count={live.length}>Running</MicroLabel>
@@ -112,12 +114,9 @@ export default function Panel({ store, invoke, reads, rail, cards, point }: Pane
           {stale && <div className="hrq-note">{stale}</div>}
         </>
       )}
-      <div className="hrq-foot">
-        <button type="button" className="hrq-more" onClick={openLine}>
-          {queue.length > ROWS ? `Show all ${queue.length} waiting tasks` : "Show details"}
-        </button>
-        <PaceMenu store={store} invoke={invoke} />
-      </div>
+      <button type="button" className="hrq-more" onClick={openLine}>
+        {queue.length > ROWS ? `Show all ${queue.length} waiting tasks` : "Show details"}
+      </button>
     </div>
   );
 }

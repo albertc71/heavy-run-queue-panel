@@ -54,12 +54,13 @@ function TaskBlock({ group, task, target, now, host }: {
   );
 }
 
-function Heading({ name, count, order }: { name: string; count: number; order?: string }) {
+/** time names what each run's time counts from: its start under Running, joining the line under Waiting. */
+function Heading({ name, count, order, time }: { name: string; count: number; order?: string; time: string }) {
   return (
     <div className="hrq-task hrq-heading">
       <h3>{name} <b>{count}</b>{order && <small> · {order}</small>}</h3>
       <span className="hrq-size">asked for</span>
-      <span>time</span>
+      <span>{time}</span>
     </div>
   );
 }
@@ -92,14 +93,14 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
       {!line ? <Empty>{READING}</Empty> : "unreadable" in line ? <Empty>{UNREADABLE}</Empty> : !runs.length ? <Empty>No heavy runs right now</Empty> : (
         <>
           <p>Heavy runs, such as builds and test suites, take turns so this computer keeps enough processors and memory free. When there is room, urgent tasks go first, then tasks using the least memory, then the longest wait.</p>
-          <Heading name="Running" count={live.length} />
+          <Heading name="Running" count={live.length} time="running for" />
           {live.length + ended.length ? (
             <>
               {live.length > 0 && list(byTask(live))}
               {ended.length > 0 && list(byTask(ended))}
             </>
           ) : <Empty>{NOTHING_RUNNING}</Empty>}
-          <Heading name="Waiting" count={waiting.length} order="longest wait first" />
+          <Heading name="Waiting" count={waiting.length} order="longest wait first" time="waiting for" />
           {waiting.length ? list(byTask(waiting), true) : <Empty>{NOTHING_WAITING}</Empty>}
         </>
       )}
