@@ -1,7 +1,15 @@
-import { type Demand, type Run, longestMs, openSince } from "./line.ts";
+import { type Demand, type Run, longestMs } from "./line.ts";
 
 /** Every word the rail and the card share, in one place. */
 export const UNREADABLE = "Can't read this computer's heavy runs. An Infinitary update may have changed how it saves them.";
+export const READING = "Reading heavy runs";
+export const NOTHING_RUNNING = "Nothing running";
+export const NOTHING_WAITING = "Nothing waiting";
+export const CLOSED_TASK = "Closed task";
+export const CLOSED = "closed";
+export const ENDED = "ended";
+export const CARD_ID = "line";
+export const CARD_TITLE = "Heavy-run queue · this computer";
 export const PACE_KEY = "pace";
 export const PACE_LABEL = "Check again every";
 export const PACE_NOTE = "A change to the line also shows up about a second later.";
@@ -44,8 +52,6 @@ export function age(ms: number): string {
 export const shortAge = (ms: number) => age(ms).split(" ")[0];
 
 export const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-
-export const since = openSince;
 
 /** The rail's name: a written short title, otherwise the title's first three words. */
 export function shortName(task?: { shortTitle?: string; title?: string }): string {

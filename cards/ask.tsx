@@ -23,11 +23,14 @@ export function useAsk(target: Target | undefined, { invoke, reads, point }: Hos
   if (step !== saved) setStep(step);
   const update = (patch: Partial<Step>) => setStep((now) => (now.for === signature ? { ...now, ...patch } : now));
   const opener = useRef<HTMLButtonElement | null>(null);
-  const heading = useRef<HTMLDivElement>(null);
+  const heading = useRef<HTMLLegendElement>(null);
 
   function close(notice = "") {
     setStep(fresh(notice));
-    requestAnimationFrame(() => document.activeElement === document.body && opener.current?.focus());
+    requestAnimationFrame(() => {
+      const page = opener.current?.ownerDocument;
+      if (page?.hasFocus() && page.activeElement === page.body) opener.current?.focus();
+    });
   }
 
   // Reads the line and the board again, and allows a message only while both still match.
@@ -89,11 +92,11 @@ export function useAsk(target: Target | undefined, { invoke, reads, point }: Hos
   const review = (
     <>
       {target && step.open && (
-        <fieldset className="hrq-ask" disabled={!step.confirmed}>
-          <div tabIndex={-1} ref={heading} role="status">
+        <fieldset className="hrq-ask">
+          <legend tabIndex={-1} ref={heading} role="status">
             <strong>{step.confirmed ? `How should ${target.task.key} start sooner?` : `Checking ${target.task.key}`}</strong>
             {" "}This covers {runs}.
-          </div>
+          </legend>
           {CHOICES.map(([choice, label, effect]) => {
             const off = choice === "urgent" && target.task.priority === 0;
             return (
@@ -101,7 +104,7 @@ export function useAsk(target: Target | undefined, { invoke, reads, point }: Hos
                 <input
                   type="radio"
                   name={target.task.id}
-                  disabled={off}
+                  disabled={!step.confirmed || off}
                   checked={step.choice === choice}
                   onChange={() => update({ choice })}
                 />

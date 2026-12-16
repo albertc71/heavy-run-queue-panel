@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { latestBlock, withJournal } from "../journal.ts";
+import { withJournal } from "../journal.ts";
 import { byTask } from "../line.ts";
 
 const joined = Date.parse("2026-01-15T11:48:00.000Z");
@@ -9,8 +9,11 @@ const demand = { cpu: 6, memoryBytes: 2 ** 30 };
 const run = { id: "C1", taskId: "C", state: "waiting", joined, demand };
 const block = { event: "blocked", hold: "C1", taskId: "C", demand, at: joined + 60_000, capacity: null };
 
-// Moved from line.test.mjs. The half that checked the saved copy a second time is dropped:
-// the panel no longer re-checks a reading the server already checked.
+function journalLine(line) {
+  const at = Number.isFinite(line.at) ? new Date(line.at).toISOString() : "not-a-time";
+  return JSON.stringify({ ...line, at });
+}
+
 test("only the latest matching observation of the current wait survives", () => {
   const events = [
     [block, block.at],
@@ -24,9 +27,9 @@ test("only the latest matching observation of the current wait survives", () => 
     for (const [first, a] of events) {
       for (const [last, b] of events) {
         const saved = { ...run, state };
-        const fact = latestBlock(saved, [first, last], readAt);
+        const detailed = withJournal([saved], [journalLine(first), journalLine(last)].join("\n"), readAt);
         const expected = state === "waiting" ? (b === null ? a ?? undefined : b) : undefined;
-        assert.equal(fact?.at, expected);
+        assert.equal(detailed[0].block?.at, expected);
       }
     }
   }
@@ -35,8 +38,7 @@ test("only the latest matching observation of the current wait survives", () => 
 const iso = (at) => new Date(at).toISOString();
 const text = (lines) => lines.map((line) => JSON.stringify({ ...line, at: iso(line.at) })).join("\n");
 
-// The facts below are today's rules, typed out, not read back from the reader.
-test("journal details match today's reader", () => {
+test("journal details keep the recorded ask count, exit and latest block", () => {
   const asked = withJournal([run], text([
     { event: "wait", hold: "C1", taskId: "C", demand, at: joined },
     { event: "wait", hold: "C1", taskId: "C", demand, at: joined + 60_000 },

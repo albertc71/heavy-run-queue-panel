@@ -74,11 +74,6 @@ export function shownReading(value: unknown): Reading | null {
   return { at: value.at, runs: value.runs as Run[] };
 }
 
-/** The journal adds nothing while no run is saved, so it is not read. */
-export function needsJournal(runs: Run[]): boolean {
-  return runs.length > 0;
-}
-
 export type Group = { taskId: string; runs: Run[] };
 
 /** Runs by task, each group at its first run's place, so the saved order stays. */

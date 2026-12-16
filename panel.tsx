@@ -6,7 +6,7 @@ import { PaceControl } from "./pace.tsx";
 import { PriorityMark } from "./priority-mark.tsx";
 import styles from "./queue.css";
 import { type TaskInfo, priorityOf, useLine, useTasks } from "./use-line.ts";
-import { UNREADABLE, notes, rowAge, shortName, staleLabel } from "./words.ts";
+import { CARD_ID, CARD_TITLE, CLOSED, CLOSED_TASK, ENDED, NOTHING_RUNNING, NOTHING_WAITING, READING, UNREADABLE, notes, rowAge, shortName, staleLabel } from "./words.ts";
 
 const ROWS = 3;
 const LINGER = 2 * 60_000;
@@ -18,15 +18,16 @@ function TaskRow({ group, task, tone, now, open }: {
   now: number;
   open?: () => void;
 }) {
-  const key = task?.key || "Closed task";
+  const key = task?.key || CLOSED_TASK;
   const title = shortName(task);
-  const time = tone === "idle" ? "ended" : rowAge(group.runs, now);
+  const closed = task?.status === "done" || task?.status === "dropped";
+  const time = [tone === "idle" ? ENDED : rowAge(group.runs, now), closed && CLOSED].filter(Boolean).join(" ");
   const count = group.runs.length > 1 ? `${group.runs.length} runs` : "";
   const lead = group.runs.reduce((best, run) => (openSince(run) < openSince(best) ? run : best));
   const hint = useRestLabel([task?.title, ...notes(lead)].filter(Boolean).join(" · "), { fact: true });
   return (
     <div className={tone === "idle" ? "hrq-row hrq-ended" : "hrq-row"}>
-      <span className="hrq-mark">{task && <PriorityMark task={task} />}</span>
+      <span className="hrq-mark" onClick={open}>{task && <PriorityMark task={task} />}</span>
       <button
         {...hint}
         type="button"
@@ -56,6 +57,8 @@ export default function Panel({ store, invoke, reads, rail, cards, point }: Pane
   // Most runs last seconds, so the panel stays up for two minutes after the last one leaves.
   const visible = unreadable || runs.length > 0;
   const shown = useRef(false);
+  const loaded = line !== null;
+  // Depend on whether a reading has loaded, not on the reading. A new object arrives on every read and would restart the hide timer.
   useEffect(() => {
     if (!rail || !line) return;
     if (visible) {
@@ -67,7 +70,7 @@ export default function Panel({ store, invoke, reads, rail, cards, point }: Pane
     if (!shown.current) return hide();
     const timer = setTimeout(hide, LINGER);
     return () => clearTimeout(timer);
-  }, [rail, line, visible]);
+  }, [rail, loaded, visible]);
 
   const summary = unreadable ? "Can't read runs" : `${live.length} running · ${waiting.length} waiting`;
   const summarize = rail?.summarize;
@@ -76,12 +79,12 @@ export default function Panel({ store, invoke, reads, rail, cards, point }: Pane
   }, [summarize, visible, summary]);
   useEffect(() => () => summarize?.(null), [summarize]);
 
-  const openLine = () => void cards.emit({ id: "line", view: "line", title: "Heavy-run queue · this computer", width: "wide" });
+  const openLine = () => void cards.emit({ id: CARD_ID, view: "line", title: CARD_TITLE, width: "wide" });
   if (!line || unreadable) {
     return (
       <>
         <style>{styles}</style>
-        <Empty>{line ? UNREADABLE : "Reading heavy runs"}</Empty>
+        <Empty>{line ? UNREADABLE : READING}</Empty>
         {line && <PaceControl store={store} invoke={invoke} />}
       </>
     );
@@ -91,7 +94,7 @@ export default function Panel({ store, invoke, reads, rail, cards, point }: Pane
     const task = tasks.get(group.taskId);
     return (
       <TaskRow
-        key={group.taskId}
+        key={`${tone}-${group.taskId}`}
         group={group}
         task={task}
         tone={tone}
@@ -107,11 +110,11 @@ export default function Panel({ store, invoke, reads, rail, cards, point }: Pane
     <div className="hrq">
       <style>{styles}</style>
       <MicroLabel count={live.length}>Running</MicroLabel>
-      {live.length + ended.length === 0 && <Empty>Nothing running</Empty>}
+      {live.length + ended.length === 0 && <Empty>{NOTHING_RUNNING}</Empty>}
       {rows(byTask(live), "ok")}
       {rows(byTask(ended), "idle")}
       <MicroLabel count={waiting.length}>Waiting</MicroLabel>
-      {waiting.length === 0 && <Empty>Nothing waiting</Empty>}
+      {waiting.length === 0 && <Empty>{NOTHING_WAITING}</Empty>}
       {rows(queue.slice(0, ROWS), "ring")}
       {stale && <div className="hrq-note">{stale}</div>}
       <button type="button" className="hrq-more" onClick={openLine}>

@@ -78,7 +78,8 @@
 }
 .hrq-ask label { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; color: var(--fg-1); }
 .hrq-ask small { grid-column: 2; color: var(--fg-3); font-size: var(--text-xs); }
-.hrq-ask :focus-visible:is(div) { outline: none; }
+.hrq-ask legend { padding: 0; }
+.hrq-ask :focus-visible:is(legend) { outline: none; }
 .hrq-risk { color: var(--warn); }
 .hrq-buttons { display: flex; gap: 8px; }
 .hrq-card .hrq-pace { padding-left: 0; }

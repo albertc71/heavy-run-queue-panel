@@ -10,11 +10,7 @@ type Entry = {
   pressure: unknown;
 };
 
-/**
- * One pass over the journal text. A damaged time still names its run, so an
- * older block does not come back. A time that does not round-trip is damaged,
- * matching the reader this replaces.
- */
+/** A damaged time still names its run, so an older block does not come back. A time that does not round-trip is damaged. */
 function parse(text: string): Entry[] {
   const entries: Entry[] = [];
   const now = Date.now();
@@ -124,10 +120,9 @@ export function withJournal(runs: Run[], text: string, readAt: number): Run[] {
   });
 }
 
-/** The last line for this hold, and a block only when that line is a block of this wait. */
-export function latestBlock(run: Run, lines: Entry[], readAt: number): Block | undefined {
-  if (!run.id || run.state !== "waiting") return;
-  for (let i = lines.length - 1; i >= 0; i--) {
-    if (lines[i].hold === run.id) return blockOf(lines[i], run, readAt);
-  }
+/** The panel log's journal line: a damaged time with a hold still counts as a line. */
+export function journalNote(text: string): string {
+  return parse(text).length === 0
+    ? "heavy-run journal has no lines of the expected shape"
+    : "heavy-run journal read";
 }

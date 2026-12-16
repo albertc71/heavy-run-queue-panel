@@ -1,12 +1,12 @@
 import type { PanelProps } from "@infinitary/contracts";
 import { Empty, PanelTaskKeyText, useMinute } from "@infinitary/ui";
 import { Fragment } from "react";
-import { type Group, byTask, sections } from "../line.ts";
+import { type Group, byTask, openSince, sections } from "../line.ts";
 import { PaceControl } from "../pace.tsx";
 import { PriorityMark } from "../priority-mark.tsx";
 import styles from "../queue.css";
 import { type TaskInfo, useLine, useTasks } from "../use-line.ts";
-import { UNREADABLE, age, notes, since, size } from "../words.ts";
+import { CLOSED_TASK, ENDED, NOTHING_RUNNING, NOTHING_WAITING, READING, UNREADABLE, age, notes, size, staleLabel } from "../words.ts";
 import { useAsk } from "./ask.tsx";
 import { type Target, targets } from "./requests.ts";
 
@@ -33,14 +33,14 @@ function TaskBlock({ group, task, target, now, host }: {
               point={host.point}
               look="quiet"
             />
-          ) : "Closed task"}
+          ) : CLOSED_TASK}
         </span>
         {" "}{task?.title}
       </span>
       {group.runs.map((run, index) => (
         <Fragment key={run.id ?? index}>
           <span className="hrq-size">{size(run.demand)}</span>
-          <span className="hrq-time">{run.exitedAt === undefined ? age(now - since(run)) : "ended"}</span>
+          <span className="hrq-time">{run.exitedAt === undefined ? age(now - openSince(run)) : ENDED}</span>
           {index === 0 && <span className="hrq-button">{button}</span>}
         </Fragment>
       ))}
@@ -72,6 +72,7 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
   const now = useMinute();
   const { live, ended, waiting } = sections(runs);
   const asks = new Map(targets(tasks.values(), waiting).map((target) => [target.task.id, target]));
+  const stale = line ? staleLabel(line.at, now) : undefined;
   const list = (groups: Group[], canAsk = false) => (
     <ul>
       {groups.map((group) => (
@@ -89,15 +90,21 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
   return (
     <div className="hrq-card">
       <style>{styles}</style>
-      {!line ? <Empty>Reading heavy runs</Empty> : "unreadable" in line ? <Empty>{UNREADABLE}</Empty> : !runs.length ? <Empty>No heavy runs right now</Empty> : (
+      {!line ? <Empty>{READING}</Empty> : "unreadable" in line ? <Empty>{UNREADABLE}</Empty> : !runs.length ? <Empty>No heavy runs right now</Empty> : (
         <>
           <p>Heavy runs, such as builds and test suites, take turns so this computer keeps enough processors and memory free. When there is room, urgent tasks go first, then tasks using the least memory, then the longest wait.</p>
           <Heading name="Running" count={live.length} />
-          {live.length + ended.length ? list([...byTask(live), ...byTask(ended)]) : <Empty>Nothing running</Empty>}
+          {live.length + ended.length ? (
+            <>
+              {live.length > 0 && list(byTask(live))}
+              {ended.length > 0 && list(byTask(ended))}
+            </>
+          ) : <Empty>{NOTHING_RUNNING}</Empty>}
           <Heading name="Waiting" count={waiting.length} order="longest wait first" />
-          {waiting.length ? list(byTask(waiting), true) : <Empty>Nothing waiting</Empty>}
+          {waiting.length ? list(byTask(waiting), true) : <Empty>{NOTHING_WAITING}</Empty>}
         </>
       )}
+      {stale && <p className="hrq-note">{stale}</p>}
       <PaceControl store={store} invoke={invoke} />
     </div>
   );

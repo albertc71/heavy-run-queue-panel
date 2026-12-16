@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { byTask, longestMs, needsJournal, sections, shownReading } from "../line.ts";
+import { byTask, longestMs, sections, shownReading } from "../line.ts";
 import { DEFAULT_PACE, paceMs, rowAge, staleLabel } from "../words.ts";
 
 const joined = Date.parse("2026-01-15T11:48:00.000Z");
@@ -47,6 +47,4 @@ test("the pace defaults to 5 seconds and ignores any other number", () => {
   assert.equal(paceMs(undefined), 5_000);
   assert.equal(paceMs(15_000), 15_000);
   assert.equal(paceMs(1_000), 5_000);
-  assert.equal(needsJournal([]), false);
-  assert.equal(needsJournal([run("a", "A", joined)]), true);
 });
