@@ -8,9 +8,9 @@ type Host = Pick<PanelProps, "invoke" | "reads" | "point">;
 type Step = { for: string; open: boolean; confirmed: boolean; choice: Choice | null; notice: string };
 const CHANGED = "This task's runs changed. Open it again to check.";
 const CHOICES: [Choice, string, string][] = [
-  ["urgent", "Make the task urgent", "Its runs go ahead of less urgent ones, and still wait for room."],
-  ["version", "Skip the wait for this version of its work", "Its runs start even when the computer is full."],
-  ["task", "Skip the wait until the task ends", "Every later run of this task starts even when the computer is full."],
+  ["urgent", "Make this task urgent", "Its runs move ahead of less urgent ones but still wait for room."],
+  ["version", "Skip the wait for this version only", "All runs for this version can start even if the computer is full. Later versions wait as usual."],
+  ["task", "Skip the wait until the task ends", "All runs for this task can start even if the computer is full, including runs for later versions."],
 ];
 
 /** One task's Ask to start sooner button, and the choice that opens under its runs. */
@@ -79,7 +79,7 @@ export function useAsk(target: Target | undefined, { invoke, reads, point }: Hos
   const button = target && (
     <Button
       ref={opener}
-      variant="ghost"
+      variant="secondary"
       size="sm"
       aria-label={`Ask to start ${target.task.key} sooner`}
       disabled={step.open}

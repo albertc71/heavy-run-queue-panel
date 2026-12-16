@@ -12,7 +12,7 @@
   border: 0;
   border-radius: var(--radius-s);
   background: none;
-  color: inherit;
+  color: var(--fg-2);
   font: inherit;
   text-align: start;
 }
@@ -21,9 +21,10 @@
 /* The rail's frame cuts off anything drawn past its edge, and these controls reach it, so their rings are drawn inside. */
 .hrq-run:focus-visible, .hrq-more:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .hrq-mark { position: absolute; inset: 0 auto 0 20px; width: 14px; display: grid; place-items: center; }
-.hrq-key, .hrq-time { color: var(--fg-3); font-family: var(--font-mono); font-size: var(--text-xs); white-space: nowrap; }
+.hrq-key, .hrq-time { font-family: var(--font-mono); font-size: var(--text-xs); white-space: nowrap; }
+.hrq-time { color: var(--fg-3); }
 .hrq-time b { color: var(--fg-2); font-weight: 400; }
-.hrq-title { overflow: hidden; color: var(--fg-2); font-size: var(--text-sm); text-overflow: ellipsis; white-space: nowrap; }
+.hrq-title { overflow: hidden; font-size: var(--text-sm); text-overflow: ellipsis; white-space: nowrap; }
 .hrq-ended { opacity: 0.6; }
 .hrq-note { color: var(--fg-3); font-size: var(--text-xs); }
 .hrq-more {

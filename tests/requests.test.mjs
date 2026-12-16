@@ -33,17 +33,17 @@ test("only the reviewed task, priority and waiting holds can produce the chosen 
           assert.equal(drafts.length, allowed ? 1 : 0, JSON.stringify({ board, line, choice }));
           if (!allowed) continue;
           const [text] = drafts;
-          assert.ok(text.length <= 500 && !/[\r\n]/.test(text));
-          assert.match(text, /DOC-3 is active with a heavy run still waiting on the home computer/);
-          assert.doesNotMatch(text, /Compile assets/);
+          assert.ok(text.length <= 170 && !/[\r\n]/.test(text));
+          assert.match(text, /^If DOC-3 is still waiting/);
+          assert.doesNotMatch(text, /Compile assets|load-line|override/i);
           if (choice === "urgent") {
-            assert.match(text, /urgent \(P0\).*Keep all capacity checks/);
-            assert.doesNotMatch(text, /override/i);
+            assert.match(text, /make it urgent\. Its heavy runs must still wait for room\. $/);
+            assert.doesNotMatch(text, /skip|I accept/);
           } else {
-            assert.match(text, /only load-line for all current and later heavy runs of DOC-3/);
-            assert.match(text, /Never widen the scope or replace an existing exception/);
-            assert.equal(text.includes("current recorded version only (stop if none)"), choice === "version");
-            assert.equal(text.includes("rest of this task"), choice === "task");
+            assert.match(text, /with no exception, let all its heavy runs skip the queue/);
+            assert.equal(text.includes("for this version only"), choice === "version");
+            assert.equal(text.includes("until the task ends"), choice === "task");
+            assert.match(text, /I accept that my computer may slow down or run out of memory\. $/);
           }
         }
       }
