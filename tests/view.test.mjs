@@ -5,7 +5,7 @@ import { DEFAULT_VIEW, DEFAULT_WHERE, activeViewFor, barSegments, homeComputerSi
 const GB = 2 ** 30;
 const joined = Date.parse("2026-12-16T21:00:00.000Z");
 
-// Captain's words (HERQ-35): four views (room map default, tiles, timeline, table) and configurable placement (both default, list only, rail only).
+// Four views (Room map default, Tiles, Timeline, Table) and configurable placement (both default, list only, rail only).
 test("missing or invalid saved view choices fall back safely to room map on both surfaces", () => {
   assert.equal(DEFAULT_VIEW, "room");
   assert.equal(DEFAULT_WHERE, "both");
@@ -17,20 +17,32 @@ test("missing or invalid saved view choices fall back safely to room map on both
   assert.deepEqual(parseViewSetting({ view: "tiles", where: "invalid" }), { view: "tiles", where: "both" });
   assert.deepEqual(parseViewSetting({ view: "invalid", where: "rail" }), { view: "room", where: "rail" });
 
-  for (const view of ["room", "tiles", "timeline", "table"]) {
-    for (const where of ["both", "list", "rail"]) {
-      const parsed = parseViewSetting({ view, where });
-      assert.deepEqual(parsed, { view, where });
-      assert.equal(activeViewFor(parsed, "rail"), view === "table" || where === "list" ? "table" : view);
-      assert.equal(activeViewFor(parsed, "list"), view === "table" || where === "rail" ? "table" : view);
-    }
+  const cases = [
+    ["room", "both", "room", "room"],
+    ["room", "list", "table", "room"],
+    ["room", "rail", "room", "table"],
+    ["tiles", "both", "tiles", "tiles"],
+    ["tiles", "list", "table", "tiles"],
+    ["tiles", "rail", "tiles", "table"],
+    ["timeline", "both", "timeline", "timeline"],
+    ["timeline", "list", "table", "timeline"],
+    ["timeline", "rail", "timeline", "table"],
+    ["table", "both", "table", "table"],
+    ["table", "list", "table", "table"],
+    ["table", "rail", "table", "table"],
+  ];
+
+  for (const [view, where, expectedRail, expectedList] of cases) {
+    const parsed = parseViewSetting({ view, where });
+    assert.deepEqual(parsed, { view, where });
+    assert.equal(activeViewFor(parsed, "rail"), expectedRail, `${view}/${where} rail`);
+    assert.equal(activeViewFor(parsed, "list"), expectedList, `${view}/${where} list`);
   }
 });
 
-// Builder notes (HERQ-35): room map block lengths come from each run's ask over a real computers.resources reading,
-// and scale to the sum of asks when no fresh reading is available.
-test("room map block lengths derive from a real computer resource reading and fall back to asks without one", () => {
-  const realResources = {
+// Room map block lengths scale to each run's ask over the home computer capacity, or over total asks when unavailable.
+test("room map block lengths derive from a computer resource fixture and fall back to asks without a fresh reading", () => {
+  const resourceFixture = {
     computers: [
       {
         computerId: "remote-1",
@@ -68,7 +80,7 @@ test("room map block lengths derive from a real computer resource reading and fa
     ],
   };
 
-  const size = homeComputerSize(realResources);
+  const size = homeComputerSize(resourceFixture);
   assert.deepEqual(size, { cpu: 20, memoryBytes: 31 * GB });
 
   const runs = [

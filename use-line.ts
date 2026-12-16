@@ -83,14 +83,22 @@ export function priorityOf(task?: TaskInfo): string | undefined {
 
 export type { ComputerSize };
 
-/** Live processor and memory capacity of this computer while Room map is active. */
+/** Live processor and memory capacity of this computer while Room map has runs to draw. */
 export function useComputerSize(reads: PanelProps["reads"], active: boolean): ComputerSize | null {
   const [size, setSize] = useState<ComputerSize | null>(null);
   useEffect(() => {
-    if (!active) return;
-    return reads.subscribe("computers.resources", (value: PanelComputerResources) => {
-      setSize(homeComputerSize(value));
+    if (!active) {
+      setSize(null);
+      return;
+    }
+    const stop = reads.subscribe("computers.resources", (value: PanelComputerResources) => {
+      const next = homeComputerSize(value);
+      setSize((prev) => (prev && next && prev.cpu === next.cpu && prev.memoryBytes === next.memoryBytes ? prev : next));
     });
+    return () => {
+      stop();
+      setSize(null);
+    };
   }, [reads, active]);
   return active ? size : null;
 }

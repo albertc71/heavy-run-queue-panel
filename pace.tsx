@@ -1,12 +1,16 @@
 import type { PanelProps } from "@infinitary/contracts";
 import { Button, Input } from "@infinitary/ui";
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Check, MENU_EDGE, MENU_RIGHT, MENU_TOP, focusPanel, useHeaderMenu } from "./menu-popover.tsx";
-import { DEFAULT_SECONDS, PACE_ASK, PACE_KEY, PACE_MENU, paceSeconds } from "./words.ts";
+import { Check, MENU_EDGE, MENU_RIGHT, MENU_TOP, focusPanel, useMenuPresence } from "./menu-popover.tsx";
+import { DEFAULT_SECONDS, PACE_KEY, PACE_MENU, paceSeconds } from "./words.ts";
 
 /** The header's clock lives outside the panel. Its ask opens the controls inside the frame. */
-export function PaceMenu({ store, invoke, asks, root }: Pick<PanelProps, "store" | "invoke" | "asks"> & {
+export function PaceMenu({ store, invoke, root, open, askedSeq, onClose, registerHeight }: Pick<PanelProps, "store" | "invoke"> & {
   root: RefObject<HTMLDivElement | null>;
+  open: boolean;
+  askedSeq: number;
+  onClose: () => void;
+  registerHeight: (node: HTMLElement | null) => void;
 }) {
   const [saved, setSaved] = useState(DEFAULT_SECONDS);
   const [draft, setDraft] = useState<string>();
@@ -15,18 +19,10 @@ export function PaceMenu({ store, invoke, asks, root }: Pick<PanelProps, "store"
   const field = useRef<HTMLInputElement>(null);
   const reset = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
+  const drawn = useMenuPresence(open, menu);
+  const openNow = useRef(open);
+  openNow.current = open;
   const isDefault = saved === DEFAULT_SECONDS;
-
-  const { setOpen, drawn, asked, openNow } = useHeaderMenu({
-    asks,
-    askId: PACE_ASK,
-    root,
-    menu,
-    onOpen: () => {
-      setDraft(undefined);
-      setFailed(false);
-    },
-  });
 
   useEffect(() => {
     let live = true;
@@ -44,8 +40,17 @@ export function PaceMenu({ store, invoke, asks, root }: Pick<PanelProps, "store"
   }, [store]);
 
   useLayoutEffect(() => {
-    if (asked > 0) (isDefault ? reset : field).current?.focus();
-  }, [asked]);
+    registerHeight(drawn ? menu.current : null);
+    return () => registerHeight(null);
+  }, [drawn, registerHeight]);
+
+  useLayoutEffect(() => {
+    if (askedSeq > 0) {
+      setDraft(undefined);
+      setFailed(false);
+      (isDefault ? reset : field).current?.focus();
+    }
+  }, [askedSeq]);
 
   async function choose(seconds: number | undefined, byKey: boolean) {
     if (saving || seconds === undefined) return;
@@ -54,7 +59,7 @@ export function PaceMenu({ store, invoke, asks, root }: Pick<PanelProps, "store"
     try {
       await invoke("pace", { seconds });
       setSaved(seconds);
-      setOpen(false);
+      onClose();
       if (byKey && openNow.current) focusPanel(root.current);
     } catch {
       setFailed(true);
@@ -76,7 +81,7 @@ export function PaceMenu({ store, invoke, asks, root }: Pick<PanelProps, "store"
       className="hrq-pace"
       style={{ top: MENU_TOP, right: MENU_RIGHT, maxWidth: `calc(100vw - ${MENU_RIGHT + MENU_EDGE}px)` }}
       onBlur={(event) => {
-        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) onClose();
       }}
     >
       <button

@@ -3,6 +3,7 @@ import { Empty, MicroLabel, StatusDot, useMinute, useRestLabel } from "@infinita
 import { useEffect, useRef } from "react";
 import { BlockView } from "./blocks.tsx";
 import { type Group, byTask, openSince, sections } from "./line.ts";
+import { useHeaderMenus } from "./menu-popover.tsx";
 import { PaceMenu } from "./pace.tsx";
 import { PriorityMark } from "./priority-mark.tsx";
 import styles from "./queue.css";
@@ -70,9 +71,9 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point }
   const now = useMinute();
   const viewSetting = useViewSetting(store);
   const mode = activeViewFor(viewSetting, "rail");
-  const computer = useComputerSize(reads, mode === "room");
-  const { live, ended, waiting } = sections(runs);
   const unreadable = !!line && "unreadable" in line;
+  const computer = useComputerSize(reads, mode === "room" && !unreadable && runs.length > 0);
+  const { live, ended, waiting } = sections(runs);
 
   // Most runs last seconds, so the panel stays up for two minutes after the last one leaves.
   const visible = unreadable || runs.length > 0;
@@ -116,13 +117,29 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point }
   const queue = byTask(waiting);
   const stale = line && !unreadable ? staleLabel(line.at, now) : undefined;
   const root = useRef<HTMLDivElement>(null);
+  const menus = useHeaderMenus(asks, root);
 
   // One tree in every state, so header menus stay open while the first reading arrives.
   return (
     <div className="hrq" ref={root}>
       <style>{styles}</style>
-      <PaceMenu store={store} invoke={invoke} asks={asks} root={root} />
-      <ViewMenu store={store} asks={asks} root={root} />
+      <PaceMenu
+        store={store}
+        invoke={invoke}
+        root={root}
+        open={menus.active === "pace"}
+        askedSeq={menus.asked.id === "pace" ? menus.asked.seq : 0}
+        onClose={menus.close}
+        registerHeight={menus.register.pace}
+      />
+      <ViewMenu
+        store={store}
+        root={root}
+        open={menus.active === "view"}
+        askedSeq={menus.asked.id === "view" ? menus.asked.seq : 0}
+        onClose={menus.close}
+        registerHeight={menus.register.view}
+      />
       {!line || unreadable ? <Empty>{line ? UNREADABLE : READING}</Empty> : mode === "table" ? (
         <>
           <MicroLabel count={live.length}>Running</MicroLabel>
@@ -145,6 +162,7 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point }
             readAt={line.at ?? now}
             computer={computer}
             point={point}
+            menuOpen={menus.menuOpen}
             rootRef={root}
           />
           {stale && <div className="hrq-note">{stale}</div>}

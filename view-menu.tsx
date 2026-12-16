@@ -1,32 +1,38 @@
 import type { PanelProps } from "@infinitary/contracts";
 import { type KeyboardEvent, type RefObject, useLayoutEffect, useRef, useState } from "react";
-import { Check, MENU_EDGE, MENU_RIGHT, MENU_TOP, focusPanel, useHeaderMenu } from "./menu-popover.tsx";
+import { Check, MENU_EDGE, MENU_RIGHT, MENU_TOP, focusPanel, useMenuPresence } from "./menu-popover.tsx";
 import { useViewSetting } from "./use-line.ts";
-import { VIEW_ASK, VIEW_KEY, VIEW_MENU, VIEW_OPTIONS, type ViewSetting, WHERE_OPTIONS } from "./words.ts";
+import { VIEW_KEY, VIEW_MENU, VIEW_OPTIONS, type ViewSetting, WHERE_OPTIONS } from "./words.ts";
 
 /** The header's chart button lives outside the panel. Its ask opens view and placement choices. */
-export function ViewMenu({ store, asks, root }: Pick<PanelProps, "store" | "asks"> & {
+export function ViewMenu({ store, root, open, askedSeq, onClose, registerHeight }: Pick<PanelProps, "store"> & {
   root: RefObject<HTMLDivElement | null>;
+  open: boolean;
+  askedSeq: number;
+  onClose: () => void;
+  registerHeight: (node: HTMLElement | null) => void;
 }) {
   const setting = useViewSetting(store);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
-
-  const { setOpen, drawn, asked, openNow } = useHeaderMenu({
-    asks,
-    askId: VIEW_ASK,
-    root,
-    menu,
-    onOpen: () => setFailed(false),
-  });
+  const drawn = useMenuPresence(open, menu);
+  const openNow = useRef(open);
+  openNow.current = open;
 
   useLayoutEffect(() => {
-    if (asked > 0) {
-      const target = menu.current?.querySelector<HTMLButtonElement>('[aria-checked="true"], button');
+    registerHeight(drawn ? menu.current : null);
+    return () => registerHeight(null);
+  }, [drawn, registerHeight]);
+
+  useLayoutEffect(() => {
+    if (askedSeq > 0) {
+      setFailed(false);
+      const target = menu.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]')
+        ?? menu.current?.querySelector<HTMLButtonElement>("button");
       target?.focus();
     }
-  }, [asked]);
+  }, [askedSeq]);
 
   async function save(next: ViewSetting, byKey: boolean) {
     if (saving) return;
@@ -34,7 +40,7 @@ export function ViewMenu({ store, asks, root }: Pick<PanelProps, "store" | "asks
     setFailed(false);
     try {
       await store.set(VIEW_KEY, next);
-      setOpen(false);
+      onClose();
       if (byKey && openNow.current) focusPanel(root.current);
     } catch {
       setFailed(true);
@@ -62,7 +68,7 @@ export function ViewMenu({ store, asks, root }: Pick<PanelProps, "store" | "asks
       className="hrq-pace hrq-view-menu"
       style={{ top: MENU_TOP, right: MENU_RIGHT, maxWidth: `calc(100vw - ${MENU_RIGHT + MENU_EDGE}px)` }}
       onBlur={(event) => {
-        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) onClose();
       }}
     >
       <div className="hrq-menu-group" role="group" aria-label="View">

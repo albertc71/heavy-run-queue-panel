@@ -38,7 +38,7 @@ function runAriaLabel(run: Run, task: TaskInfo | undefined, now: number): string
   const title = task?.title || CLOSED_TASK;
   const priority = priorityOf(task) ?? "Unknown";
   const status = run.exitedAt !== undefined
-    ? `${ENDED}`
+    ? `${ENDED} ${age(now - run.exitedAt)} ago`
     : `${run.state === "running" ? "Running" : "Waiting"} for ${age(now - openSince(run))}`;
   return `${key}. ${title}. ${priority}. ${status}. Asked for ${size(run.demand)}`;
 }
@@ -61,18 +61,18 @@ function inLineText(run: Run): string {
     : `${age(wait)}, from ${clock(run.joined)}`;
 }
 
-function RunAsk({ target, host, hasTask, openTask }: {
+function RunAsk({ target, host, canOpen, openTask }: {
   target?: Target;
-  host?: Host;
-  hasTask: boolean;
+  host: Host;
+  canOpen: boolean;
   openTask: () => void;
 }) {
-  const { button, review } = useAsk(target, host!);
+  const { button, review } = useAsk(target, host);
   return (
     <>
-      {(hasTask || button) && (
+      {(canOpen || button) && (
         <div className="hrq-tip-bt">
-          {hasTask && <Button size="sm" variant="secondary" onClick={openTask}>Open task</Button>}
+          {canOpen && <Button size="sm" variant="secondary" onClick={openTask}>Open task</Button>}
           {button}
         </div>
       )}
@@ -94,6 +94,8 @@ function RunDetails({ run, task, now, computer, pinned, rail, point, target, ask
 }) {
   const key = task?.key || CLOSED_TASK;
   const closed = task?.status === "done" || task?.status === "dropped";
+  // Open task searches active board rows only; closed tasks cannot be opened from here.
+  const canOpen = !!task && !closed;
   const running = run.state === "running";
   const startedAt = run.admitted ?? run.joined;
   const share = computer
@@ -152,12 +154,13 @@ function RunDetails({ run, task, now, computer, pinned, rail, point, target, ask
       {pinned ? (
         !rail && run.state === "waiting" && askHost ? (
           <RunAsk
+            key={run.taskId}
             target={target}
             host={askHost}
-            hasTask={!!task}
-            openTask={() => { if (task) void point.openTask(task.id); }}
+            canOpen={canOpen}
+            openTask={() => { if (canOpen && task) void point.openTask(task.id); }}
           />
-        ) : task ? (
+        ) : canOpen ? (
           <div className="hrq-tip-bt">
             <Button size="sm" variant="secondary" onClick={() => void point.openTask(task.id)}>
               Open task
@@ -204,7 +207,7 @@ function SectionHeading({ name, count, order }: { name: string; count: number; o
   );
 }
 
-export function BlockView({ mode, rail, runs, tasks, now, readAt, computer, point, asks, askHost, rootRef }: {
+export function BlockView({ mode, rail, runs, tasks, now, readAt, computer, point, asks, askHost, menuOpen = false, rootRef }: {
   mode: BlockMode;
   rail: boolean;
   runs: Run[];
@@ -215,38 +218,60 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, computer, poin
   point: PanelProps["point"];
   asks?: Map<string, Target>;
   askHost?: Host;
+  menuOpen?: boolean;
   rootRef: RefObject<HTMLDivElement | null>;
 }) {
   const { live, ended, waiting } = sections(runs);
   const running = [...live, ...ended];
   const keysByRun = new Map<Run, string>();
   const runsByKey = new Map<string, Run>();
-  runs.forEach((run, index) => {
-    const key = run.id ? `run:${run.id}` : `idx:${index}`;
+  const anonCounts = new Map<string, number>();
+  for (const run of runs) {
+    let key: string;
+    if (run.id) {
+      key = `run:${run.id}`;
+    } else {
+      const sig = `${run.taskId}\0${run.state}\0${run.joined}`;
+      const occ = anonCounts.get(sig) ?? 0;
+      anonCounts.set(sig, occ + 1);
+      key = `anon:${sig}:${occ}`;
+    }
     keysByRun.set(run, key);
     runsByKey.set(key, run);
-  });
+  }
+
+  const cpuRunning = barSegments(running, "cpu", computer?.cpu ?? null);
+  const memRunning = barSegments(running, "memoryBytes", computer?.memoryBytes ?? null);
+  const hasCpuRest = mode === "room" && running.length > 0 && cpuRunning.scaledToCapacity && cpuRunning.totalAsked < cpuRunning.scale;
+  const hasMemRest = mode === "room" && running.length > 0 && memRunning.scaledToCapacity && memRunning.totalAsked < memRunning.scale;
 
   const [hoverKey, setHoverKey] = useState<string | null>(null);
   const [pinKey, setPinKey] = useState<string | null>(null);
   const anchorEl = useRef<HTMLElement | null>(null);
+  const suppressFocusEl = useRef<HTMLElement | null>(null);
   const tipRef = useRef<HTMLDivElement>(null);
   const areaRef = useRef<HTMLDivElement>(null);
 
   const validKey = (key: string | null) => {
     if (!key) return null;
-    if (key === "rest:cpu" || key === "rest:memoryBytes") return mode === "room" && computer ? key : null;
+    if (key === "rest:cpu") return hasCpuRest ? key : null;
+    if (key === "rest:memoryBytes") return hasMemRest ? key : null;
     return runsByKey.has(key) ? key : null;
   };
-  const validPin = validKey(pinKey);
-  const validHover = validKey(hoverKey);
+  const validPin = menuOpen ? null : validKey(pinKey);
+  const validHover = menuOpen ? null : validKey(hoverKey);
   const activeKey = validPin ?? validHover;
   const pinned = validPin !== null;
 
   useEffect(() => {
+    if (menuOpen) {
+      setPinKey(null);
+      setHoverKey(null);
+      return;
+    }
     if (pinKey && !validPin) setPinKey(null);
     if (hoverKey && !validHover) setHoverKey(null);
-  }, [pinKey, validPin, hoverKey, validHover]);
+  }, [menuOpen, pinKey, validPin, hoverKey, validHover]);
 
   useEffect(() => {
     if (!activeKey) return;
@@ -254,12 +279,16 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, computer, poin
       if (event.key !== "Escape") return;
       event.preventDefault();
       event.stopPropagation();
-      const restoreKey = validPin ?? validHover;
+      const wasPinned = pinned;
+      const anchor = anchorEl.current;
       setPinKey(null);
       setHoverKey(null);
-      if (restoreKey) {
-        const trigger = areaRef.current?.querySelector<HTMLElement>(`[data-block-key="${CSS.escape(restoreKey)}"]`);
-        trigger?.focus();
+      if (wasPinned && anchor?.isConnected) {
+        suppressFocusEl.current = anchor;
+        anchor.focus();
+        requestAnimationFrame(() => {
+          if (suppressFocusEl.current === anchor) suppressFocusEl.current = null;
+        });
       }
     };
     const onDown = (event: PointerEvent) => {
@@ -268,33 +297,47 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, computer, poin
       setPinKey(null);
       setHoverKey(null);
     };
+    // External header buttons live outside the iframe, so clicking one blurs the window.
+    const onBlur = () => {
+      setPinKey(null);
+      setHoverKey(null);
+    };
     document.addEventListener("keydown", onKey, true);
+    window.addEventListener("blur", onBlur);
     if (pinned) document.addEventListener("pointerdown", onDown);
     return () => {
       document.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("blur", onBlur);
       if (pinned) document.removeEventListener("pointerdown", onDown);
     };
-  }, [activeKey, pinned, validPin, validHover]);
+  }, [activeKey, pinned]);
 
-  // Mute segment keys that do not fit inside narrow Room map bars with padding.
+  // Wrap overflowing Room map bars (including padding/gaps at narrow rail widths) and mute labels that don't fit.
   useLayoutEffect(() => {
     const area = areaRef.current;
     if (!area || mode !== "room") return;
-    const fitLabels = () => {
-      area.querySelectorAll<HTMLElement>(".hrq-seg[data-block-key]").forEach((seg) => {
-        const label = seg.querySelector<HTMLElement>(".hrq-seg-txt");
-        if (!label) return;
-        if (label.offsetWidth > seg.clientWidth - 10) seg.dataset.mute = "true";
-        else delete seg.dataset.mute;
+    const fitBars = () => {
+      area.querySelectorAll<HTMLElement>(".hrq-bar").forEach((bar) => {
+        const overflows = bar.dataset.overflows === "true";
+        delete bar.dataset.wrap;
+        if (overflows || bar.scrollWidth > bar.clientWidth + 1) {
+          bar.dataset.wrap = "true";
+        }
+        bar.querySelectorAll<HTMLElement>(".hrq-seg[data-block-key]").forEach((seg) => {
+          const label = seg.querySelector<HTMLElement>(".hrq-seg-txt");
+          if (!label) return;
+          if (label.offsetWidth > seg.clientWidth) seg.dataset.mute = "true";
+          else delete seg.dataset.mute;
+        });
       });
     };
-    fitLabels();
-    const observer = new ResizeObserver(fitLabels);
+    fitBars();
+    const observer = new ResizeObserver(fitBars);
     observer.observe(area);
     return () => observer.disconnect();
   }, [mode, rail, runs, tasks, computer]);
 
-  // Position the floating details box inside the panel/card bounds and keep room at the bottom on the rail.
+  // Position the floating details box inside the panel/card bounds and keep room at the bottom.
   useLayoutEffect(() => {
     const root = rootRef.current;
     const tip = tipRef.current;
@@ -335,7 +378,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, computer, poin
   const blockHandlers = (blockKey: string) => ({
     "data-block-key": blockKey,
     onPointerEnter: (event: ReactPointerEvent<HTMLElement>) => {
-      if (pinned) return;
+      if (pinned || menuOpen) return;
       anchorEl.current = event.currentTarget;
       setHoverKey(blockKey);
     },
@@ -344,7 +387,11 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, computer, poin
       setHoverKey((current) => (current === blockKey ? null : current));
     },
     onFocus: (event: FocusEvent<HTMLElement>) => {
-      if (pinned) return;
+      if (suppressFocusEl.current === event.currentTarget) {
+        suppressFocusEl.current = null;
+        return;
+      }
+      if (pinned || menuOpen) return;
       anchorEl.current = event.currentTarget;
       setHoverKey(blockKey);
     },
@@ -353,6 +400,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, computer, poin
       setHoverKey((current) => (current === blockKey ? null : current));
     },
     onClick: (event: ReactPointerEvent<HTMLButtonElement> | React.MouseEvent<HTMLButtonElement>) => {
+      if (menuOpen) return;
       anchorEl.current = event.currentTarget;
       setHoverKey(null);
       setPinKey((current) => (current === blockKey ? null : blockKey));
@@ -360,10 +408,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, computer, poin
   });
 
   const renderRoom = () => {
-    const lane = (label: string, sectionRuns: Run[], field: RestKind, showRest: boolean) => {
-      const cap = computer ? (field === "cpu" ? computer.cpu : computer.memoryBytes) : null;
-      const layout = barSegments(sectionRuns, field, cap);
-      const hasRemainder = showRest && layout.scaledToCapacity && layout.totalAsked < layout.scale;
+    const lane = (label: string, layout: ReturnType<typeof barSegments>, field: RestKind, hasRemainder: boolean) => {
       const summary = layout.scaledToCapacity
         ? field === "cpu"
           ? `${round2(layout.totalAsked)} of ${round2(layout.scale)}`
@@ -375,7 +420,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, computer, poin
       return (
         <div className="hrq-lane" key={`${label}-${field}`}>
           <span className="hrq-lane-l">{label}</span>
-          <div className={`hrq-bar${layout.overflows ? " hrq-bar-wrap" : ""}`}>
+          <div className="hrq-bar" data-overflows={layout.overflows ? "true" : undefined}>
             {layout.segments.map(({ run, fraction }) => {
               const blockKey = keysByRun.get(run)!;
               const task = tasks.get(run.taskId);
@@ -419,6 +464,9 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, computer, poin
       );
     };
 
+    const cpuWaiting = barSegments(waiting, "cpu", computer?.cpu ?? null);
+    const memWaiting = barSegments(waiting, "memoryBytes", computer?.memoryBytes ?? null);
+
     return (
       <>
         {!rail && computer && (
@@ -437,15 +485,15 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, computer, poin
         <SectionHeading name="Running" count={live.length} />
         {running.length === 0 ? <Empty>{NOTHING_RUNNING}</Empty> : (
           <>
-            {lane("processors", running, "cpu", true)}
-            {lane("memory", running, "memoryBytes", true)}
+            {lane("processors", cpuRunning, "cpu", hasCpuRest)}
+            {lane("memory", memRunning, "memoryBytes", hasMemRest)}
           </>
         )}
         <SectionHeading name="Waiting" count={waiting.length} order={!rail ? "longest wait first" : undefined} />
         {waiting.length === 0 ? <Empty>{NOTHING_WAITING}</Empty> : (
           <>
-            {lane("processors", waiting, "cpu", false)}
-            {lane("memory", waiting, "memoryBytes", false)}
+            {lane("processors", cpuWaiting, "cpu", false)}
+            {lane("memory", memWaiting, "memoryBytes", false)}
           </>
         )}
         {!rail && (
@@ -526,7 +574,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, computer, poin
       const start = Math.max(a, from);
       const finish = Math.min(Math.max(start, b), end);
       const width = Math.max(0.8, ((finish - start) / span) * 100);
-      const left = Math.min(xPct(start), 100 - width);
+      const left = Math.max(0, Math.min(xPct(start), 100 - Math.max(width, 2)));
       return { left: `${left}%`, width: `${width}%` };
     };
     const firstTick = Math.ceil((from + 2 * MINUTE) / FIVE_MINUTES) * FIVE_MINUTES;
@@ -540,6 +588,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, computer, poin
       const endedRun = run.exitedAt !== undefined;
       const lit = activeKey === blockKey;
       const startedAt = run.admitted ?? run.joined;
+      const runEnd = run.exitedAt ?? end;
       const label = runAriaLabel(run, task, now);
       return (
         <div className="hrq-tl-row" key={blockKey}>
@@ -554,7 +603,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, computer, poin
                 {startedAt - run.joined >= 30_000 && startedAt > from && (
                   <button
                     type="button"
-                    className={`hrq-sg wait${run.joined < from ? " cut" : ""}${lit ? " lit" : ""}`}
+                    className={`hrq-sg wait${run.joined < from ? " cut" : ""}${endedRun ? " hrq-ended" : ""}${lit ? " lit" : ""}`}
                     style={rangeStyle(run.joined, startedAt)}
                     aria-label={label}
                     {...blockHandlers(blockKey)}
@@ -563,7 +612,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, computer, poin
                 <button
                   type="button"
                   className={`hrq-sg run${startedAt < from ? " cut" : ""}${endedRun ? " hrq-ended" : ""}${lit ? " lit" : ""}`}
-                  style={rangeStyle(startedAt, end)}
+                  style={rangeStyle(startedAt, runEnd)}
                   aria-label={label}
                   {...blockHandlers(blockKey)}
                 />

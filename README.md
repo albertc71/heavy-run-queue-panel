@@ -65,22 +65,6 @@ still shows an older version. If you are updating from 1.0.0, remove `request-gr
 
 ## What it does
 
-- **Running.** One row per task under `Running`, with the count of live runs. A task with
-  several runs shows a `×N` count and its longest run. A run whose program has ended follows as
-  a dimmed row marked `ended`.
-- **Waiting.** One row per task under `Waiting`, longest wait first, up to three tasks. A task
-  with several waits shows a `×N` count and its longest wait, and any other tasks sit behind
-  **Show all N waiting tasks**. The panel does not predict who starts next: Infinitary ranks
-  waits by task priority, then the least memory the task already holds, then arrival (see
-  [heavy runs](https://github.com/infinitary-labs/infinitary-apps/blob/v0.8.19/docs/heavy-runs.md)).
-- **Rows you can open.** Each row shows a status dot, the task's priority mark (`Urgent`,
-  `High`, `Normal` or `Low`), its key and a short title. Click a row to open the task. A run
-  whose task record cannot be found says `Closed task`, never a raw id, and a closed task that
-  is found keeps its key and title and says `closed`. Rest on a priority mark to read its name.
-- **Notes on a wait.** A waiting run can say when it was first in line and why it did not start
-  then: only so many processors and GB were free, the computer was low on memory, or Infinitary
-  could not tell how much was free. It can also say `Asked N times since` a time. A note is what
-  was recorded then, not a prediction.
 - **How runs are shown.** The chart button in the panel's title row, between the clock and
   **Show details**, opens **How runs are shown** with four views and a **Show in** placement
   choice:
@@ -90,17 +74,35 @@ still shows an older version. If you are updating from 1.0.0, remove `request-gr
     be read right now, the bars scale to what the runs asked for and say so.
   - **Tiles.** Draws one block per run, grown by the memory it asked for.
   - **Timeline.** Draws one lane per run over the last 15 minutes, with dashed waiting time,
-    filled running time (faded at the left when started earlier) and diamond markers where a
-    waiting run was first in line with no room.
-  - **Table.** Groups runs by task, showing up to three waiting tasks on the rail behind **Show
-    all N waiting tasks**, and full details in the card.
+    filled running time (ended at the recorded exit time when its program ended, and faded at
+    the left when started earlier) and diamond markers where a waiting run was first in line
+    with no room.
+  - **Table.** Groups runs by task: on the rail, up to three waiting tasks sit above **Show all N
+    waiting tasks**, and in the full list each task gets its own block.
   - **Show in.** Choose **Rail and full list** (default), **Full list only**, or **Rail only**
     to pick where the selected block view appears while the other surface keeps the table.
   - **Block details.** Hover over or focus any block in Room map, Tiles or Timeline to see its
     task key, title, priority, running or waiting status, what it asked for, its share of this
     computer, when it joined and started, time in line before starting and any wait note. Click
-    or press Enter on a block to keep the details open with **Open task** and, in the full list,
-    **Ask to start sooner**; press Escape or click elsewhere to close.
+    or press Enter on a block to keep the details open with **Open task** (for open tasks) and,
+    in the full list, **Ask to start sooner**; press Escape or click elsewhere to close.
+- **Running and Waiting.** Under `Running`, the count shows live runs; any run whose program has
+  ended appears dimmed and marked `ended`. Under `Waiting`, runs stay in arrival order (longest
+  wait first). The panel does not predict who starts next: Infinitary ranks waits by task
+  priority, then the least memory the task already holds, then arrival (see
+  [heavy runs](https://github.com/infinitary-labs/infinitary-apps/blob/v0.8.19/docs/heavy-runs.md)).
+  In **Table** view, runs are grouped into one row per task (with a `×N` count for multiple runs),
+  and the rail lists up to three waiting tasks behind **Show all N waiting tasks**; in **Room map**,
+  **Tiles** and **Timeline**, each run draws its own block.
+- **Tasks you can open.** Each row or block shows the task's priority (`Urgent`, `High`,
+  `Normal` or `Low`), its key and title (shortened on the rail). Active tasks can be opened from
+  a Table row or from a block's pinned **Open task** button. A run whose task record cannot be
+  found says `Closed task`, never a raw id, and a closed task that is found keeps its key and
+  title and notes that it is closed without an open action.
+- **Notes on a wait.** A waiting run can say when it was first in line and why it did not start
+  then: only so many processors and GB were free, the computer was low on memory, or Infinitary
+  could not tell how much was free. It can also say `Asked N times since` a time. A note is what
+  was recorded then, not a prediction.
 - **The full list.** **Show details**, the list button in the panel's title row, or **Show all N
   waiting tasks** opens `Heavy-run queue · this computer` in the active view for the full list.
   In Table view, each task gets a block with each run's `asked for` and `running for` or
@@ -119,8 +121,8 @@ still shows an older version. If you are updating from 1.0.0, remove `request-gr
   closes the choice, while a title edit or a new recorded version of its work does not. An open
   choice closes after one minute. **Skip the wait for this version only** asks for
   whatever recorded version the task has when you send the message.
-- **How often it checks.** The clock button in the panel's title row, beside **Show details**,
-  opens **How often to check**. Choose **Check every 5 seconds** to use the default, or enter
+- **How often it checks.** The clock button in the panel's title row, before the chart button
+  and **Show details**, opens **How often to check**. Choose **Check every 5 seconds** to use the default, or enter
   any number of seconds above zero and press **Save**. Fractions such as `2.5` work. The
   panel remembers your choice, including an earlier setting of 15, 30 or 60 seconds. The
   clock shows while the panel is open. A change to the saved line also shows up about a

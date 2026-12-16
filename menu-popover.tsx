@@ -1,11 +1,13 @@
 import type { PanelAskVia, PanelProps } from "@infinitary/contracts";
 import { focusWithRing, usePopoverPresence } from "@infinitary/ui";
-import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 /** The menu's place in the frame: under the header's buttons, its right edge near the panel's. */
 export const MENU_TOP = 4;
 export const MENU_RIGHT = 10;
 export const MENU_EDGE = 8;
+
+export type HeaderMenuId = "pace" | "view";
 
 /** Closed from the keyboard, focus goes to the panel's first interactive item or foot button. */
 export function focusPanel(root: HTMLElement | null) {
@@ -21,77 +23,86 @@ export function Check() {
   );
 }
 
-/** Shared open/close, outside-click, Escape, blur debounce and height-fit behavior for header menus. */
-export function useHeaderMenu({ asks, askId, root, menu, onOpen }: {
-  asks: PanelProps["asks"];
-  askId: string;
-  root: RefObject<HTMLDivElement | null>;
-  menu: RefObject<HTMLDivElement | null>;
-  onOpen?: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [asked, setAsked] = useState(0);
-  // The button is the app's, outside this frame, so focus has nowhere to go back to there.
-  const noTrigger = useRef<HTMLElement>(null);
-  const drawn = usePopoverPresence(open, menu, noTrigger);
-  const openNow = useRef(open);
-  openNow.current = open;
-  const closedByBlurAt = useRef(0);
-  const onOpenRef = useRef(onOpen);
-  onOpenRef.current = onOpen;
+/** Single owner for header asks and panel minHeight across both header menus. */
+export function useHeaderMenus(asks: PanelProps["asks"], root: RefObject<HTMLDivElement | null>) {
+  const [active, setActive] = useState<HeaderMenuId | null>(null);
+  const [asked, setAsked] = useState<{ id: HeaderMenuId | null; seq: number }>({ id: null, seq: 0 });
+  const activeRef = useRef<HeaderMenuId | null>(active);
+  activeRef.current = active;
+  const closedByBlur = useRef<{ id: HeaderMenuId | null; at: number }>({ id: null, at: 0 });
+  const boxes = useRef<Partial<Record<HeaderMenuId, HTMLElement | null>>>({});
+  const heights = useRef<Record<HeaderMenuId, number>>({ pace: 0, view: 0 });
 
-  // A press on a header button is outside this frame, so it blurs the frame and closes
-  // an open menu before the ask arrives. That click must not reopen the same menu.
+  const applyHeight = useCallback(() => {
+    const element = root.current;
+    if (!element) return;
+    const needed = Math.max(heights.current.pace, heights.current.view);
+    element.style.minHeight = needed > 0 ? `${MENU_TOP + needed + MENU_EDGE}px` : "";
+  }, [root]);
+
+  const registerHeight = useCallback((id: HeaderMenuId, node: HTMLElement | null) => {
+    boxes.current[id] = node;
+    if (!node) {
+      heights.current[id] = 0;
+      applyHeight();
+    }
+  }, [applyHeight]);
+
+  const registerPace = useCallback((node: HTMLElement | null) => registerHeight("pace", node), [registerHeight]);
+  const registerView = useCallback((node: HTMLElement | null) => registerHeight("view", node), [registerHeight]);
+
+  useEffect(() => {
+    const observer = new ResizeObserver(() => {
+      heights.current.pace = boxes.current.pace?.offsetHeight ?? 0;
+      heights.current.view = boxes.current.view?.offsetHeight ?? 0;
+      applyHeight();
+    });
+    for (const id of ["pace", "view"] as const) {
+      const node = boxes.current[id];
+      if (node) {
+        heights.current[id] = node.offsetHeight;
+        observer.observe(node);
+      }
+    }
+    applyHeight();
+    return () => observer.disconnect();
+  }, [active, applyHeight]);
+
+  // One asks listener ensures an early buffered press for either menu is never dropped by the other.
   useEffect(
     () =>
       asks.subscribe((button: string, via: PanelAskVia) => {
-        if (button !== askId) {
-          setOpen(false);
+        if (button !== "pace" && button !== "view") return;
+        const blurredSame = closedByBlur.current.id === button && Date.now() - closedByBlur.current.at < 400;
+        if (via === "click" && (activeRef.current === button || blurredSame)) {
+          setActive(null);
           return;
         }
-        if (via === "click" && (openNow.current || Date.now() - closedByBlurAt.current < 400)) {
-          setOpen(false);
-          return;
-        }
-        onOpenRef.current?.();
-        setOpen(true);
-        setAsked((n) => n + 1);
+        closedByBlur.current = { id: null, at: 0 };
+        setActive(button);
+        setAsked((prev) => ({ id: button, seq: prev.seq + 1 }));
       }),
-    [asks, askId],
+    [asks],
   );
 
-  // The floating menu doesn't size the frame. Keep room for it on a narrow rail.
-  useLayoutEffect(() => {
-    const box = menu.current;
-    const element = root.current;
-    if (!drawn || !box || !element) return;
-    const fit = () => { element.style.minHeight = `${MENU_TOP + box.offsetHeight + MENU_EDGE}px`; };
-    fit();
-    const observer = new ResizeObserver(fit);
-    observer.observe(box);
-    return () => {
-      observer.disconnect();
-      element.style.minHeight = "";
-    };
-  }, [drawn, root, menu]);
-
   useEffect(() => {
-    if (!open) return;
+    if (!active) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        // The menu owns this Escape, so nothing behind it closes as well.
-        event.preventDefault();
-        event.stopPropagation();
-        setOpen(false);
-        focusPanel(root.current);
-      }
+      if (event.key !== "Escape") return;
+      // The menu owns this Escape, so nothing behind it closes as well.
+      event.preventDefault();
+      event.stopPropagation();
+      setActive(null);
+      focusPanel(root.current);
     };
     const onDown = (event: PointerEvent) => {
-      if (!menu.current?.contains(event.target as Node)) setOpen(false);
+      const target = event.target as Node;
+      if (boxes.current[active]?.contains(target)) return;
+      setActive(null);
     };
     const onBlur = () => {
-      closedByBlurAt.current = Date.now();
-      setOpen(false);
+      closedByBlur.current = { id: activeRef.current, at: Date.now() };
+      setActive(null);
     };
     document.addEventListener("keydown", onKey, true);
     document.addEventListener("pointerdown", onDown);
@@ -101,7 +112,23 @@ export function useHeaderMenu({ asks, askId, root, menu, onOpen }: {
       document.removeEventListener("pointerdown", onDown);
       window.removeEventListener("blur", onBlur);
     };
-  }, [open, root, menu]);
+  }, [active, root]);
 
-  return { open, setOpen, drawn, asked, openNow };
+  useEffect(() => () => {
+    if (root.current) root.current.style.minHeight = "";
+  }, [root]);
+
+  return {
+    active,
+    asked,
+    menuOpen: active !== null,
+    close: () => setActive(null),
+    register: { pace: registerPace, view: registerView },
+  };
+}
+
+export function useMenuPresence(open: boolean, menu: RefObject<HTMLDivElement | null>) {
+  // The button is the app's, outside this frame, so focus has nowhere to go back to there.
+  const noTrigger = useRef<HTMLElement>(null);
+  return usePopoverPresence(open, menu, noTrigger);
 }

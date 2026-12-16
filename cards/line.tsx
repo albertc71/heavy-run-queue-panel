@@ -85,7 +85,8 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
   const now = useMinute();
   const viewSetting = useViewSetting(store);
   const mode = activeViewFor(viewSetting, "list");
-  const computer = useComputerSize(reads, mode === "room");
+  const unreadable = !!line && "unreadable" in line;
+  const computer = useComputerSize(reads, mode === "room" && !unreadable && runs.length > 0);
   const { live, ended, waiting } = sections(runs);
   const asks = new Map(targets(tasks.values(), waiting).map((target) => [target.task.id, target]));
   const stale = line ? staleLabel(line.at, now) : undefined;
