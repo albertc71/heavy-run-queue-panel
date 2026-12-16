@@ -94,7 +94,7 @@ function RunDetails({ run, task, now, computer, pinned, rail, point, target, ask
 }) {
   const key = task?.key || CLOSED_TASK;
   const closed = task?.status === "done" || task?.status === "dropped";
-  // Open task searches active board rows only; closed tasks cannot be opened from here.
+  // tasks.detail can supply a closed record even after it leaves the active host board required by point.openTask.
   const canOpen = !!task && !closed;
   const running = run.state === "running";
   const startedAt = run.admitted ?? run.joined;
@@ -588,7 +588,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       const rawLeft = xPct(start);
       if (finish >= end) {
         const width = Math.max(0.8, 100 - rawLeft);
-        return { left: `${100 - width}%`, width: `${width}%` };
+        return { right: 0, width: `${width}%` };
       }
       const width = Math.max(0.8, ((finish - start) / span) * 100);
       const left = Math.min(rawLeft, Math.max(0, 100 - width));

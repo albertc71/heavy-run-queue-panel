@@ -97,14 +97,15 @@ still shows an older version. If you are updating from 1.0.0, remove `request-gr
   **Tiles** and **Timeline**, each run draws its own block.
 - **Tasks you can open.** In **Table** view, each row shows the task's priority mark (`Urgent`,
   `High`, `Normal` or `Low`), its key and title (shortened on the rail), and clicking a row or
-  task key opens the task (including known closed tasks, which keep their key and title marked
-  `closed`). In **Tiles**, each block shows the priority mark and key (plus a short title in the
-  full list); in **Timeline**, each lane lists the key (plus a short title in the full list);
-  in **Room map**, blocks show the task key when space allows and show the full title, priority
-  and details on hover, focus or click. In block details (**Room map**, **Tiles** and
-  **Timeline**), active tasks get **Open task** when pinned while closed records keep their
-  details without an open button. A run whose task record cannot be found says `Closed task`,
-  never a raw id.
+  task key opens the task when it is on the host board (a closed task retrieved from task details
+  still keeps its key and title marked `closed`, even without a board entry to open). In
+  **Tiles**, each block shows the priority mark and key (plus a short title in the full list); in
+  **Timeline**, each lane lists the key (plus a short title in the full list); in **Room map**,
+  blocks show the task key when space allows and show the full title, priority and details on
+  hover, focus or click. In block details (**Room map**, **Tiles** and **Timeline**), active
+  tasks get **Open task** when pinned while closed records keep their key and title details
+  without an open button. A run whose task record cannot be found says `Closed task`, never a raw
+  id.
 - **Notes on a wait.** A waiting run can say when it was first in line and why it did not start
   then: only so many processors and GB were free, the computer was low on memory, or Infinitary
   could not tell how much was free. It can also say `Asked N times since` a time. A note is what
@@ -147,8 +148,8 @@ slightly behind the clock that took it.
 ## Keys and commands
 
 Tab reaches the panel's blocks, buttons, priority marks and task keys. Enter or Space presses a
-button or pins a block's details open, and Enter on a task key in the full list opens that
-task's record. In **How runs are shown**, use Up or Down arrows or Tab to move between views and
+button or pins a block's details open, and Enter on an open task key in the full list opens that
+task's record when it is on the host board. In **How runs are shown**, use Up or Down arrows or Tab to move between views and
 placement choices, and Enter or Space to save. In **How often to check**,
 use Tab or Shift+Tab to move between the default, the seconds field and **Save**. Enter in the
 field saves the interval. Escape closes either menu without saving or closes open block details,
