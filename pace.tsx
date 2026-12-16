@@ -102,6 +102,7 @@ export function PaceMenu({ store, invoke }: Pick<PanelProps, "store" | "invoke">
     <>
       <IconButton
         ref={trigger}
+        className="hrq-dots"
         label={PACE_BUTTON}
         size={24}
         tone="quiet"
