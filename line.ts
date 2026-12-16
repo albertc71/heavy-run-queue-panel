@@ -14,8 +14,10 @@ export type Run = {
   /** Times its task asked for a run of this size since one last started; only 2 or more. */
   tries?: number;
   firstAsked?: number;
-  /** When it was first in line and there was no room, and why. */
+  /** When it was first in line but could not start, and why. */
   block?: Block;
+  /** Runs ranked ahead when this wait joined, not its current place. */
+  aheadAtJoin?: number;
 };
 
 export type Block = { at: number; free: Demand | null; pressure?: "warning" | "critical" };

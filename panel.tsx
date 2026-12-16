@@ -25,6 +25,7 @@ import {
   notes,
   rowAge,
   shortName,
+  size,
   staleLabel,
 } from "./words.ts";
 
@@ -44,7 +45,10 @@ function TaskRow({ group, task, tone, now, open }: {
   const time = [tone === "idle" ? ENDED : rowAge(group.runs, now), closed && CLOSED].filter(Boolean).join(" ");
   const count = group.runs.length > 1 ? `${group.runs.length} runs` : "";
   const lead = group.runs.reduce((best, run) => (openSince(run) < openSince(best) ? run : best));
-  const hint = useRestLabel([task?.title, ...notes(lead)].filter(Boolean).join(" · "), { fact: true });
+  const details = tone === "ring" && group.runs.length > 1
+    ? group.runs.map((run) => `${size(run.demand)}: ${notes(run).join(" ")}`)
+    : notes(lead);
+  const hint = useRestLabel([task?.title, ...details].filter(Boolean).join(" · "), { fact: true });
   return (
     <div className={tone === "idle" ? "hrq-row hrq-ended" : "hrq-row"}>
       <span className="hrq-mark" onClick={open}>{task && <PriorityMark task={task} />}</span>
@@ -54,7 +58,7 @@ function TaskRow({ group, task, tone, now, open }: {
         className="hrq-run"
         disabled={!open}
         onClick={open}
-        aria-label={[key, title, priorityOf(task), count, time, ...notes(lead)].filter(Boolean).join(". ")}
+        aria-label={[key, title, priorityOf(task), count, time, ...details].filter(Boolean).join(". ")}
       >
         <StatusDot tone={tone} label={tone} />
         <span />

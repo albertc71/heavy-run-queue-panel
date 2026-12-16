@@ -8,6 +8,7 @@ type Entry = {
   demand: Demand | null;
   capacity: unknown;
   pressure: unknown;
+  ahead?: number;
 };
 
 /** A damaged time still names its run, so an older block does not come back. A time that does not round-trip is damaged. */
@@ -40,6 +41,7 @@ function parse(text: string): Entry[] {
       demand: asDemand(entry.demand),
       capacity: entry.capacity,
       pressure: entry.pressure,
+      ahead: typeof entry.ahead === "number" && Number.isSafeInteger(entry.ahead) && entry.ahead >= 0 ? entry.ahead : undefined,
     });
   }
   return entries;
@@ -111,12 +113,16 @@ export function withJournal(runs: Run[], text: string, readAt: number): { runs: 
     runs: runs.map((run) => {
       if (!run.id) return run;
       const exitedAt = run.state === "running" ? exited.get(`${run.id}\0${run.taskId}`) : undefined;
-      const block = run.state === "waiting" ? blockOf(last.get(run.id), run, readAt) : undefined;
+      const observed = run.state === "waiting" ? last.get(run.id) : undefined;
+      const block = blockOf(observed, run, readAt);
+      const aheadAtJoin = observed?.event === "wait" && observed.at >= run.joined && observed.at <= readAt
+        && sameSize(observed, run) ? observed.ahead : undefined;
       const asked = triesOf(run, lines);
       return {
         ...run,
         ...(exitedAt !== undefined ? { exitedAt } : {}),
         ...(block ? { block } : {}),
+        ...(aheadAtJoin !== undefined ? { aheadAtJoin } : {}),
         ...(asked ?? {}),
       };
     }),

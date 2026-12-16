@@ -166,6 +166,10 @@ export function notes(run: Run): string[] {
     const why = pressure ? "the computer was low on memory"
       : free ? `only ${processors(free.cpu)} and ${gb(free.memoryBytes)} were free` : "Infinitary could not tell how much was free";
     out.push(`First in line at ${clock(at)}, but ${why}.`);
+  } else if (run.state === "waiting") {
+    const ahead = run.aheadAtJoin ?? 0;
+    out.push(ahead === 1 ? "One run was ahead when this run joined."
+      : ahead > 1 ? `${ahead} runs were ahead when this run joined.` : "No wait reason is available.");
   }
   if (run.tries) out.push(`Asked ${run.tries} times${run.firstAsked ? ` since ${clock(run.firstAsked)}` : ""}.`);
   return out;
