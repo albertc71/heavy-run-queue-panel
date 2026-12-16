@@ -76,7 +76,7 @@ still shows an older version. If you are updating from 1.0.0, remove `request-gr
   - **Timeline.** Draws one lane per run over the last 15 minutes, with dashed waiting time,
     filled running time (ended at the recorded exit time when its program ended, and faded at
     the left when started earlier) and diamond markers where a waiting run was first in line
-    with no room.
+    but could not start.
   - **Table.** Groups runs by task: on the rail, up to three waiting tasks sit above **Show all N
     waiting tasks**, and in the full list each task gets its own block.
   - **Show in.** Choose **Rail and full list** (default), **Full list only**, or **Rail only**
@@ -106,10 +106,12 @@ still shows an older version. If you are updating from 1.0.0, remove `request-gr
   tasks get **Open task** when pinned while closed records keep their key and title details
   without an open button. A run whose task record cannot be found says `Closed task`, never a raw
   id.
-- **Notes on a wait.** A waiting run can say when it was first in line and why it did not start
-  then: only so many processors and GB were free, the computer was low on memory, or Infinitary
-  could not tell how much was free. It can also say `Asked N times since` a time. A note is what
-  was recorded then, not a prediction.
+- **Notes on a wait.** A waiting run says when it was first in line and why it did not start
+  then, if recorded: only so many processors and GB were free, the computer was low on memory,
+  or Infinitary could not tell how much was free. Without a recorded block, the note says how
+  many runs were ahead when it joined, if known and above zero. Otherwise it says no wait reason
+  is available. It can also say `Asked N times since` a time. Notes show recorded observations,
+  not current rank or a prediction.
 - **The full list.** **Show details**, the list button in the panel's title row, or **Show all N
   waiting tasks** opens `Heavy-run queue · this computer` in the active view for the full list.
   In Table view, each task gets a block with each run's `asked for` and `running for` or

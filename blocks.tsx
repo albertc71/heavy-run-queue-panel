@@ -684,7 +684,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
           <div className="hrq-legend">
             <span><i className="run" />running</span>
             <span><i className="wait" />in line</span>
-            <span><i className="blk" />first in line, no room</span>
+            <span><i className="blk" />could not start at the front</span>
           </div>
         )}
       </>
