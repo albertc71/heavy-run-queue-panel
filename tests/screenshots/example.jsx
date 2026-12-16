@@ -1,0 +1,112 @@
+import inter from "@fontsource-variable/inter/files/inter-latin-wght-normal.woff2";
+import mono from "@fontsource/jetbrains-mono/files/jetbrains-mono-latin-400-normal.woff2";
+import { createRoot } from "react-dom/client";
+import { useState } from "react";
+import Panel from "../../panel.tsx";
+import LineCard from "../../cards/line.tsx";
+import { LINE_KEY } from "../../line.ts";
+import manifest from "../../manifest.json";
+import styles from "./frame.css";
+
+const GB = 2 ** 30;
+const ago = (minutes) => Date.now() - minutes * 60_000;
+const demand = (cpu, gb) => ({ cpu, memoryBytes: gb * GB });
+const task = (key, title, shortTitle, priority, status = "active") =>
+  ({ id: key, key, title, shortTitle, priority, status });
+
+const tasks = [
+  task("APP-7", "Build the desktop app", "Desktop build", 1),
+  task("DOC-2", "Render the guide preview", "Guide preview", 2),
+  task("QA-12", "Run the browser tests", "Browser tests", 1),
+  task("WEB-3", "Check the new checkout page", "Checkout", 0),
+  task("API-8", "Check the import service", "Imports", 2),
+  task("OPS-4", "Package the sample project", "Packaging", 3),
+];
+const closed = task("UI-5", "Compare the layouts", "Layout check", 2, "done");
+const line = {
+  at: Date.now(),
+  runs: [
+    { id: "a", taskId: "APP-7", state: "running", joined: ago(19), admitted: ago(17), demand: demand(4, 6) },
+    { id: "b", taskId: "DOC-2", state: "running", joined: ago(10), admitted: ago(7), demand: demand(2, 3) },
+    { id: "c", taskId: "UI-5", state: "running", joined: ago(14), admitted: ago(12), exitedAt: ago(3), demand: demand(1, 1) },
+    { id: "d", taskId: "QA-12", state: "waiting", joined: ago(13), demand: demand(3, 4),
+      block: { at: ago(10), free: demand(1, 2) }, tries: 3, firstAsked: ago(24) },
+    { id: "e", taskId: "QA-12", state: "waiting", joined: ago(9), demand: demand(2, 2) },
+    { id: "f", taskId: "WEB-3", state: "waiting", joined: ago(6), demand: demand(3, 4) },
+    { id: "g", taskId: "API-8", state: "waiting", joined: ago(4), demand: demand(1, 2) },
+    { id: "h", taskId: "OPS-4", state: "waiting", joined: ago(2), demand: demand(2, 3) },
+  ],
+};
+const observation = { cpu: { logicalCpus: 12 }, memory: { totalBytes: 16 * GB } };
+const resources = { computers: [{ computerId: null, reading: { status: "fresh", observation } }] };
+
+const saved = new Map([[LINE_KEY, line]]);
+const listeners = new Set();
+const store = {
+  async get(key) { return saved.get(key); },
+  async set(key, value) {
+    saved.set(key, value);
+    for (const notify of listeners) notify(key);
+  },
+  subscribe(notify) {
+    listeners.add(notify);
+    return () => listeners.delete(notify);
+  },
+};
+const reads = {
+  subscribe(name, args, receive) {
+    if (name === "computers.resources") args(resources);
+    else if (name === "tasks.board") receive({ tasks });
+    else if (name === "tasks.detail" && args.id === closed.id) receive(closed);
+    else throw new Error(`Unexpected read: ${name}`);
+    return () => {};
+  },
+};
+async function invoke(name) {
+  if (name === "read") return line;
+  throw new Error(`Unexpected command: ${name}`);
+}
+
+let press;
+const asks = { subscribe(listener) { press = listener; return () => { press = undefined; }; } };
+const icons = {
+  clock: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M12 6v6l4 2",
+  chart: "M3 3v18h18 M8 17v-4 M13 17V5 M18 17V9",
+  list: "M3 6h1 M8 6h13 M3 12h1 M8 12h13 M3 18h1 M8 18h13",
+  down: "M6 9l6 6 6-6",
+};
+function Icon({ name }) {
+  return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><path d={icons[name]} /></svg>;
+}
+
+function Example() {
+  const [card, show] = useState(null);
+  const props = { store, reads, invoke, point: {}, asks, cards: { emit: show } };
+  return <>
+    <style>{styles}</style>
+    <aside id="rail">
+      <header>{manifest.title}
+        {manifest.header.map(({ id, label, icon, emits }) => (
+          <button key={id} aria-label={label} onClick={() => emits ? show(manifest.cards[emits]) : press(id, "click")}>
+            <Icon name={icon} />
+          </button>
+        ))}
+        <Icon name="down" />
+      </header>
+      <section><Panel {...props} /></section>
+    </aside>
+    {card && <article id="list">
+      <header>{card.title}<span>×</span></header>
+      <section><LineCard {...props} /></section>
+    </article>}
+  </>;
+}
+
+// The panel measures labels on mount to hide ones that do not fit in a bar.
+async function mount() {
+  document.fonts.add(await new FontFace("Inter", `url(${inter})`, { weight: "100 900" }).load());
+  document.fonts.add(await new FontFace("JetBrains Mono", `url(${mono})`).load());
+  createRoot(document.getElementById("root")).render(<Example />);
+}
+
+mount();
