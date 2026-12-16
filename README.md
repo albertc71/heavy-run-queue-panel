@@ -26,7 +26,8 @@ personal panels folder (`fleet/personal` inside Infinitary's data folder):
 Copy `manifest.json`, `panel.tsx`, `server.ts`, `line.ts`, `journal.ts`, `words.ts`, `use-line.ts`,
 `pace.tsx`, `priority-mark.tsx`, `queue.css`, the `cards/` folder and `LICENSE`, which the MIT
 license asks every copy to keep. The `docs/` and `tests/` folders and this README can stay out.
-If the panel does not appear on its own, quit and reopen Infinitary.
+The panel stays hidden on the rail while nothing runs or waits; if a heavy run is active or
+waiting and the panel still does not appear on its own, quit and reopen Infinitary.
 
 Read `server.ts` before you copy it in or ask Infinitary to build it. Infinitary does not check a
 personal panel's code, and this one runs inside the app as your own code. It reads two files in
@@ -68,9 +69,10 @@ still shows an older version. If you are updating from 1.0.0, remove `request-gr
   check** with four choices: **Check every 5 seconds** (`Default`), **Check every 15 seconds**,
   **Check every 30 seconds** and **Check every minute**. A change to the saved line also shows up
   about a second later. **Last read at** appears only when a reading is more than two minutes old.
-- **Empty and unreadable states.** With no runs, the panel stays on the rail showing
-  `Nothing running` and `Nothing waiting` for two minutes, then hides itself. If `holds.json`
-  can't be read or has changed shape, the rail and full list say so.
+- **Empty and unreadable states.** If nothing is running or waiting when the panel first reads the
+  line, it stays hidden on the rail. After it has shown runs and the line empties, it stays on
+  the rail showing `Nothing running` and `Nothing waiting` for two minutes, then hides itself. If
+  `holds.json` can't be read or has changed shape, the rail and full list say so.
 
 ## Ask to start sooner
 
@@ -88,10 +90,12 @@ choices:
   <img src="docs/ask-sooner.png" alt="Ask to start sooner opened on OPS-12: three explained choices covering all 2 of its waiting runs, a warning that the computer may slow down or run out of memory, Write the message and Cancel" width="760">
 </p>
 
-The panel rereads the line and checks the board before enabling **Write the message**. Any change
-to the task, its priority or its waits closes the choice, and an open choice closes after one
-minute. **Cancel** discards it; **Write the message** places one editable line at the head of the
-main message box, and nothing is sent until you send it.
+The panel rereads the line and checks the board before enabling **Write the message**. A change
+to the task's eligibility, identity, priority or waiting runs closes the choice (a title edit or a
+new recorded work version does not), and an open choice closes after one minute. **Skip the wait
+for this version of its work** drafts an override for whatever recorded version the task has when
+you send it. **Cancel** discards it; **Write the message** places one editable line at the head of
+the main message box, and nothing is sent until you send it.
 
 ## Keys and commands
 
