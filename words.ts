@@ -14,20 +14,13 @@ export const PACE_KEY = "pace";
 /** The header button's id in manifest.json, heard as an ask. */
 export const PACE_ASK = "pace";
 export const PACE_MENU = "How often to check";
-export const PACE_LABEL = "Check every";
-export const PACE_DEFAULT = "Default";
-export const DEFAULT_PACE = 5_000;
+export const DEFAULT_SECONDS = 5;
 
-/** Choices a person can pick without typing a number, each read after Check every. The first is the default. */
-export const PACES = [
-  [5_000, "5 seconds"],
-  [15_000, "15 seconds"],
-  [30_000, "30 seconds"],
-  [60_000, "minute"],
-] as const;
-
-export function paceMs(value: unknown): number {
-  return PACES.some(([ms]) => ms === value) ? (value as number) : DEFAULT_PACE;
+/** Earlier clocks saved milliseconds. Keep new values in seconds to avoid rounding or overflowing on save. */
+export function paceSeconds(value: unknown): number | undefined {
+  const seconds = typeof value === "number" ? value / 1000
+    : value && typeof value === "object" && "seconds" in value ? value.seconds : undefined;
+  return typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0 ? seconds : undefined;
 }
 
 /** Last read at, and only once the reading is over two minutes old. A value never read has no time to show. */

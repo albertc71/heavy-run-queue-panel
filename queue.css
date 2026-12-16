@@ -39,6 +39,56 @@
   cursor: pointer;
 }
 
+.hrq-pace {
+  position: fixed;
+  z-index: 4;
+  transform-origin: top right;
+  box-sizing: border-box;
+  width: 248px;
+  padding: 6px;
+  background: var(--bg-2);
+  color: var(--fg-1);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-m);
+  box-shadow: var(--shadow-2);
+}
+.hrq-pace > button, .hrq-pace label, .hrq-save {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+}
+.hrq-pace > button {
+  justify-content: space-between;
+  width: 100%;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-s);
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.hrq-pace > button:enabled:hover { background: var(--bg-3); }
+.hrq-pace small { display: block; font-size: var(--text-xs); color: var(--fg-3); }
+.hrq-pace label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-1);
+}
+.hrq-pace label span { display: flex; gap: 6px; align-items: center; }
+@media (width < 266px) {
+  .hrq-pace label { grid-template-columns: minmax(0, 1fr) auto; }
+  .hrq-pace label span:first-child { grid-column: 1 / -1; }
+}
+.hrq-pace svg { flex: none; }
+.hrq-pace input { appearance: textfield; }
+.hrq-pace input::-webkit-inner-spin-button { appearance: none; }
+.hrq-save { justify-content: end; padding-top: 2px; }
+.hrq-save small { margin-right: auto; color: var(--warn); }
+
 .hrq-card { container-type: inline-size; color: var(--fg-2); font-size: var(--text-sm); }
 .hrq-card p { margin: 0 0 var(--space-3); }
 .hrq-card ul { margin: 0; padding: 0; list-style: none; }

@@ -5,7 +5,7 @@ import { homedir, platform } from "node:os";
 import { join } from "node:path";
 import { withJournal } from "./journal.ts";
 import { LINE_KEY, type Reading, type Run, asRuns, keptReading } from "./line.ts";
-import { PACE_KEY, paceMs } from "./words.ts";
+import { DEFAULT_SECONDS, PACE_KEY, paceSeconds } from "./words.ts";
 
 /** Infinitary's data folder: INFINITARY_DATA when set, else this system's own place for it. */
 function dataFolder(): string {
@@ -84,7 +84,7 @@ async function read(context: ServerContext): Promise<Reading> {
 
 let watcher: FSWatcher | undefined;
 let soon: ReturnType<typeof setTimeout> | undefined;
-let paceTimer: ReturnType<typeof setInterval> | undefined;
+let paceTimer: ReturnType<typeof setTimeout> | undefined;
 
 /** Reads again a second after the app changes the line, so a burst of changes is one read. */
 function follow(context: ServerContext) {
@@ -105,33 +105,50 @@ function follow(context: ServerContext) {
   }
 }
 
-function arm(context: ServerContext, ms: number) {
-  if (paceTimer) clearInterval(paceTimer);
-  paceTimer = setInterval(() => {
-    follow(context);
-    void read(context);
-  }, ms);
+function arm(context: ServerContext, seconds: number) {
+  if (paceTimer) clearTimeout(paceTimer);
+  const period = Math.max(1, Math.round(seconds * 1000));
+  function schedule(remaining: number) {
+    // Node turns a timeout beyond the signed 32-bit limit into a 1 ms timeout.
+    const delay = Math.min(remaining, 2_147_483_647);
+    const timer = setTimeout(async () => {
+      if (remaining > delay) return schedule(remaining - delay);
+      const started = Date.now();
+      try {
+        follow(context);
+        await read(context);
+      } catch (error) {
+        context.log(`Could not refresh the heavy-run queue: ${String(error)}`);
+      } finally {
+        // Don't overlap a slow read or undo a pace change made while it was running.
+        if (paceTimer === timer) schedule(Math.max(1, period - (Date.now() - started)));
+      }
+    }, delay);
+    paceTimer = timer;
+  }
+  schedule(period);
 }
 
 export const actions = {
   read: (_input: unknown, context: ServerContext) => read(context),
   pace: async (input: unknown, context: ServerContext) => {
-    const ms = paceMs(input);
-    await context.db.set(PACE_KEY, ms);
-    arm(context, ms);
-    return ms;
+    const seconds = paceSeconds(input);
+    if (seconds === undefined) throw new Error("Enter a number of seconds above 0.");
+    await context.db.set(PACE_KEY, { seconds });
+    arm(context, seconds);
   },
 };
 
 export const background: Record<string, BackgroundTask> = {
-  // The host will not run a background task faster than once a minute, so the
-  // chosen pace is this process's own timer.
+  // The host calls this at startup and every minute. Only the first call starts
+  // the clock: later calls must neither reset a long interval nor poll early.
   line: {
     everyMs: 60_000,
     run: async (context) => {
       follow(context);
-      const saved = paceMs(await context.db.get(PACE_KEY));
-      arm(context, saved);
+      if (paceTimer) return;
+      const saved = await context.db.get(PACE_KEY);
+      if (!paceTimer) arm(context, paceSeconds(saved) ?? DEFAULT_SECONDS);
       return read(context);
     },
   },
