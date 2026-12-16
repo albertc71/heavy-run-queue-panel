@@ -1,6 +1,7 @@
-import type { PanelProps, PanelTaskBoard, PanelTaskDetail } from "@infinitary/contracts";
+import type { PanelComputerResources, PanelProps, PanelStore, PanelTaskBoard, PanelTaskDetail } from "@infinitary/contracts";
 import { useEffect, useState } from "react";
 import { LINE_KEY, type Shown, shownReading } from "./line.ts";
+import { type ComputerSize, DEFAULT_VIEW, DEFAULT_WHERE, VIEW_KEY, type ViewSetting, homeComputerSize, parseViewSetting } from "./words.ts";
 
 /** The line as the server last saved it. A time ahead of this window still shows. */
 export function useLine({ store, invoke }: Pick<PanelProps, "store" | "invoke">): Shown | null {
@@ -78,4 +79,50 @@ export const PRIORITY = ["Urgent", "High", "Normal", "Low"];
 
 export function priorityOf(task?: TaskInfo): string | undefined {
   return task && PRIORITY[task.priority];
+}
+
+export type { ComputerSize };
+
+/**
+ * Subscribe to this computer's size while Room map has runs or while Tiles/Timeline block details
+ * are open; clear stale capacity as soon as the subscription stops.
+ */
+export function useComputerSize(reads: PanelProps["reads"], active: boolean): ComputerSize | null {
+  const [size, setSize] = useState<ComputerSize | null>(null);
+  useEffect(() => {
+    if (!active) {
+      setSize(null);
+      return;
+    }
+    const stop = reads.subscribe("computers.resources", (value: PanelComputerResources) => {
+      const next = homeComputerSize(value);
+      setSize((prev) => (prev && next && prev.cpu === next.cpu && prev.memoryBytes === next.memoryBytes ? prev : next));
+    });
+    return () => {
+      stop();
+      setSize(null);
+    };
+  }, [reads, active]);
+  return active ? size : null;
+}
+
+export function useViewSetting(store: PanelStore): ViewSetting {
+  const [setting, setSetting] = useState<ViewSetting>({ view: DEFAULT_VIEW, where: DEFAULT_WHERE });
+  useEffect(() => {
+    let live = true;
+    const load = () => {
+      void store.get(VIEW_KEY).then((value) => {
+        if (live) setSetting(parseViewSetting(value));
+      }).catch(() => {
+        if (live) setSetting({ view: DEFAULT_VIEW, where: DEFAULT_WHERE });
+      });
+    };
+    load();
+    const stop = store.subscribe((key) => key === VIEW_KEY && load());
+    return () => {
+      live = false;
+      stop();
+    };
+  }, [store]);
+  return setting;
 }

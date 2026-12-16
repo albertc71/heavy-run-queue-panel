@@ -13,6 +13,7 @@
     "code": true
   },
   "reads": [
+    "computers.resources",
     "tasks.board",
     "tasks.detail"
   ],
@@ -28,6 +29,11 @@
       "id": "pace",
       "icon": "clock",
       "label": "Choose how often to check"
+    },
+    {
+      "id": "view",
+      "icon": "chart",
+      "label": "Choose how runs are shown"
     },
     {
       "id": "line",

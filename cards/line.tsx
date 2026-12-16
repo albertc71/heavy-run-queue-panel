@@ -1,11 +1,24 @@
 import type { PanelProps } from "@infinitary/contracts";
 import { Empty, PanelTaskKeyText, useMinute } from "@infinitary/ui";
-import { Fragment } from "react";
+import { Fragment, useRef } from "react";
+import { BlockView } from "../blocks.tsx";
 import { type Group, byTask, openSince, sections } from "../line.ts";
 import { PriorityMark } from "../priority-mark.tsx";
 import styles from "../queue.css";
-import { type TaskInfo, useLine, useTasks } from "../use-line.ts";
-import { CLOSED_TASK, ENDED, NOTHING_RUNNING, NOTHING_WAITING, READING, UNREADABLE, age, notes, size, staleLabel } from "../words.ts";
+import { type TaskInfo, useLine, useTasks, useViewSetting } from "../use-line.ts";
+import {
+  CLOSED_TASK,
+  ENDED,
+  NOTHING_RUNNING,
+  NOTHING_WAITING,
+  READING,
+  UNREADABLE,
+  activeViewFor,
+  age,
+  notes,
+  size,
+  staleLabel,
+} from "../words.ts";
 import { useAsk } from "./ask.tsx";
 import { type Target, targets } from "./requests.ts";
 
@@ -70,9 +83,13 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
   const runs = line && "runs" in line ? line.runs : [];
   const tasks = useTasks(reads, runs.map((run) => run.taskId));
   const now = useMinute();
+  const viewSetting = useViewSetting(store);
+  const mode = activeViewFor(viewSetting, "list");
   const { live, ended, waiting } = sections(runs);
   const asks = new Map(targets(tasks.values(), waiting).map((target) => [target.task.id, target]));
   const stale = line ? staleLabel(line.at, now) : undefined;
+  const cardRoot = useRef<HTMLDivElement>(null);
+
   const list = (groups: Group[], canAsk = false) => (
     <ul>
       {groups.map((group) => (
@@ -88,9 +105,9 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
     </ul>
   );
   return (
-    <div className="hrq-card">
+    <div className="hrq-card" ref={cardRoot}>
       <style>{styles}</style>
-      {!line ? <Empty>{READING}</Empty> : "unreadable" in line ? <Empty>{UNREADABLE}</Empty> : !runs.length ? <Empty>No heavy runs right now</Empty> : (
+      {!line ? <Empty>{READING}</Empty> : "unreadable" in line ? <Empty>{UNREADABLE}</Empty> : !runs.length ? <Empty>No heavy runs right now</Empty> : mode === "table" ? (
         <>
           <p>Heavy runs, such as builds and test suites, take turns so this computer keeps enough processors and memory free. When there is room, urgent tasks go first, then tasks using the least memory, then the longest wait.</p>
           <Heading name="Running" count={live.length} time="running for" />
@@ -103,6 +120,20 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
           <Heading name="Waiting" count={waiting.length} order="longest wait first" time="waiting for" />
           {waiting.length ? list(byTask(waiting), true) : <Empty>{NOTHING_WAITING}</Empty>}
         </>
+      ) : (
+        <BlockView
+          mode={mode}
+          rail={false}
+          runs={runs}
+          tasks={tasks}
+          now={now}
+          readAt={line.at ?? now}
+          reads={reads}
+          point={point}
+          asks={asks}
+          askHost={{ invoke, reads, point }}
+          rootRef={cardRoot}
+        />
       )}
       {stale && <p className="hrq-note">{stale}</p>}
     </div>
