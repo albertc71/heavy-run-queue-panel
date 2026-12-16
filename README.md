@@ -6,11 +6,11 @@ waiting run asked for. From the full list you can ask for a waiting task to star
 
 <p align="center">
   <img src="docs/rail.png" alt="Heavy-run queue on the side rail, with a clock button and a list button in its title row: Running 1 with ENG-41 Compile bundle and a dimmed DOC-2 Index search marked ended; Waiting 6 with OPS-12 Full test suite marked ×2 and 14m, WEB-19 Narrow layout and API-8 Release notes, then Show all 5 waiting tasks" width="320">
-  <img src="docs/pace.png" alt="The clock button in the panel's title row has opened How often to check over the rail: Check every 5 seconds, marked Default and ticked, then 15 seconds, 30 seconds and every minute" width="320">
+  <img src="docs/pace.png" alt="The clock menu shows Check every 5 seconds, marked Default and ticked, then a field for a custom number of seconds and a Save button" width="320">
 </p>
 
 <p align="center">
-  <img src="docs/full-list.png" alt="The full list card with Running 1 and Waiting 6, longest wait first. Each task has a block with its asked for, running for or waiting for, and plain-word notes; OPS-12 has two runs at 14m and 9m, ENG-9 is a closed task, and waiting tasks have Ask to start sooner buttons" width="800">
+  <img src="docs/full-list.png" alt="The full list card with Running 1 and Waiting 6, longest wait first. Each task has a block with its asked for, running for or waiting for, and plain-word notes; OPS-12 has two runs at 14m and 9m, ENG-9 is a closed task, and eligible waiting tasks have outlined Ask to start sooner buttons" width="800">
 </p>
 
 <p align="center">
@@ -84,23 +84,25 @@ still shows an older version. If you are updating from 1.0.0, remove `request-gr
   counts from when the run started, and `waiting for` from when it joined the line. A run whose
   program ended says `ended`. Under 560 pixels wide, those facts stack.
 - **Ask to start sooner.** Each active task on this computer with a valid key, a priority and
-  identified waiting runs gets one button covering all its waiting runs. It offers three
-  explained choices: **Make the task urgent** (its runs go ahead of less urgent ones and still
-  wait for room; off with `Already urgent.` when it already is), **Skip the wait for this version
-  of its work** (its runs start even when the computer is full) and **Skip the wait until the
-  task ends** (every later run of the task starts even when the computer is full).
-  **Write the message** places one editable line at the head of the main message box, and
-  nothing is sent until you send it. **Cancel** drops it.
+  identified waiting runs gets one outlined button covering all its waiting runs.
+  **Make this task urgent** moves its runs ahead of less urgent ones, but they still wait for
+  room. This choice is off if the task is already urgent. **Skip the wait for this version only**
+  lets all runs for the current version start even if the computer is full. **Skip the wait
+  until the task ends** includes later versions too. **Write the message** puts a short, editable
+  request at the start of the message box. Both skip requests say you accept that the computer
+  may slow down or run out of memory. Nothing happens until you send the message. **Cancel**
+  drops the choice.
 - **Checked before you write.** The panel reads the line and the board again before it turns on
   **Write the message**. A change to the task's eligibility, identity, priority or waiting runs
   closes the choice, while a title edit or a new recorded version of its work does not. An open
-  choice closes after one minute. **Skip the wait for this version of its work** asks for
+  choice closes after one minute. **Skip the wait for this version only** asks for
   whatever recorded version the task has when you send the message.
 - **How often it checks.** The clock button in the panel's title row, beside **Show details**,
-  opens **How often to check**: **Check every 5 seconds** (the default), 15 seconds, 30
-  seconds or every minute. The clock button shows while the panel is open. A change to the
-  saved line also shows up about a second later, and **Last read at** appears only when a
-  reading is more than two minutes old.
+  opens **How often to check**. Choose **Check every 5 seconds** to use the default, or enter
+  any number of seconds above zero and press **Save**. Fractions such as `2.5` work. The
+  panel remembers your choice, including an earlier setting of 15, 30 or 60 seconds. The
+  clock shows while the panel is open. A change to the saved line also shows up about a
+  second later, and **Last read at** appears only when a reading is more than two minutes old.
 - **Empty and unreadable.** If nothing is running or waiting when the panel first reads the
   line, it stays hidden. After it has shown runs and the line empties, it shows
   `Nothing running` and `Nothing waiting` for two minutes, then hides itself. If `holds.json`
@@ -116,8 +118,9 @@ slightly behind the clock that took it.
 
 Tab reaches the panel's buttons, priority marks and task keys. Enter or Space presses a button,
 and Enter on a task key in the full list opens that task's record. In **How often to check**,
-the arrow keys move between choices, Enter or Space picks one, and Escape closes it. Either way
-the keyboard then lands on the panel's first row, or on its bottom button when no row shows.
+use Tab or Shift+Tab to move between the default, the seconds field and **Save**. Enter in the
+field saves the interval. Escape closes the menu without saving. After saving with the keyboard
+or pressing Escape, focus returns to the first row, or the bottom button if no row shows.
 
 The panel also answers the command **Show heavy-run details**, which opens the full list.
 

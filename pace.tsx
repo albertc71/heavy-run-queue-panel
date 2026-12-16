@@ -1,7 +1,7 @@
 import type { PanelAskVia, PanelProps } from "@infinitary/contracts";
-import { MenuPanel, focusWithRing, stepMenuFocus, usePopoverPresence } from "@infinitary/ui";
+import { Button, Input, focusWithRing, usePopoverPresence } from "@infinitary/ui";
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { DEFAULT_PACE, PACE_ASK, PACE_DEFAULT, PACE_KEY, PACE_LABEL, PACE_MENU, PACES, paceMs } from "./words.ts";
+import { DEFAULT_SECONDS, PACE_ASK, PACE_KEY, PACE_MENU, paceSeconds } from "./words.ts";
 
 /** The menu's place in the frame: under the header's buttons, its right edge near the panel's. */
 const TOP = 4;
@@ -14,18 +14,26 @@ function focusPanel(root: HTMLElement | null) {
   if (next) focusWithRing(next);
 }
 
-/**
- * How often the line is checked, opened from the header's clock button. The app draws that
- * button and presses it into the panel as an ask, so the menu is drawn here, at the top of
- * the panel's frame. A pick saves it.
- */
+function Check() {
+  return (
+    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M20 6 9 17l-5-5" />
+    </svg>
+  );
+}
+
+/** The header's clock lives outside the panel. Its ask opens the controls inside the frame. */
 export function PaceMenu({ store, invoke, asks, root }: Pick<PanelProps, "store" | "invoke" | "asks"> & {
   root: RefObject<HTMLDivElement | null>;
 }) {
-  const [ms, setMs] = useState(DEFAULT_PACE);
+  const [saved, setSaved] = useState(DEFAULT_SECONDS);
+  const [draft, setDraft] = useState<string>();
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const field = useRef<HTMLInputElement>(null);
+  const reset = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [asked, setAsked] = useState(0);
-  const [room, setRoom] = useState(0);
   const menu = useRef<HTMLDivElement>(null);
   // The button is the app's, outside this frame, so focus has nowhere to go back to there.
   const noTrigger = useRef<HTMLElement>(null);
@@ -33,13 +41,13 @@ export function PaceMenu({ store, invoke, asks, root }: Pick<PanelProps, "store"
   const openNow = useRef(open);
   openNow.current = open;
   const closedByBlurAt = useRef(0);
-  const pickedByKey = useRef(false);
+  const isDefault = saved === DEFAULT_SECONDS;
 
   useEffect(() => {
     let live = true;
     const load = () => {
       void store.get(PACE_KEY).then((value) => {
-        if (live) setMs(paceMs(value));
+        if (live) setSaved(paceSeconds(value) ?? DEFAULT_SECONDS);
       });
     };
     load();
@@ -60,6 +68,8 @@ export function PaceMenu({ store, invoke, asks, root }: Pick<PanelProps, "store"
           setOpen(false);
           return;
         }
+        setDraft(undefined);
+        setFailed(false);
         setOpen(true);
         setAsked((n) => n + 1);
       }),
@@ -67,22 +77,24 @@ export function PaceMenu({ store, invoke, asks, root }: Pick<PanelProps, "store"
   );
 
   useLayoutEffect(() => {
-    if (asked > 0) menu.current?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]')?.focus();
+    if (asked > 0) (isDefault ? reset : field).current?.focus();
   }, [asked]);
 
-  // The panel's frame is only as tall as what it draws, and the menu floats over it. While
-  // the menu shows, the panel keeps the menu's whole height, so the frame grows to hold it
-  // instead of cutting it off. A frame shorter than the menu caps its box, so the height is
-  // read from its content.
+  // The floating menu doesn't size the frame. Keep room for it when the field
+  // wraps on a narrow rail or a validation message adds a line.
   useLayoutEffect(() => {
     const box = menu.current;
-    const next = drawn && box ? Math.ceil(TOP + box.scrollHeight + box.offsetHeight - box.clientHeight + EDGE) : 0;
-    setRoom((held) => (held === next ? held : next));
-  });
-  useLayoutEffect(() => {
     const element = root.current;
-    if (element) element.style.minHeight = room > 0 ? `${room}px` : "";
-  }, [root, room]);
+    if (!drawn || !box || !element) return;
+    const fit = () => { element.style.minHeight = `${TOP + box.offsetHeight + EDGE}px`; };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(box);
+    return () => {
+      observer.disconnect();
+      element.style.minHeight = "";
+    };
+  }, [drawn, root]);
 
   useEffect(() => {
     if (!open) return;
@@ -93,10 +105,7 @@ export function PaceMenu({ store, invoke, asks, root }: Pick<PanelProps, "store"
         event.stopPropagation();
         setOpen(false);
         focusPanel(root.current);
-        return;
       }
-      if (event.key === "Enter" || event.key === " ") pickedByKey.current = true;
-      stepMenuFocus(menu.current, event);
     };
     const onDown = (event: PointerEvent) => {
       if (!menu.current?.contains(event.target as Node)) setOpen(false);
@@ -115,31 +124,83 @@ export function PaceMenu({ store, invoke, asks, root }: Pick<PanelProps, "store"
     };
   }, [open, root]);
 
-  const choose = (next: number) => {
-    setMs(next);
-    void invoke("pace", next).catch(() => store.get(PACE_KEY).then((value) => setMs(paceMs(value))));
-  };
+  async function choose(seconds: number | undefined, byKey: boolean) {
+    if (saving || seconds === undefined) return;
+    setSaving(true);
+    setFailed(false);
+    try {
+      await invoke("pace", { seconds });
+      setSaved(seconds);
+      setOpen(false);
+      if (byKey && openNow.current) focusPanel(root.current);
+    } catch {
+      setFailed(true);
+    } finally {
+      setSaving(false);
+    }
+  }
 
   if (!drawn) return null;
+  const value = draft ?? (isDefault ? "" : String(saved));
+  const seconds = paceSeconds({ seconds: Number(value) });
+  const invalid = draft !== undefined && seconds === undefined;
+  const error = failed ? "Couldn’t save. Try again." : invalid ? "Enter a number above 0." : "";
   return (
-    <MenuPanel
+    <div
       ref={menu}
-      label={PACE_MENU}
-      items={PACES.map(([value, words]) => ({
-        id: String(value),
-        label: `${PACE_LABEL} ${words}`,
-        chosen: value === ms,
-        ...(value === DEFAULT_PACE ? { detail: PACE_DEFAULT } : {}),
-        onSelect: () => choose(value),
-      }))}
-      style={{ top: TOP, right: RIGHT, transformOrigin: "top right" }}
-      onPick={(item) => {
-        const byKey = pickedByKey.current;
-        pickedByKey.current = false;
-        item.onSelect?.();
-        setOpen(false);
-        if (byKey) focusPanel(root.current);
+      role="dialog"
+      aria-label={PACE_MENU}
+      className="hrq-pace"
+      style={{ top: TOP, right: RIGHT, maxWidth: `calc(100vw - ${RIGHT + EDGE}px)` }}
+      onBlur={(event) => {
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
       }}
-    />
+    >
+      <button
+        ref={reset}
+        type="button"
+        aria-pressed={isDefault}
+        disabled={saving}
+        onClick={(event) => void choose(DEFAULT_SECONDS, event.detail === 0)}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowDown") {
+            event.preventDefault();
+            field.current?.focus();
+          }
+        }}
+      >
+        <span>Check every {DEFAULT_SECONDS} seconds<small>Default</small></span>
+        {isDefault && <Check />}
+      </button>
+      <label>
+        <span>Check every</span>
+        <Input
+          ref={field}
+          type="number"
+          inputMode="decimal"
+          step="any"
+          min="0"
+          placeholder="X"
+          value={value}
+          aria-label="Seconds between checks"
+          aria-invalid={invalid}
+          aria-describedby={error ? "hrq-pace-error" : undefined}
+          readOnly={saving}
+          style={{ minWidth: 0, padding: "5px 6px", fontSize: "var(--text-sm)", textAlign: "center" }}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            setFailed(false);
+          }}
+          onSend={() => void choose(seconds, true)}
+        />
+        <span>seconds{!isDefault && seconds === saved && <Check />}</span>
+      </label>
+      <div className="hrq-save">
+        {error && <small role="alert" id="hrq-pace-error">{error}</small>}
+        <Button size="sm" disabled={saving || seconds === undefined} onClick={(event) => void choose(seconds, event.detail === 0)}>
+          Save
+        </Button>
+      </div>
+    </div>
   );
 }

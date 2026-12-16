@@ -37,15 +37,11 @@ export function requestRows(tasks: Iterable<TaskInfo>, runs: Run[]): Map<string,
 export function requestText(target: Target, reviewed: string, choice: Choice | null): string | null {
   if (target.signature !== reviewed || !choice) return null;
   const { key, priority } = target.task;
-  const check = `Recheck that ${key} is active with a heavy run still waiting on the home computer. If not, stop. `;
   if (choice === "urgent") {
     if (priority === 0) return null;
-    return check + `Set ${key} to urgent (P0). Keep all capacity checks. Report the result. `;
+    return `If ${key} is still waiting, make it urgent. Its heavy runs must still wait for room. `;
   }
-  const scope = choice === "version"
-    ? "on its current recorded version only (stop if none)"
-    : "for the rest of this task";
-  return check + `Override only load-line for all current and later heavy runs of ${key} ${scope}. ` +
-    "I accept slowdown and out-of-memory risks. Never widen the scope or replace an existing exception. " +
-    "If another exception stands, stop and tell me. Report the result. ";
+  const scope = choice === "version" ? "for this version only" : "until the task ends";
+  return `If ${key} is still waiting with no exception, let all its heavy runs skip the queue ${scope}. ` +
+    "I accept that my computer may slow down or run out of memory. ";
 }

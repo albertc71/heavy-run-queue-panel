@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { byTask, keptReading, longestMs, sections, shownReading } from "../line.ts";
-import { DEFAULT_PACE, paceMs, rowAge, staleLabel } from "../words.ts";
+import { rowAge, staleLabel } from "../words.ts";
 
 const joined = Date.parse("2026-01-15T11:48:00.000Z");
 const demand = { cpu: 2, memoryBytes: 2 ** 30 };
@@ -67,11 +67,4 @@ test("an unchanged line under a minute old is not saved again", () => {
   assert.equal(keptReading(unread, { at: now, unreadable: true }), unread);
   assert.equal(keptReading({ at: now - 60_000, runs }, next), undefined);
   assert.equal(keptReading(undefined, next), undefined);
-});
-
-test("the pace defaults to 5 seconds and ignores any other number", () => {
-  assert.equal(DEFAULT_PACE, 5_000);
-  assert.equal(paceMs(undefined), 5_000);
-  assert.equal(paceMs(15_000), 15_000);
-  assert.equal(paceMs(1_000), 5_000);
 });
