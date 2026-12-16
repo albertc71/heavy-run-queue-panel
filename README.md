@@ -54,9 +54,10 @@ Infinitary if the panel still shows the old version. Remove `request-group.tsx` 
   how many times the task asked. A note is what was recorded then, not a prediction.
 - **Show details.** The full list is one block per task. Each run shows what it asked for and how
   long it has waited. Under 560 pixels wide, those facts stack.
-- **How often it checks.** **Check again every** offers 5 seconds, 15 seconds, 30 seconds or 1 minute.
-  5 seconds is the default, and one choice changes it. A change to the saved line also shows up
-  about a second later. **Last read at** appears only when a reading is over two minutes old.
+- **How often it checks.** In the full list, **Check again every** offers 5 seconds, 15 seconds,
+  30 seconds or 1 minute. 5 seconds is the default, and one choice changes it. The rail opens
+  that list with Show details. A change to the saved line also shows up about a second later.
+  **Last read at** appears only when a reading is over two minutes old.
 - **After the line empties.** The panel stays on the rail for two minutes, then hides.
 - **Empty and unreadable states.** With no runs, the rail hides itself after those two minutes.
   If the saved file can't be read, the rail says so.

@@ -2,7 +2,6 @@ import type { PanelProps } from "@infinitary/contracts";
 import { Empty, MicroLabel, StatusDot, useMinute, useRestLabel } from "@infinitary/ui";
 import { useEffect, useRef } from "react";
 import { type Group, byTask, openSince, sections } from "./line.ts";
-import { PaceControl } from "./pace.tsx";
 import { PriorityMark } from "./priority-mark.tsx";
 import styles from "./queue.css";
 import { type TaskInfo, priorityOf, useLine, useTasks } from "./use-line.ts";
@@ -85,7 +84,7 @@ export default function Panel({ store, invoke, reads, rail, cards, point }: Pane
       <>
         <style>{styles}</style>
         <Empty>{line ? UNREADABLE : READING}</Empty>
-        {line && <PaceControl store={store} invoke={invoke} />}
+        <button type="button" className="hrq-more" onClick={openLine}>Show details</button>
       </>
     );
   }
@@ -120,7 +119,6 @@ export default function Panel({ store, invoke, reads, rail, cards, point }: Pane
       <button type="button" className="hrq-more" onClick={openLine}>
         {queue.length > ROWS ? `Show all ${queue.length} waiting tasks` : "Show details"}
       </button>
-      <PaceControl store={store} invoke={invoke} />
     </div>
   );
 }
