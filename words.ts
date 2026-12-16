@@ -27,9 +27,9 @@ export function paceMs(value: unknown): number {
   return PACES.some(([ms]) => ms === value) ? (value as number) : DEFAULT_PACE;
 }
 
-/** Last read at, and only once the reading is over two minutes old. */
-export function staleLabel(at: number, now: number): string | undefined {
-  if (now - at <= 2 * 60_000) return undefined;
+/** Last read at, and only once the reading is over two minutes old. A value never read has no time to show. */
+export function staleLabel(at: number | undefined, now: number): string | undefined {
+  if (at === undefined || now - at <= 2 * 60_000) return undefined;
   return `Last read at ${clock(at)}`;
 }
 

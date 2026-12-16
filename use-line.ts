@@ -1,10 +1,10 @@
 import type { PanelProps, PanelTaskBoard, PanelTaskDetail } from "@infinitary/contracts";
 import { useEffect, useState } from "react";
-import { LINE_KEY, type Reading, shownReading } from "./line.ts";
+import { LINE_KEY, type Shown, shownReading } from "./line.ts";
 
 /** The line as the server last saved it. A time ahead of this window still shows. */
-export function useLine({ store, invoke }: Pick<PanelProps, "store" | "invoke">): Reading | null {
-  const [line, setLine] = useState<Reading | null>(null);
+export function useLine({ store, invoke }: Pick<PanelProps, "store" | "invoke">): Shown | null {
+  const [line, setLine] = useState<Shown | null>(null);
   useEffect(() => {
     let live = true;
     const load = () => {

@@ -42,6 +42,18 @@ test("Last read at appears only after two minutes", () => {
   assert.match(staleLabel(now - 2 * 60_000 - 1, now), /^Last read at /);
 });
 
+// Approved plan: Last read at names when a reading was taken, so a saved value that is not a reading has none.
+test("a saved value that is not a reading shows no Last read at", () => {
+  const now = joined + 10 * 60_000;
+  for (const value of [{ at: "later", runs: [] }, { runs: [] }, "not a reading"]) {
+    const shown = shownReading(value);
+    assert.equal(shown.unreadable, true);
+    assert.equal(staleLabel(shown.at, now), undefined);
+  }
+  const failed = shownReading({ at: now - 5 * 60_000, unreadable: true });
+  assert.match(staleLabel(failed.at, now), /^Last read at /);
+});
+
 test("an unchanged line under a minute old is not saved again", () => {
   const now = joined + 10 * 60_000;
   const runs = [run("a", "A", joined)];

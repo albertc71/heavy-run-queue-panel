@@ -73,13 +73,16 @@ export function keptReading(stored: unknown, reading: Reading): Reading | undefi
   return JSON.stringify(stored.runs) === JSON.stringify(reading.runs) ? stored as Reading : undefined;
 }
 
+/** A saved reading as the panel draws it. A value that is not a reading was never read, so it has no time. */
+export type Shown = Reading | { at?: undefined; unreadable: true };
+
 /**
  * A saved reading to draw. A time ahead of this window still counts: the
  * reading was taken on the home clock. A value that is not a reading does not.
  */
-export function shownReading(value: unknown): Reading | null {
+export function shownReading(value: unknown): Shown | null {
   if (value == null) return null;
-  if (!isObject(value) || !isTime(value.at)) return { at: 0, unreadable: true };
+  if (!isObject(value) || !isTime(value.at)) return { unreadable: true };
   if (value.unreadable === true) return { at: value.at, unreadable: true };
   if (!Array.isArray(value.runs)) return { at: value.at, unreadable: true };
   return { at: value.at, runs: value.runs as Run[] };
