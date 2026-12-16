@@ -1,12 +1,12 @@
-import type { ReadRun } from "../line";
-import type { TaskInfo } from "../use-line";
+import type { Run } from "../line.ts";
+import type { TaskInfo } from "../use-line.ts";
 
 export type Choice = "urgent" | "version" | "task";
-export type Target = { task: TaskInfo; waits: ReadRun[]; signature: string };
+export type Target = { task: TaskInfo; waits: Run[]; signature: string };
 
-export function targets(tasks: Iterable<TaskInfo>, runs: ReadRun[]): Target[] {
+export function targets(tasks: Iterable<TaskInfo>, runs: Run[]): Target[] {
   const board = Array.from(tasks);
-  const groups = new Map<string, ReadRun[]>();
+  const groups = new Map<string, Run[]>();
   for (const run of runs) {
     if (run.state !== "waiting") continue;
     const waits = groups.get(run.taskId) ?? [];
@@ -29,7 +29,7 @@ export function targets(tasks: Iterable<TaskInfo>, runs: ReadRun[]): Target[] {
 }
 
 /** Keyed by the run that carries a task's buttons: its first waiting row. */
-export function requestRows(tasks: Iterable<TaskInfo>, runs: ReadRun[]): Map<string, Target> {
+export function requestRows(tasks: Iterable<TaskInfo>, runs: Run[]): Map<string, Target> {
   // targets() keeps the saved order and drops a task with an unidentified wait.
   return new Map(targets(tasks, runs).map(target => [target.waits[0].id!, target]));
 }
