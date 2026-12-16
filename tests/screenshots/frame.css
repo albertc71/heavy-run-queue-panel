@@ -1,0 +1,51 @@
+:root {
+  color-scheme: dark;
+  --font-ui: Inter, sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
+  --text-sm: 12.5px;
+  --text-xs: 11px;
+  --tracking-label: .08em;
+  --space-3: 12px;
+  --radius-xs: 3px;
+  --radius-s: 6px;
+  --radius-m: 10px;
+  --bg-1: #0a0e18;
+  --bg-2: #101423;
+  --bg-3: #171d30;
+  --fg-1: #e9edf7;
+  --fg-2: #98a5bf;
+  --fg-3: #8190ae;
+  --line-1: #29344e;
+  --line-2: #303d5c;
+  --accent: #7edcff;
+  --accent-dim: #1d3042;
+  --warn: #ffa54b;
+  --shadow-2: 0 12px 32px #0004;
+  color: var(--fg-1);
+  font: var(--text-sm)/1.4 var(--font-ui);
+}
+* { box-sizing: border-box; }
+#root { display: flex; align-items: start; gap: 24px; }
+#rail, #list { border: 1px solid var(--line-1); border-radius: 16px; }
+#rail { width: 320px; background: var(--bg-1); padding: 12px; }
+/* The host puts the panel in its own frame. Keep fixed menus relative to the same bounds. */
+#rail section { transform: translate(0); }
+header { display: flex; align-items: center; }
+#rail header { margin-bottom: 6px; color: var(--fg-2); font: bold 11px var(--font-ui); text-transform: uppercase; letter-spacing: var(--tracking-label); }
+header button { display: grid; place-items: center; width: 26px; height: 24px; background: none; border: none; }
+header button:first-of-type { margin-left: auto; }
+header button, header > svg, header span { color: var(--fg-3); }
+header > svg { margin: 0 6px; }
+#list { width: 800px; background: var(--bg-2); }
+#list header { padding: 15px 18px; justify-content: space-between; font-size: 16px; border-bottom: 1px solid var(--line-1); }
+#list section { padding: 16px 18px; }
+.micro { margin: 7px 0 5px; color: var(--fg-3); font-size: var(--text-xs); letter-spacing: var(--tracking-label); text-transform: uppercase; }
+.micro b { margin-left: 3px; font: inherit; font-family: var(--font-mono); }
+.dot { display: inline-block; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--fg-3); }
+.dot.ok { background: #50ca99; }
+.dot.ring { background: none; border: 1px solid var(--fg-3); }
+.button, input[type=number] { border: 1px solid var(--line-2); border-radius: var(--radius-s); font: inherit; background: var(--bg-1); color: var(--fg-1); }
+.button { padding: 5px 10px; background: transparent; }
+.button.primary { background: var(--accent); border-color: var(--accent); color: var(--bg-1); }
+.button:disabled { opacity: .45; }
+input[type=radio] { accent-color: var(--accent); }
