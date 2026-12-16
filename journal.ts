@@ -93,8 +93,8 @@ function triesOf(run: Run, lines: Entry[]): { tries: number; firstAsked: number 
   return count >= 2 ? { tries: count, firstAsked } : undefined;
 }
 
-/** What the journal adds to each run. The text is scanned once; each run then reads that scan. */
-export function withJournal(runs: Run[], text: string, readAt: number): Run[] {
+/** What the journal adds to each run, and how many lines that scan read. The text is scanned once, and the count is the log line, so it is not scanned again. */
+export function withJournal(runs: Run[], text: string, readAt: number): { runs: Run[]; lines: number } {
   const lines = parse(text);
   const last = new Map<string, Entry>();
   const exited = new Map<string, number>();
@@ -106,23 +106,19 @@ export function withJournal(runs: Run[], text: string, readAt: number): Run[] {
       else if (entry.event === "admit" || entry.event === "lapse") exited.delete(key);
     }
   }
-  return runs.map((run) => {
-    if (!run.id) return run;
-    const exitedAt = run.state === "running" ? exited.get(`${run.id}\0${run.taskId}`) : undefined;
-    const block = run.state === "waiting" ? blockOf(last.get(run.id), run, readAt) : undefined;
-    const asked = triesOf(run, lines);
-    return {
-      ...run,
-      ...(exitedAt !== undefined ? { exitedAt } : {}),
-      ...(block ? { block } : {}),
-      ...(asked ?? {}),
-    };
-  });
-}
-
-/** The panel log's journal line: a damaged time with a hold still counts as a line. */
-export function journalNote(text: string): string {
-  return parse(text).length === 0
-    ? "heavy-run journal has no lines of the expected shape"
-    : "heavy-run journal read";
+  return {
+    lines: lines.length,
+    runs: runs.map((run) => {
+      if (!run.id) return run;
+      const exitedAt = run.state === "running" ? exited.get(`${run.id}\0${run.taskId}`) : undefined;
+      const block = run.state === "waiting" ? blockOf(last.get(run.id), run, readAt) : undefined;
+      const asked = triesOf(run, lines);
+      return {
+        ...run,
+        ...(exitedAt !== undefined ? { exitedAt } : {}),
+        ...(block ? { block } : {}),
+        ...(asked ?? {}),
+      };
+    }),
+  };
 }

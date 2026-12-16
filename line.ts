@@ -63,6 +63,17 @@ export function asRuns(value: unknown): Run[] | null {
 }
 
 /**
+ * The stored reading when its runs match and it is under a minute old.
+ * Otherwise the new reading is saved, so Last read at stays within a minute of a real read.
+ */
+export function keptReading(stored: unknown, reading: Reading): Reading | undefined {
+  if (!isObject(stored) || !isTime(stored.at) || reading.at - stored.at >= 60_000) return;
+  if ("unreadable" in reading) return stored.unreadable === true ? stored as Reading : undefined;
+  if (stored.unreadable === true || !Array.isArray(stored.runs)) return;
+  return JSON.stringify(stored.runs) === JSON.stringify(reading.runs) ? stored as Reading : undefined;
+}
+
+/**
  * A saved reading to draw. A time ahead of this window still counts: the
  * reading was taken on the home clock. A value that is not a reading does not.
  */

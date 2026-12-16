@@ -58,7 +58,7 @@ export default function Panel({ store, invoke, reads, rail, cards, point }: Pane
   const visible = unreadable || runs.length > 0;
   const shown = useRef(false);
   const loaded = line !== null;
-  // Depend on whether a reading has loaded, not on the reading. A new object arrives on every read and would restart the hide timer.
+  // Depend on whether a reading has loaded, not on the reading. A new object arrives on every saved reading, at least once a minute, and would restart the hide timer.
   useEffect(() => {
     if (!rail || !line) return;
     if (visible) {

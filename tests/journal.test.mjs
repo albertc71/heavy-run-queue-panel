@@ -14,6 +14,10 @@ function journalLine(line) {
   return JSON.stringify({ ...line, at });
 }
 
+function journalRuns(runs, body) {
+  return withJournal(runs, body, readAt).runs;
+}
+
 test("only the latest matching observation of the current wait survives", () => {
   const events = [
     [block, block.at],
@@ -27,7 +31,7 @@ test("only the latest matching observation of the current wait survives", () => 
     for (const [first, a] of events) {
       for (const [last, b] of events) {
         const saved = { ...run, state };
-        const detailed = withJournal([saved], [journalLine(first), journalLine(last)].join("\n"), readAt);
+        const detailed = journalRuns([saved], [journalLine(first), journalLine(last)].join("\n"));
         const expected = state === "waiting" ? (b === null ? a ?? undefined : b) : undefined;
         assert.equal(detailed[0].block?.at, expected);
       }
@@ -39,75 +43,75 @@ const iso = (at) => new Date(at).toISOString();
 const text = (lines) => lines.map((line) => JSON.stringify({ ...line, at: iso(line.at) })).join("\n");
 
 test("journal details keep the recorded ask count, exit and latest block", () => {
-  const asked = withJournal([run], text([
+  const asked = journalRuns([run], text([
     { event: "wait", hold: "C1", taskId: "C", demand, at: joined },
     { event: "wait", hold: "C1", taskId: "C", demand, at: joined + 60_000 },
     { event: "blocked", hold: "C1", taskId: "C", demand, at: joined + 120_000, capacity: null, pressure: "warning" },
-  ]), readAt);
+  ]));
   assert.equal(asked[0].tries, 2);
   assert.equal(asked[0].firstAsked, joined);
   assert.deepEqual(asked[0].block, { at: joined + 120_000, free: null, pressure: "warning" });
 
   // An admit of this same run does not wipe earlier asks. A later wait still counts them.
-  const again = withJournal([{ ...run, id: "C1" }], text([
+  const again = journalRuns([{ ...run, id: "C1" }], text([
     { event: "wait", hold: "C1", taskId: "C", demand, at: joined },
     { event: "admit", hold: "C1", taskId: "C", demand, at: joined + 30_000 },
     { event: "wait", hold: "C1", taskId: "C", demand, at: joined + 60_000 },
-  ]), readAt);
+  ]));
   assert.equal(again[0].tries, 2);
   assert.equal(again[0].firstAsked, joined);
 
   // A later ask of a different size does not hide a start that already ended this size's count.
   const otherSize = { cpu: 2, memoryBytes: 2 ** 30 };
-  const stopped = withJournal([run], text([
+  const stopped = journalRuns([run], text([
     { event: "wait", hold: "C1", taskId: "C", demand, at: joined },
     { event: "wait", hold: "C1", taskId: "C", demand, at: joined + 30_000 },
     { event: "admit", hold: "C2", taskId: "C", demand, at: joined + 60_000 },
     { event: "wait", hold: "C1", taskId: "C", demand: otherSize, at: joined + 90_000 },
-  ]), readAt);
+  ]));
   assert.equal(stopped[0].tries, undefined);
   assert.equal(stopped[0].firstAsked, undefined);
 
   // An admit of another run of this size stops the count, so this run's one ask is not shown.
-  const other = withJournal([{ ...run, id: "C2" }], text([
+  const other = journalRuns([{ ...run, id: "C2" }], text([
     { event: "wait", hold: "C1", taskId: "C", demand, at: joined },
     { event: "admit", hold: "C1", taskId: "C", demand, at: joined + 30_000 },
     { event: "wait", hold: "C2", taskId: "C", demand, at: joined + 60_000 },
-  ]), readAt);
+  ]));
   assert.equal(other[0].tries, undefined);
 
   const running = { ...run, state: "running", admitted: joined + 30_000 };
-  const ended = withJournal([running], text([
+  const ended = journalRuns([running], text([
     { event: "admit", hold: "C1", taskId: "C", demand, at: joined + 30_000 },
     { event: "exited", hold: "C1", taskId: "C", demand, at: joined + 90_000 },
-  ]), readAt);
+  ]));
   assert.equal(ended[0].exitedAt, joined + 90_000);
 
-  const resumed = withJournal([running], text([
+  const resumed = journalRuns([running], text([
     { event: "exited", hold: "C1", taskId: "C", demand, at: joined + 90_000 },
     { event: "admit", hold: "C1", taskId: "C", demand, at: joined + 120_000 },
-  ]), readAt);
+  ]));
   assert.equal(resumed[0].exitedAt, undefined);
 
   // A later line for the hold, and a damaged time, both keep an older block from coming back.
-  const cleared = withJournal([run], text([
+  const cleared = journalRuns([run], text([
     { event: "blocked", hold: "C1", taskId: "C", demand, at: joined + 60_000, capacity: null },
     { event: "wait", hold: "C1", taskId: "C", demand, at: joined + 90_000 },
-  ]), readAt);
+  ]));
   assert.equal(cleared[0].block, undefined);
-  const damaged = withJournal([run], [
+  const damaged = journalRuns([run], [
     JSON.stringify({ event: "blocked", hold: "C1", taskId: "C", demand, at: iso(joined + 60_000), capacity: null }),
     JSON.stringify({ event: "blocked", hold: "C1", taskId: "C", demand, at: "not-a-time", capacity: null }),
-  ].join("\n"), readAt);
+  ].join("\n"));
   assert.equal(damaged[0].block, undefined);
 });
 
 test("arrival order keeps separate runs and attaches history to the later wait", () => {
   for (const [first, last] of [["B1", "C1"], ["X2", "Y2"]]) {
     const waits = [first, last].map((id) => ({ ...run, id, taskId: id[0] }));
-    const detailed = withJournal(waits, text([
+    const detailed = journalRuns(waits, text([
       { event: "blocked", hold: last, taskId: last[0], demand, at: joined + 60_000, capacity: null },
-    ]), readAt);
+    ]));
     assert.deepEqual(byTask(detailed).map((group) => group.taskId), [first[0], last[0]]);
     assert.deepEqual(detailed.map((row) => [row.id, row.block?.at]), [[first, undefined], [last, joined + 60_000]]);
   }

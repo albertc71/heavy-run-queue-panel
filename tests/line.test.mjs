@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { byTask, longestMs, sections, shownReading } from "../line.ts";
+import { byTask, keptReading, longestMs, sections, shownReading } from "../line.ts";
 import { DEFAULT_PACE, paceMs, rowAge, staleLabel } from "../words.ts";
 
 const joined = Date.parse("2026-01-15T11:48:00.000Z");
@@ -40,6 +40,21 @@ test("Last read at appears only after two minutes", () => {
   assert.equal(staleLabel(now - 60_000, now), undefined);
   assert.equal(staleLabel(now - 2 * 60_000, now), undefined);
   assert.match(staleLabel(now - 2 * 60_000 - 1, now), /^Last read at /);
+});
+
+test("an unchanged line under a minute old is not saved again", () => {
+  const now = joined + 10 * 60_000;
+  const runs = [run("a", "A", joined)];
+  const stored = { at: now - 30_000, runs };
+  const next = { at: now, runs };
+  assert.equal(keptReading(stored, next), stored);
+  assert.equal(keptReading({ at: now - 30_000, runs: [run("b", "B", joined)] }, next), undefined);
+  assert.equal(keptReading({ at: now - 30_000, unreadable: true }, next), undefined);
+  assert.equal(keptReading(stored, { at: now, unreadable: true }), undefined);
+  const unread = { at: now - 30_000, unreadable: true };
+  assert.equal(keptReading(unread, { at: now, unreadable: true }), unread);
+  assert.equal(keptReading({ at: now - 60_000, runs }, next), undefined);
+  assert.equal(keptReading(undefined, next), undefined);
 });
 
 test("the pace defaults to 5 seconds and ignores any other number", () => {
