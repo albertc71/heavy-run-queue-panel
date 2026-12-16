@@ -14,8 +14,6 @@ test("the header's pace button is pressed into the panel as the ask the menu ope
   assert.equal(button.emits, undefined);
 });
 
-// The header chart button sits between the clock and the list button as an ask without emits,
-// and the manifest declares computers.resources for the room map.
 test("the header's view button sits between clock and list as a chart ask and reads computer resources", () => {
   const paceIndex = manifest.header.findIndex((entry) => entry.id === PACE_ASK);
   const viewIndex = manifest.header.findIndex((entry) => entry.id === VIEW_ASK);

@@ -9,7 +9,7 @@ export function ViewMenu({ store, root, open, askedSeq, onClose, registerHeight 
   root: RefObject<HTMLDivElement | null>;
   open: boolean;
   askedSeq: number;
-  onClose: () => void;
+  onClose: (expectedSeq?: number) => boolean;
   registerHeight: (node: HTMLElement | null) => void;
 }) {
   const setting = useViewSetting(store);
@@ -17,8 +17,8 @@ export function ViewMenu({ store, root, open, askedSeq, onClose, registerHeight 
   const [failed, setFailed] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
   const drawn = useMenuPresence(open, menu);
-  const openNow = useRef(open);
-  openNow.current = open;
+  const seqRef = useRef(askedSeq);
+  seqRef.current = askedSeq;
 
   useLayoutEffect(() => {
     registerHeight(drawn ? menu.current : null);
@@ -36,14 +36,14 @@ export function ViewMenu({ store, root, open, askedSeq, onClose, registerHeight 
 
   async function save(next: ViewSetting, byKey: boolean) {
     if (saving) return;
+    const seq = seqRef.current;
     setSaving(true);
     setFailed(false);
     try {
       await store.set(VIEW_KEY, next);
-      onClose();
-      if (byKey && openNow.current) focusPanel(root.current);
+      if (onClose(seq) && byKey) focusPanel(root.current);
     } catch {
-      setFailed(true);
+      if (seqRef.current === seq) setFailed(true);
     } finally {
       setSaving(false);
     }

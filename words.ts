@@ -44,7 +44,6 @@ export const WHERE_OPTIONS: { id: ViewWhere; label: string; note?: string }[] = 
 const VIEW_MODES = new Set<string>(VIEW_OPTIONS.map((option) => option.id));
 const VIEW_WHERES = new Set<string>(WHERE_OPTIONS.map((option) => option.id));
 
-/** Parse saved view settings, falling back safely to Room map on both rail and full list. */
 export function parseViewSetting(value: unknown): ViewSetting {
   if (!value || typeof value !== "object") return { view: DEFAULT_VIEW, where: DEFAULT_WHERE };
   const record = value as Record<string, unknown>;
@@ -57,7 +56,6 @@ export function parseViewSetting(value: unknown): ViewSetting {
   return { view, where };
 }
 
-/** Which view a given surface renders under the saved view and placement setting. */
 export function activeViewFor(setting: ViewSetting, surface: "rail" | "list"): ViewMode {
   if (setting.view === "table") return "table";
   if (setting.where === "list" && surface === "rail") return "table";
@@ -90,7 +88,6 @@ export type CapacityField = "cpu" | "memoryBytes";
 
 export type ComputerSize = { cpu: number; memoryBytes: number };
 
-/** Extract this computer's logical CPUs and memory bytes from a fresh computers.resources reading. */
 export function homeComputerSize(value: PanelComputerResources | null | undefined): ComputerSize | null {
   const home = value?.computers.find((computer) => computer.computerId === null);
   if (!home || home.reading.status !== "fresh") return null;
@@ -110,7 +107,6 @@ export type BarLayout = {
   segments: BarSegment[];
 };
 
-/** Compute bar segment fractions from each run's ask over the computer's size, or total asks when unknown. */
 export function barSegments(runs: Run[], field: CapacityField, capacity: number | null): BarLayout {
   const askOf = (run: Run) => (field === "cpu" ? run.demand.cpu : run.demand.memoryBytes);
   const totalAsked = runs.reduce((sum, run) => sum + askOf(run), 0);
@@ -128,7 +124,6 @@ export function barSegments(runs: Run[], field: CapacityField, capacity: number 
   };
 }
 
-/** Whole-percent share of a capacity, clamped only against non-finite inputs. */
 export function wholePercent(part: number, total: number): string {
   if (!Number.isFinite(part) || !Number.isFinite(total) || total <= 0) return "0%";
   return `${Math.round((part / total) * 100)}%`;

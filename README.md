@@ -95,11 +95,16 @@ still shows an older version. If you are updating from 1.0.0, remove `request-gr
   In **Table** view, runs are grouped into one row per task (with a `×N` count for multiple runs),
   and the rail lists up to three waiting tasks behind **Show all N waiting tasks**; in **Room map**,
   **Tiles** and **Timeline**, each run draws its own block.
-- **Tasks you can open.** Each row or block shows the task's priority (`Urgent`, `High`,
-  `Normal` or `Low`), its key and title (shortened on the rail). Active tasks can be opened from
-  a Table row or from a block's pinned **Open task** button. A run whose task record cannot be
-  found says `Closed task`, never a raw id, and a closed task that is found keeps its key and
-  title and notes that it is closed without an open action.
+- **Tasks you can open.** In **Table** view, each row shows the task's priority mark (`Urgent`,
+  `High`, `Normal` or `Low`), its key and title (shortened on the rail), and clicking a row or
+  task key opens the task (including known closed tasks, which keep their key and title marked
+  `closed`). In **Tiles**, each block shows the priority mark and key (plus a short title in the
+  full list); in **Timeline**, each lane lists the key (plus a short title in the full list);
+  in **Room map**, blocks show the task key when space allows and show the full title, priority
+  and details on hover, focus or click. In block details (**Room map**, **Tiles** and
+  **Timeline**), active tasks get **Open task** when pinned while closed records keep their
+  details without an open button. A run whose task record cannot be found says `Closed task`,
+  never a raw id.
 - **Notes on a wait.** A waiting run can say when it was first in line and why it did not start
   then: only so many processors and GB were free, the computer was low on memory, or Infinitary
   could not tell how much was free. It can also say `Asked N times since` a time. A note is what

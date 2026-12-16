@@ -448,7 +448,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
                   key={blockKey}
                   type="button"
                   className={cls}
-                  style={{ width: `${Math.round(pct * 10) / 10}%`, flexShrink: hasRemainder || layout.overflows ? 0 : 1 }}
+                  style={{ width: `${Math.round(pct * 10) / 10}%`, flexShrink: layout.overflows ? 0 : 1 }}
                   aria-label={runAriaLabel(run, task, now)}
                   {...blockHandlers(blockKey)}
                 >
@@ -460,10 +460,14 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
               <button
                 type="button"
                 className={`hrq-seg rest${activeKey === restKey ? " lit" : ""}`}
+                style={{
+                  width: `${Math.round(Math.max(0, ((layout.scale - layout.totalAsked) / layout.scale) * 100) * 10) / 10}%`,
+                  flexShrink: layout.overflows ? 0 : 1,
+                }}
                 aria-label={`Not asked for by running ${field === "cpu" ? "processors" : "memory"}`}
                 {...blockHandlers(restKey)}
               >
-                not asked for
+                <span className="hrq-seg-txt">not asked for</span>
               </button>
             )}
           </div>
@@ -483,7 +487,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
             {" "}A block’s length is what its run asked for. Waiting runs keep their arrival order.
           </p>
         )}
-        {!computer && (
+        {!computer && runs.length > 0 && (
           <p className="hrq-note">
             {rail
               ? "Computer size can’t be read; bars scale to asks."
@@ -581,8 +585,13 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     const rangeStyle = (a: number, b: number) => {
       const start = Math.max(a, from);
       const finish = Math.min(Math.max(start, b), end);
+      const rawLeft = xPct(start);
+      if (finish >= end) {
+        const width = Math.max(0.8, 100 - rawLeft);
+        return { left: `${100 - width}%`, width: `${width}%` };
+      }
       const width = Math.max(0.8, ((finish - start) / span) * 100);
-      const left = Math.max(0, Math.min(xPct(start), 100 - Math.max(width, 2)));
+      const left = Math.min(rawLeft, Math.max(0, 100 - width));
       return { left: `${left}%`, width: `${width}%` };
     };
     const firstTick = Math.ceil((from + 2 * MINUTE) / FIVE_MINUTES) * FIVE_MINUTES;

@@ -83,7 +83,10 @@ export function priorityOf(task?: TaskInfo): string | undefined {
 
 export type { ComputerSize };
 
-/** Live processor and memory capacity of this computer while Room map has runs to draw. */
+/**
+ * Subscribe to this computer's size while Room map has runs or while Tiles/Timeline block details
+ * are open; clear stale capacity as soon as the subscription stops.
+ */
 export function useComputerSize(reads: PanelProps["reads"], active: boolean): ComputerSize | null {
   const [size, setSize] = useState<ComputerSize | null>(null);
   useEffect(() => {
@@ -103,7 +106,6 @@ export function useComputerSize(reads: PanelProps["reads"], active: boolean): Co
   return active ? size : null;
 }
 
-/** View mode and placement preference saved in the panel's shared store. */
 export function useViewSetting(store: PanelStore): ViewSetting {
   const [setting, setSetting] = useState<ViewSetting>({ view: DEFAULT_VIEW, where: DEFAULT_WHERE });
   useEffect(() => {

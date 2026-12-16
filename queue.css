@@ -192,7 +192,7 @@
 .hrq-seg.run { background: var(--accent-dim); border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); }
 .hrq-seg.wait { border: 1px dashed var(--fg-3); color: var(--fg-2); }
 .hrq-seg.urgent { border-color: var(--warn); }
-.hrq-seg.rest { flex: 1 1 0; min-width: 0; padding: 0 5px; color: var(--fg-3); font-family: var(--font-ui); justify-content: center; }
+.hrq-seg.rest { color: var(--fg-3); font-family: var(--font-ui); justify-content: center; }
 .hrq-seg-txt { flex: none; padding: 0 5px; white-space: nowrap; }
 .hrq-bar .hrq-seg[data-mute="true"] { color: transparent; }
 

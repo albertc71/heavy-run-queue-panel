@@ -9,7 +9,7 @@ export function PaceMenu({ store, invoke, root, open, askedSeq, onClose, registe
   root: RefObject<HTMLDivElement | null>;
   open: boolean;
   askedSeq: number;
-  onClose: () => void;
+  onClose: (expectedSeq?: number) => boolean;
   registerHeight: (node: HTMLElement | null) => void;
 }) {
   const [saved, setSaved] = useState(DEFAULT_SECONDS);
@@ -20,8 +20,8 @@ export function PaceMenu({ store, invoke, root, open, askedSeq, onClose, registe
   const reset = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const drawn = useMenuPresence(open, menu);
-  const openNow = useRef(open);
-  openNow.current = open;
+  const seqRef = useRef(askedSeq);
+  seqRef.current = askedSeq;
   const isDefault = saved === DEFAULT_SECONDS;
 
   useEffect(() => {
@@ -54,15 +54,15 @@ export function PaceMenu({ store, invoke, root, open, askedSeq, onClose, registe
 
   async function choose(seconds: number | undefined, byKey: boolean) {
     if (saving || seconds === undefined) return;
+    const seq = seqRef.current;
     setSaving(true);
     setFailed(false);
     try {
       await invoke("pace", { seconds });
       setSaved(seconds);
-      onClose();
-      if (byKey && openNow.current) focusPanel(root.current);
+      if (onClose(seq) && byKey) focusPanel(root.current);
     } catch {
-      setFailed(true);
+      if (seqRef.current === seq) setFailed(true);
     } finally {
       setSaving(false);
     }

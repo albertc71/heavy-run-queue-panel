@@ -5,7 +5,6 @@ import { DEFAULT_VIEW, DEFAULT_WHERE, activeViewFor, barSegments, homeComputerSi
 const GB = 2 ** 30;
 const joined = Date.parse("2026-12-16T21:00:00.000Z");
 
-// Four views (Room map default, Tiles, Timeline, Table) and configurable placement (both default, list only, rail only).
 test("missing or invalid saved view choices fall back safely to room map on both surfaces", () => {
   assert.equal(DEFAULT_VIEW, "room");
   assert.equal(DEFAULT_WHERE, "both");
@@ -40,7 +39,6 @@ test("missing or invalid saved view choices fall back safely to room map on both
   }
 });
 
-// Room map block lengths scale to each run's ask over the home computer capacity, or over total asks when unavailable.
 test("room map block lengths derive from a computer resource fixture and fall back to asks without a fresh reading", () => {
   const resourceFixture = {
     computers: [
@@ -101,7 +99,6 @@ test("room map block lengths derive from a computer resource fixture and fall ba
   assert.equal(memBars.segments[1].fraction, (6 * GB) / (31 * GB));
   assert.equal(wholePercent(runs[1].demand.memoryBytes, size.memoryBytes), "19%");
 
-  // Unknown or missing home computer reading falls back to total asks.
   assert.equal(homeComputerSize({ computers: [{ computerId: null, label: "this computer", reading: { status: "unknown", reason: "stale" } }] }), null);
   assert.equal(homeComputerSize(null), null);
 

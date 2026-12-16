@@ -17,8 +17,10 @@ import {
   ENDED,
   NOTHING_RUNNING,
   NOTHING_WAITING,
+  PACE_ASK,
   READING,
   UNREADABLE,
+  VIEW_ASK,
   activeViewFor,
   notes,
   rowAge,
@@ -126,18 +128,18 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point }
         store={store}
         invoke={invoke}
         root={root}
-        open={menus.active === "pace"}
-        askedSeq={menus.asked.id === "pace" ? menus.asked.seq : 0}
-        onClose={menus.close}
-        registerHeight={menus.register.pace}
+        open={menus.active === PACE_ASK}
+        askedSeq={menus.active === PACE_ASK ? menus.seq : 0}
+        onClose={menus.close[PACE_ASK]}
+        registerHeight={menus.register[PACE_ASK]}
       />
       <ViewMenu
         store={store}
         root={root}
-        open={menus.active === "view"}
-        askedSeq={menus.asked.id === "view" ? menus.asked.seq : 0}
-        onClose={menus.close}
-        registerHeight={menus.register.view}
+        open={menus.active === VIEW_ASK}
+        askedSeq={menus.active === VIEW_ASK ? menus.seq : 0}
+        onClose={menus.close[VIEW_ASK]}
+        registerHeight={menus.register[VIEW_ASK]}
       />
       {!line || unreadable ? <Empty>{line ? UNREADABLE : READING}</Empty> : mode === "table" ? (
         <>
