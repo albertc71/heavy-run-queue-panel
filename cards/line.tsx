@@ -5,7 +5,7 @@ import { BlockView } from "../blocks.tsx";
 import { type Group, byTask, openSince, sections } from "../line.ts";
 import { PriorityMark } from "../priority-mark.tsx";
 import styles from "../queue.css";
-import { type TaskInfo, useComputerSize, useLine, useTasks, useViewSetting } from "../use-line.ts";
+import { type TaskInfo, useLine, useTasks, useViewSetting } from "../use-line.ts";
 import {
   CLOSED_TASK,
   ENDED,
@@ -85,8 +85,6 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
   const now = useMinute();
   const viewSetting = useViewSetting(store);
   const mode = activeViewFor(viewSetting, "list");
-  const unreadable = !!line && "unreadable" in line;
-  const computer = useComputerSize(reads, mode === "room" && !unreadable && runs.length > 0);
   const { live, ended, waiting } = sections(runs);
   const asks = new Map(targets(tasks.values(), waiting).map((target) => [target.task.id, target]));
   const stale = line ? staleLabel(line.at, now) : undefined;
@@ -130,7 +128,7 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
           tasks={tasks}
           now={now}
           readAt={line.at ?? now}
-          computer={computer}
+          reads={reads}
           point={point}
           asks={asks}
           askHost={{ invoke, reads, point }}

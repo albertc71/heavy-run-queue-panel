@@ -5,7 +5,7 @@ import { useAsk } from "./cards/ask.tsx";
 import type { Target } from "./cards/requests.ts";
 import { type Run, openSince, sections } from "./line.ts";
 import { PriorityMark } from "./priority-mark.tsx";
-import { type ComputerSize, type TaskInfo, priorityOf } from "./use-line.ts";
+import { type ComputerSize, type TaskInfo, priorityOf, useComputerSize } from "./use-line.ts";
 import {
   CLOSED_TASK,
   ENDED,
@@ -207,14 +207,14 @@ function SectionHeading({ name, count, order }: { name: string; count: number; o
   );
 }
 
-export function BlockView({ mode, rail, runs, tasks, now, readAt, computer, point, asks, askHost, menuOpen = false, rootRef }: {
+export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, asks, askHost, menuOpen = false, rootRef }: {
   mode: BlockMode;
   rail: boolean;
   runs: Run[];
   tasks: Map<string, TaskInfo>;
   now: number;
   readAt: number;
-  computer: ComputerSize | null;
+  reads: PanelProps["reads"];
   point: PanelProps["point"];
   asks?: Map<string, Target>;
   askHost?: Host;
@@ -240,17 +240,25 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, computer, poin
     runsByKey.set(key, run);
   }
 
-  const cpuRunning = barSegments(running, "cpu", computer?.cpu ?? null);
-  const memRunning = barSegments(running, "memoryBytes", computer?.memoryBytes ?? null);
-  const hasCpuRest = mode === "room" && running.length > 0 && cpuRunning.scaledToCapacity && cpuRunning.totalAsked < cpuRunning.scale;
-  const hasMemRest = mode === "room" && running.length > 0 && memRunning.scaledToCapacity && memRunning.totalAsked < memRunning.scale;
-
   const [hoverKey, setHoverKey] = useState<string | null>(null);
   const [pinKey, setPinKey] = useState<string | null>(null);
   const anchorEl = useRef<HTMLElement | null>(null);
   const suppressFocusEl = useRef<HTMLElement | null>(null);
   const tipRef = useRef<HTMLDivElement>(null);
   const areaRef = useRef<HTMLDivElement>(null);
+
+  const selectedRunKey = menuOpen
+    ? null
+    : (pinKey && !pinKey.startsWith("rest:") && runsByKey.has(pinKey) ? pinKey : null)
+      ?? (hoverKey && !hoverKey.startsWith("rest:") && runsByKey.has(hoverKey) ? hoverKey : null);
+  const activeRun = selectedRunKey ? runsByKey.get(selectedRunKey) : undefined;
+  // Room map needs computer size while runs exist; Tiles and Timeline read it only while block details are open.
+  const computer = useComputerSize(reads, mode === "room" ? runs.length > 0 : activeRun !== undefined);
+
+  const cpuRunning = barSegments(running, "cpu", computer?.cpu ?? null);
+  const memRunning = barSegments(running, "memoryBytes", computer?.memoryBytes ?? null);
+  const hasCpuRest = mode === "room" && running.length > 0 && cpuRunning.scaledToCapacity && cpuRunning.totalAsked < cpuRunning.scale;
+  const hasMemRest = mode === "room" && running.length > 0 && memRunning.scaledToCapacity && memRunning.totalAsked < memRunning.scale;
 
   const validKey = (key: string | null) => {
     if (!key) return null;
@@ -673,7 +681,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, computer, poin
     );
   };
 
-  const activeRun = activeKey && !activeKey.startsWith("rest:") ? runsByKey.get(activeKey) : undefined;
+  const displayRun = activeKey && !activeKey.startsWith("rest:") ? runsByKey.get(activeKey) : undefined;
   const activeRest: RestKind | null = activeKey === "rest:cpu" ? "cpu" : activeKey === "rest:memoryBytes" ? "memoryBytes" : null;
 
   return (
@@ -681,11 +689,11 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, computer, poin
       {mode === "room" && renderRoom()}
       {mode === "tiles" && renderTiles()}
       {mode === "timeline" && renderTimeline()}
-      {activeRun && (
+      {displayRun && (
         <div ref={tipRef} className={`hrq-tip${pinned ? " pin" : ""}`} role={pinned ? "dialog" : "status"}>
           <RunDetails
-            run={activeRun}
-            task={tasks.get(activeRun.taskId)}
+            run={displayRun}
+            task={tasks.get(displayRun.taskId)}
             now={now}
             computer={computer}
             pinned={pinned}

@@ -83,9 +83,10 @@ still shows an older version. If you are updating from 1.0.0, remove `request-gr
     to pick where the selected block view appears while the other surface keeps the table.
   - **Block details.** Hover over or focus any block in Room map, Tiles or Timeline to see its
     task key, title, priority, running or waiting status, what it asked for, its share of this
-    computer, when it joined and started, time in line before starting and any wait note. Click
-    or press Enter on a block to keep the details open with **Open task** (for open tasks) and,
-    in the full list, **Ask to start sooner**; press Escape or click elsewhere to close.
+    computer (read on demand in Tiles and Timeline while details are open), when it joined and
+    started, time in line before starting and any wait note. Click or press Enter on a block
+    to keep the details open with **Open task** (for open tasks) and, in the full list,
+    **Ask to start sooner**; press Escape or click elsewhere to close.
 - **Running and Waiting.** Under `Running`, the count shows live runs; any run whose program has
   ended appears dimmed and marked `ended`. Under `Waiting`, runs stay in arrival order (longest
   wait first). The panel does not predict who starts next: Infinitary ranks waits by task

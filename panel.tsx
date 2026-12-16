@@ -7,7 +7,7 @@ import { useHeaderMenus } from "./menu-popover.tsx";
 import { PaceMenu } from "./pace.tsx";
 import { PriorityMark } from "./priority-mark.tsx";
 import styles from "./queue.css";
-import { type TaskInfo, priorityOf, useComputerSize, useLine, useTasks, useViewSetting } from "./use-line.ts";
+import { type TaskInfo, priorityOf, useLine, useTasks, useViewSetting } from "./use-line.ts";
 import { ViewMenu } from "./view-menu.tsx";
 import {
   CARD_ID,
@@ -72,7 +72,6 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point }
   const viewSetting = useViewSetting(store);
   const mode = activeViewFor(viewSetting, "rail");
   const unreadable = !!line && "unreadable" in line;
-  const computer = useComputerSize(reads, mode === "room" && !unreadable && runs.length > 0);
   const { live, ended, waiting } = sections(runs);
 
   // Most runs last seconds, so the panel stays up for two minutes after the last one leaves.
@@ -160,7 +159,7 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point }
             tasks={tasks}
             now={now}
             readAt={line.at ?? now}
-            computer={computer}
+            reads={reads}
             point={point}
             menuOpen={menus.menuOpen}
             rootRef={root}
