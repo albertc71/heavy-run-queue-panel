@@ -54,10 +54,10 @@ Infinitary if the panel still shows the old version. Remove `request-group.tsx` 
   how many times the task asked. A note is what was recorded then, not a prediction.
 - **Show details.** The full list is one block per task. Each run shows what it asked for and how
   long it has waited. Under 560 pixels wide, those facts stack.
-- **How often it checks.** In the full list, **Check again every** offers 5 seconds, 15 seconds,
-  30 seconds or 1 minute. 5 seconds is the default, and one choice changes it. The rail opens
-  that list with Show details. A change to the saved line also shows up about a second later.
-  **Last read at** appears only when a reading is over two minutes old.
+- **How often it checks.** The **⋯** button at the end of the rail's last line opens the
+  choices **Check every** 5 seconds, 15 seconds, 30 seconds or minute. 5 seconds is the default,
+  the current choice has a check, and one pick changes it. A change to the saved line also shows
+  up about a second later. **Last read at** appears only when a reading is over two minutes old.
 - **After the line empties.** The panel stays on the rail for two minutes, then hides.
 - **Empty and unreadable states.** With no runs, the rail hides itself after those two minutes.
   If the saved file can't be read, the rail says so.
@@ -80,7 +80,8 @@ widen its scope or replace an existing exception.
 ## Keys and commands
 
 Tab reaches the buttons, marks and task keys. Enter or Space presses a button. Enter on a task
-key in the full list opens that task's record, as a click does.
+key in the full list opens that task's record, as a click does. In the **⋯** menu, the arrow
+keys move between the choices, Enter or Space picks one, and Escape closes it.
 
 The panel also answers a header button, **Show details**, and a command, **Show heavy-run details**.
 
@@ -109,11 +110,12 @@ you chose.
 
 `panel.tsx` draws the rail. `cards/line.tsx` draws the full list, and `cards/ask.tsx` draws the
 choice. `cards/requests.ts` matches waits to tasks and words each request. `server.ts` reads and
-watches the files. `journal.ts` adds the journal's details in one pass. `line.ts` checks the
-saved line and groups runs by task. `words.ts` holds the shared words, including the pace choices.
-`use-line.ts` holds the panel's reads. `pace.tsx` draws the pace choice. `priority-mark.tsx`
-draws the priority marks. `queue.css` styles the rail and the list. `manifest.json` names the
-panel, its maker and version, its card, its header button and its command.
+watches the files. `journal.ts` adds the journal's details in one pass. `line.ts` checks the saved
+line and groups runs by task. `words.ts` holds the shared words, including the pace choices.
+`use-line.ts` holds the panel's reads. `pace.tsx` draws the **⋯** menu with the pace choice.
+`priority-mark.tsx` draws the priority marks. `queue.css` styles the rail and the list.
+`manifest.json` names the panel, its maker and version, its card, its header button and its
+command.
 
 ## Checks
 

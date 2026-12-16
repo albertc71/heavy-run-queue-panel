@@ -1,10 +1,35 @@
 import type { PanelProps } from "@infinitary/contracts";
-import { useEffect, useState } from "react";
-import { DEFAULT_PACE, PACE_KEY, PACE_LABEL, PACE_NOTE, PACES, paceMs } from "./words.ts";
+import { IconButton, MenuPanel, stepMenuFocus, usePopoverPresence } from "@infinitary/ui";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { DEFAULT_PACE, PACE_BUTTON, PACE_DEFAULT, PACE_KEY, PACE_LABEL, PACE_MENU, PACES, paceMs } from "./words.ts";
 
-/** The pace choice, in words. One click changes it; there is no separate save. */
-export function PaceControl({ store, invoke }: Pick<PanelProps, "store" | "invoke">) {
+/** Space between the ⋯ and the menu, and the least room the menu keeps from the frame's edge. */
+const GAP = 4;
+const EDGE = 8;
+
+const dots = (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <circle cx="5" cy="12" r="1.6" />
+    <circle cx="12" cy="12" r="1.6" />
+    <circle cx="19" cy="12" r="1.6" />
+  </svg>
+);
+
+/** The ⋯ at the end of the rail's last line, holding how often the line is checked. A pick saves it. */
+export function PaceMenu({ store, invoke }: Pick<PanelProps, "store" | "invoke">) {
   const [ms, setMs] = useState(DEFAULT_PACE);
+  const [open, setOpen] = useState(false);
+  const [anchor, setAnchor] = useState({ top: 0, right: EDGE });
+  const [room, setRoom] = useState(0);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const drawn = usePopoverPresence(open, menu, trigger);
+
+  const below = () => {
+    const button = trigger.current?.getBoundingClientRect();
+    return button && { top: Math.ceil(button.bottom + GAP), right: Math.max(EDGE, Math.round(window.innerWidth - button.right)) };
+  };
+
   useEffect(() => {
     let live = true;
     const load = () => {
@@ -20,24 +45,97 @@ export function PaceControl({ store, invoke }: Pick<PanelProps, "store" | "invok
     };
   }, [store]);
 
+  // The panel's frame is only as tall as what it draws, and the menu floats over it.
+  // While the menu shows, the panel keeps its whole height free under the ⋯, so the
+  // frame grows to hold it instead of cutting it off. A frame shorter than the menu
+  // caps its box, so the height is read from its content. A new reading can move
+  // the ⋯, so the menu follows it on every draw.
+  useLayoutEffect(() => {
+    const box = menu.current;
+    const next = drawn && box ? Math.ceil(GAP + box.scrollHeight + box.offsetHeight - box.clientHeight + EDGE) : 0;
+    setRoom((held) => (held === next ? held : next));
+    const at = drawn && below();
+    if (at) setAnchor((held) => (held.top === at.top && held.right === at.right ? held : at));
+  });
+
+  useLayoutEffect(() => {
+    if (open) menu.current?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]')?.focus();
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = () => {
+      setOpen(false);
+      trigger.current?.focus();
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        // The menu owns this Escape, so nothing behind it closes as well.
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+        return;
+      }
+      stepMenuFocus(menu.current, event);
+    };
+    const onDown = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (!menu.current?.contains(target) && !trigger.current?.contains(target)) setOpen(false);
+    };
+    const onBlur = () => setOpen(false);
+    document.addEventListener("keydown", onKey, true);
+    document.addEventListener("pointerdown", onDown);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      document.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [open]);
+
+  const choose = (next: number) => {
+    setMs(next);
+    void invoke("pace", next).catch(() => store.get(PACE_KEY).then((value) => setMs(paceMs(value))));
+  };
+
   return (
-    <div className="hrq-pace">
-      <label>
-        {PACE_LABEL}
-        <select
-          value={ms}
-          onChange={(event) => {
-            const next = paceMs(Number(event.target.value));
-            setMs(next);
-            void invoke("pace", next).catch(() => store.get(PACE_KEY).then((value) => setMs(paceMs(value))));
+    <>
+      <IconButton
+        ref={trigger}
+        label={PACE_BUTTON}
+        size={24}
+        tone="quiet"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => {
+          // Placed before it opens, so the menu grows from the ⋯ rather than from where it last stood.
+          const at = !open && below();
+          if (at) setAnchor(at);
+          setOpen(!open);
+        }}
+      >
+        {dots}
+      </IconButton>
+      {drawn && (
+        <MenuPanel
+          ref={menu}
+          label={PACE_MENU}
+          items={PACES.map(([value, words]) => ({
+            id: String(value),
+            label: `${PACE_LABEL} ${words}`,
+            chosen: value === ms,
+            ...(value === DEFAULT_PACE ? { detail: PACE_DEFAULT } : {}),
+            onSelect: () => choose(value),
+          }))}
+          style={{ top: anchor.top, right: anchor.right }}
+          onPick={(item) => {
+            setOpen(false);
+            trigger.current?.focus();
+            item.onSelect?.();
           }}
-        >
-          {PACES.map(([value, label]) => (
-            <option key={value} value={value}>{label}</option>
-          ))}
-        </select>
-      </label>
-      <span>{PACE_NOTE}</span>
-    </div>
+        />
+      )}
+      {room > 0 && <div className="hrq-room" style={{ height: room }} />}
+    </>
   );
 }

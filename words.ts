@@ -11,16 +11,18 @@ export const ENDED = "ended";
 export const CARD_ID = "line";
 export const CARD_TITLE = "Heavy-run queue · this computer";
 export const PACE_KEY = "pace";
-export const PACE_LABEL = "Check again every";
-export const PACE_NOTE = "A change to the line also shows up about a second later.";
+export const PACE_BUTTON = "Choose how often to check";
+export const PACE_MENU = "How often to check";
+export const PACE_LABEL = "Check every";
+export const PACE_DEFAULT = "Default";
 export const DEFAULT_PACE = 5_000;
 
-/** Choices a person can pick without typing a number. The first is the default. */
+/** Choices a person can pick without typing a number, each read after Check every. The first is the default. */
 export const PACES = [
   [5_000, "5 seconds"],
   [15_000, "15 seconds"],
   [30_000, "30 seconds"],
-  [60_000, "1 minute"],
+  [60_000, "minute"],
 ] as const;
 
 export function paceMs(value: unknown): number {

@@ -2,7 +2,6 @@ import type { PanelProps } from "@infinitary/contracts";
 import { Empty, PanelTaskKeyText, useMinute } from "@infinitary/ui";
 import { Fragment } from "react";
 import { type Group, byTask, openSince, sections } from "../line.ts";
-import { PaceControl } from "../pace.tsx";
 import { PriorityMark } from "../priority-mark.tsx";
 import styles from "../queue.css";
 import { type TaskInfo, useLine, useTasks } from "../use-line.ts";
@@ -105,7 +104,6 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
         </>
       )}
       {stale && <p className="hrq-note">{stale}</p>}
-      <PaceControl store={store} invoke={invoke} />
     </div>
   );
 }

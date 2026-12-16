@@ -2,6 +2,7 @@ import type { PanelProps } from "@infinitary/contracts";
 import { Empty, MicroLabel, StatusDot, useMinute, useRestLabel } from "@infinitary/ui";
 import { useEffect, useRef } from "react";
 import { type Group, byTask, openSince, sections } from "./line.ts";
+import { PaceMenu } from "./pace.tsx";
 import { PriorityMark } from "./priority-mark.tsx";
 import styles from "./queue.css";
 import { type TaskInfo, priorityOf, useLine, useTasks } from "./use-line.ts";
@@ -79,16 +80,6 @@ export default function Panel({ store, invoke, reads, rail, cards, point }: Pane
   useEffect(() => () => summarize?.(null), [summarize]);
 
   const openLine = () => void cards.emit({ id: CARD_ID, view: "line", title: CARD_TITLE, width: "wide" });
-  if (!line || unreadable) {
-    return (
-      <>
-        <style>{styles}</style>
-        <Empty>{line ? UNREADABLE : READING}</Empty>
-        <button type="button" className="hrq-more" onClick={openLine}>Show details</button>
-      </>
-    );
-  }
-
   const rows = (groups: Group[], tone: "ok" | "ring" | "idle") => groups.map((group) => {
     const task = tasks.get(group.taskId);
     return (
@@ -103,22 +94,30 @@ export default function Panel({ store, invoke, reads, rail, cards, point }: Pane
     );
   });
   const queue = byTask(waiting);
-  const stale = staleLabel(line.at, now);
+  const stale = line && !unreadable ? staleLabel(line.at, now) : undefined;
 
+  // One tree in every state, so the ⋯ menu stays open while the first reading arrives.
   return (
     <div className="hrq">
       <style>{styles}</style>
-      <MicroLabel count={live.length}>Running</MicroLabel>
-      {live.length + ended.length === 0 && <Empty>{NOTHING_RUNNING}</Empty>}
-      {rows(byTask(live), "ok")}
-      {rows(byTask(ended), "idle")}
-      <MicroLabel count={waiting.length}>Waiting</MicroLabel>
-      {waiting.length === 0 && <Empty>{NOTHING_WAITING}</Empty>}
-      {rows(queue.slice(0, ROWS), "ring")}
-      {stale && <div className="hrq-note">{stale}</div>}
-      <button type="button" className="hrq-more" onClick={openLine}>
-        {queue.length > ROWS ? `Show all ${queue.length} waiting tasks` : "Show details"}
-      </button>
+      {!line || unreadable ? <Empty>{line ? UNREADABLE : READING}</Empty> : (
+        <>
+          <MicroLabel count={live.length}>Running</MicroLabel>
+          {live.length + ended.length === 0 && <Empty>{NOTHING_RUNNING}</Empty>}
+          {rows(byTask(live), "ok")}
+          {rows(byTask(ended), "idle")}
+          <MicroLabel count={waiting.length}>Waiting</MicroLabel>
+          {waiting.length === 0 && <Empty>{NOTHING_WAITING}</Empty>}
+          {rows(queue.slice(0, ROWS), "ring")}
+          {stale && <div className="hrq-note">{stale}</div>}
+        </>
+      )}
+      <div className="hrq-foot">
+        <button type="button" className="hrq-more" onClick={openLine}>
+          {queue.length > ROWS ? `Show all ${queue.length} waiting tasks` : "Show details"}
+        </button>
+        <PaceMenu store={store} invoke={invoke} />
+      </div>
     </div>
   );
 }
