@@ -1,6 +1,6 @@
 import type { PanelProps } from "@infinitary/contracts";
 import { Button } from "@infinitary/ui";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { shownReading } from "../line.ts";
 import { type Choice, type Target, requestText, targets } from "./requests.ts";
 
@@ -20,6 +20,8 @@ const CHOICES: [Choice, string, string, string][] = [
 /** One task's Ask to start sooner button, and the choice that opens under its runs. */
 export function useAsk(target: Target | undefined, { invoke, reads, point }: Host) {
   const signature = target?.signature ?? "";
+  // A task's table row and a popup can both be open; a shared radio name would let one clear the other's mark.
+  const group = useId();
   const fresh = (notice = ""): Step => ({ for: signature, open: false, confirmed: false, choice: null, notice });
   const [saved, setStep] = useState(fresh);
   // Any change to the task or its waits closes the choice before it can be drawn.
@@ -112,7 +114,7 @@ export function useAsk(target: Target | undefined, { invoke, reads, point }: Hos
               <label key={choice}>
                 <input
                   type="radio"
-                  name={target.task.id}
+                  name={group}
                   disabled={!step.confirmed || off}
                   checked={step.choice === choice}
                   onChange={() => update({ choice })}

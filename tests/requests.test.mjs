@@ -105,7 +105,7 @@ const later = {
   task: "If DOC-3 has no exception, let its later heavy runs skip the queue until the task ends. I accept that my computer may slow down or run out of memory. ",
 };
 
-// Requested for the rail's run popups: a running run can ask too, and the words then cover only the task's later runs.
+// Requested for the rail's run popups: a task whose runs are all running can ask too, for its later runs alone.
 test("a task whose runs are all running drafts for its later runs, until anything about them changes", () => {
   for (const priority of [0, 1, 2, 3]) {
     const row = { ...task, priority };
@@ -117,6 +117,7 @@ test("a task whose runs are all running drafts for its later runs, until anythin
     const changed = [
       [running], [running, ended], [running, { ...other, id: "C3" }], [running, { ...other, joined }],
       [running, { ...other, demand: { ...other.demand, cpu: 3 } }], [running, { ...other, taskId: "B" }],
+      [running, { ...other, admitted: other.admitted + 1 }],
       [running, other, { ...wait, id: "C3" }],
     ];
     for (const line of changed) {
@@ -138,8 +139,9 @@ test("a task whose runs are all running drafts for its later runs, until anythin
   assert.match(requestText(mixed, mixed.signature, "task"), /^If DOC-3 is still waiting with no exception/);
 });
 
-// A wrong binding could let another task skip the memory check, so each run's popup is tried in every short line.
-test("in every short line, each run's popup asks only about its own task and binds all the runs it speaks for", () => {
+// A wrong binding could let another task skip the memory check. Popups look requests up by their run's task, so that
+// lookup is tried for every run of every short line. Which popups show a button is not checked here.
+test("in every short line, the request found for a run's task names only that task and binds all the runs it speaks for", () => {
   const board = [
     { id: "A", key: "DOC-1", title: "Index pages", priority: 1, status: "active" },
     { id: "B", key: "DOC-2", title: "Check links", priority: 3, status: "active" },
@@ -166,22 +168,22 @@ test("in every short line, each run's popup asks only about its own task and bin
       }));
       const requests = taskRequests(board, rows);
       const shown = JSON.stringify(rows);
-      for (const popup of rows) {
-        const own = rows.filter(row => row.taskId === popup.taskId);
+      for (const run of rows) {
+        const own = rows.filter(row => row.taskId === run.taskId);
         const waits = own.filter(row => row.state === "waiting");
         const spoken = waits.length ? waits : own;
-        const offered = popup.taskId !== "O" && spoken.every(row => row.id) &&
+        const offered = run.taskId !== "O" && spoken.every(row => row.id) &&
           spoken.some(row => row.exitedAt === undefined);
-        const request = requests.get(popup.taskId);
+        const request = requests.get(run.taskId);
         assert.equal(Boolean(request), offered, shown);
         if (!request) continue;
-        assert.equal(request.task.id, popup.taskId, shown);
+        assert.equal(request.task.id, run.taskId, shown);
         assert.deepEqual(request.waits, waits, shown);
         const text = requestText(request, request.signature, "task");
-        assert.deepEqual(text.match(/DOC-\d/g), [popup.taskId === "A" ? "DOC-1" : "DOC-2"], shown);
+        assert.deepEqual(text.match(/DOC-\d/g), [run.taskId === "A" ? "DOC-1" : "DOC-2"], shown);
         for (const held of spoken) {
           const moved = rows.map(row => row === held ? { ...row, demand: { ...row.demand, cpu: 3 } } : row);
-          const after = taskRequests(board, moved).get(popup.taskId);
+          const after = taskRequests(board, moved).get(run.taskId);
           assert.equal(requestText(after, request.signature, "task"), null, shown);
         }
       }

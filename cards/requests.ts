@@ -23,7 +23,8 @@ export function targets(tasks: Iterable<TaskInfo>, runs: Run[]): Target[] {
     } else {
       // Once every program has ended, leftover processes hold places but the task runs nothing.
       if (own.some(run => !run.id?.trim()) || own.every(run => run.exitedAt !== undefined)) continue;
-      holds = ["running", ...own.map(run => [...hold(run), run.exitedAt !== undefined])];
+      // A lapsed admission can be granted again to the same hold, so its time is bound too.
+      holds = ["running", ...own.map(run => [...hold(run), run.admitted, run.exitedAt !== undefined])];
     }
     const signature = JSON.stringify([id, task.key, task.priority, holds]);
     result.push({ task, waits, signature });
