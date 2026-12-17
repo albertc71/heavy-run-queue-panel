@@ -5,7 +5,7 @@ import { chromium } from "playwright";
 
 // Asked for: on long Room maps a new computer reading repaints only the changing CPU and RAM numbers, two on the rail
 // and four while the full list is open too, with no layers on short, hidden, turned-off or closed states.
-// A surface coming back into view already has its layers, so returning costs no second paint of the whole surface.
+// A surface put away and brought back holds its layers from its first frame, so none has to be added by painting again.
 // Chosen: today's spacing stays, so a number that gains or loses a digit may also repaint the text it moves.
 // Drives the real rail and full list, and reads from Chromium which layers exist and which of them it repaints.
 const bundle = await build({
@@ -114,11 +114,13 @@ try {
   const cdp = await page.context().newCDPSession(page);
   let layers = [];
   let step;
+  let trees = [];
   // Chromium counts in each layer how often it has painted that layer's content again. Every tree it sends during a
   // step is read, so a layer that appears or paints only for a moment is still caught.
   cdp.on("LayerTree.layerTreeDidChange", (event) => {
     if (!event.layers) return;
     layers = event.layers;
+    trees.push(layers);
     if (!step) return;
     for (const layer of layers) {
       if (!step.counts.has(layer.layerId) || layer.paintCount > step.counts.get(layer.layerId)) step.seen.set(layer.layerId, layer);
@@ -151,7 +153,7 @@ try {
     }
   }
   /** Every layer the panels hold, painted or idle. */
-  const panelLayers = async () => (await Promise.all(layers.map(layerName))).filter((name) => name !== "page").sort();
+  const panelLayers = async (tree = layers) => (await Promise.all(tree.map(layerName))).filter((name) => name !== "page").sort();
 
   const shown = () => page.evaluate(() => [...document.querySelectorAll(".hrq-tot-pair b")].map((b) => b.textContent));
   const readings = [{ idle: 0.5, used: 10.2 * 2 ** 30 }, { idle: 0.35, used: 11.4 * 2 ** 30 }];
@@ -251,8 +253,8 @@ try {
   }
 
   // Bounded check: a number has its own layer exactly when its surface draws Room map, shows the computer total and
-  // the waiting list, that list has 50 or more runs and the surface can be seen; far off screen it is the browser that
-  // makes no layer. Every view, total choice and waiting choice at 0, 49, 50 and 51 waits, on both surfaces, each
+  // the waiting list, that list has 50 or more runs, the page is shown and the rail is unfolded. Scrolled far off screen
+  // it is the browser that makes no layer. Every view, total choice and waiting choice at 0, 49, 50 and 51 waits, on both surfaces, each
   // seen, far off screen, on a hidden page and, for the rail, folded. Each state reads the layers Chromium holds.
   const views = ["room", "tiles", "timeline", "table"];
   const scopes = ["computer", "running", "off"];
@@ -333,16 +335,13 @@ try {
     await expectLayers(both, "list reopened");
     assert.deepEqual(await page.evaluate(() => lab.subscriptions()), subscriptions, "no added subscriptions");
   }
-  // A surface put away and brought back has its layers in its first paint; adding them afterwards would paint the
-  // whole surface a second time.
+  // The first layer tree after a return is the one its first frame made. Layers added after that frame would be missing.
   await page.evaluate(() => lab.hide(["rail", "list"], true));
+  await expectLayers([], "put away");
+  trees = [];
+  await page.evaluate(() => lab.hide(["rail", "list"], false));
   await settle();
-  const atFirstPaint = await page.evaluate(() => {
-    lab.hide(["rail", "list"], false);
-    return [...document.querySelectorAll(".hrq-tot-pair b")].map((b) => getComputedStyle(b).willChange);
-  });
-  assert.deepEqual(atFirstPaint, Array(4).fill("transform"), "a returning surface is layered before it is painted");
-  await settle();
+  assert.deepEqual(await panelLayers(trees[0]), both, "a returning surface is layered in its first frame");
 
   await page.evaluate(() => { lab.close("list"); lab.close("rail"); });
   await expectLayers([], "unmounted");

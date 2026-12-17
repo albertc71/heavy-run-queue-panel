@@ -198,9 +198,9 @@ const LONG_WAITS = 50;
  * Whether a surface gives its computer totals their own browser layers, so a new reading repaints the two numbers
  * instead of the whole surface. A number that changes width moves the text beside it and repaints that too. Each
  * layer holds graphics memory, so only a Room map with a long waiting list takes them, while its page is shown and the
- * rail is unfolded. Whether it is scrolled into view is left out: that is known only after the first paint, and adding
- * layers then painted the whole surface once more, 8 ms at 100 waits and 12 ms at 500 on every return to view. The
- * browser makes no layer for content far off screen.
+ * rail is unfolded. Scrolling it away keeps them: dropping them off screen and adding them on the way back painted the
+ * whole surface once more, about 10 ms on each return at 500 waits. Just off screen a surface so still holds its two
+ * small layers; Chromium itself drops them only several screens away.
  */
 export function layersTotals(mode: ViewMode, display: SurfaceDisplaySetting, waiting: number, shown: boolean): boolean {
   return shown && mode === "room" && display.showWaiting && waiting >= LONG_WAITS;
