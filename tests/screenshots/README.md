@@ -36,9 +36,10 @@ with meters and recent trends on the rail and in the wide and narrow full list.
 
 Run `node paint.mjs` from this directory after changing what redraws with a new computer reading. It
 opens the rail and the full list in the same offline Chromium and checks which graphics layers exist
-and which are painted again: on a long Room map only the changing CPU and RAM numbers, two on the
-rail and four while the full list is open. It also covers every view, total, waiting-list and
-visibility choice, and that closing, hiding or shortening a list drops its layers.
+and which each reading paints again. On a long Room map, a reading that keeps each number's width
+paints only the changing CPU and RAM numbers, two on the rail and four while the full list is open.
+It also covers every view, total, waiting-list and visibility choice, and that closing, hiding or
+shortening a list drops its layers.
 
 Run `node subscriptions.mjs` from this directory to check subscription cleanup across empty,
 replaced and overlapping queues, and tasks leaving and rejoining the board. It uses the same
