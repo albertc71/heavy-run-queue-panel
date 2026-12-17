@@ -403,10 +403,13 @@ test("a rotated oversized journal reads only its last MiB", async t => {
 const queue = version => [{ ...wait, id: `v${version}` }];
 const ids = reading => reading.runs.map(item => item.id);
 
-// Every background read finds that holds.json was saved again after it read it.
+// Every read finds that holds.json was saved again after it read it. The saves stop after ten, so a read that
+// keeps starting itself fails the count instead of running without end.
 function saveDuringEveryRead(c) {
   let version = 100;
-  c.holdReads(() => c.setHolds(queue(++version)));
+  c.holdReads(() => {
+    if (version < 110) c.setHolds(queue(++version));
+  });
 }
 
 async function idle(t) {
