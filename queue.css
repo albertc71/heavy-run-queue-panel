@@ -434,7 +434,8 @@
 .hrq-math-num b.gap { color: var(--fg-3); }
 .hrq-math-num i { font-style: normal; color: var(--fg-3); }
 /* A view that stacks runs sets its column's longest now and ask in characters, so each part is right-aligned in the same
-   width on every row and the decimal points and slashes of a column line up. Tiles set none and print as written. */
+   width on every row and the decimal points and slashes of a column line up. A tile sets its own run's longer now and
+   ask for both of its rows. */
 .hrq-math-num b, .hrq-math-ask { display: inline-block; text-align: right; }
 .hrq-cell[data-metric="cpu"] .hrq-math-num b { min-width: calc(var(--hrq-cpu-now, 0) * 1ch); }
 .hrq-cell[data-metric="cpu"] .hrq-math-ask { min-width: calc(var(--hrq-cpu-ask, 0) * 1ch); }
