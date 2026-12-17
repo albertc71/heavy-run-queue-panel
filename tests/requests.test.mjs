@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { requestRows, requestText, targets } from "../cards/requests.ts";
+import { requestRows, requestText, targets, taskRequests } from "../cards/requests.ts";
 
 const task = { id: "C", key: "DOC-3", title: "Compile assets", priority: 2, status: "active" };
 const joined = Date.parse("2026-01-15T11:48:00Z");
@@ -90,6 +90,100 @@ test("in every short line, only a task's first waiting row drafts, for that task
         assert.deepEqual(target.waits, waiting(row.taskId), shown);
         const text = requestText(target, target.signature, "task");
         assert.deepEqual([...new Set(text.match(/DOC-\d/g))], [row.taskId === "A" ? "DOC-1" : "DOC-2"], shown);
+      }
+    }
+    lines = lines.flatMap(line => kinds.map(kind => [...line, kind]));
+  }
+});
+
+const running = { ...wait, state: "running", admitted: joined + 500 };
+const other = { ...running, id: "C2", joined: joined + 1000 };
+const ended = { ...other, exitedAt: joined + 5000 };
+const later = {
+  urgent: "If DOC-3 is still running heavy runs, make it urgent so its later heavy runs go ahead of less urgent ones. They must still wait for room. ",
+  version: "If DOC-3 has no exception, let its later heavy runs skip the queue for this version only. I accept that my computer may slow down or run out of memory. ",
+  task: "If DOC-3 has no exception, let its later heavy runs skip the queue until the task ends. I accept that my computer may slow down or run out of memory. ",
+};
+
+// Requested for the rail's run popups: a running run can ask too, and the words then cover only the task's later runs.
+test("a task whose runs are all running drafts for its later runs, until anything about them changes", () => {
+  for (const priority of [0, 1, 2, 3]) {
+    const row = { ...task, priority };
+    const [review] = targets([row], [running, other]);
+    for (const choice of ["urgent", "version", "task"]) {
+      const expected = choice === "urgent" && priority === 0 ? null : later[choice];
+      assert.equal(requestText(review, review.signature, choice), expected);
+    }
+    const changed = [
+      [running], [running, ended], [running, { ...other, id: "C3" }], [running, { ...other, joined }],
+      [running, { ...other, demand: { ...other.demand, cpu: 3 } }], [running, { ...other, taskId: "B" }],
+      [running, other, { ...wait, id: "C3" }],
+    ];
+    for (const line of changed) {
+      for (const group of targets([row], line)) {
+        assert.equal(requestText(group, review.signature, "task"), null, JSON.stringify(line));
+      }
+    }
+  }
+  // No request: no run's program is still going, or a run cannot be identified.
+  assert.deepEqual(targets([task], [ended]), []);
+  assert.deepEqual(targets([task], [running, { ...other, id: undefined }]), []);
+  assert.equal(targets([task], [running, ended]).length, 1);
+  for (const change of [{ status: "done" }, { place: { name: "Laptop", where: "on Laptop" } }, { key: "" }]) {
+    assert.deepEqual(targets([{ ...task, ...change }], [running]), []);
+  }
+  // A task with a waiting run keeps the waiting words, from its running runs' popups too.
+  const mixed = taskRequests([task], [running, { ...wait, id: "C3" }]).get("C");
+  assert.deepEqual(mixed.waits.map(run => run.id), ["C3"]);
+  assert.match(requestText(mixed, mixed.signature, "task"), /^If DOC-3 is still waiting with no exception/);
+});
+
+// A wrong binding could let another task skip the memory check, so each run's popup is tried in every short line.
+test("in every short line, each run's popup asks only about its own task and binds all the runs it speaks for", () => {
+  const board = [
+    { id: "A", key: "DOC-1", title: "Index pages", priority: 1, status: "active" },
+    { id: "B", key: "DOC-2", title: "Check links", priority: 3, status: "active" },
+    { id: "O", key: "DOC-9", title: "Not started", priority: 2, status: "open" },
+  ];
+  const kinds = [
+    { taskId: "A", state: "waiting" },
+    { taskId: "A", state: "waiting", unidentified: true },
+    { taskId: "A", state: "running" },
+    { taskId: "A", state: "running", unidentified: true },
+    { taskId: "A", state: "running", exitedAt: joined + 9000 },
+    { taskId: "B", state: "running" },
+    { taskId: "B", state: "waiting" },
+    { taskId: "O", state: "running" },
+  ];
+  let lines = [[]];
+  for (let length = 0; length <= 4; length++) {
+    for (const line of lines) {
+      const rows = line.map(({ unidentified, ...kind }, i) => ({
+        ...kind,
+        ...(unidentified ? {} : { id: `run-${i}` }),
+        joined: joined + i,
+        demand: wait.demand,
+      }));
+      const requests = taskRequests(board, rows);
+      const shown = JSON.stringify(rows);
+      for (const popup of rows) {
+        const own = rows.filter(row => row.taskId === popup.taskId);
+        const waits = own.filter(row => row.state === "waiting");
+        const spoken = waits.length ? waits : own;
+        const offered = popup.taskId !== "O" && spoken.every(row => row.id) &&
+          spoken.some(row => row.exitedAt === undefined);
+        const request = requests.get(popup.taskId);
+        assert.equal(Boolean(request), offered, shown);
+        if (!request) continue;
+        assert.equal(request.task.id, popup.taskId, shown);
+        assert.deepEqual(request.waits, waits, shown);
+        const text = requestText(request, request.signature, "task");
+        assert.deepEqual(text.match(/DOC-\d/g), [popup.taskId === "A" ? "DOC-1" : "DOC-2"], shown);
+        for (const held of spoken) {
+          const moved = rows.map(row => row === held ? { ...row, demand: { ...row.demand, cpu: 3 } } : row);
+          const after = taskRequests(board, moved).get(popup.taskId);
+          assert.equal(requestText(after, request.signature, "task"), null, shown);
+        }
       }
     }
     lines = lines.flatMap(line => kinds.map(kind => [...line, kind]));

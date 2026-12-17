@@ -65,6 +65,13 @@ try {
     assert.match(await rows.nth(1).innerText(), /QA-12.*One run was ahead/s);
     assert.equal(await waiting.getByRole("group", { name: "Total requested: 11 processors, 15 GB" }).count(), 1);
   }
+  await rail.getByRole("button", { name: /^DOC-2\..*Running/ }).last().click();
+  await rail.getByRole("button", { name: "Ask to start DOC-2 sooner" }).click();
+  await rail.getByRole("radio", { name: /Skip the wait for this version only/ }).check();
+  await rail.locator(".hrq-risk").waitFor();
+  await capture(rail, "rail-ask");
+  await page.keyboard.press("Escape");
+
   await list.getByRole("button", { name: /^QA-12\./ }).first().click();
   await list.getByRole("dialog").getByRole("button", { name: "Open task" }).waitFor();
   await capture(list, "details");
