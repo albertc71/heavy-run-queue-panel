@@ -14,6 +14,7 @@ import {
   age,
   barSegments,
   clock,
+  detailsSpot,
   gbValue,
   memoryLabel,
   notes,
@@ -31,7 +32,9 @@ type RestKind = "cpu" | "memoryBytes";
 const MINUTE = 60_000;
 const FIVE_MINUTES = 5 * MINUTE;
 const WINDOW_MINUTES = 15;
-const TIP_EDGE = 8;
+const RAIL_TIP_WIDTH = 296;
+// Wide enough in the full list to set the facts in two columns, so the box fits inside the card.
+const WIDE_TIP_WIDTH = 520;
 
 function runAriaLabel(run: Run, task: TaskInfo | undefined, now: number): string {
   const key = task?.key || CLOSED_TASK;
@@ -345,33 +348,46 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     return () => observer.disconnect();
   }, [mode, rail, runs, tasks, computer]);
 
-  // Position the floating details box inside the panel/card bounds and keep room at the bottom.
+  // Position the floating details box inside the panel/card bounds; detailsSpot says why the full list's card never grows on hover.
   useLayoutEffect(() => {
     const root = rootRef.current;
     const tip = tipRef.current;
     if (!activeKey || !root || !tip) return;
+    // Where a pinned box sat before its content grew (Ask to start sooner), so it grows the card from there.
+    let pinnedTop: number | null = null;
     const fit = () => {
       const trigger = anchorEl.current?.isConnected && anchorEl.current.dataset.blockKey === activeKey
         ? anchorEl.current
         : areaRef.current?.querySelector<HTMLElement>(`[data-block-key="${CSS.escape(activeKey)}"]`);
       if (!trigger) return;
+      root.style.minHeight = "";
+      tip.style.maxHeight = "";
+      tip.style.overflow = "";
       const rootRect = root.getBoundingClientRect();
       const at = trigger.getBoundingClientRect();
-      const tipWidth = Math.min(296, Math.max(200, rootRect.width - 8));
+      const tipWidth = Math.min(rail ? RAIL_TIP_WIDTH : WIDE_TIP_WIDTH, Math.max(200, rootRect.width - 8));
       tip.style.width = `${tipWidth}px`;
       const left = Math.max(0, Math.min(at.left - rootRect.left + Math.min(at.width / 2, 40) - 20, rootRect.width - tipWidth));
-      const tipHeight = tip.offsetHeight;
-      const below = at.bottom - rootRect.top + 6;
-      const above = at.top - rootRect.top - tipHeight - 6;
-      root.style.minHeight = "";
-      const naturalHeight = root.getBoundingClientRect().height;
-      const placeAbove = below + tipHeight > naturalHeight + 24 && above >= 0;
-      const top = placeAbove ? above : below;
-      tip.style.left = `${left}px`;
-      tip.style.top = `${top}px`;
-      if (top + tipHeight + TIP_EDGE > naturalHeight) {
-        root.style.minHeight = `${top + tipHeight + TIP_EDGE}px`;
+      const height = rootRect.height;
+      const spot = detailsSpot({
+        rail,
+        pinned,
+        height,
+        tipHeight: tip.offsetHeight,
+        blockTop: at.top - rootRect.top,
+        blockBottom: at.bottom - rootRect.top,
+        pinnedTop,
+      });
+      if (pinned && spot.minHeight === null && !spot.cap) pinnedTop = spot.top;
+      // The box is placed in its own positioned parent, which may start below the root's top.
+      const parentRect = (tip.offsetParent ?? root).getBoundingClientRect();
+      tip.style.left = `${left - (parentRect.left - rootRect.left)}px`;
+      tip.style.top = `${spot.top - (parentRect.top - rootRect.top)}px`;
+      if (spot.cap) {
+        tip.style.maxHeight = `${height}px`;
+        tip.style.overflow = "hidden";
       }
+      if (spot.minHeight !== null) root.style.minHeight = `${spot.minHeight}px`;
     };
     fit();
     const observer = new ResizeObserver(fit);
@@ -700,7 +716,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       {mode === "tiles" && renderTiles()}
       {mode === "timeline" && renderTimeline()}
       {displayRun && (
-        <div ref={tipRef} className={`hrq-tip${pinned ? " pin" : ""}`} role={pinned ? "dialog" : "status"}>
+        <div ref={tipRef} className={`hrq-tip${pinned ? " pin" : ""}${rail ? "" : " wide"}`} role={pinned ? "dialog" : "status"}>
           <RunDetails
             run={displayRun}
             task={tasks.get(displayRun.taskId)}
@@ -715,7 +731,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
         </div>
       )}
       {activeRest && computer && (
-        <div ref={tipRef} className={`hrq-tip${pinned ? " pin" : ""}`} role={pinned ? "dialog" : "status"}>
+        <div ref={tipRef} className={`hrq-tip${pinned ? " pin" : ""}${rail ? "" : " wide"}`} role={pinned ? "dialog" : "status"}>
           <RestDetails kind={activeRest} runs={running} computer={computer} pinned={pinned} />
         </div>
       )}

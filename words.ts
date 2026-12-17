@@ -129,6 +129,51 @@ export function wholePercent(part: number, total: number): string {
   return `${Math.round((part / total) * 100)}%`;
 }
 
+/** Room kept under block details that make their panel or card taller. */
+export const DETAILS_EDGE = 8;
+
+/**
+ * Where a block's details box sits, in pixels from the top of the panel or card. height is the
+ * panel's or card's own height without the box; blockTop and blockBottom are the block's edges.
+ * minHeight is the height to hold the panel or card at so the box fits, or null to leave it as it is;
+ * cap means the box is cut to height.
+ *
+ * The full list's card sits centred on the stage and grows with its document, so any height the box
+ * adds moves the whole card, and with it the block under the pointer: the pointer leaves, the box
+ * closes, the card shrinks back under the pointer and the box opens again. There, hover and focus
+ * details stay inside the card's own height, and only a pinned box too tall for the card, such as one
+ * with Ask to start sooner open, grows it, from where it sat. The rail grows downward from a fixed
+ * top, so its box goes under the block, or above it when there is room, and the rail grows to fit.
+ */
+export function detailsSpot({ rail, pinned, height, tipHeight, blockTop, blockBottom, pinnedTop }: {
+  rail: boolean;
+  pinned: boolean;
+  height: number;
+  tipHeight: number;
+  blockTop: number;
+  blockBottom: number;
+  pinnedTop: number | null;
+}): { top: number; minHeight: number | null; cap: boolean } {
+  const below = blockBottom + 6;
+  const above = blockTop - tipHeight - 6;
+  const grown = (top: number) => ({
+    top,
+    minHeight: top + tipHeight + DETAILS_EDGE > height ? top + tipHeight + DETAILS_EDGE : null,
+    cap: false,
+  });
+  if (rail) return grown(below + tipHeight > height + 24 && above >= 0 ? above : below);
+  if (below + tipHeight <= height) return { top: below, minHeight: null, cap: false };
+  if (above >= 0) return { top: above, minHeight: null, cap: false };
+  if (tipHeight <= height) {
+    // Neither side has room: cover the half of the card away from the block. The box lets the
+    // pointer through until it is pinned, so the block under it keeps its hover.
+    const top = (blockTop + blockBottom) / 2 < height / 2 ? height - tipHeight : 0;
+    return { top, minHeight: null, cap: false };
+  }
+  if (pinned) return grown(pinnedTop ?? 0);
+  return { top: 0, minHeight: null, cap: true };
+}
+
 /** 2 processors, 1.76 GB */
 export const size = (demand: Demand) => `${processors(demand.cpu)}, ${gb(demand.memoryBytes)}`;
 
