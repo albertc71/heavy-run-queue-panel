@@ -205,6 +205,23 @@ const round = (n: number) => Math.round(Math.max(0, n) * 100) / 100;
 export const round2 = round;
 export const gbValue = (bytes: number) => round(bytes / 2 ** 30);
 export const qty1 = (n: number | null | undefined) => (n == null || !Number.isFinite(n) ? "—" : Math.max(0, n).toFixed(1));
+/**
+ * A request with one decimal, as readings print, so a column's numbers line up. It rounds halves up as the number is
+ * written: toFixed reads 1.95 by its binary value, just under 1.95, and would print 1.9.
+ */
+export const ask1 = (n: number) => (Number.isFinite(n) ? (Math.round(Math.max(0, n) * 10) / 10).toFixed(1) : "—");
+
+/** What a run's CPU and RAM meters compare, the reading if there is one and the request, and how each prints. */
+export function runNumbers(run: Run, usage: RunUsage | undefined) {
+  const cpu = usage?.cpu ?? null;
+  const ram = usage?.memoryBytes != null ? usage.memoryBytes / 2 ** 30 : null;
+  const ramAsked = run.demand.memoryBytes / 2 ** 30;
+  return [
+    { metric: "cpu" as const, label: "CPU", value: cpu, asked: run.demand.cpu, now: qty1(cpu), ask: ask1(run.demand.cpu) },
+    { metric: "ram" as const, label: "RAM", value: ram, asked: ramAsked, now: qty1(ram), ask: ask1(ramAsked) },
+  ];
+}
+
 export const qtyDetail = (n: number | null | undefined) => {
   if (n == null || !Number.isFinite(n)) return "—";
   const clamped = Math.max(0, n);

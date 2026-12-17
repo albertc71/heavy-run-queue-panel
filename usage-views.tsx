@@ -17,6 +17,7 @@ import {
   isDefaultSurfaceDisplay,
   qty1,
   round2,
+  runNumbers,
 } from "./words.ts";
 
 function ComputerIcon() {
@@ -97,10 +98,12 @@ export function TotalHeader({ scope, computer, runs, usageByRunId }: {
   );
 }
 
-function RunMath({ mode, value, asked, points, metric, nowAt }: {
+function RunMath({ mode, value, asked, now, ask, points, metric, nowAt }: {
   mode: RunDisplayMode;
   value: number | null;
   asked: number;
+  now: string;
+  ask: string;
   points?: UsagePoint[];
   metric: "cpu" | "ram";
   nowAt: number;
@@ -111,8 +114,8 @@ function RunMath({ mode, value, asked, points, metric, nowAt }: {
   const pct = gap || asked <= 0 ? 0 : Math.min(100, Math.max(0, (value / asked) * 100));
   const number = (
     <span className="hrq-math-num">
-      <b className={cls || undefined}>{qty1(value)}</b>
-      <i>/ {round2(asked)}</i>
+      <b className={cls || undefined}>{now}</b>
+      <i>/ <span className="hrq-math-ask">{ask}</span></i>
     </span>
   );
 
@@ -153,25 +156,19 @@ function RunMath({ mode, value, asked, points, metric, nowAt }: {
   );
 }
 
-/** What a run's CPU and RAM meters compare: the reading, if there is one, and the request. */
-function readings(run: Run, usage: RunUsage | undefined) {
-  return [
-    { metric: "cpu" as const, label: "CPU", value: usage?.cpu ?? null, asked: run.demand.cpu },
-    {
-      metric: "ram" as const,
-      label: "RAM",
-      value: usage?.memoryBytes != null ? usage.memoryBytes / 2 ** 30 : null,
-      asked: run.demand.memoryBytes / 2 ** 30,
-    },
-  ];
-}
-
-/** Each column's longest "now / ask" among a table's runs, in characters of the mono font, for its style to reserve. */
+/**
+ * Each column's longest now and longest ask among a table's runs, in characters of the mono font. Each part reserves
+ * its own, so the decimal points and slashes of a column line up whatever the rows print.
+ */
 export function numberColumns(runs: Run[], usageByRunId: Record<string, RunUsage | undefined>): CSSProperties {
-  const rows = runs.map((run) => readings(run, run.id ? usageByRunId[run.id] : undefined));
-  const longest = (column: number) => Math.max(0, ...rows.map((row) =>
-    `${qty1(row[column].value)}/ ${round2(row[column].asked)}`.length));
-  return { "--hrq-cpu-chars": longest(0), "--hrq-ram-chars": longest(1) } as CSSProperties;
+  const rows = runs.map((run) => runNumbers(run, run.id ? usageByRunId[run.id] : undefined));
+  const longest = (column: number, part: "now" | "ask") => Math.max(0, ...rows.map((row) => row[column][part].length));
+  return {
+    "--hrq-cpu-now": longest(0, "now"),
+    "--hrq-cpu-ask": longest(0, "ask"),
+    "--hrq-ram-now": longest(1, "now"),
+    "--hrq-ram-ask": longest(1, "ask"),
+  } as CSSProperties;
 }
 
 /**
@@ -187,10 +184,10 @@ export function RunPair({ run, usage, points, nowAt, mode }: {
 }) {
   return (
     <>
-      {readings(run, usage).map(({ metric, label, value, asked }) => (
+      {runNumbers(run, usage).map(({ metric, label, ...numbers }) => (
         <span key={metric} className="hrq-cell" data-metric={metric}>
           <span className="hrq-cell-l">{label}</span>
-          <RunMath mode={mode} value={value} asked={asked} points={points} metric={metric} nowAt={nowAt} />
+          <RunMath mode={mode} {...numbers} points={points} metric={metric} nowAt={nowAt} />
         </span>
       ))}
     </>

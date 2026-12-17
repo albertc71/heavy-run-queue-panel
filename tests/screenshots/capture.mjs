@@ -55,8 +55,45 @@ try {
     return Object.values(columns).map((widths) => widths.length);
   }
 
+  // Every run's now and ask print one decimal, in every view. Where runs stack, a column's numbers end at one edge,
+  // its slashes start at one, and its asks end at one, so decimal points line up.
+  const unaligned = [];
+  async function numbers(frame, name) {
+    const columns = await frame.evaluate((root) => {
+      const found = {};
+      for (const cell of root.querySelectorAll(".hrq-cell")) {
+        const number = cell.querySelector(".hrq-math-num");
+        if (!number) continue;
+        const [now, slash, ask] = ["b", "i", ".hrq-math-ask"].map((part) => number.querySelector(part).firstChild);
+        found[cell.dataset.metric] ??= { stacked: [], printed: [] };
+        found[cell.dataset.metric].printed.push(now.textContent, ask.textContent);
+        if (!cell.closest(".hrq-matrix, .hrq-tbl-use, .hrq-live-runs, .hrq-tl-couple")) continue;
+        // The printed characters' own edges, not their boxes', which may be wider than the text.
+        const [nowAt, slashAt, askAt] = [now, slash, ask].map((text) => {
+          const range = document.createRange();
+          range.selectNodeContents(text);
+          return range.getBoundingClientRect();
+        });
+        found[cell.dataset.metric].stacked.push([nowAt.right, slashAt.left, askAt.right]);
+      }
+      return found;
+    });
+    for (const [metric, { stacked, printed }] of Object.entries(columns)) {
+      const other = printed.filter((text) => !/^(\d+\.\d|—)$/.test(text));
+      if (other.length) unaligned.push(`${name} ${metric} prints ${other.join(", ")}`);
+      for (const [part, edge] of [["now", 0], ["slash", 1], ["ask", 2]]) {
+        const edges = stacked.map((row) => row[edge]);
+        // Layout rounds fractional tracks by less than half a pixel.
+        if (!edges.length || Math.max(...edges) - Math.min(...edges) < 0.5) continue;
+        unaligned.push(`${name} ${metric} ${part}: ${edges.map((x) => Math.round(x * 10) / 10).join(", ")} px`);
+      }
+    }
+    return Object.values(columns).map(({ stacked }) => stacked.length);
+  }
+
   async function capture(frame, name) {
     await meters(frame, name);
+    await numbers(frame, name);
     await page.mouse.move(0, 0);
     const png = await frame.screenshot({ animations: "disabled", omitBackground: true });
     assert.deepEqual(errors, []);
@@ -116,7 +153,8 @@ try {
   await list.locator(".hrq-risk").waitFor();
   await capture(list, "ask-sooner");
 
-  // Draws the uneven asks in both tables, at every table width, in both styles that print numbers beside a meter.
+  // Draws the uneven asks in both tables and the Timeline, at every width, in both styles that print numbers beside a
+  // meter.
   const checked = await browser.newPage({ viewport: { width: 1200, height: 1200 }, locale: "en-US", timezoneId: "UTC", offline: true });
   checked.setDefaultTimeout(5000);
   checked.on("pageerror", (error) => errors.push(error.message));
@@ -125,7 +163,7 @@ try {
   await checked.evaluate(() => { window.unevenAsks = true; });
   await checked.addScriptTag({ content: bundle.outputFiles[0].text });
   await checked.locator("#rail section").getByRole("button", { name: "Show details" }).click();
-  for (const [view, table] of [["room", ".hrq-matrix"], ["table", ".hrq-tbl-wrap"]]) {
+  for (const [view, table] of [["room", ".hrq-matrix"], ["table", ".hrq-tbl-wrap"], ["timeline", ".hrq-tl"]]) {
     for (const runDisplay of ["meters", "trends"]) {
       await checked.evaluate(async ([view, runDisplay]) => {
         await window.queueStore.set("view", { view, where: "both" });
@@ -135,12 +173,14 @@ try {
         const frame = checked.locator(id);
         await frame.evaluate((root, width) => { root.style.width = `${width}px`; }, width);
         await frame.locator(`${table} ${runDisplay === "trends" ? ".hrq-trend" : ".hrq-meter"}`).first().waitFor();
-        assert.deepEqual(await meters(frame, `${view} ${runDisplay} ${name}`), [4, 4]);
+        if (view !== "timeline") assert.deepEqual(await meters(frame, `${view} ${runDisplay} ${name}`), [4, 4]);
+        assert.deepEqual(await numbers(frame, `${view} ${runDisplay} ${name}`), [4, 4]);
       }
     }
   }
   assert.deepEqual(errors, []);
   assert.deepEqual(uneven, [], "Meters in one column differ in length");
+  assert.deepEqual(unaligned, [], "Numbers in one column print other than one decimal or do not line up");
 
   await mkdir(output);
   for (const [name, bytes] of pictures) {
