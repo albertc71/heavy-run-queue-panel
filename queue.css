@@ -579,6 +579,8 @@
   pointer-events: none;
 }
 .hrq-tip.pin { pointer-events: auto; }
+/* Its width is set to fit the panel, so padding and border must count inside it, in the Table view too. */
+.hrq-tip, .hrq-tip * { box-sizing: border-box; }
 .hrq-tip-h { display: flex; align-items: center; gap: 7px; }
 .hrq-tip-h .hrq-key { color: var(--fg-1); }
 .hrq-tip-st { margin-inline-start: auto; font-size: var(--text-xs); color: var(--fg-3); }
