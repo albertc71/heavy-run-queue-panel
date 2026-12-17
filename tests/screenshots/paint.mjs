@@ -7,6 +7,7 @@ import { chromium } from "playwright";
 // and four while the full list is open too, with no layers on short, hidden, turned-off or closed states.
 // A surface put away and brought back holds its layers from its first frame, so none has to be added by painting again.
 // Chosen: today's spacing stays, so a number that gains or loses a digit may also repaint the text it moves.
+// Chosen: a surface scrolled away keeps its layers, so scrolling back paints nothing to add them.
 // Drives the real rail and full list, and reads from Chromium which layers exist and which of them it repaints.
 const bundle = await build({
   absWorkingDir: import.meta.dirname,
@@ -85,7 +86,7 @@ const bundle = await build({
         off.textContent = "* { will-change: auto !important; }";
         document.body.append(off);
       },
-      place(id, where) { roots[id].section.style.marginTop = where === "offscreen" ? "200000px" : ""; },
+      place(id, where) { roots[id].section.style.marginTop = { offscreen: "200000px", below: innerHeight + "px" }[where] ?? ""; },
       hide(ids, on) { for (const id of ids) roots[id].section.style.display = on ? "none" : ""; },
       page(state) {
         Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
@@ -308,6 +309,22 @@ try {
     }
   }
   console.log(`${cases} view, total, waiting, length and visibility states on both surfaces held the expected layers.`);
+
+  // Scrolled out of view but near, a surface keeps its layers; only far away, as above, does Chromium drop them.
+  await restore();
+  await page.evaluate(() => Promise.all([lab.view("room"), lab.display("rail", {}), lab.display("list", {})]));
+  await page.evaluate(() => lab.waits(50));
+  for (const [id, other] of [["rail", "list"], ["list", "rail"]]) {
+    await page.evaluate((hidden) => lab.hide([hidden], true), other);
+    await page.evaluate((surface) => lab.place(surface, "below"), id);
+    await settle();
+    assert.ok(await page.evaluate((surface) => document.getElementById(surface).getBoundingClientRect().top >= innerHeight, id),
+      `${id} is wholly below the screen`);
+    await expectLayers([`${id} CPU`, `${id} RAM`], `${id} just below the screen`);
+    await page.evaluate((hidden) => lab.hide([hidden], false), other);
+    await restore();
+  }
+  console.log("A rail and a full list just below the screen kept their layers.");
 
   // Shrinking, hiding, losing the reading and closing drop the layers; each way back restores them.
   await restore();

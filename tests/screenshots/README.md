@@ -39,8 +39,8 @@ opens the rail and the full list in the same offline Chromium and checks which g
 and which each reading paints again. On a long Room map, a reading that keeps each number's width
 paints only the changing CPU and RAM numbers, two on the rail and four while the full list is open.
 It also covers every view, total, waiting-list and visibility choice, that closing, hiding or
-shortening a list drops its layers, and that a surface hidden and shown again holds them in the first layer tree
-Chromium reports.
+shortening a list drops its layers, that a surface scrolled just below the screen keeps them, and that a surface
+hidden and shown again holds them in the first layer tree Chromium reports.
 
 Run `node subscriptions.mjs` from this directory to check subscription cleanup across empty,
 replaced and overlapping queues, and tasks leaving and rejoining the board. It uses the same
