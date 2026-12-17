@@ -23,6 +23,8 @@ const HOLDS = join(FOLDER, "holds.json");
 const JOURNAL = join(FOLDER, "journal.jsonl");
 const JOURNAL_LIMIT = 1024 * 1024;
 const WATCH_DELAY = 25;
+/** ms. A thrown-away background read is repeated at once only after this long without a publication. */
+const REREAD_QUIET = 100;
 
 type Stamp = BigIntStats | null | undefined;
 type Clock = { wall: number; monotonic: number };
@@ -173,6 +175,8 @@ async function readLine(mine: number): Promise<Read> {
 
 let publishing: Promise<unknown> = Promise.resolve();
 let latestPublished = 0;
+// Monotonic, so a wall clock change neither holds back nor forces a re-read.
+let publishedAt = -Infinity;
 let lastLineWords = "";
 let lastJournalWords = "";
 
@@ -181,7 +185,8 @@ function say(context: ServerContext, previous: string, words: string): string {
   return words;
 }
 
-function publish(context: ServerContext, mine: number, outcome: Read): Promise<Reading | undefined> {
+/** `moved` is called when the read is thrown away because holds.json is no longer the file it read. */
+function publish(context: ServerContext, mine: number, outcome: Read, moved?: () => void): Promise<Reading | undefined> {
   // Checking tickets alone cannot order asynchronous writes already sent to the store.
   const next = publishing.then(async () => {
     if (mine < latestPublished) return;
@@ -190,6 +195,7 @@ function publish(context: ServerContext, mine: number, outcome: Read): Promise<R
     const [holds, journal] = await Promise.all([stamp(HOLDS), history && stamp(JOURNAL)]);
     if (!sameStamp(holds, outcome.holds)) {
       if (mine === ticket) enrichment = undefined;
+      moved?.();
       return;
     }
     let { reading, journalWords } = outcome;
@@ -204,10 +210,12 @@ function publish(context: ServerContext, mine: number, outcome: Read): Promise<R
       }
     }
     latestPublished = mine;
-    if (keptReading(stored, reading)) return reading;
-    lastLineWords = say(context, lastLineWords, outcome.lineWords);
-    if (journalWords) lastJournalWords = say(context, lastJournalWords, journalWords);
-    await context.db.set(LINE_KEY, reading);
+    if (!keptReading(stored, reading)) {
+      lastLineWords = say(context, lastLineWords, outcome.lineWords);
+      if (journalWords) lastJournalWords = say(context, lastJournalWords, journalWords);
+      await context.db.set(LINE_KEY, reading);
+    }
+    publishedAt = performance.now();
     return reading;
   });
   publishing = next.catch(() => {});
@@ -228,7 +236,7 @@ async function readExplicit(context: ServerContext): Promise<Reading> {
 
 type Startup = { resolve: () => void; reject: (error: unknown) => void };
 let refreshing: Promise<void> | undefined;
-let pending: { context: ServerContext; startup?: Startup } | undefined;
+let pending: { context: ServerContext; startup?: Startup; reread?: boolean } | undefined;
 
 function refresh(context: ServerContext, startup?: Startup): Promise<void> {
   pending = { context, startup: startup ?? pending?.startup };
@@ -240,7 +248,11 @@ function refresh(context: ServerContext, startup?: Startup): Promise<void> {
         try {
           const mine = ++ticket;
           const outcome = await readLine(mine);
-          await publish(next.context, mine, outcome);
+          await publish(next.context, mine, outcome, () => {
+            // Saves at a steady rate can land inside every read that waits out WATCH_DELAY first; one begun at once
+            // has more of the gap before the next. A re-read never earns another; a pending refresh serves instead.
+            if (!next.reread && performance.now() - publishedAt >= REREAD_QUIET) pending ??= { context: next.context, reread: true };
+          });
           next.startup?.resolve();
         } catch (error) {
           if (next.startup) next.startup.reject(error);

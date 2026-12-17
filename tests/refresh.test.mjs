@@ -33,10 +33,11 @@ async function setup(t, { watching = false, exists = true, pace = 5 } = {}) {
   }
   if (exists) fs.mkdirSync(load);
   let now = wall;
+  let elapsed = 0;
   const timers = new Set();
   let watcher;
   t.mock.method(Date, "now", () => now);
-  t.mock.method(performance, "now", () => 0);
+  t.mock.method(performance, "now", () => elapsed);
   if (watching) {
     t.mock.method(globalThis, "setTimeout", (fn, ms) => {
       const timer = { fn, ms };
@@ -77,10 +78,19 @@ async function setup(t, { watching = false, exists = true, pace = 5 } = {}) {
     return path === journal ? Object.assign(result, journalStamp) : result;
   });
   let interceptClose;
+  let interceptHolds;
   const open = files.open;
   t.mock.method(files, "open", async (path, ...args) => {
     if (path === holds) holdsReads++;
     const handle = await open(path, ...args);
+    if (path === holds) {
+      const close = handle.close.bind(handle);
+      // Holds a read once it has the queue and its stamp, before it checks and publishes.
+      handle.close = async () => {
+        await close();
+        await interceptHolds?.();
+      };
+    }
     if (path === journal) {
       const handleStat = handle.stat.bind(handle);
       handle.stat = async (...args) => Object.assign(await handleStat(...args), journalStamp);
@@ -149,6 +159,8 @@ async function setup(t, { watching = false, exists = true, pace = 5 } = {}) {
   return {
     load, journal, tailReads, holdsReads: () => holdsReads, publications, logs, gate, timers,
     setClock: at => { now = at; },
+    setElapsed: ms => { elapsed = ms; },
+    holdReads: fn => { interceptHolds = fn; },
     setStamp: fields => { journalStamp = fields; },
     onGet: fn => { onGet = fn; },
     parsedEvents: () => parsedEvents,
@@ -384,4 +396,213 @@ test("a rotated oversized journal reads only its last MiB", async t => {
   assert.deepEqual(result.runs[0].block, { at: wall - 1_000, free: { cpu: 0, memoryBytes: 2 ** 30 } });
   assert.equal(c.tailReads.reduce((sum, read) => sum + read.bytesRead, 0), limit);
   assert.equal(c.tailReads[0].position, BigInt(Buffer.byteLength(bytes) - limit));
+});
+
+// Asked for as part of making the queue panel faster: a save during a background read gets one read at once.
+// It never leads to another and is not made within 100 ms of a publication, which bounds the cost.
+const queue = version => [{ ...wait, id: `v${version}` }];
+const ids = reading => reading.runs.map(item => item.id);
+
+// Every read finds that holds.json was saved again after it read it. The saves stop after ten, so a read that
+// keeps starting itself fails the count instead of running without end.
+function saveDuringEveryRead(c) {
+  let version = 100;
+  c.holdReads(() => {
+    if (version < 110) c.setHolds(queue(++version));
+  });
+}
+
+async function idle(t) {
+  const c = await setup(t, { watching: true });
+  c.setHolds(queue(0));
+  await c.start();
+  c.setElapsed(1_000);
+  return c;
+}
+
+const notify = c => {
+  c.event();
+  return c.tick(25);
+};
+
+test("a save during a background read starts one re-read at once, which publishes it", async t => {
+  const c = await idle(t);
+  let saved = false;
+  c.holdReads(() => {
+    if (!saved) c.setHolds(queue(2));
+    saved = true;
+  });
+  c.setHolds(queue(1));
+  const before = c.holdsReads();
+  await notify(c);
+  assert.equal(c.holdsReads(), before + 2);
+  assert.deepEqual(c.publications.map(ids), [["v0"], ["v2"]]);
+  assert.deepEqual([...c.timers].map(timer => timer.ms), [5000]);
+});
+
+test("a first read thrown away before anything was published is re-read without a notification", async t => {
+  const c = await setup(t, { watching: true });
+  c.setHolds(queue(0));
+  let saved = false;
+  c.holdReads(() => {
+    if (!saved) c.setHolds(queue(1));
+    saved = true;
+  });
+  await c.start();
+  assert.equal(c.holdsReads(), 2);
+  // The pace check joins the reads still running, so they have finished when it returns.
+  await c.tick(5000);
+  assert.deepEqual(c.publications.map(ids), [["v1"]]);
+});
+
+test("a re-read that is thrown away starts no further read until the next notification", async t => {
+  const c = await idle(t);
+  saveDuringEveryRead(c);
+  const before = c.holdsReads();
+  await notify(c);
+  assert.equal(c.holdsReads(), before + 2);
+  await notify(c);
+  assert.equal(c.holdsReads(), before + 4);
+  assert.deepEqual(c.publications.map(ids), [["v0"]]);
+});
+
+test("a read thrown away within 100 ms of a publication waits for the next notification", async t => {
+  const c = await idle(t);
+  // The pace check finds the stored queue still current, which is a publication that writes nothing.
+  await c.tick(5000);
+  assert.equal(c.publications.length, 1);
+  saveDuringEveryRead(c);
+  const before = c.holdsReads();
+  c.setElapsed(1_099);
+  await notify(c);
+  assert.equal(c.holdsReads(), before + 1);
+  c.setElapsed(1_100);
+  await notify(c);
+  assert.equal(c.holdsReads(), before + 3);
+});
+
+test("an explicit read retries for itself and never starts a re-read", async t => {
+  const c = await idle(t);
+  saveDuringEveryRead(c);
+  const before = c.holdsReads();
+  assert.deepEqual(await c.read(), { at: wall, unreadable: true });
+  // Its own three attempts and nothing else.
+  assert.equal(c.holdsReads(), before + 3);
+  assert.deepEqual(c.publications.map(ids), [["v0"]]);
+});
+
+test("every order of saves, notifications, read ends, explicit reads and 100 ms waits keeps the re-read rules", async t => {
+  const c = await idle(t);
+  const steps = ["save", "notify", "finish", "explicit", "explicitDuringSave", "wait"];
+  const length = 5;
+  let held, arrived, loop, explicit, savedVersion = 0;
+  const save = () => c.setHolds(queue(++savedVersion));
+  c.holdReads(() => {
+    if (explicit) return explicit();
+    return new Promise(release => {
+      held = release;
+      arrived();
+    });
+  });
+  const nextRead = () => new Promise(resolve => { arrived = resolve; });
+
+  // A bounded check: every order of these steps up to the length runs on the real server, and after each step
+  // its reads and publications are compared with the rules below, written apart from it: one read at a time,
+  // one refresh waiting, and a re-read only after a first read was thrown away with nothing published for 100 ms.
+  let version = 0, time = 1_000, publishedAt = 0, stored = 0;
+  let reading, waiting, reads = c.holdsReads();
+  const written = [];
+  const publish = seen => {
+    publishedAt = time;
+    if (seen !== stored) written.push(stored = seen);
+  };
+  const begin = reread => {
+    reading = { seen: version, reread, outdated: false };
+    reads++;
+  };
+  const rules = {
+    save() { version++; },
+    notify() {
+      if (reading) waiting = { reread: false };
+      else begin(false);
+    },
+    finish() {
+      if (!reading) return;
+      const done = reading;
+      reading = undefined;
+      if (done.outdated) {
+        // A newer explicit read already published.
+      } else if (done.seen === version) publish(version);
+      else if (!done.reread && time - publishedAt >= 100) waiting ??= { reread: true };
+      if (waiting) {
+        begin(waiting.reread);
+        waiting = undefined;
+      }
+    },
+    explicit() {
+      reads++;
+      publish(version);
+      if (reading) reading.outdated = true;
+    },
+    explicitDuringSave() {
+      // Its first attempt is thrown away and its second publishes.
+      reads++;
+      version++;
+      rules.explicit();
+    },
+    wait() { time += 100; },
+  };
+  const explicitRead = async during => {
+    explicit = during;
+    await c.read();
+    explicit = undefined;
+  };
+  const server = {
+    save,
+    async notify() {
+      const next = nextRead();
+      const busy = !!held;
+      const working = notify(c);
+      if (busy) return;
+      loop = working;
+      await Promise.race([next, loop]);
+    },
+    async finish() {
+      if (!held) return;
+      const next = nextRead();
+      const release = held;
+      held = undefined;
+      release();
+      await Promise.race([next, loop]);
+    },
+    explicit: () => explicitRead(() => {}),
+    explicitDuringSave() {
+      let saved = false;
+      return explicitRead(() => {
+        if (!saved) save();
+        saved = true;
+      });
+    },
+    wait() {},
+  };
+
+  let publications = c.publications.length;
+  async function step(name, order) {
+    rules[name]();
+    c.setElapsed(time);
+    await server[name]();
+    const seen = c.publications.slice(publications).map(value => Number(value.runs[0].id.slice(1)));
+    publications = c.publications.length;
+    const expected = written.splice(0);
+    if (c.holdsReads() !== reads || String(seen) !== String(expected) || !!held !== !!reading) {
+      assert.fail(`after ${order.join(", ")}: reads ${c.holdsReads()} of ${reads}, published [${seen}] of [${expected}]`);
+    }
+  }
+  for (let n = 0; n < steps.length ** length; n++) {
+    const order = Array.from({ length }, (_, i) => steps[Math.floor(n / steps.length ** i) % steps.length]);
+    for (let i = 0; i < order.length; i++) await step(order[i], order.slice(0, i + 1));
+    while (reading) await step("finish", [...order, "finish"]);
+    time += 1_000;
+    c.setElapsed(time);
+  }
 });
