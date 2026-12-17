@@ -5,7 +5,7 @@ import { useAsk } from "./cards/ask.tsx";
 import type { Target } from "./cards/requests.ts";
 import { type LiveUsage, type Run, type RunUsage, type UsagePoint, openSince, sections } from "./line.ts";
 import { PriorityMark } from "./priority-mark.tsx";
-import { RunMath, RunPair, TotalHeader } from "./usage-views.tsx";
+import { RunPair, TotalHeader } from "./usage-views.tsx";
 import { type ComputerResources, type ComputerSize, type TaskInfo, priorityOf, useComputerResources } from "./use-line.ts";
 import {
   CLOSED_TASK,
@@ -39,7 +39,7 @@ const RAIL_TIP_WIDTH = 296;
 // Wide enough in the full list to set the facts in two columns, so the box fits inside the card.
 const WIDE_TIP_WIDTH = 520;
 
-function runAriaLabel(run: Run, task: TaskInfo | undefined, now: number, usage?: RunUsage, supported = true): string {
+export function runAriaLabel(run: Run, task: TaskInfo | undefined, now: number, usage?: RunUsage, supported = true): string {
   const key = task?.key || CLOSED_TASK;
   const title = task?.title || CLOSED_TASK;
   const priority = priorityOf(task) ?? "Unknown";
@@ -123,12 +123,16 @@ export function RunDetails({ run, task, now, computer, usage, supported, pinned,
     cpuOver && cpuNow !== null ? `+${qtyDetail(cpuNow - run.demand.cpu)} CPU` : "",
     ramOver && ramGbNow !== null ? `+${qtyDetail(ramGbNow - ramGbAsked)} GB` : "",
   ].filter(Boolean);
+  const measured = [
+    cpuNow !== null && usage?.windowMs != null
+      ? `CPU averaged over the last ${(usage.windowMs / 1000).toFixed(1)} s`
+      : "No fresh CPU reading",
+    ramGbNow !== null ? "resident memory now" : "no memory reading",
+  ].join(" · ");
   const liveNote = !running ? null
     : !supported ? "Per-run CPU and memory readings require Linux."
-    : cpuNow === null && ramGbNow !== null ? "No fresh CPU reading. RAM is current."
     : cpuNow === null && ramGbNow === null ? "No live process reading for this run."
-    : overParts.length ? `${overParts.join(" · ")} above request.`
-    : "CPU over 2 s · resident memory now.";
+    : `${measured}.${overParts.length ? ` ${overParts.join(" · ")} above request.` : ""}`;
 
   return (
     <>
@@ -283,6 +287,9 @@ export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validK
   const anchorEl = useRef<HTMLElement | null>(null);
   const suppressFocusEl = useRef<HTMLElement | null>(null);
   const tipRef = useRef<HTMLDivElement>(null);
+  // Where a pinned box sat before its content grew (Ask to start sooner), so it grows the card from there.
+  // It lasts as long as the pin: new samples redraw the box every two seconds and must not move it.
+  const pinnedTop = useRef<{ key: string; top: number } | null>(null);
 
   const validPin = menuOpen ? null : validKey(pinKey);
   const validHover = menuOpen ? null : validKey(hoverKey);
@@ -342,9 +349,8 @@ export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validK
   useLayoutEffect(() => {
     const root = rootRef.current;
     const tip = tipRef.current;
+    if (!pinned || pinnedTop.current?.key !== activeKey) pinnedTop.current = null;
     if (!activeKey || !root || !tip) return;
-    // Where a pinned box sat before its content grew (Ask to start sooner), so it grows the card from there.
-    let pinnedTop: number | null = null;
     const fit = () => {
       const trigger = anchorEl.current?.isConnected && anchorEl.current.dataset.blockKey === activeKey
         ? anchorEl.current
@@ -366,9 +372,9 @@ export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validK
         tipHeight: tip.offsetHeight,
         blockTop: at.top - rootRect.top,
         blockBottom: at.bottom - rootRect.top,
-        pinnedTop,
+        pinnedTop: pinnedTop.current?.top ?? null,
       });
-      if (pinned && spot.minHeight === null && !spot.cap) pinnedTop = spot.top;
+      if (pinned && spot.minHeight === null && !spot.cap) pinnedTop.current = { key: activeKey, top: spot.top };
       // The box is placed in its own positioned parent, which may start below the root's top.
       const parentRect = (tip.offsetParent ?? root).getBoundingClientRect();
       tip.style.left = `${left - (parentRect.left - rootRect.left)}px`;
@@ -469,9 +475,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     deps: [runs, tasks, display, liveUsage],
   });
 
-  const needOwnComputer = parentComputer === undefined && runs.length > 0
-    && (mode === "room" || display.totalScope === "computer" || activeKey !== null);
-  const ownComputer = useComputerResources(reads, needOwnComputer);
+  // The parent reads this computer for its header total; without that reading, Room map and open details read it here.
+  const ownComputer = useComputerResources(reads, !parentComputer && runs.length > 0 && (mode === "room" || activeKey !== null));
   const computer = parentComputer ?? ownComputer;
 
   const cpuRunning = barSegments(running, "cpu", computer?.cpu ?? null);
@@ -550,24 +555,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
                 )}
               </span>
               {supported ? (
-                <>
-                  <RunMath
-                    mode={display.runDisplay}
-                    value={usage?.cpu ?? null}
-                    asked={run.demand.cpu}
-                    points={points}
-                    metric="cpu"
-                    nowAt={nowAt}
-                  />
-                  <RunMath
-                    mode={display.runDisplay}
-                    value={usage?.memoryBytes != null ? usage.memoryBytes / 2 ** 30 : null}
-                    asked={run.demand.memoryBytes / 2 ** 30}
-                    points={points}
-                    metric="ram"
-                    nowAt={nowAt}
-                  />
-                </>
+                <RunPair run={run} usage={usage} points={points} nowAt={nowAt} mode={display.runDisplay} />
               ) : (
                 <>
                   <span className="hrq-math-num"><i>{round2(run.demand.cpu)} CPU</i></span>

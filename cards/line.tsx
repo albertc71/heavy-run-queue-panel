@@ -1,11 +1,11 @@
 import type { PanelProps } from "@infinitary/contracts";
 import { Button, Empty, PanelTaskKeyText, useMinute } from "@infinitary/ui";
 import { Fragment, type RefObject, useRef, useState } from "react";
-import { BlockView, RunDetails, mapRunKeys, useRunPopover } from "../blocks.tsx";
+import { BlockView, RunDetails, mapRunKeys, runAriaLabel, useRunPopover } from "../blocks.tsx";
 import { type Group, type LiveUsage, type Run, byTask, openSince, sections } from "../line.ts";
 import { PriorityMark } from "../priority-mark.tsx";
 import styles from "../queue.css";
-import { RunMath, SurfaceDisplayEditor, TotalHeader } from "../usage-views.tsx";
+import { RunPair, SurfaceDisplayEditor, TotalHeader } from "../usage-views.tsx";
 import {
   type ComputerResources,
   type TaskInfo,
@@ -13,14 +13,12 @@ import {
   useDisplaySettings,
   useLine,
   useLiveUsage,
+  useSurfaceVisible,
   useTasks,
   useViewSetting,
 } from "../use-line.ts";
 import {
   CLOSED_TASK,
-  DEFAULT_SURFACE_DISPLAY,
-  DISPLAY_KEY,
-  type DisplaySettings,
   ENDED,
   NOTHING_RUNNING,
   NOTHING_WAITING,
@@ -34,10 +32,11 @@ import {
   WHERE_OPTIONS,
   activeViewFor,
   age,
+  copySurfaceDisplay,
   gbValue,
   notes,
-  qtyDetail,
   round2,
+  saveSurfaceDisplay,
   size,
   staleLabel,
 } from "../words.ts";
@@ -101,7 +100,7 @@ function Heading({ name, count, order, time }: { name: string; count: number; or
   );
 }
 
-function ListTable({ runs, tasks, asks, now, readAt, computer, display, liveUsage, host, rootRef }: {
+function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, display, liveUsage, host, rootRef }: {
   runs: Run[];
   tasks: Map<string, TaskInfo>;
   asks: Map<string, Target>;
@@ -129,8 +128,11 @@ function ListTable({ runs, tasks, asks, now, readAt, computer, display, liveUsag
     rootRef,
     areaRef,
     validKey: (key) => (key && runsByKey.has(key) ? key : null),
-    deps: [runs, tasks, computer, display, liveUsage],
+    deps: [runs, tasks, headerComputer, display, liveUsage],
   });
+  // Details give each run's share of this computer, read while they are open if the header total does not.
+  const detailsComputer = useComputerResources(host.reads, !headerComputer && activeKey !== null);
+  const computer = headerComputer ?? detailsComputer;
 
   const renderRunningList = (groups: Group[]) => (
     <ul>
@@ -159,38 +161,19 @@ function ListTable({ runs, tasks, asks, now, readAt, computer, display, liveUsag
                 const usage = run.id ? usageByRun[run.id] : undefined;
                 const points = run.id ? historyByRun[run.id] : undefined;
                 const lit = activeKey === blockKey;
-                const cpuText = usage?.cpu != null ? `${qtyDetail(usage.cpu)} CPU` : "CPU unavailable";
-                const ramText = usage?.memoryBytes != null ? `${qtyDetail(gbValue(usage.memoryBytes))} GB` : "RAM unavailable";
                 return (
                   <button
                     key={blockKey}
                     type="button"
                     className={`hrq-rrow${compact ? " is-compact" : ""}${lit ? " lit" : ""}`}
-                    aria-label={`${task?.key || CLOSED_TASK} run. Asked for ${size(run.demand)}. ${supported ? `Now ${cpuText} and ${ramText}` : ""}`}
+                    aria-label={runAriaLabel(run, task, now, usage, supported)}
                     {...blockHandlers(blockKey)}
                   >
                     <span className="hrq-rrow-pid">
                       <span className="hrq-key">{run.exitedAt === undefined ? "run" : ENDED}</span>
                     </span>
                     {supported ? (
-                      <>
-                        <RunMath
-                          mode={display.runDisplay}
-                          value={usage?.cpu ?? null}
-                          asked={run.demand.cpu}
-                          points={points}
-                          metric="cpu"
-                          nowAt={nowAt}
-                        />
-                        <RunMath
-                          mode={display.runDisplay}
-                          value={usage?.memoryBytes != null ? usage.memoryBytes / 2 ** 30 : null}
-                          asked={run.demand.memoryBytes / 2 ** 30}
-                          points={points}
-                          metric="ram"
-                          nowAt={nowAt}
-                        />
-                      </>
+                      <RunPair run={run} usage={usage} points={points} nowAt={nowAt} mode={display.runDisplay} />
                     ) : (
                       <>
                         <span className="hrq-math-num"><i>{round2(run.demand.cpu)} CPU</i></span>
@@ -236,7 +219,7 @@ function ListTable({ runs, tasks, asks, now, readAt, computer, display, liveUsag
       {display.showGuide && (
         <p>Heavy runs, such as builds and test suites, take turns so this computer keeps enough processors and memory free. When there is room, urgent tasks go first, then tasks using the least memory, then the longest wait.</p>
       )}
-      <div className="hrq-task hrq-heading hrq-heading-live">
+      <div className={`hrq-task hrq-heading hrq-heading-live${compact && supported ? " is-compact" : ""}`}>
         <h3>Running <b>{live.length}</b></h3>
         {supported ? (
           <>
@@ -293,10 +276,12 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
   const display = displaySettings.list;
   const mode = activeViewFor(viewSetting, "list");
   const unreadable = !!line && "unreadable" in line;
-  const { live, ended, waiting } = sections(runs);
+  const { live, waiting } = sections(runs);
 
-  const hasRunning = live.length + ended.length > 0;
-  const liveUsage = useLiveUsage(invoke, !unreadable && hasRunning);
+  const cardRoot = useRef<HTMLDivElement>(null);
+  // Ended runs' programs have exited, so only live ones are sampled, and only while the card can be seen.
+  const seen = useSurfaceVisible(cardRoot);
+  const liveUsage = useLiveUsage(invoke, !unreadable && live.length > 0 && seen);
   const computer = useComputerResources(
     reads,
     !unreadable && runs.length > 0 && (mode === "room" || display.totalScope === "computer"),
@@ -320,12 +305,12 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
     }
   };
 
-  const saveDisplay = async (next: DisplaySettings) => {
+  const saveDisplay = async (write: () => Promise<void>) => {
     if (saving) return;
     setSaving(true);
     setSaveError(false);
     try {
-      await store.set(DISPLAY_KEY, next);
+      await write();
     } catch {
       setSaveError(true);
     } finally {
@@ -335,7 +320,6 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
 
   const asks = new Map(targets(tasks.values(), waiting).map((target) => [target.task.id, target]));
   const stale = line ? staleLabel(line.at, now) : undefined;
-  const cardRoot = useRef<HTMLDivElement>(null);
   const usageByRun = liveUsage?.runs ?? {};
 
   return (
@@ -387,10 +371,7 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
               size="sm"
               variant="secondary"
               disabled={saving}
-              onClick={() => {
-                const chosen = displaySettings[editSurface];
-                void saveDisplay({ rail: { ...chosen }, list: { ...chosen } });
-              }}
+              onClick={() => void saveDisplay(() => copySurfaceDisplay(store, editSurface, editSurface === "rail" ? "list" : "rail"))}
             >
               Apply to both
             </Button>
@@ -435,8 +416,7 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
             surface={editSurface}
             setting={displaySettings[editSurface]}
             saving={saving}
-            onChange={(nextSurface) => void saveDisplay({ ...displaySettings, [editSurface]: nextSurface })}
-            onReset={() => void saveDisplay({ ...displaySettings, [editSurface]: { ...DEFAULT_SURFACE_DISPLAY } })}
+            onChange={(patch) => void saveDisplay(() => saveSurfaceDisplay(store, editSurface, patch))}
           />
           {saveError && <small role="alert" className="hrq-menu-error">Couldn’t save. Try again.</small>}
         </section>

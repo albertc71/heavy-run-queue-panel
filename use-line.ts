@@ -1,18 +1,18 @@
 import type { PanelComputerResources, PanelProps, PanelStore, PanelTaskBoard, PanelTaskDetail } from "@infinitary/contracts";
-import { useEffect, useState } from "react";
-import { LINE_KEY, type LiveUsage, type Shown, shownReading } from "./line.ts";
+import { type RefObject, useEffect, useState } from "react";
+import { LINE_KEY, type LiveUsage, SAMPLE_INTERVAL_MS, type Shown, USAGE_FRESH_MS, shownReading } from "./line.ts";
 import {
   type ComputerResources,
   type ComputerSize,
   DEFAULT_DISPLAY_SETTINGS,
   DEFAULT_VIEW,
   DEFAULT_WHERE,
-  DISPLAY_KEY,
+  DISPLAY_KEYS,
   type DisplaySettings,
   VIEW_KEY,
   type ViewSetting,
   homeComputerResources,
-  parseDisplaySettings,
+  loadDisplaySettings,
   parseViewSetting,
 } from "./words.ts";
 
@@ -126,11 +126,6 @@ export function useComputerResources(reads: PanelProps["reads"], active: boolean
   return active ? resources : null;
 }
 
-export function useComputerSize(reads: PanelProps["reads"], active: boolean): ComputerSize | null {
-  const resources = useComputerResources(reads, active);
-  return resources ? { cpu: resources.cpu, memoryBytes: resources.memoryBytes } : null;
-}
-
 export function useViewSetting(store: PanelStore): ViewSetting {
   const [setting, setSetting] = useState<ViewSetting>({ view: DEFAULT_VIEW, where: DEFAULT_WHERE });
   useEffect(() => {
@@ -153,18 +148,21 @@ export function useViewSetting(store: PanelStore): ViewSetting {
 }
 
 export function useDisplaySettings(store: PanelStore): DisplaySettings {
-  const [settings, setSettings] = useState<DisplaySettings>(() => parseDisplaySettings(undefined));
+  const [settings, setSettings] = useState<DisplaySettings>(DEFAULT_DISPLAY_SETTINGS);
   useEffect(() => {
     let live = true;
+    // Notifications can arrive faster than reads answer; only the newest read may draw.
+    let latest = 0;
     const load = () => {
-      void store.get(DISPLAY_KEY).then((value) => {
-        if (live) setSettings(parseDisplaySettings(value));
+      const mine = ++latest;
+      void loadDisplaySettings(store).then((value) => {
+        if (live && mine === latest) setSettings(value);
       }).catch(() => {
-        if (live) setSettings(DEFAULT_DISPLAY_SETTINGS);
+        if (live && mine === latest) setSettings(DEFAULT_DISPLAY_SETTINGS);
       });
     };
     load();
-    const stop = store.subscribe((key) => key === DISPLAY_KEY && load());
+    const stop = store.subscribe((key) => (key === DISPLAY_KEYS.rail || key === DISPLAY_KEYS.list) && load());
     return () => {
       live = false;
       stop();
@@ -173,9 +171,51 @@ export function useDisplaySettings(store: PanelStore): DisplaySettings {
   return settings;
 }
 
-const LIVE_SAMPLE_MS = 2_000;
+/**
+ * Whether this surface can be seen: its page is not hidden and its root lies in the viewport.
+ * A folded rail, a hidden window or a card scrolled away reads false.
+ */
+export function useSurfaceVisible(root: RefObject<HTMLElement | null>): boolean {
+  const [pageVisible, setPageVisible] = useState(() => document.visibilityState !== "hidden");
+  const [inView, setInView] = useState(true);
+  useEffect(() => {
+    const onChange = () => setPageVisible(document.visibilityState !== "hidden");
+    document.addEventListener("visibilitychange", onChange);
+    return () => document.removeEventListener("visibilitychange", onChange);
+  }, []);
+  useEffect(() => {
+    const element = root.current;
+    if (!element || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver((entries) => {
+      const last = entries[entries.length - 1];
+      // A folded or zero-height frame can still touch the viewport's edge, which counts as intersecting with no area.
+      if (last) setInView(last.isIntersecting && last.intersectionRatio > 0);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [root]);
+  return pageVisible && inView;
+}
 
-/** Polls server.ts every 2s only while a visible surface has running runs. Never persists readings. */
+function isLiveUsage(value: unknown): value is LiveUsage {
+  if (!value || typeof value !== "object") return false;
+  const reading = value as Partial<LiveUsage>;
+  return typeof reading.at === "number" && Number.isFinite(reading.at)
+    && typeof reading.supported === "boolean"
+    && !!reading.runs && typeof reading.runs === "object"
+    && !!reading.history && typeof reading.history === "object";
+}
+
+const isFresh = (at: number) => {
+  const ageMs = Date.now() - at;
+  return ageMs >= 0 && ageMs <= USAGE_FRESH_MS;
+};
+
+/**
+ * Asks server.ts for a reading every two seconds only while active. A reading is shown only while it is
+ * fresh: one older than USAGE_FRESH_MS, or older than the one shown, is dropped, so a failing or stalled
+ * call shows gaps rather than old numbers. Never persists readings.
+ */
 export function useLiveUsage(invoke: PanelProps["invoke"], active: boolean): LiveUsage | null {
   const [usage, setUsage] = useState<LiveUsage | null>(null);
   useEffect(() => {
@@ -184,24 +224,43 @@ export function useLiveUsage(invoke: PanelProps["invoke"], active: boolean): Liv
       return;
     }
     let live = true;
-    let inFlight = false;
+    let shownAt = Number.NEGATIVE_INFINITY;
+    let askedAt: number | null = null;
+    let expiry: ReturnType<typeof setTimeout> | undefined;
+    // Runs on its own timer, so a stalled call cannot keep a reading up; it reads the clock rather than trusting the timer.
+    const expire = () => {
+      clearTimeout(expiry);
+      if (!live || shownAt === Number.NEGATIVE_INFINITY) return;
+      if (!isFresh(shownAt)) {
+        shownAt = Number.NEGATIVE_INFINITY;
+        setUsage(null);
+        return;
+      }
+      expiry = setTimeout(expire, shownAt + USAGE_FRESH_MS - Date.now() + 1);
+    };
     const poll = () => {
-      if (inFlight || !live) return;
-      inFlight = true;
+      // A call that has not answered within the freshness window no longer holds back the next one.
+      if (!live || (askedAt !== null && Date.now() - askedAt < USAGE_FRESH_MS)) return;
+      const mine = Date.now();
+      askedAt = mine;
       void invoke<LiveUsage>("usage", null)
         .then((next) => {
-          if (live && next && typeof next === "object" && "runs" in next) setUsage(next);
+          if (!live || !isLiveUsage(next) || next.at <= shownAt || !isFresh(next.at)) return;
+          shownAt = next.at;
+          setUsage(next);
+          expire();
         })
         .catch(() => undefined)
         .finally(() => {
-          inFlight = false;
+          if (askedAt === mine) askedAt = null;
         });
     };
     poll();
-    const timer = setInterval(poll, LIVE_SAMPLE_MS);
+    const timer = setInterval(poll, SAMPLE_INTERVAL_MS);
     return () => {
       live = false;
       clearInterval(timer);
+      clearTimeout(expiry);
     };
   }, [invoke, active]);
   return active ? usage : null;

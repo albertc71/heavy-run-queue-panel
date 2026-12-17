@@ -45,7 +45,7 @@ folder and `LICENSE` into a folder named `heavy-run-queue` in your personal pane
 
 Read `server.ts` and `proc-usage.ts` before installing or asking Infinitary to build it. A personal panel runs as
 your own code without Infinitary checking it. This panel reads `load/holds.json` and, while a run is saved, up to the last 1 MiB of
-`load/journal.jsonl` from Infinitary's data folder. On Linux, while a visible surface has active runs, it reads local `/proc` process status and memory counters every two seconds for matched running process groups (never command arguments or environments, and never written to disk). It also reads this computer's resources and
+`load/journal.jsonl` from Infinitary's data folder. On Linux, while a visible surface has active runs, it reads local `/proc` process status and memory counters every two seconds for matched running process groups (never command arguments or environments, and never written to disk; what it keeps in memory is dropped 20 seconds after no surface asks). It also reads this computer's resources and
 open or closed task details from the app. It keeps its latest line reading, check interval, view, placement and per-surface display options. It does not send a message by itself.
 
 The panel stays hidden if its first reading is empty. Once it has shown runs, it shows the
@@ -69,7 +69,8 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
 - **Live CPU, memory and totals.** On Linux, running runs show live processor equivalents and
   resident memory against their requests in three styles (**Meters**, **Recent trends** over the last
   20 seconds, or **On hover**), and a header total (**This computer**, **Running only**, or **No total**).
-  Other systems keep requests and available computer totals.
+  A number shows a dash instead of a guess when its reading is over five seconds old or the scan could
+  not read every process, and CPU does after a missed sample. Other systems keep requests and available computer totals.
 - **Flexible per-surface options.** The **Rail** and **Full list** tabs in **How runs are shown**
   and **Customize** in the full list configure display style, total scope, the **Now / ask table**,
   **Waiting runs**, **Ended runs**, **Task names**, and **Labels and legend** separately for each surface.

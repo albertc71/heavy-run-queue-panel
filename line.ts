@@ -22,9 +22,25 @@ export type Run = {
 
 export type Block = { at: number; free: Demand | null; pressure?: "warning" | "critical" };
 
+/** Each visible surface asks for a reading this often while it shows running work. */
+export const SAMPLE_INTERVAL_MS = 2_000;
+/** A process scan that takes longer is discarded, so a reading never stands for a slower pass. */
+export const SCAN_DEADLINE_MS = 1_500;
+/**
+ * The longest time two consecutive samples can be apart: one interval plus a scan that used its
+ * whole deadline. A longer span means a sample was missed, so its CPU is withheld and trends break there.
+ */
+export const SAMPLE_GAP_MS = SAMPLE_INTERVAL_MS + SCAN_DEADLINE_MS;
+/** Trends keep this much history, and the server forgets everything once nobody asked for this long. */
+export const TREND_WINDOW_MS = 20_000;
+/** A panel stops showing a reading this old: two missed samples, so it never shows stale numbers as current. */
+export const USAGE_FRESH_MS = 5_000;
+
 export type RunUsage = {
-  /** Processor equivalents over the sample window; null when unavailable. */
+  /** Processor equivalents averaged over windowMs; null when unavailable. */
   cpu: number | null;
+  /** The span cpu averages over, at most SAMPLE_GAP_MS; null with cpu. */
+  windowMs: number | null;
   /** Summed resident memory bytes across living group processes; null when unavailable. */
   memoryBytes: number | null;
   /** Epoch ms when this run was sampled. */

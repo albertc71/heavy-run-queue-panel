@@ -52,9 +52,9 @@ const liveUsage = {
   at: nowAt,
   supported: true,
   runs: {
-    a: { cpu: 3.1, memoryBytes: Math.round(4.8 * GB), at: nowAt },
-    b: { cpu: 2.5, memoryBytes: Math.round(2.4 * GB), at: nowAt },
-    c: { cpu: null, memoryBytes: Math.round(0.4 * GB), at: nowAt },
+    a: { cpu: 3.1, windowMs: 2000, memoryBytes: Math.round(4.8 * GB), at: nowAt },
+    b: { cpu: 2.5, windowMs: 2000, memoryBytes: Math.round(2.4 * GB), at: nowAt },
+    c: { cpu: null, windowMs: null, memoryBytes: Math.round(0.4 * GB), at: nowAt },
   },
   history: {
     a: trend([2.1, 2.5, 2.8, 3.4, 3.0, 2.7, 2.9, 3.2, 3.5, 3.3, 3.1], [4.1, 4.3, 4.4, 4.7, 4.9, 4.8, 4.6, 4.7, 4.9, 4.8, 4.8]),

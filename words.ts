@@ -1,5 +1,5 @@
-import type { PanelComputerResources } from "@infinitary/contracts";
-import { type Demand, type Run, type RunUsage, type UsagePoint, longestMs } from "./line.ts";
+import type { PanelComputerResources, PanelStore } from "@infinitary/contracts";
+import { type Demand, type Run, type RunUsage, SAMPLE_GAP_MS, TREND_WINDOW_MS, type UsagePoint, longestMs } from "./line.ts";
 
 /** Every word the rail and the card share, in one place. */
 export const UNREADABLE = "Can't read this computer's heavy runs. An Infinitary update may have changed how it saves them.";
@@ -20,7 +20,6 @@ export const VIEW_KEY = "view";
 /** The header chart button's id in manifest.json, heard as an ask. */
 export const VIEW_ASK = "view";
 export const VIEW_MENU = "How runs are shown";
-export const DISPLAY_KEY = "display";
 
 export type ViewMode = "room" | "tiles" | "timeline" | "table";
 export type ViewWhere = "both" | "list" | "rail";
@@ -135,15 +134,39 @@ export function parseSurfaceDisplay(value: unknown): SurfaceDisplaySetting {
   };
 }
 
-export function parseDisplaySettings(value: unknown): DisplaySettings {
-  if (!value || typeof value !== "object") {
-    return { rail: { ...DEFAULT_SURFACE_DISPLAY }, list: { ...DEFAULT_SURFACE_DISPLAY } };
-  }
-  const record = value as Record<string, unknown>;
-  return {
-    rail: parseSurfaceDisplay(record.rail),
-    list: parseSurfaceDisplay(record.list),
-  };
+/** Each surface keeps its display options under a key of its own, so saving one never rewrites the other. */
+export const DISPLAY_KEYS: Record<SurfaceName, string> = { rail: "display.rail", list: "display.list" };
+
+type DisplayStore = Pick<PanelStore, "get" | "set">;
+
+export async function loadDisplaySettings(store: Pick<PanelStore, "get">): Promise<DisplaySettings> {
+  const [rail, list] = await Promise.all([store.get(DISPLAY_KEYS.rail), store.get(DISPLAY_KEYS.list)]);
+  return { rail: parseSurfaceDisplay(rail), list: parseSurfaceDisplay(list) };
+}
+
+let displayWrites: Promise<unknown> = Promise.resolve();
+
+/** Writes run one at a time in this frame, each reading what the store holds when its turn comes. */
+function queueDisplayWrite(write: () => Promise<void>): Promise<void> {
+  const next = displayWrites.then(write);
+  displayWrites = next.catch(() => undefined);
+  return next;
+}
+
+/** Changes only the patched options of one surface, from the stored value rather than a possibly older drawing of it. */
+export function saveSurfaceDisplay(store: DisplayStore, surface: SurfaceName, patch: Partial<SurfaceDisplaySetting>): Promise<void> {
+  return queueDisplayWrite(async () => {
+    const current = parseSurfaceDisplay(await store.get(DISPLAY_KEYS[surface]));
+    await store.set(DISPLAY_KEYS[surface], { ...current, ...patch });
+  });
+}
+
+/** Apply to both: the other surface takes every option the chosen one has stored. */
+export function copySurfaceDisplay(store: DisplayStore, from: SurfaceName, to: SurfaceName): Promise<void> {
+  return queueDisplayWrite(async () => {
+    const chosen = parseSurfaceDisplay(await store.get(DISPLAY_KEYS[from]));
+    await store.set(DISPLAY_KEYS[to], chosen);
+  });
 }
 
 export function isDefaultSurfaceDisplay(setting: SurfaceDisplaySetting): boolean {
@@ -256,9 +279,6 @@ export function computeRunningTotals(runs: Run[], usageByRunId: Record<string, R
   };
 }
 
-export const TREND_WINDOW_MS = 20_000;
-export const TREND_GAP_MS = 4_500;
-
 export function buildTrendShapes(
   points: UsagePoint[],
   metric: "cpu" | "ram",
@@ -286,7 +306,7 @@ export function buildTrendShapes(
     }
     const cx = Math.max(0, Math.min(60, ((point.at - startAt) / TREND_WINDOW_MS) * 60));
     const cy = Math.max(2, Math.min(20, 20 - 13 * (raw / asked)));
-    const broken = prevAt === null || point.at - prevAt > TREND_GAP_MS;
+    const broken = prevAt === null || point.at - prevAt > SAMPLE_GAP_MS;
     if (broken) {
       if (segmentLength === 1 && lastPoint) dots.push(lastPoint);
       path += `M${cx.toFixed(1)} ${cy.toFixed(1)} `;

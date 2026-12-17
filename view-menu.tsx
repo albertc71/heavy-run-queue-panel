@@ -4,15 +4,14 @@ import { Check, MENU_EDGE, MENU_RIGHT, MENU_TOP, focusPanel, useMenuPresence } f
 import { SurfaceDisplayEditor } from "./usage-views.tsx";
 import { useDisplaySettings, useViewSetting } from "./use-line.ts";
 import {
-  DEFAULT_SURFACE_DISPLAY,
-  DISPLAY_KEY,
-  type DisplaySettings,
   type SurfaceDisplaySetting,
+  type SurfaceName,
   VIEW_KEY,
   VIEW_MENU,
   VIEW_OPTIONS,
   type ViewSetting,
   WHERE_OPTIONS,
+  saveSurfaceDisplay,
 } from "./words.ts";
 
 type MenuTab = "views" | "rail" | "list";
@@ -35,10 +34,11 @@ export function ViewMenu({ store, root, open, askedSeq, onClose, registerHeight 
   const seqRef = useRef(askedSeq);
   seqRef.current = askedSeq;
 
+  // The same box stays registered across tabs: re-registering it would drop its height when two tabs are equally tall.
   useLayoutEffect(() => {
     registerHeight(drawn ? menu.current : null);
     return () => registerHeight(null);
-  }, [drawn, registerHeight, tab]);
+  }, [drawn, registerHeight]);
 
   useLayoutEffect(() => {
     if (askedSeq > 0) {
@@ -67,14 +67,13 @@ export function ViewMenu({ store, root, open, askedSeq, onClose, registerHeight 
     }
   }
 
-  async function saveDisplay(surface: "rail" | "list", nextSurface: SurfaceDisplaySetting) {
+  async function saveDisplay(surface: SurfaceName, patch: Partial<SurfaceDisplaySetting>) {
     if (saving) return;
     const seq = seqRef.current;
     setSaving(true);
     setFailed(false);
-    const next: DisplaySettings = { ...displaySettings, [surface]: nextSurface };
     try {
-      await store.set(DISPLAY_KEY, next);
+      await saveSurfaceDisplay(store, surface, patch);
     } catch {
       if (seqRef.current === seq) setFailed(true);
     } finally {
@@ -178,8 +177,7 @@ export function ViewMenu({ store, root, open, askedSeq, onClose, registerHeight 
           surface={tab}
           setting={displaySettings[tab]}
           saving={saving}
-          onChange={(next) => void saveDisplay(tab, next)}
-          onReset={() => void saveDisplay(tab, { ...DEFAULT_SURFACE_DISPLAY })}
+          onChange={(patch) => void saveDisplay(tab, patch)}
         />
       )}
       {failed && <small role="alert" className="hrq-menu-error">Couldn’t save. Try again.</small>}

@@ -1,13 +1,13 @@
 import type { PanelProps } from "@infinitary/contracts";
 import { Empty, MicroLabel, StatusDot, useMinute, useRestLabel } from "@infinitary/ui";
 import { type RefObject, useEffect, useRef } from "react";
-import { BlockView, RunDetails, mapRunKeys, useRunPopover } from "./blocks.tsx";
+import { BlockView, RunDetails, mapRunKeys, runAriaLabel, useRunPopover } from "./blocks.tsx";
 import { type Group, type LiveUsage, type Run, byTask, openSince, sections } from "./line.ts";
 import { useHeaderMenus } from "./menu-popover.tsx";
 import { PaceMenu } from "./pace.tsx";
 import { PriorityMark } from "./priority-mark.tsx";
 import styles from "./queue.css";
-import { RunMath, TotalHeader } from "./usage-views.tsx";
+import { RunPair, TotalHeader } from "./usage-views.tsx";
 import {
   type ComputerResources,
   type TaskInfo,
@@ -16,6 +16,7 @@ import {
   useDisplaySettings,
   useLine,
   useLiveUsage,
+  useSurfaceVisible,
   useTasks,
   useViewSetting,
 } from "./use-line.ts";
@@ -35,10 +36,8 @@ import {
   VIEW_ASK,
   activeViewFor,
   age,
-  gbValue,
   memoryLabel,
   notes,
-  qtyDetail,
   round2,
   rowAge,
   shortName,
@@ -88,7 +87,7 @@ function TaskRow({ group, task, tone, now, showName, open }: {
   );
 }
 
-function RailTable({ runs, tasks, now, readAt, computer, display, liveUsage, point, menuOpen, rootRef }: {
+function RailTable({ runs, tasks, now, readAt, computer: headerComputer, display, liveUsage, reads, point, menuOpen, rootRef }: {
   runs: Run[];
   tasks: Map<string, TaskInfo>;
   now: number;
@@ -96,6 +95,7 @@ function RailTable({ runs, tasks, now, readAt, computer, display, liveUsage, poi
   computer: ComputerResources | null;
   display: SurfaceDisplaySetting;
   liveUsage: LiveUsage | null;
+  reads: PanelProps["reads"];
   point: PanelProps["point"];
   menuOpen: boolean;
   rootRef: RefObject<HTMLDivElement | null>;
@@ -116,8 +116,11 @@ function RailTable({ runs, tasks, now, readAt, computer, display, liveUsage, poi
     rootRef,
     areaRef,
     validKey: (key) => (key && runsByKey.has(key) ? key : null),
-    deps: [runs, tasks, computer, display, liveUsage],
+    deps: [runs, tasks, headerComputer, display, liveUsage],
   });
+  // Details give each run's share of this computer, read while they are open if the header total does not.
+  const detailsComputer = useComputerResources(reads, !headerComputer && activeKey !== null);
+  const computer = headerComputer ?? detailsComputer;
 
   const queue = byTask(waiting);
   const renderRunningGroups = (groups: Group[], tone: "ok" | "idle") => groups.map((group) => {
@@ -148,41 +151,16 @@ function RailTable({ runs, tasks, now, readAt, computer, display, liveUsage, poi
           const usage = run.id ? usageByRun[run.id] : undefined;
           const points = run.id ? historyByRun[run.id] : undefined;
           const lit = activeKey === blockKey;
-          const cpuText = usage?.cpu != null ? `${qtyDetail(usage.cpu)} CPU` : "CPU unavailable";
-          const ramText = usage?.memoryBytes != null ? `${qtyDetail(gbValue(usage.memoryBytes))} GB` : "RAM unavailable";
           return (
             <button
               key={blockKey}
               type="button"
               className={`hrq-tbl-use${display.runDisplay === "compact" ? " is-compact" : ""}${lit ? " lit" : ""}`}
-              aria-label={`${key} run. Asked for ${size(run.demand)}. ${supported ? `Now ${cpuText} and ${ramText}` : ""}`}
+              aria-label={runAriaLabel(run, task, now, usage, supported)}
               {...blockHandlers(blockKey)}
             >
               {supported ? (
-                <>
-                  <span className="hrq-tbl-cell">
-                    <i>CPU</i>
-                    <RunMath
-                      mode={display.runDisplay}
-                      value={usage?.cpu ?? null}
-                      asked={run.demand.cpu}
-                      points={points}
-                      metric="cpu"
-                      nowAt={nowAt}
-                    />
-                  </span>
-                  <span className="hrq-tbl-cell">
-                    <i>RAM</i>
-                    <RunMath
-                      mode={display.runDisplay}
-                      value={usage?.memoryBytes != null ? usage.memoryBytes / 2 ** 30 : null}
-                      asked={run.demand.memoryBytes / 2 ** 30}
-                      points={points}
-                      metric="ram"
-                      nowAt={nowAt}
-                    />
-                  </span>
-                </>
+                <RunPair run={run} usage={usage} points={points} nowAt={nowAt} mode={display.runDisplay} />
               ) : (
                 <span className="hrq-tbl-ask">{round2(run.demand.cpu)} CPU · {memoryLabel(run.demand.memoryBytes)}</span>
               )}
@@ -263,11 +241,12 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point }
   const display = displaySettings.rail;
   const mode = activeViewFor(viewSetting, "rail");
   const unreadable = !!line && "unreadable" in line;
-  const { live, ended, waiting } = sections(runs);
+  const { live, waiting } = sections(runs);
 
-  const hasRunning = live.length + ended.length > 0;
-  const railVisible = !rail?.collapsed;
-  const liveUsage = useLiveUsage(invoke, !unreadable && hasRunning && railVisible);
+  const root = useRef<HTMLDivElement>(null);
+  const seen = useSurfaceVisible(root) && !rail?.collapsed;
+  // Ended runs' programs have exited, so only live ones are sampled, and only while the rail can be seen.
+  const liveUsage = useLiveUsage(invoke, !unreadable && live.length > 0 && seen);
   const computer = useComputerResources(
     reads,
     !unreadable && runs.length > 0 && (mode === "room" || display.totalScope === "computer"),
@@ -301,7 +280,6 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point }
   const openLine = () => void cards.emit({ id: CARD_ID, view: "line", title: CARD_TITLE, width: "wide" });
   const queue = byTask(waiting);
   const stale = line && !unreadable ? staleLabel(line.at, now) : undefined;
-  const root = useRef<HTMLDivElement>(null);
   const menus = useHeaderMenus(asks, root);
 
   // One tree in every state, so header menus stay open while the first reading arrives.
@@ -335,6 +313,7 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point }
             computer={computer}
             display={display}
             liveUsage={liveUsage}
+            reads={reads}
             point={point}
             menuOpen={menus.menuOpen}
             rootRef={root}

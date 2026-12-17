@@ -96,19 +96,24 @@ export function TotalHeader({ scope, computer, runs, usageByRunId }: {
   );
 }
 
-export function RunMath({ mode, value, asked, points, metric, nowAt, showNumber = true }: {
+function RunMath({ mode, value, asked, points, metric, nowAt }: {
   mode: RunDisplayMode;
   value: number | null;
   asked: number;
   points?: UsagePoint[];
   metric: "cpu" | "ram";
   nowAt: number;
-  showNumber?: boolean;
 }) {
   const gap = value === null || !Number.isFinite(value);
   const excess = !gap && value > asked;
   const cls = gap ? "gap" : excess ? "excess" : "";
   const pct = gap || asked <= 0 ? 0 : Math.min(100, Math.max(0, (value / asked) * 100));
+  const number = (
+    <span className="hrq-math-num">
+      <b className={cls || undefined}>{qty1(value)}</b>
+      <i>/ {round2(asked)}</i>
+    </span>
+  );
 
   if (mode === "trends") {
     const { path, dots } = buildTrendShapes(points ?? [], metric, asked, nowAt);
@@ -132,12 +137,7 @@ export function RunMath({ mode, value, asked, points, metric, nowAt, showNumber 
             ))}
           </svg>
         </span>
-        {showNumber && (
-          <span className="hrq-math-num">
-            <b className={cls || undefined}>{qty1(value)}</b>
-            <i>/ {round2(asked)}</i>
-          </span>
-        )}
+        {number}
       </span>
     );
   }
@@ -147,16 +147,15 @@ export function RunMath({ mode, value, asked, points, metric, nowAt, showNumber 
       <span className={`hrq-meter${cls ? ` ${cls}` : ""}`} aria-hidden="true">
         <span className="hrq-meter-fill" style={{ width: `${pct}%` }} />
       </span>
-      {showNumber && mode !== "compact" && (
-        <span className="hrq-math-num">
-          <b className={cls || undefined}>{qty1(value)}</b>
-          <i>/ {round2(asked)}</i>
-        </span>
-      )}
+      {mode !== "compact" && number}
     </span>
   );
 }
 
+/**
+ * A run's CPU and RAM, each against what it asked for, in the surface's display style.
+ * Each cell carries its CPU or RAM label; a table whose headings name the columns hides them by style.
+ */
 export function RunPair({ run, usage, points, nowAt, mode }: {
   run: Run;
   usage: RunUsage | undefined;
@@ -164,46 +163,36 @@ export function RunPair({ run, usage, points, nowAt, mode }: {
   nowAt: number;
   mode: RunDisplayMode;
 }) {
-  const cpuVal = usage?.cpu ?? null;
-  const ramVal = usage?.memoryBytes != null ? usage.memoryBytes / 2 ** 30 : null;
-  const ramAsked = run.demand.memoryBytes / 2 ** 30;
+  const metrics = [
+    { metric: "cpu" as const, label: "CPU", value: usage?.cpu ?? null, asked: run.demand.cpu },
+    {
+      metric: "ram" as const,
+      label: "RAM",
+      value: usage?.memoryBytes != null ? usage.memoryBytes / 2 ** 30 : null,
+      asked: run.demand.memoryBytes / 2 ** 30,
+    },
+  ];
   return (
     <>
-      <span className="hrq-cell">
-        <span className="hrq-cell-l">CPU</span>
-        <RunMath
-          mode={mode}
-          value={cpuVal}
-          asked={run.demand.cpu}
-          points={points}
-          metric="cpu"
-          nowAt={nowAt}
-        />
-      </span>
-      <span className="hrq-cell">
-        <span className="hrq-cell-l">RAM</span>
-        <RunMath
-          mode={mode}
-          value={ramVal}
-          asked={ramAsked}
-          points={points}
-          metric="ram"
-          nowAt={nowAt}
-        />
-      </span>
+      {metrics.map(({ metric, label, value, asked }) => (
+        <span key={metric} className="hrq-cell">
+          <span className="hrq-cell-l">{label}</span>
+          <RunMath mode={mode} value={value} asked={asked} points={points} metric={metric} nowAt={nowAt} />
+        </span>
+      ))}
     </>
   );
 }
 
-export function SurfaceDisplayEditor({ surface, setting, saving, onChange, onReset }: {
+/** Sends only what a press changes, so a save never carries other options from an older drawing. */
+export function SurfaceDisplayEditor({ surface, setting, saving, onChange }: {
   surface: SurfaceName;
   setting: SurfaceDisplaySetting;
   saving?: boolean;
-  onChange: (next: SurfaceDisplaySetting) => void;
-  onReset?: () => void;
+  onChange: (patch: Partial<SurfaceDisplaySetting>) => void;
 }) {
   const toggle = (key: SurfaceToggleKey) => {
-    onChange({ ...setting, [key]: !setting[key] });
+    onChange({ [key]: !setting[key] });
   };
   const label = surface === "rail" ? "Rail" : "Full list";
   const isDefault = isDefaultSurfaceDisplay(setting);
@@ -219,7 +208,7 @@ export function SurfaceDisplayEditor({ surface, setting, saving, onChange, onRes
               type="button"
               aria-pressed={setting.runDisplay === opt.id}
               disabled={saving}
-              onClick={() => onChange({ ...setting, runDisplay: opt.id })}
+              onClick={() => onChange({ runDisplay: opt.id })}
             >
               {opt.label}
             </button>
@@ -236,7 +225,7 @@ export function SurfaceDisplayEditor({ surface, setting, saving, onChange, onRes
               type="button"
               aria-pressed={setting.totalScope === opt.id}
               disabled={saving}
-              onClick={() => onChange({ ...setting, totalScope: opt.id })}
+              onClick={() => onChange({ totalScope: opt.id })}
             >
               {opt.label}
             </button>
@@ -270,7 +259,7 @@ export function SurfaceDisplayEditor({ surface, setting, saving, onChange, onRes
             type="button"
             className="hrq-reset-btn"
             disabled={saving}
-            onClick={() => (onReset ? onReset() : onChange({ ...DEFAULT_SURFACE_DISPLAY }))}
+            onClick={() => onChange({ ...DEFAULT_SURFACE_DISPLAY })}
           >
             Reset {label.toLowerCase()} to defaults
           </button>
