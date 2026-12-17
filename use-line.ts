@@ -1,7 +1,20 @@
 import type { PanelComputerResources, PanelProps, PanelStore, PanelTaskBoard, PanelTaskDetail } from "@infinitary/contracts";
-import { useEffect, useState } from "react";
-import { LINE_KEY, type Shown, shownReading } from "./line.ts";
-import { type ComputerSize, DEFAULT_VIEW, DEFAULT_WHERE, VIEW_KEY, type ViewSetting, homeComputerSize, parseViewSetting } from "./words.ts";
+import { type RefObject, useEffect, useState } from "react";
+import { LINE_KEY, type LiveUsage, SAMPLE_INTERVAL_MS, type Shown, USAGE_FRESH_MS, isFreshAt, parseLiveUsage, shownReading } from "./line.ts";
+import {
+  type ComputerResources,
+  type ComputerSize,
+  DEFAULT_DISPLAY_SETTINGS,
+  DEFAULT_VIEW,
+  DEFAULT_WHERE,
+  DISPLAY_KEYS,
+  type DisplaySettings,
+  VIEW_KEY,
+  type ViewSetting,
+  homeComputerResources,
+  loadDisplaySettings,
+  parseViewSetting,
+} from "./words.ts";
 
 /** The line as the server last saved it. A time ahead of this window still shows. */
 export function useLine({ store, invoke }: Pick<PanelProps, "store" | "invoke">): Shown | null {
@@ -81,29 +94,36 @@ export function priorityOf(task?: TaskInfo): string | undefined {
   return task && PRIORITY[task.priority];
 }
 
-export type { ComputerSize };
+export type { ComputerResources, ComputerSize };
 
 /**
- * Subscribe to this computer's size while Room map has runs or while Tiles/Timeline block details
- * are open; clear stale capacity as soon as the subscription stops.
+ * Subscribe to this computer's resources while Room map, totals, or block details need them;
+ * clear stale readings as soon as the subscription stops.
  */
-export function useComputerSize(reads: PanelProps["reads"], active: boolean): ComputerSize | null {
-  const [size, setSize] = useState<ComputerSize | null>(null);
+export function useComputerResources(reads: PanelProps["reads"], active: boolean): ComputerResources | null {
+  const [resources, setResources] = useState<ComputerResources | null>(null);
   useEffect(() => {
     if (!active) {
-      setSize(null);
+      setResources(null);
       return;
     }
     const stop = reads.subscribe("computers.resources", (value: PanelComputerResources) => {
-      const next = homeComputerSize(value);
-      setSize((prev) => (prev && next && prev.cpu === next.cpu && prev.memoryBytes === next.memoryBytes ? prev : next));
+      const next = homeComputerResources(value);
+      setResources((prev) => (
+        prev && next
+        && prev.cpu === next.cpu
+        && prev.memoryBytes === next.memoryBytes
+        && prev.cpuUsed === next.cpuUsed
+        && prev.memoryUsedBytes === next.memoryUsedBytes
+          ? prev : next
+      ));
     });
     return () => {
       stop();
-      setSize(null);
+      setResources(null);
     };
   }, [reads, active]);
-  return active ? size : null;
+  return active ? resources : null;
 }
 
 export function useViewSetting(store: PanelStore): ViewSetting {
@@ -125,4 +145,141 @@ export function useViewSetting(store: PanelStore): ViewSetting {
     };
   }, [store]);
   return setting;
+}
+
+export function useDisplaySettings(store: PanelStore): DisplaySettings {
+  const [settings, setSettings] = useState<DisplaySettings>(DEFAULT_DISPLAY_SETTINGS);
+  useEffect(() => {
+    let live = true;
+    // Notifications can arrive faster than reads answer; only the newest read may draw.
+    let latest = 0;
+    const load = () => {
+      const mine = ++latest;
+      void loadDisplaySettings(store).then((value) => {
+        if (live && mine === latest) setSettings(value);
+      }).catch(() => {
+        if (live && mine === latest) setSettings(DEFAULT_DISPLAY_SETTINGS);
+      });
+    };
+    load();
+    const stop = store.subscribe((key) => (key === DISPLAY_KEYS.rail || key === DISPLAY_KEYS.list) && load());
+    return () => {
+      live = false;
+      stop();
+    };
+  }, [store]);
+  return settings;
+}
+
+/**
+ * Whether this surface can be seen: its page is not hidden and its root lies in the viewport.
+ * A folded rail, a hidden window or a card scrolled away reads false.
+ */
+export function useSurfaceVisible(root: RefObject<HTMLElement | null>): boolean {
+  const [pageVisible, setPageVisible] = useState(() => document.visibilityState !== "hidden");
+  // Where the frame can say whether the root is on screen, nothing counts as seen until it does.
+  const [inView, setInView] = useState(() => typeof IntersectionObserver === "undefined");
+  useEffect(() => {
+    const onChange = () => setPageVisible(document.visibilityState !== "hidden");
+    document.addEventListener("visibilitychange", onChange);
+    return () => document.removeEventListener("visibilitychange", onChange);
+  }, []);
+  useEffect(() => {
+    const element = root.current;
+    if (!element || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver((entries) => {
+      const last = entries[entries.length - 1];
+      // A folded or zero-height frame can still touch the viewport's edge, which counts as intersecting with no area.
+      if (last) setInView(last.isIntersecting && last.intersectionRatio > 0);
+    }, {
+      // Threshold 0 alone reports only crossing into touching, so moving from an edge touch to a visible sliver, or
+      // back, would go unreported. Browsers keep thresholds in single precision, where Number.MIN_VALUE becomes 0,
+      // so the second threshold is a millionth of the root's area: still less than one row of any panel.
+      threshold: [0, 1e-6],
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [root]);
+  return pageVisible && inView;
+}
+
+/**
+ * Asks server.ts for a reading every two seconds only while active. A reading is shown only while it is
+ * fresh: one older than USAGE_FRESH_MS, or older than the one shown, is dropped, so a failing or stalled
+ * call shows gaps rather than old numbers. Each run's reading and trend is checked before either surface draws it.
+ * Never persists readings.
+ */
+export function useLiveUsage(invoke: PanelProps["invoke"], active: boolean): LiveUsage | null {
+  const [usage, setUsage] = useState<LiveUsage | null>(null);
+  useEffect(() => {
+    if (!active) {
+      setUsage(null);
+      return;
+    }
+    let live = true;
+    let shownAt = Number.NEGATIVE_INFINITY;
+    let askedAt: number | null = null;
+    let expiry: ReturnType<typeof setTimeout> | undefined;
+    // Runs on its own timer, so a stalled call cannot keep a reading up; it reads the clock rather than trusting the timer.
+    const expire = () => {
+      clearTimeout(expiry);
+      if (!live || shownAt === Number.NEGATIVE_INFINITY) return;
+      if (!isFreshAt(shownAt, Date.now())) {
+        shownAt = Number.NEGATIVE_INFINITY;
+        setUsage(null);
+        return;
+      }
+      expiry = setTimeout(expire, shownAt + USAGE_FRESH_MS - Date.now() + 1);
+    };
+    const poll = () => {
+      // A call that has not answered within the freshness window no longer holds back the next one.
+      if (!live || (askedAt !== null && Date.now() - askedAt < USAGE_FRESH_MS)) return;
+      const mine = Date.now();
+      askedAt = mine;
+      void invoke<unknown>("usage", null)
+        .then((reply) => {
+          const next = parseLiveUsage(reply, Date.now());
+          if (!live || !next || next.at <= shownAt) return;
+          shownAt = next.at;
+          setUsage(next);
+          expire();
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          if (askedAt === mine) askedAt = null;
+        });
+    };
+    poll();
+    const timer = setInterval(poll, SAMPLE_INTERVAL_MS);
+    return () => {
+      live = false;
+      clearInterval(timer);
+      clearTimeout(expiry);
+    };
+  }, [invoke, active]);
+  return active ? usage : null;
+}
+
+/**
+ * Whether this computer gives per-run readings, so a view that is not asking for them, with nothing running or only
+ * ended runs, still draws requests alone where readings never come. server.ts answers once per surface; every usage
+ * reply says it too.
+ */
+export function useReadingsSupported(invoke: PanelProps["invoke"], usage: LiveUsage | null): boolean {
+  const [known, setKnown] = useState<boolean | null>(null);
+  useEffect(() => {
+    let live = true;
+    invoke<unknown>("supported", null).then((reply) => {
+      if (live && typeof reply === "boolean") setKnown(reply);
+    }, () => undefined);
+    return () => {
+      live = false;
+    };
+  }, [invoke]);
+  // Kept once a reply has said it, so the layout holds when readings stop, even if the question above went unanswered.
+  useEffect(() => {
+    if (usage) setKnown(usage.supported);
+  }, [usage]);
+  // Until either says, readings are expected, so a computer that gives them never flashes the requests-only layout.
+  return usage?.supported ?? known ?? true;
 }

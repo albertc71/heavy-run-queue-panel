@@ -37,8 +37,31 @@ const line = {
     { id: "h", taskId: "OPS-4", state: "waiting", joined: ago(2), demand: demand(2, 3) },
   ],
 };
-const observation = { cpu: { logicalCpus: 12 }, memory: { totalBytes: 16 * GB } };
-const resources = { computers: [{ computerId: null, reading: { status: "fresh", observation } }] };
+const observation = { cpu: { logicalCpus: 12, idleFraction: 0.35 }, memory: { totalBytes: 16 * GB } };
+const resources = {
+  computers: [{ computerId: null, reading: { status: "fresh", ageMs: 400, memoryUsedBytes: Math.round(11.4 * GB), observation } }],
+};
+
+const nowAt = Date.now();
+const trend = (cpuSeries, ramSeries) => cpuSeries.map((cpu, idx) => ({
+  at: nowAt - (cpuSeries.length - 1 - idx) * 2000,
+  cpu,
+  memoryBytes: ramSeries[idx] == null ? null : Math.round(ramSeries[idx] * GB),
+}));
+const liveUsage = {
+  at: nowAt,
+  supported: true,
+  runs: {
+    a: { cpu: 3.1, windowMs: 2000, memoryBytes: Math.round(4.8 * GB), at: nowAt },
+    b: { cpu: 2.5, windowMs: 2000, memoryBytes: Math.round(2.4 * GB), at: nowAt },
+    c: { cpu: null, windowMs: null, memoryBytes: Math.round(0.4 * GB), at: nowAt },
+  },
+  history: {
+    a: trend([2.1, 2.5, 2.8, 3.4, 3.0, 2.7, 2.9, 3.2, 3.5, 3.3, 3.1], [4.1, 4.3, 4.4, 4.7, 4.9, 4.8, 4.6, 4.7, 4.9, 4.8, 4.8]),
+    b: trend([1.1, 1.4, 1.8, 2.2, 2.6, 2.3, 1.9, 2.1, 2.4, 2.7, 2.5], [1.6, 1.8, 2.0, 2.3, 2.5, 2.4, 2.1, 2.2, 2.3, 2.4, 2.4]),
+    c: trend([0.7, 0.5, 0.4, 0.3, 0.2, null, null, null, null, null, null], [0.9, 0.8, 0.7, 0.6, 0.5, 0.5, 0.4, 0.4, 0.4, 0.4, 0.4]),
+  },
+};
 
 const saved = new Map([[LINE_KEY, line]]);
 const listeners = new Set();
@@ -64,6 +87,8 @@ const reads = {
 };
 async function invoke(name) {
   if (name === "read") return line;
+  if (name === "usage") return liveUsage;
+  if (name === "supported") return true;
   throw new Error(`Unexpected command: ${name}`);
 }
 

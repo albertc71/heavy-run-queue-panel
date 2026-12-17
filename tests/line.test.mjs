@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { byTask, keptReading, longestMs, sections, shownReading } from "../line.ts";
+import { byTask, keptReading, longestMs, parseLiveUsage, sections, shownReading } from "../line.ts";
 import { rowAge, staleLabel } from "../words.ts";
 
 const joined = Date.parse("2026-01-15T11:48:00.000Z");
@@ -67,4 +67,48 @@ test("an unchanged line under a minute old is not saved again", () => {
   assert.equal(keptReading(unread, { at: now, unreadable: true }), unread);
   assert.equal(keptReading({ at: now - 60_000, runs }, next), undefined);
   assert.equal(keptReading(undefined, next), undefined);
+});
+
+// Asked for: each running run's real CPU and memory, never stale numbers shown as current; one malformed run in a
+// reply must not stop the other runs drawing on either surface. A run's reading is the reply's own, so it can never
+// outlive the reply it came in.
+test("a usage reply keeps each well-formed run of its own time and each trend, and drops only the others", () => {
+  const now = Date.parse("2026-01-15T12:00:00.000Z");
+  const at = now - 1_200;
+  const GB = 2 ** 30;
+  const good = { cpu: 1.42, windowMs: 2004, memoryBytes: 3 * GB, at };
+  const firstReading = { cpu: null, windowMs: null, memoryBytes: GB, at };
+  const trend = [{ at: at - 2004, cpu: null, memoryBytes: 3 * GB }, { at, cpu: 1.42, memoryBytes: 3 * GB }];
+  const reply = {
+    at,
+    supported: true,
+    runs: {
+      good,
+      firstReading,
+      stale: { ...good, at: now - 6_000 },
+      earlier: { ...good, at: at - 1 },
+      ahead: { ...good, at: now + 1_000 },
+      negative: { ...good, cpu: -0.5 },
+      noWindow: { ...good, windowMs: null },
+      longWindow: { ...good, windowMs: 9_000 },
+      text: { ...good, memoryBytes: "3 GB" },
+      missing: null,
+    },
+    history: {
+      good: trend,
+      notList: { 0: trend[0] },
+      badPoint: [trend[0], { at, cpu: "1.42", memoryBytes: 3 * GB }],
+      backwards: [trend[1], trend[0]],
+      negative: [{ ...trend[1], memoryBytes: -1 }],
+    },
+  };
+  assert.deepEqual(parseLiveUsage(reply, now), { at, supported: true, runs: { good, firstReading }, history: { good: trend } });
+
+  // The whole reply is dropped only when it is not a fresh reading: up to 5 s old and not ahead of the clock.
+  assert.equal(parseLiveUsage({ ...reply, at: now - 5_000 }, now)?.at, now - 5_000);
+  assert.equal(parseLiveUsage({ ...reply, at: now - 5_001 }, now), null);
+  assert.equal(parseLiveUsage({ ...reply, at: now + 1 }, now), null);
+  assert.equal(parseLiveUsage({ ...reply, supported: "yes" }, now), null);
+  assert.equal(parseLiveUsage({ ...reply, history: null }, now), null);
+  assert.equal(parseLiveUsage(null, now), null);
 });

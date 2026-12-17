@@ -22,12 +22,107 @@ export type Run = {
 
 export type Block = { at: number; free: Demand | null; pressure?: "warning" | "critical" };
 
+/** Each visible surface asks for a reading this often while it shows running work. */
+export const SAMPLE_INTERVAL_MS = 2_000;
+/** A process scan that takes longer is discarded, so a reading never stands for a slower pass. */
+export const SCAN_DEADLINE_MS = 1_500;
+/**
+ * The longest time two consecutive samples can be apart: one interval plus a scan that used its
+ * whole deadline. A longer span means a sample was missed, so its CPU is withheld and trends break there.
+ */
+export const SAMPLE_GAP_MS = SAMPLE_INTERVAL_MS + SCAN_DEADLINE_MS;
+/** Trends keep this much history, and the server forgets everything once nobody asked for this long. */
+export const TREND_WINDOW_MS = 20_000;
+/** A panel stops showing a reading this old: two missed samples, so it never shows stale numbers as current. */
+export const USAGE_FRESH_MS = 5_000;
+
+export type RunUsage = {
+  /**
+   * Processor equivalents in use: the sum, over the group's living processes, of each one's CPU time between its last
+   * two readings divided by the time between them. Null when unavailable.
+   */
+  cpu: number | null;
+  /** The longest of those times between readings, at most SAMPLE_GAP_MS; null with cpu. */
+  windowMs: number | null;
+  /** Summed resident memory bytes across living group processes; null when unavailable. */
+  memoryBytes: number | null;
+  /** Epoch ms when this run was sampled. */
+  at: number;
+};
+
+export type UsagePoint = {
+  at: number;
+  cpu: number | null;
+  memoryBytes: number | null;
+};
+
+export type LiveUsage = {
+  at: number;
+  supported: boolean;
+  runs: Record<string, RunUsage>;
+  /** In-memory 20-second history per run ID, oldest first. Never saved to disk. */
+  history: Record<string, UsagePoint[]>;
+};
+
 export type Reading = { at: number; runs: Run[] } | { at: number; unreadable: true };
 
 /** A new key, so a reading saved by the previous panel is not drawn as this shape. */
 export const LINE_KEY = "line:2";
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object";
+
+/** Whether a reading taken at `at` may still be shown at `now`: not ahead of it and at most USAGE_FRESH_MS old. */
+export function isFreshAt(at: number, now: number): boolean {
+  const ageMs = now - at;
+  return ageMs >= 0 && ageMs <= USAGE_FRESH_MS;
+}
+
+const isMetric = (value: unknown): value is number | null =>
+  value === null || (typeof value === "number" && Number.isFinite(value) && value >= 0);
+
+/** A run's reading as part of a reply taken at `at`: the sampler stamps every run with its reply's time. */
+function asRunUsage(value: unknown, at: number): RunUsage | null {
+  if (!isObject(value) || value.at !== at) return null;
+  const { cpu, windowMs, memoryBytes } = value;
+  if (!isMetric(cpu) || !isMetric(memoryBytes) || !isMetric(windowMs)) return null;
+  // A CPU reading always names its longest measurement span, which is never longer than one sample.
+  if ((cpu === null) !== (windowMs === null) || (windowMs !== null && windowMs > SAMPLE_GAP_MS)) return null;
+  return { cpu, windowMs, memoryBytes, at: value.at };
+}
+
+function asTrend(value: unknown): UsagePoint[] | null {
+  if (!Array.isArray(value)) return null;
+  const points: UsagePoint[] = [];
+  for (const entry of value) {
+    if (!isObject(entry) || typeof entry.at !== "number" || !Number.isFinite(entry.at)) return null;
+    if (!isMetric(entry.cpu) || !isMetric(entry.memoryBytes)) return null;
+    // Oldest first, one point per sample.
+    if (points.length > 0 && entry.at <= points[points.length - 1].at) return null;
+    points.push({ at: entry.at, cpu: entry.cpu, memoryBytes: entry.memoryBytes });
+  }
+  return points;
+}
+
+/**
+ * A usage reply as a panel may draw it, or null when it is not a fresh reading. A run whose reading is malformed or
+ * not from this reply is left out, so it expires with the reply, and a trend that is not a list of readings is
+ * dropped, so one bad entry cannot stop the others.
+ */
+export function parseLiveUsage(value: unknown, now: number): LiveUsage | null {
+  if (!isObject(value) || typeof value.at !== "number" || !isFreshAt(value.at, now)) return null;
+  if (typeof value.supported !== "boolean" || !isObject(value.runs) || !isObject(value.history)) return null;
+  const runs: Record<string, RunUsage> = {};
+  for (const [id, entry] of Object.entries(value.runs)) {
+    const reading = asRunUsage(entry, value.at);
+    if (reading) runs[id] = reading;
+  }
+  const history: Record<string, UsagePoint[]> = {};
+  for (const [id, entry] of Object.entries(value.history)) {
+    const trend = asTrend(entry);
+    if (trend) history[id] = trend;
+  }
+  return { at: value.at, supported: value.supported, runs, history };
+}
 
 export function isTime(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= 8.64e15;

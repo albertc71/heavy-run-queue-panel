@@ -1,5 +1,5 @@
-import type { PanelComputerResources } from "@infinitary/contracts";
-import { type Demand, type Run, longestMs } from "./line.ts";
+import type { PanelComputerResources, PanelStore } from "@infinitary/contracts";
+import { type Demand, type Run, type RunUsage, SAMPLE_GAP_MS, TREND_WINDOW_MS, type UsagePoint, longestMs } from "./line.ts";
 
 /** Every word the rail and the card share, in one place. */
 export const UNREADABLE = "Can't read this computer's heavy runs. An Infinitary update may have changed how it saves them.";
@@ -25,8 +25,44 @@ export type ViewMode = "room" | "tiles" | "timeline" | "table";
 export type ViewWhere = "both" | "list" | "rail";
 export type ViewSetting = { view: ViewMode; where: ViewWhere };
 
+export type RunDisplayMode = "meters" | "trends" | "compact";
+export type TotalScope = "computer" | "running" | "off";
+export type SurfaceName = "rail" | "list";
+
+export type SurfaceDisplaySetting = {
+  runDisplay: RunDisplayMode;
+  totalScope: TotalScope;
+  showNowAsk: boolean;
+  showWaiting: boolean;
+  showEnded: boolean;
+  showNames: boolean;
+  showGuide: boolean;
+};
+
+export type DisplaySettings = {
+  rail: SurfaceDisplaySetting;
+  list: SurfaceDisplaySetting;
+};
+
 export const DEFAULT_VIEW: ViewMode = "room";
 export const DEFAULT_WHERE: ViewWhere = "both";
+export const DEFAULT_RUN_DISPLAY: RunDisplayMode = "meters";
+export const DEFAULT_TOTAL_SCOPE: TotalScope = "computer";
+
+export const DEFAULT_SURFACE_DISPLAY: SurfaceDisplaySetting = {
+  runDisplay: DEFAULT_RUN_DISPLAY,
+  totalScope: DEFAULT_TOTAL_SCOPE,
+  showNowAsk: true,
+  showWaiting: true,
+  showEnded: true,
+  showNames: true,
+  showGuide: true,
+};
+
+export const DEFAULT_DISPLAY_SETTINGS: DisplaySettings = {
+  rail: { ...DEFAULT_SURFACE_DISPLAY },
+  list: { ...DEFAULT_SURFACE_DISPLAY },
+};
 
 export const VIEW_OPTIONS: { id: ViewMode; label: string; note?: string }[] = [
   { id: "room", label: "Room map", note: "Default" },
@@ -41,8 +77,32 @@ export const WHERE_OPTIONS: { id: ViewWhere; label: string; note?: string }[] = 
   { id: "rail", label: "Rail only" },
 ];
 
+export const RUN_DISPLAY_OPTIONS: { id: RunDisplayMode; label: string; note?: string }[] = [
+  { id: "meters", label: "Meters", note: "Default" },
+  { id: "trends", label: "Recent trends" },
+  { id: "compact", label: "On hover" },
+];
+
+export const TOTAL_SCOPE_OPTIONS: { id: TotalScope; label: string; note?: string }[] = [
+  { id: "computer", label: "This computer", note: "Default" },
+  { id: "running", label: "Running only" },
+  { id: "off", label: "No total" },
+];
+
+export type SurfaceToggleKey = "showNowAsk" | "showWaiting" | "showEnded" | "showNames" | "showGuide";
+
+export const SURFACE_TOGGLES: { key: SurfaceToggleKey; label: string; hint: string }[] = [
+  { key: "showNowAsk", label: "Now / ask table", hint: "Per-run use under Room map" },
+  { key: "showWaiting", label: "Waiting runs", hint: "Tasks waiting in line" },
+  { key: "showEnded", label: "Ended runs", hint: "Exited programs holding a place" },
+  { key: "showNames", label: "Task names", hint: "Titles beside task keys" },
+  { key: "showGuide", label: "Labels and legend", hint: "Descriptions, capacities and key" },
+];
+
 const VIEW_MODES = new Set<string>(VIEW_OPTIONS.map((option) => option.id));
 const VIEW_WHERES = new Set<string>(WHERE_OPTIONS.map((option) => option.id));
+const RUN_DISPLAY_MODES = new Set<string>(RUN_DISPLAY_OPTIONS.map((option) => option.id));
+const TOTAL_SCOPES = new Set<string>(TOTAL_SCOPE_OPTIONS.map((option) => option.id));
 
 export function parseViewSetting(value: unknown): ViewSetting {
   if (!value || typeof value !== "object") return { view: DEFAULT_VIEW, where: DEFAULT_WHERE };
@@ -54,6 +114,71 @@ export function parseViewSetting(value: unknown): ViewSetting {
     ? record.where as ViewWhere
     : DEFAULT_WHERE;
   return { view, where };
+}
+
+export function parseSurfaceDisplay(value: unknown): SurfaceDisplaySetting {
+  if (!value || typeof value !== "object") return { ...DEFAULT_SURFACE_DISPLAY };
+  const record = value as Record<string, unknown>;
+  return {
+    runDisplay: typeof record.runDisplay === "string" && RUN_DISPLAY_MODES.has(record.runDisplay)
+      ? record.runDisplay as RunDisplayMode
+      : DEFAULT_RUN_DISPLAY,
+    totalScope: typeof record.totalScope === "string" && TOTAL_SCOPES.has(record.totalScope)
+      ? record.totalScope as TotalScope
+      : DEFAULT_TOTAL_SCOPE,
+    showNowAsk: typeof record.showNowAsk === "boolean" ? record.showNowAsk : DEFAULT_SURFACE_DISPLAY.showNowAsk,
+    showWaiting: typeof record.showWaiting === "boolean" ? record.showWaiting : DEFAULT_SURFACE_DISPLAY.showWaiting,
+    showEnded: typeof record.showEnded === "boolean" ? record.showEnded : DEFAULT_SURFACE_DISPLAY.showEnded,
+    showNames: typeof record.showNames === "boolean" ? record.showNames : DEFAULT_SURFACE_DISPLAY.showNames,
+    showGuide: typeof record.showGuide === "boolean" ? record.showGuide : DEFAULT_SURFACE_DISPLAY.showGuide,
+  };
+}
+
+/** Each surface keeps its display options under a key of its own, so saving one never rewrites the other. */
+export const DISPLAY_KEYS: Record<SurfaceName, string> = { rail: "display.rail", list: "display.list" };
+
+type DisplayStore = Pick<PanelStore, "get" | "set">;
+
+export async function loadDisplaySettings(store: Pick<PanelStore, "get">): Promise<DisplaySettings> {
+  const [rail, list] = await Promise.all([store.get(DISPLAY_KEYS.rail), store.get(DISPLAY_KEYS.list)]);
+  return { rail: parseSurfaceDisplay(rail), list: parseSurfaceDisplay(list) };
+}
+
+let displayWrites: Promise<unknown> = Promise.resolve();
+
+/** Writes run one at a time in this frame, each reading what the store holds when its turn comes. */
+function queueDisplayWrite(write: () => Promise<void>): Promise<void> {
+  const next = displayWrites.then(write);
+  displayWrites = next.catch(() => undefined);
+  return next;
+}
+
+/** Changes only the patched options of one surface, from the stored value rather than a possibly older drawing of it. */
+export function saveSurfaceDisplay(store: DisplayStore, surface: SurfaceName, patch: Partial<SurfaceDisplaySetting>): Promise<void> {
+  return queueDisplayWrite(async () => {
+    const current = parseSurfaceDisplay(await store.get(DISPLAY_KEYS[surface]));
+    await store.set(DISPLAY_KEYS[surface], { ...current, ...patch });
+  });
+}
+
+/** Apply to both: the other surface takes every option the chosen one has stored. */
+export function copySurfaceDisplay(store: DisplayStore, from: SurfaceName, to: SurfaceName): Promise<void> {
+  return queueDisplayWrite(async () => {
+    const chosen = parseSurfaceDisplay(await store.get(DISPLAY_KEYS[from]));
+    await store.set(DISPLAY_KEYS[to], chosen);
+  });
+}
+
+export function isDefaultSurfaceDisplay(setting: SurfaceDisplaySetting): boolean {
+  return (
+    setting.runDisplay === DEFAULT_SURFACE_DISPLAY.runDisplay
+    && setting.totalScope === DEFAULT_SURFACE_DISPLAY.totalScope
+    && setting.showNowAsk === DEFAULT_SURFACE_DISPLAY.showNowAsk
+    && setting.showWaiting === DEFAULT_SURFACE_DISPLAY.showWaiting
+    && setting.showEnded === DEFAULT_SURFACE_DISPLAY.showEnded
+    && setting.showNames === DEFAULT_SURFACE_DISPLAY.showNames
+    && setting.showGuide === DEFAULT_SURFACE_DISPLAY.showGuide
+  );
 }
 
 export function activeViewFor(setting: ViewSetting, surface: "rail" | "list"): ViewMode {
@@ -79,6 +204,12 @@ export function staleLabel(at: number | undefined, now: number): string | undefi
 const round = (n: number) => Math.round(Math.max(0, n) * 100) / 100;
 export const round2 = round;
 export const gbValue = (bytes: number) => round(bytes / 2 ** 30);
+export const qty1 = (n: number | null | undefined) => (n == null || !Number.isFinite(n) ? "—" : Math.max(0, n).toFixed(1));
+export const qtyDetail = (n: number | null | undefined) => {
+  if (n == null || !Number.isFinite(n)) return "—";
+  const clamped = Math.max(0, n);
+  return clamped > 0 && clamped < 0.05 ? clamped.toFixed(2) : clamped.toFixed(1);
+};
 const gb = (bytes: number) => `${gbValue(bytes)} GB`;
 export const processorsLabel = (n: number) => `${round(n)} processor${round(n) === 1 ? "" : "s"}`;
 const processors = processorsLabel;
@@ -87,14 +218,109 @@ export const memoryLabel = gb;
 export type CapacityField = "cpu" | "memoryBytes";
 
 export type ComputerSize = { cpu: number; memoryBytes: number };
+export type ComputerResources = ComputerSize & {
+  cpuUsed: number | null;
+  memoryUsedBytes: number | null;
+};
 
-export function homeComputerSize(value: PanelComputerResources | null | undefined): ComputerSize | null {
+export function homeComputerResources(value: PanelComputerResources | null | undefined): ComputerResources | null {
   const home = value?.computers.find((computer) => computer.computerId === null);
   if (!home || home.reading.status !== "fresh") return null;
   const cpu = home.reading.observation.cpu.logicalCpus;
+  const idle = home.reading.observation.cpu.idleFraction;
   const memoryBytes = home.reading.observation.memory.totalBytes;
   if (!Number.isFinite(cpu) || cpu <= 0 || !Number.isFinite(memoryBytes) || memoryBytes <= 0) return null;
-  return { cpu, memoryBytes };
+  const cpuUsed = Number.isFinite(idle) && idle >= 0 && idle <= 1
+    ? round(Math.max(0, Math.min(cpu, cpu * (1 - idle))))
+    : null;
+  const rawMem = home.reading.memoryUsedBytes;
+  const memoryUsedBytes = typeof rawMem === "number" && Number.isFinite(rawMem) && rawMem >= 0 && rawMem <= memoryBytes
+    ? rawMem
+    : null;
+  return { cpu, memoryBytes, cpuUsed, memoryUsedBytes };
+}
+
+export function homeComputerSize(value: PanelComputerResources | null | undefined): ComputerSize | null {
+  const resources = homeComputerResources(value);
+  return resources ? { cpu: resources.cpu, memoryBytes: resources.memoryBytes } : null;
+}
+
+export type RunningTotals = {
+  cpuUsed: number | null;
+  cpuAsked: number;
+  memoryUsedBytes: number | null;
+  memoryAskedBytes: number;
+};
+
+/** Sums live running runs only; waiting and ended runs contribute nothing. Withholds a total if any live reading is missing. */
+export function computeRunningTotals(runs: Run[], usageByRunId: Record<string, RunUsage | undefined>): RunningTotals {
+  const active = runs.filter((run) => run.state === "running" && run.exitedAt === undefined);
+  const cpuAsked = active.reduce((sum, run) => sum + run.demand.cpu, 0);
+  const memoryAskedBytes = active.reduce((sum, run) => sum + run.demand.memoryBytes, 0);
+  if (active.length === 0) {
+    return { cpuUsed: 0, cpuAsked: 0, memoryUsedBytes: 0, memoryAskedBytes: 0 };
+  }
+  let cpuSum = 0;
+  let cpuMissing = false;
+  let memSum = 0;
+  let memMissing = false;
+  for (const run of active) {
+    const reading = run.id ? usageByRunId[run.id] : undefined;
+    if (!reading || reading.cpu === null || !Number.isFinite(reading.cpu)) cpuMissing = true;
+    else cpuSum += reading.cpu;
+    if (!reading || reading.memoryBytes === null || !Number.isFinite(reading.memoryBytes)) memMissing = true;
+    else memSum += reading.memoryBytes;
+  }
+  return {
+    cpuUsed: cpuMissing ? null : round(cpuSum),
+    cpuAsked,
+    memoryUsedBytes: memMissing ? null : memSum,
+    memoryAskedBytes,
+  };
+}
+
+export function buildTrendShapes(
+  points: UsagePoint[],
+  metric: "cpu" | "ram",
+  asked: number,
+  nowAt: number,
+): { path: string; dots: { cx: number; cy: number }[] } {
+  if (asked <= 0 || points.length === 0) return { path: "", dots: [] };
+  const startAt = nowAt - TREND_WINDOW_MS;
+  let path = "";
+  const dots: { cx: number; cy: number }[] = [];
+  let prevAt: number | null = null;
+  let segmentLength = 0;
+  let lastPoint: { cx: number; cy: number } | null = null;
+
+  for (const point of points) {
+    if (point.at < startAt || point.at > nowAt) continue;
+    const raw = metric === "cpu"
+      ? point.cpu
+      : (point.memoryBytes != null ? point.memoryBytes / 2 ** 30 : null);
+    if (raw === null || !Number.isFinite(raw)) {
+      if (segmentLength === 1 && lastPoint) dots.push(lastPoint);
+      segmentLength = 0;
+      prevAt = null;
+      continue;
+    }
+    const cx = Math.max(0, Math.min(60, ((point.at - startAt) / TREND_WINDOW_MS) * 60));
+    const cy = Math.max(2, Math.min(20, 20 - 13 * (raw / asked)));
+    const broken = prevAt === null || point.at - prevAt > SAMPLE_GAP_MS;
+    if (broken) {
+      if (segmentLength === 1 && lastPoint) dots.push(lastPoint);
+      path += `M${cx.toFixed(1)} ${cy.toFixed(1)} `;
+      segmentLength = 1;
+    } else {
+      path += `L${cx.toFixed(1)} ${cy.toFixed(1)} `;
+      segmentLength++;
+    }
+    lastPoint = { cx, cy };
+    prevAt = point.at;
+  }
+
+  if (lastPoint) dots.push(lastPoint);
+  return { path: path.trim(), dots };
 }
 
 export type BarSegment = { run: Run; asked: number; fraction: number };
