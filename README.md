@@ -5,7 +5,7 @@ test suites. See what is running, what is waiting and what each run asked for. O
 list for more detail or prepare a request to start a waiting task sooner.
 
 <p align="center">
-  <img src="docs/rail-room.webp" alt="The side rail in Room map view, with running and waiting processor and memory bars and a Show details link" width="320">
+  <img src="docs/rail-room.webp" alt="The side rail in Room map view, with whole-computer totals, live usage meters inside running blocks, Now / ask table, and waiting bars" width="320">
 </p>
 
 <p align="center">
@@ -43,11 +43,10 @@ folder and `LICENSE` into a folder named `heavy-run-queue` in your personal pane
 | macOS | `~/Library/Application Support/infinitary/fleet/personal/heavy-run-queue` |
 | Linux | `~/.config/infinitary/fleet/personal/heavy-run-queue` |
 
-Read `server.ts` before installing or asking Infinitary to build it. A personal panel runs as
+Read `server.ts` and `proc-usage.ts` before installing or asking Infinitary to build it. A personal panel runs as
 your own code without Infinitary checking it. This panel reads `load/holds.json` and, while a run is saved, up to the last 1 MiB of
-`load/journal.jsonl` from Infinitary's data folder. It also reads this computer's resources and
-open or closed task details from the app. It keeps its latest line reading, check interval, view
-and placement. It does not send a message by itself.
+`load/journal.jsonl` from Infinitary's data folder. On Linux, while a visible surface has active runs, it reads local `/proc` process status and memory counters every two seconds for matched running process groups (never command arguments or environments, and never written to disk). It also reads this computer's resources and
+open or closed task details from the app. It keeps its latest line reading, check interval, view, placement and per-surface display options. It does not send a message by itself.
 
 The panel stays hidden if its first reading is empty. Once it has shown runs, it shows the
 empty state for two minutes before hiding. If work is active or waiting and the panel does not
@@ -62,11 +61,19 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
 ## What it does
 
 - **Four views.** The chart button opens **How runs are shown**. Room map, the default, shows
-  processor and memory requests against this computer's capacity. Tiles sizes each run by its
+  processor and memory requests against this computer's capacity, with live usage drawn inside each
+  running block and an optional **Now / ask** table below. Tiles sizes each run by its
   requested memory. Timeline shows waiting and running intervals over the last 15 minutes.
-  Table groups runs by task. Choose whether the selected view appears on the rail, in the full
+  Table groups runs by task with per-run readings. Choose whether the selected view appears on the rail, in the full
   list, or both.
-- **Run details.** Hover or focus a block to see its task, priority, resource request, timing
+- **Live CPU, memory and totals.** On Linux, running runs show live processor equivalents and
+  resident memory against their requests in three styles (**Meters**, **Recent trends** over the last
+  20 seconds, or **On hover**), and a header total (**This computer**, **Running only**, or **No total**).
+  Other systems keep requests and available computer totals.
+- **Flexible per-surface options.** The **Rail** and **Full list** tabs in **How runs are shown**
+  and **Customize** in the full list configure display style, total scope, the **Now / ask table**,
+  **Waiting runs**, **Ended runs**, **Task names**, and **Labels and legend** separately for each surface.
+- **Run details.** Hover or focus a block to see its task, priority, live use versus request, timing
   and recorded wait notes. Click or press Enter to pin its details. Open tasks can be opened from
   there; the full list also offers **Ask to start sooner** for eligible waiting tasks. In the
   full list, details open over the chart inside the card, so the card keeps its size and the
@@ -98,7 +105,7 @@ The **Show heavy-run details** command opens the full list.
 ## Files
 
 The panel is TypeScript and CSS. `panel.tsx` draws the rail, `blocks.tsx` draws the block views,
-`cards/` holds the full list and request choices, and `server.ts` reads the saved queue.
+`usage-views.tsx` draws totals, meters, sparklines and display editors, `cards/` holds the full list and request choices, and `server.ts` with `proc-usage.ts` reads the saved queue and Linux process counters.
 `manifest.json` declares the panel and its permissions. The [screenshot renderer](tests/screenshots/README.md)
 uses fictional data and an offline browser.
 

@@ -22,6 +22,29 @@ export type Run = {
 
 export type Block = { at: number; free: Demand | null; pressure?: "warning" | "critical" };
 
+export type RunUsage = {
+  /** Processor equivalents over the sample window; null when unavailable. */
+  cpu: number | null;
+  /** Summed resident memory bytes across living group processes; null when unavailable. */
+  memoryBytes: number | null;
+  /** Epoch ms when this run was sampled. */
+  at: number;
+};
+
+export type UsagePoint = {
+  at: number;
+  cpu: number | null;
+  memoryBytes: number | null;
+};
+
+export type LiveUsage = {
+  at: number;
+  supported: boolean;
+  runs: Record<string, RunUsage>;
+  /** In-memory 20-second history per run ID, oldest first. Never saved to disk. */
+  history: Record<string, UsagePoint[]>;
+};
+
 export type Reading = { at: number; runs: Run[] } | { at: number; unreadable: true };
 
 /** A new key, so a reading saved by the previous panel is not drawn as this shape. */

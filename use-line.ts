@@ -1,7 +1,20 @@
 import type { PanelComputerResources, PanelProps, PanelStore, PanelTaskBoard, PanelTaskDetail } from "@infinitary/contracts";
 import { useEffect, useState } from "react";
-import { LINE_KEY, type Shown, shownReading } from "./line.ts";
-import { type ComputerSize, DEFAULT_VIEW, DEFAULT_WHERE, VIEW_KEY, type ViewSetting, homeComputerSize, parseViewSetting } from "./words.ts";
+import { LINE_KEY, type LiveUsage, type Shown, shownReading } from "./line.ts";
+import {
+  type ComputerResources,
+  type ComputerSize,
+  DEFAULT_DISPLAY_SETTINGS,
+  DEFAULT_VIEW,
+  DEFAULT_WHERE,
+  DISPLAY_KEY,
+  type DisplaySettings,
+  VIEW_KEY,
+  type ViewSetting,
+  homeComputerResources,
+  parseDisplaySettings,
+  parseViewSetting,
+} from "./words.ts";
 
 /** The line as the server last saved it. A time ahead of this window still shows. */
 export function useLine({ store, invoke }: Pick<PanelProps, "store" | "invoke">): Shown | null {
@@ -81,29 +94,41 @@ export function priorityOf(task?: TaskInfo): string | undefined {
   return task && PRIORITY[task.priority];
 }
 
-export type { ComputerSize };
+export type { ComputerResources, ComputerSize };
 
 /**
- * Subscribe to this computer's size while Room map has runs or while Tiles/Timeline block details
- * are open; clear stale capacity as soon as the subscription stops.
+ * Subscribe to this computer's resources while Room map, totals, or block details need them;
+ * clear stale readings as soon as the subscription stops.
  */
-export function useComputerSize(reads: PanelProps["reads"], active: boolean): ComputerSize | null {
-  const [size, setSize] = useState<ComputerSize | null>(null);
+export function useComputerResources(reads: PanelProps["reads"], active: boolean): ComputerResources | null {
+  const [resources, setResources] = useState<ComputerResources | null>(null);
   useEffect(() => {
     if (!active) {
-      setSize(null);
+      setResources(null);
       return;
     }
     const stop = reads.subscribe("computers.resources", (value: PanelComputerResources) => {
-      const next = homeComputerSize(value);
-      setSize((prev) => (prev && next && prev.cpu === next.cpu && prev.memoryBytes === next.memoryBytes ? prev : next));
+      const next = homeComputerResources(value);
+      setResources((prev) => (
+        prev && next
+        && prev.cpu === next.cpu
+        && prev.memoryBytes === next.memoryBytes
+        && prev.cpuUsed === next.cpuUsed
+        && prev.memoryUsedBytes === next.memoryUsedBytes
+          ? prev : next
+      ));
     });
     return () => {
       stop();
-      setSize(null);
+      setResources(null);
     };
   }, [reads, active]);
-  return active ? size : null;
+  return active ? resources : null;
+}
+
+export function useComputerSize(reads: PanelProps["reads"], active: boolean): ComputerSize | null {
+  const resources = useComputerResources(reads, active);
+  return resources ? { cpu: resources.cpu, memoryBytes: resources.memoryBytes } : null;
 }
 
 export function useViewSetting(store: PanelStore): ViewSetting {
@@ -125,4 +150,59 @@ export function useViewSetting(store: PanelStore): ViewSetting {
     };
   }, [store]);
   return setting;
+}
+
+export function useDisplaySettings(store: PanelStore): DisplaySettings {
+  const [settings, setSettings] = useState<DisplaySettings>(() => parseDisplaySettings(undefined));
+  useEffect(() => {
+    let live = true;
+    const load = () => {
+      void store.get(DISPLAY_KEY).then((value) => {
+        if (live) setSettings(parseDisplaySettings(value));
+      }).catch(() => {
+        if (live) setSettings(DEFAULT_DISPLAY_SETTINGS);
+      });
+    };
+    load();
+    const stop = store.subscribe((key) => key === DISPLAY_KEY && load());
+    return () => {
+      live = false;
+      stop();
+    };
+  }, [store]);
+  return settings;
+}
+
+const LIVE_SAMPLE_MS = 2_000;
+
+/** Polls server.ts every 2s only while a visible surface has running runs. Never persists readings. */
+export function useLiveUsage(invoke: PanelProps["invoke"], active: boolean): LiveUsage | null {
+  const [usage, setUsage] = useState<LiveUsage | null>(null);
+  useEffect(() => {
+    if (!active) {
+      setUsage(null);
+      return;
+    }
+    let live = true;
+    let inFlight = false;
+    const poll = () => {
+      if (inFlight || !live) return;
+      inFlight = true;
+      void invoke<LiveUsage>("usage", null)
+        .then((next) => {
+          if (live && next && typeof next === "object" && "runs" in next) setUsage(next);
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          inFlight = false;
+        });
+    };
+    poll();
+    const timer = setInterval(poll, LIVE_SAMPLE_MS);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [invoke, active]);
+  return active ? usage : null;
 }

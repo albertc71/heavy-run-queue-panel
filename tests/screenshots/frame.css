@@ -4,11 +4,14 @@
   --font-mono: 'JetBrains Mono', monospace;
   --text-sm: 12.5px;
   --text-xs: 11px;
+  --text-base: 14px;
   --tracking-label: .08em;
   --space-3: 12px;
   --radius-xs: 3px;
   --radius-s: 6px;
   --radius-m: 10px;
+  --dur-med: 0s;
+  --ease-out: ease;
   --bg-1: #0a0e18;
   --bg-2: #101423;
   --bg-3: #171d30;
