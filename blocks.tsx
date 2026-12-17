@@ -273,6 +273,14 @@ export function mapRunKeys(runs: Run[]) {
   return { keysByRun, runsByKey };
 }
 
+/**
+ * The first element in `area` drawn for `key`, compared exactly: an ID-less run's key holds NUL separators, which no
+ * selector can match because CSS.escape turns them into U+FFFD.
+ */
+function drawnFor(area: HTMLElement | null, key: string): HTMLElement | undefined {
+  return [...(area?.querySelectorAll<HTMLElement>("[data-block-key]") ?? [])].find((el) => el.dataset.blockKey === key);
+}
+
 export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validKey, deps }: {
   rail: boolean;
   menuOpen?: boolean;
@@ -347,7 +355,7 @@ export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validK
   // After every redraw, whatever changed: details whose block, row or remainder is no longer drawn - hidden by a display
   // choice, ended or gone - close with it instead of staying where it was.
   useLayoutEffect(() => {
-    if (activeKey && !areaRef.current?.querySelector(`[data-block-key="${CSS.escape(activeKey)}"]`)) {
+    if (activeKey && !drawnFor(areaRef.current, activeKey)) {
       setPinKey(null);
       setHoverKey(null);
     }
@@ -362,7 +370,7 @@ export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validK
     const fit = () => {
       const trigger = anchorEl.current?.isConnected && anchorEl.current.dataset.blockKey === activeKey
         ? anchorEl.current
-        : areaRef.current?.querySelector<HTMLElement>(`[data-block-key="${CSS.escape(activeKey)}"]`);
+        : drawnFor(areaRef.current, activeKey);
       if (!trigger) return;
       root.style.minHeight = "";
       tip.style.maxHeight = "";

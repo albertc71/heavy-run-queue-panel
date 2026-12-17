@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { parseLiveUsage } from "../line.ts";
 import { asHeldIdentities, computeGroupUsage, createUsageSampler, readLinuxProcPass, trimTrendHistory } from "../proc-usage.ts";
 import { buildTrendShapes, computeRunningTotals, homeComputerResources } from "../words.ts";
 
@@ -669,7 +670,7 @@ test("a holds read that times out is a missed sample: neither CPU nor a trend jo
   const gap = (at) => ({ at, cpu: null, memoryBytes: null });
 
   await sampler.sample();
-  // The poll at 12 s times out at 13.5 s.
+  // The poll at 12 s times out at 13.5 s, and the other surface asks in that same millisecond.
   stall = true;
   clock = 12_000;
   const missed = sampler.sample();
@@ -677,6 +678,7 @@ test("a holds read that times out is a missed sample: neither CPU nor a trend jo
   clock = 13_500;
   t.mock.timers.tick(1_500);
   await missed;
+  await sampler.sample();
   answerHolds(holds);
   await settle();
   stall = false;
@@ -685,7 +687,8 @@ test("a holds read that times out is a missed sample: neither CPU nor a trend jo
   clock = 14_000;
   const after = await sampler.sample();
   assert.equal(after.runs.h1.cpu, null);
-  assert.deepEqual(after.history.h1, [reading(11_400, null), gap(13_500), reading(14_100, null)]);
+  // One gap for the moment both surfaces missed, in a trend a panel accepts.
+  assert.deepEqual(parseLiveUsage(after, after.at).history.h1, [reading(11_400, null), gap(13_500), reading(14_100, null)]);
   // The next poll measures again: 500 ms of CPU over 2 s.
   clock = 16_000;
   assert.equal((await sampler.sample()).runs.h1.cpu, 0.25);

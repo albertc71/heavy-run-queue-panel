@@ -366,9 +366,13 @@ type SamplerState = {
 
 const freshState = (): SamplerState => ({ prevPass: null, last: null, inFlight: null, history: new Map(), trust: new Map() });
 
-/** Adds a point to a run's trend and keeps only the trend window that ends at `at`. */
+/**
+ * Adds a point to a run's trend and keeps only the trend window that ends at `at`. It replaces a point of the same
+ * moment, as when two surfaces ask within one millisecond while a read is stalled: a trend holds one point per moment.
+ */
 function keepPoint(state: SamplerState, id: string, point: UsagePoint, at: number): UsagePoint[] {
-  const kept = trimTrendHistory([...(state.history.get(id) ?? []), point], at);
+  const earlier = (state.history.get(id) ?? []).filter((kept) => kept.at !== point.at);
+  const kept = trimTrendHistory([...earlier, point], at);
   state.history.set(id, kept);
   return kept;
 }
