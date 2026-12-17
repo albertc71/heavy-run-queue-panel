@@ -172,6 +172,17 @@ export function numberColumns(runs: Run[], usageByRunId: Record<string, RunUsage
 }
 
 /**
+ * A tile stacks its own run's CPU and RAM, so both rows reserve the longer now and the longer ask of the two. Its meters
+ * then share a length and its slashes line up. Tiles differ in width by design, so each reserves only its own numbers.
+ */
+export function pairColumns(run: Run, usage: RunUsage | undefined): CSSProperties {
+  const [cpu, ram] = runNumbers(run, usage);
+  const now = Math.max(cpu.now.length, ram.now.length);
+  const ask = Math.max(cpu.ask.length, ram.ask.length);
+  return { "--hrq-cpu-now": now, "--hrq-cpu-ask": ask, "--hrq-ram-now": now, "--hrq-ram-ask": ask } as CSSProperties;
+}
+
+/**
  * A run's CPU and RAM, each against what it asked for, in the surface's display style.
  * Each cell carries its CPU or RAM label; a table whose headings name the columns hides them by style.
  */

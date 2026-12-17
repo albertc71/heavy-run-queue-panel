@@ -5,7 +5,7 @@ import { useAsk } from "./cards/ask.tsx";
 import type { Target } from "./cards/requests.ts";
 import { type LiveUsage, type Run, type RunUsage, type UsagePoint, openSince, sections, totalDemand } from "./line.ts";
 import { PriorityMark } from "./priority-mark.tsx";
-import { RunPair, TotalHeader, numberColumns } from "./usage-views.tsx";
+import { RunPair, TotalHeader, numberColumns, pairColumns } from "./usage-views.tsx";
 import { type ComputerResources, type ComputerSize, type TaskInfo, priorityOf, useComputerResources } from "./use-line.ts";
 import {
   CLOSED_TASK,
@@ -812,7 +812,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
           <span className="hrq-tile-name">{task ? shortName(task) : CLOSED_TASK}</span>
         )}
         {isRunning && supported && sample ? (
-          <span className="hrq-tile-use">
+          <span className="hrq-tile-use" style={pairColumns(run, sample.usage)}>
             <RunPair
               run={run}
               usage={sample?.usage}
