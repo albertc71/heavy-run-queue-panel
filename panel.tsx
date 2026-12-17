@@ -1,6 +1,6 @@
 import type { PanelProps } from "@infinitary/contracts";
 import { Empty, MicroLabel, StatusDot, useMinute, useRestLabel } from "@infinitary/ui";
-import { type RefObject, useEffect, useRef } from "react";
+import { type RefObject, useEffect, useMemo, useRef } from "react";
 import { BlockView, RunDetails, mapRunKeys, runAriaLabel, useRunPopover } from "./blocks.tsx";
 import { type Group, type LiveUsage, type Run, byTask, openSince, sections } from "./line.ts";
 import { useHeaderMenus } from "./menu-popover.tsx";
@@ -17,6 +17,7 @@ import {
   useLine,
   useLiveUsage,
   useReadingsSupported,
+  useRunSections,
   useSurfaceVisible,
   useTasks,
   useViewSetting,
@@ -102,9 +103,11 @@ function RailTable({ runs, tasks, now, readAt, computer: headerComputer, display
   menuOpen: boolean;
   rootRef: RefObject<HTMLDivElement | null>;
 }) {
-  const { live, ended, waiting } = sections(runs);
-  const running = display.showEnded ? [...live, ...ended] : live;
-  const { keysByRun, runsByKey } = mapRunKeys(runs);
+  const { live, ended, waiting } = useMemo(() => sections(runs), [runs]);
+  const liveGroups = useMemo(() => byTask(live), [live]);
+  const endedGroups = useMemo(() => byTask(ended), [ended]);
+  const hasRunning = live.length > 0 || (display.showEnded && ended.length > 0);
+  const { keysByRun, runsByKey } = useMemo(() => mapRunKeys(runs), [runs]);
   const areaRef = useRef<HTMLDivElement>(null);
 
   const usageByRun = liveUsage?.runs ?? {};
@@ -117,53 +120,74 @@ function RailTable({ runs, tasks, now, readAt, computer: headerComputer, display
     rootRef,
     areaRef,
     validKey: (key) => (key && runsByKey.has(key) ? key : null),
-    deps: [runs, tasks, headerComputer, display, liveUsage],
+    deps: [runs, tasks, headerComputer?.cpu, headerComputer?.memoryBytes, display, now],
   });
   // Details give each run's share of this computer, read while they are open if the header total does not.
-  const detailsComputer = useComputerResources(reads, !headerComputer && activeKey !== null);
+  const detailsComputer = useComputerResources(reads, display.totalScope !== "computer" && activeKey !== null);
   const computer = headerComputer ?? detailsComputer;
 
-  const queue = byTask(waiting);
-  const renderRunningGroups = (groups: Group[], tone: "ok" | "idle") => groups.map((group) => {
+  const queue = useMemo(() => byTask(waiting), [waiting]);
+  const waitingRows = useMemo(() => display.showWaiting ? queue.slice(0, ROWS).map((group) => {
     const task = tasks.get(group.taskId);
     return (
-      <div key={`${tone}-${group.taskId}`} className="hrq-tbl-grp">
-        <TaskRow
-          group={group}
-          task={task}
-          tone={tone}
-          now={now}
-          showName={display.showNames}
-          open={task && (() => void point.openTask(task.id))}
-        />
-        {group.runs.map((run) => {
-          const blockKey = keysByRun.get(run)!;
-          const usage = run.id ? usageByRun[run.id] : undefined;
-          const points = run.id ? historyByRun[run.id] : undefined;
-          const lit = activeKey === blockKey;
-          // TaskRow dims an ended task's own row; each of its runs is dimmed here, so nothing is dimmed twice.
-          return (
-            <button
-              key={blockKey}
-              type="button"
-              className={`hrq-tbl-use${display.runDisplay === "compact" ? " is-compact" : ""}${tone === "idle" ? " hrq-ended" : ""}${lit ? " lit" : ""}`}
-              aria-label={runAriaLabel(run, task, now, usage, supported)}
-              {...blockHandlers(blockKey)}
-            >
-              {supported ? (
-                <RunPair run={run} usage={usage} points={points} nowAt={nowAt} mode={display.runDisplay} />
-              ) : (
-                <span className="hrq-tbl-ask">{round2(run.demand.cpu)} CPU · {memoryLabel(run.demand.memoryBytes)}</span>
-              )}
-              <span className="hrq-tbl-age">
-                {group.runs.length > 1 ? (run.exitedAt !== undefined ? ENDED : age(now - openSince(run))) : ""}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+      <TaskRow
+        key={`ring-${group.taskId}`}
+        group={group}
+        task={task}
+        tone="ring"
+        now={now}
+        showName={display.showNames}
+        open={task && (() => void point.openTask(task.id))}
+      />
     );
-  });
+  }) : null, [queue, tasks, now, display.showNames, display.showWaiting, point]);
+  const runningRows = useMemo(() => {
+    const renderRunningGroups = (groups: Group[], tone: "ok" | "idle") => groups.map((group) => {
+      const task = tasks.get(group.taskId);
+      return (
+        <div key={`${tone}-${group.taskId}`} className="hrq-tbl-grp">
+          <TaskRow
+            group={group}
+            task={task}
+            tone={tone}
+            now={now}
+            showName={display.showNames}
+            open={task && (() => void point.openTask(task.id))}
+          />
+          {group.runs.map((run) => {
+            const blockKey = keysByRun.get(run)!;
+            const usage = run.id ? usageByRun[run.id] : undefined;
+            const points = run.id ? historyByRun[run.id] : undefined;
+            const lit = activeKey === blockKey;
+            // TaskRow dims an ended task's own row; each of its runs is dimmed here, so nothing is dimmed twice.
+            return (
+              <button
+                key={blockKey}
+                type="button"
+                className={`hrq-tbl-use${display.runDisplay === "compact" ? " is-compact" : ""}${tone === "idle" ? " hrq-ended" : ""}${lit ? " lit" : ""}`}
+                aria-label={runAriaLabel(run, task, now, usage, supported)}
+                {...blockHandlers(blockKey)}
+              >
+                {supported ? (
+                  <RunPair run={run} usage={usage} points={points} nowAt={nowAt} mode={display.runDisplay} />
+                ) : (
+                  <span className="hrq-tbl-ask">{round2(run.demand.cpu)} CPU · {memoryLabel(run.demand.memoryBytes)}</span>
+                )}
+                <span className="hrq-tbl-age">
+                  {group.runs.length > 1 ? (run.exitedAt !== undefined ? ENDED : age(now - openSince(run))) : ""}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      );
+    });
+    return <>
+      {renderRunningGroups(liveGroups, "ok")}
+      {display.showEnded && renderRunningGroups(endedGroups, "idle")}
+    </>;
+  }, [liveGroups, endedGroups, keysByRun, tasks, now, readAt, liveUsage, supported, activeKey,
+    display.showNames, display.showEnded, display.runDisplay, point, blockHandlers]);
 
   const displayRun = activeKey ? runsByKey.get(activeKey) : undefined;
   return (
@@ -171,36 +195,18 @@ function RailTable({ runs, tasks, now, readAt, computer: headerComputer, display
       <TotalHeader
         scope={display.totalScope}
         computer={computer}
-        runs={runs}
+        runs={live}
         usageByRunId={usageByRun}
       />
       <MicroLabel count={live.length}>Running</MicroLabel>
-      {running.length === 0 ? <Empty>{NOTHING_RUNNING}</Empty> : (
-        <>
-          {renderRunningGroups(byTask(live), "ok")}
-          {display.showEnded && renderRunningGroups(byTask(ended), "idle")}
-        </>
-      )}
+      {!hasRunning ? <Empty>{NOTHING_RUNNING}</Empty> : runningRows}
       {display.showWaiting ? (
         <>
           <MicroLabel count={waiting.length}>Waiting</MicroLabel>
           {waiting.length === 0 && <Empty>{NOTHING_WAITING}</Empty>}
-          {queue.slice(0, ROWS).map((group) => {
-            const task = tasks.get(group.taskId);
-            return (
-              <TaskRow
-                key={`ring-${group.taskId}`}
-                group={group}
-                task={task}
-                tone="ring"
-                now={now}
-                showName={display.showNames}
-                open={task && (() => void point.openTask(task.id))}
-              />
-            );
-          })}
+          {waitingRows}
         </>
-      ) : running.length === 0 && waiting.length > 0 ? (
+      ) : !hasRunning && waiting.length > 0 ? (
         <Empty>Waiting runs hidden ({waiting.length})</Empty>
       ) : null}
       {displayRun && (
@@ -224,15 +230,14 @@ function RailTable({ runs, tasks, now, readAt, computer: headerComputer, display
 
 export default function Panel({ store, invoke, reads, asks, rail, cards, point }: PanelProps) {
   const line = useLine({ store, invoke });
-  const runs = line && "runs" in line ? line.runs : [];
-  const tasks = useTasks(reads, runs.map((run) => run.taskId));
+  const { runs, live, waiting } = useRunSections(line);
+  const tasks = useTasks(reads, runs);
   const now = useMinute();
   const viewSetting = useViewSetting(store);
   const displaySettings = useDisplaySettings(store);
   const display = displaySettings.rail;
   const mode = activeViewFor(viewSetting, "rail");
   const unreadable = !!line && "unreadable" in line;
-  const { live, waiting } = sections(runs);
 
   const root = useRef<HTMLDivElement>(null);
   const seen = useSurfaceVisible(root) && !rail?.collapsed;
@@ -271,7 +276,7 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point }
   useEffect(() => () => summarize?.(null), [summarize]);
 
   const openLine = () => void cards.emit({ id: CARD_ID, view: "line", title: CARD_TITLE, width: "wide" });
-  const queue = byTask(waiting);
+  const waitingTasks = useMemo(() => mode === "table" ? byTask(waiting).length : 0, [mode, waiting]);
   const stale = line && !unreadable ? staleLabel(line.at, now) : undefined;
   const menus = useHeaderMenus(asks, root);
 
@@ -336,7 +341,7 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point }
         </>
       )}
       <button type="button" className="hrq-more" onClick={openLine}>
-        {mode === "table" && display.showWaiting && queue.length > ROWS ? `Show all ${queue.length} waiting tasks` : "Show details"}
+        {mode === "table" && display.showWaiting && waitingTasks > ROWS ? `Show all ${waitingTasks} waiting tasks` : "Show details"}
       </button>
     </div>
   );

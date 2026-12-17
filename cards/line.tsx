@@ -1,6 +1,6 @@
 import type { PanelProps } from "@infinitary/contracts";
 import { Button, Empty, PanelTaskKeyText, useMinute } from "@infinitary/ui";
-import { Fragment, type RefObject, useRef, useState } from "react";
+import { Fragment, type RefObject, useMemo, useRef, useState } from "react";
 import { BlockView, RunDetails, mapRunKeys, runAriaLabel, useRunPopover } from "../blocks.tsx";
 import { type Group, type LiveUsage, type Run, byTask, openSince, sections } from "../line.ts";
 import { PriorityMark } from "../priority-mark.tsx";
@@ -14,6 +14,7 @@ import {
   useLine,
   useLiveUsage,
   useReadingsSupported,
+  useRunSections,
   useSurfaceVisible,
   useTasks,
   useViewSetting,
@@ -114,9 +115,11 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
   host: Host;
   rootRef: RefObject<HTMLDivElement | null>;
 }) {
-  const { live, ended, waiting } = sections(runs);
-  const running = display.showEnded ? [...live, ...ended] : live;
-  const { keysByRun, runsByKey } = mapRunKeys(runs);
+  const { live, ended, waiting } = useMemo(() => sections(runs), [runs]);
+  const liveGroups = useMemo(() => byTask(live), [live]);
+  const endedGroups = useMemo(() => byTask(ended), [ended]);
+  const hasRunning = live.length > 0 || (display.showEnded && ended.length > 0);
+  const { keysByRun, runsByKey } = useMemo(() => mapRunKeys(runs), [runs]);
   const areaRef = useRef<HTMLDivElement>(null);
 
   const usageByRun = liveUsage?.runs ?? {};
@@ -130,78 +133,85 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
     rootRef,
     areaRef,
     validKey: (key) => (key && runsByKey.has(key) ? key : null),
-    deps: [runs, tasks, headerComputer, display, liveUsage],
+    deps: [runs, tasks, headerComputer?.cpu, headerComputer?.memoryBytes, display, now],
   });
   // Details give each run's share of this computer, read while they are open if the header total does not.
-  const detailsComputer = useComputerResources(host.reads, !headerComputer && activeKey !== null);
+  const detailsComputer = useComputerResources(host.reads, display.totalScope !== "computer" && activeKey !== null);
   const computer = headerComputer ?? detailsComputer;
 
-  const renderRunningList = (groups: Group[]) => (
-    <ul>
-      {groups.map((group) => {
-        const task = tasks.get(group.taskId);
-        const closed = task?.status === "done" || task?.status === "dropped";
-        return (
-          <li key={group.taskId} className={group.runs[0].exitedAt === undefined ? "hrq-task hrq-task-live" : "hrq-task hrq-task-live hrq-ended"}>
-            <span className="hrq-slot">{task && <PriorityMark task={task} />}</span>
-            <span className="hrq-name">
-              <span className="hrq-key">
-                {task ? (
-                  <PanelTaskKeyText
-                    text={task.key}
-                    taskOf={(key) => (key === task.key ? task.id : undefined)}
-                    point={host.point}
-                    look="quiet"
-                  />
-                ) : CLOSED_TASK}
+  const runningRows = useMemo(() => {
+    const renderRunningList = (groups: Group[]) => (
+      <ul>
+        {groups.map((group) => {
+          const task = tasks.get(group.taskId);
+          const closed = task?.status === "done" || task?.status === "dropped";
+          return (
+            <li key={group.taskId} className={group.runs[0].exitedAt === undefined ? "hrq-task hrq-task-live" : "hrq-task hrq-task-live hrq-ended"}>
+              <span className="hrq-slot">{task && <PriorityMark task={task} />}</span>
+              <span className="hrq-name">
+                <span className="hrq-key">
+                  {task ? (
+                    <PanelTaskKeyText
+                      text={task.key}
+                      taskOf={(key) => (key === task.key ? task.id : undefined)}
+                      point={host.point}
+                      look="quiet"
+                    />
+                  ) : CLOSED_TASK}
+                </span>
+                {display.showNames && task?.title ? ` ${task.title}` : ""}
               </span>
-              {display.showNames && task?.title ? ` ${task.title}` : ""}
-            </span>
-            <div className="hrq-live-runs">
-              {group.runs.map((run) => {
-                const blockKey = keysByRun.get(run)!;
-                const usage = run.id ? usageByRun[run.id] : undefined;
-                const points = run.id ? historyByRun[run.id] : undefined;
-                const lit = activeKey === blockKey;
-                return (
-                  <button
-                    key={blockKey}
-                    type="button"
-                    className={`hrq-rrow${compact ? " is-compact" : ""}${lit ? " lit" : ""}`}
-                    aria-label={runAriaLabel(run, task, now, usage, supported)}
-                    {...blockHandlers(blockKey)}
-                  >
-                    <span className="hrq-rrow-pid">
-                      <span className="hrq-key">{run.exitedAt === undefined ? "run" : ENDED}</span>
-                    </span>
-                    {supported ? (
-                      <RunPair run={run} usage={usage} points={points} nowAt={nowAt} mode={display.runDisplay} />
-                    ) : (
-                      <>
-                        <span className="hrq-math-num"><i>{round2(run.demand.cpu)} CPU</i></span>
-                        <span className="hrq-math-num"><i>{round2(gbValue(run.demand.memoryBytes))} GB</i></span>
-                      </>
-                    )}
-                    <span className="hrq-rrow-age">{run.exitedAt === undefined ? age(now - openSince(run)) : ENDED}</span>
-                  </button>
-                );
-              })}
-            </div>
-            {group.runs.map((run, index) => notes(run).length > 0 && (
-              <span key={run.id ?? index} className="hrq-note">
-                {group.runs.length > 1 && `${size(run.demand)}: `}{notes(run).join(" ")}
-              </span>
-            ))}
-            {closed && <span className="hrq-note">This task is closed, but its run still has a place here.</span>}
-          </li>
-        );
-      })}
-    </ul>
-  );
+              <div className="hrq-live-runs">
+                {group.runs.map((run) => {
+                  const blockKey = keysByRun.get(run)!;
+                  const usage = run.id ? usageByRun[run.id] : undefined;
+                  const points = run.id ? historyByRun[run.id] : undefined;
+                  const lit = activeKey === blockKey;
+                  return (
+                    <button
+                      key={blockKey}
+                      type="button"
+                      className={`hrq-rrow${compact ? " is-compact" : ""}${lit ? " lit" : ""}`}
+                      aria-label={runAriaLabel(run, task, now, usage, supported)}
+                      {...blockHandlers(blockKey)}
+                    >
+                      <span className="hrq-rrow-pid">
+                        <span className="hrq-key">{run.exitedAt === undefined ? "run" : ENDED}</span>
+                      </span>
+                      {supported ? (
+                        <RunPair run={run} usage={usage} points={points} nowAt={nowAt} mode={display.runDisplay} />
+                      ) : (
+                        <>
+                          <span className="hrq-math-num"><i>{round2(run.demand.cpu)} CPU</i></span>
+                          <span className="hrq-math-num"><i>{round2(gbValue(run.demand.memoryBytes))} GB</i></span>
+                        </>
+                      )}
+                      <span className="hrq-rrow-age">{run.exitedAt === undefined ? age(now - openSince(run)) : ENDED}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {group.runs.map((run, index) => notes(run).length > 0 && (
+                <span key={run.id ?? index} className="hrq-note">
+                  {group.runs.length > 1 && `${size(run.demand)}: `}{notes(run).join(" ")}
+                </span>
+              ))}
+              {closed && <span className="hrq-note">This task is closed, but its run still has a place here.</span>}
+            </li>
+          );
+        })}
+      </ul>
+    );
+    return <>
+      {liveGroups.length > 0 && renderRunningList(liveGroups)}
+      {display.showEnded && endedGroups.length > 0 && renderRunningList(endedGroups)}
+    </>;
+  }, [liveGroups, endedGroups, keysByRun, tasks, now, readAt, liveUsage, supported, activeKey,
+    display.showNames, display.showEnded, display.runDisplay, compact, host, blockHandlers]);
 
-  const waitingList = (groups: Group[]) => (
+  const waitingList = useMemo(() => !display.showWaiting ? null : waiting.length ? (
     <ul>
-      {groups.map((group) => (
+      {byTask(waiting).map((group) => (
         <TaskBlock
           key={group.taskId}
           group={group}
@@ -213,7 +223,7 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
         />
       ))}
     </ul>
-  );
+  ) : <Empty>{NOTHING_WAITING}</Empty>, [waiting, tasks, asks, now, display.showNames, display.showWaiting, host]);
 
   const displayRun = activeKey ? runsByKey.get(activeKey) : undefined;
   return (
@@ -236,18 +246,13 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
         )}
         <span>Time</span>
       </div>
-      {running.length ? (
-        <>
-          {live.length > 0 && renderRunningList(byTask(live))}
-          {display.showEnded && ended.length > 0 && renderRunningList(byTask(ended))}
-        </>
-      ) : <Empty>{NOTHING_RUNNING}</Empty>}
+      {hasRunning ? runningRows : <Empty>{NOTHING_RUNNING}</Empty>}
       {display.showWaiting ? (
         <>
           <Heading name="Waiting" count={waiting.length} order={display.showGuide ? "longest wait first" : undefined} time="waiting for" />
-          {waiting.length ? waitingList(byTask(waiting)) : <Empty>{NOTHING_WAITING}</Empty>}
+          {waitingList}
         </>
-      ) : running.length === 0 && waiting.length > 0 ? (
+      ) : !hasRunning && waiting.length > 0 ? (
         <Empty>Waiting runs hidden ({waiting.length})</Empty>
       ) : null}
       {displayRun && (
@@ -273,15 +278,14 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
 
 export default function LineCard({ store, invoke, reads, point }: PanelProps) {
   const line = useLine({ store, invoke });
-  const runs = line && "runs" in line ? line.runs : [];
-  const tasks = useTasks(reads, runs.map((run) => run.taskId));
+  const { runs, live, waiting } = useRunSections(line);
+  const tasks = useTasks(reads, runs);
   const now = useMinute();
   const viewSetting = useViewSetting(store);
   const displaySettings = useDisplaySettings(store);
   const display = displaySettings.list;
   const mode = activeViewFor(viewSetting, "list");
   const unreadable = !!line && "unreadable" in line;
-  const { live, waiting } = sections(runs);
 
   const cardRoot = useRef<HTMLDivElement>(null);
   // Readings are asked for while the card can be seen and shows a live run. The server measures every run still
@@ -325,7 +329,8 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
     }
   };
 
-  const asks = new Map(targets(tasks.values(), waiting).map((target) => [target.task.id, target]));
+  const asks = useMemo(() => new Map(targets(tasks.values(), waiting).map((target) => [target.task.id, target])), [tasks, waiting]);
+  const host = useMemo(() => ({ invoke, reads, point }), [invoke, reads, point]);
   const stale = line ? staleLabel(line.at, now) : undefined;
   const usageByRun = liveUsage?.runs ?? {};
 
@@ -338,7 +343,7 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
             <TotalHeader
               scope={display.totalScope}
               computer={computer}
-              runs={runs}
+              runs={live}
               usageByRunId={usageByRun}
             />
           ) : <span />}
@@ -440,7 +445,7 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
           display={display}
           liveUsage={liveUsage}
           supported={supported}
-          host={{ invoke, reads, point }}
+          host={host}
           rootRef={cardRoot}
         />
       ) : (
@@ -458,7 +463,7 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
           supported={supported}
           computer={computer}
           asks={asks}
-          askHost={{ invoke, reads, point }}
+          askHost={host}
           rootRef={cardRoot}
         />
       )}

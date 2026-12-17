@@ -25,3 +25,7 @@ the repository's rail, full list, menus and queue styles in a fresh offline brow
 loads the panel server, reads a live queue or writes a message. The clock, locale, fonts, viewport
 and scale are fixed. The surrounding frame, dark theme and shared UI controls are stand-ins for
 the host, not a capture of the installed app.
+
+Run `node subscriptions.mjs` from this directory to check subscription cleanup across empty,
+replaced and overlapping queues, and tasks leaving and rejoining the board. It uses the same
+offline Chromium, with a task-read bridge that can deliver an obsolete reply after unsubscribe.
