@@ -233,6 +233,7 @@ try {
       await page.evaluate(() => lab.close("list"));
       await settle();
       await expectTotalsOnly(rail, `${waits} waiting, full list closed`);
+      await expectWidthChange(rail, `${waits} waiting, full list closed`);
     }
   }
 
