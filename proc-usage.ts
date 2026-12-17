@@ -94,6 +94,9 @@ function readConfigNumber(name: "PAGESIZE" | "CLK_TCK"): Promise<number | undefi
   return pending;
 }
 
+// Match only fields 3–24 after comm; RSS and the preceding vsize can be absent without losing identity.
+const STAT_COUNTERS = /\s*(\S+)\s+\S+\s+(\S+)(?:\s+\S+){8}\s+(\S+)\s+(\S+)(?:\s+\S+){6}\s+(\S+)(?:\s+\S+\s+(\S+))?/y;
+
 /**
  * One process from /proc/<pid>/stat, without reading arguments or environment.
  * Its birth stamp is `linux:` and stat's field 22, the same stamp the app saves for a hold's leader.
@@ -108,13 +111,15 @@ function parseLinuxProc(
 ): ProcRow | undefined {
   const end = stat.lastIndexOf(")");
   if (end < 0) return undefined;
-  const fields = stat.slice(end + 1).trim().split(/\s+/);
-  const state = fields[0] ?? "";
+  STAT_COUNTERS.lastIndex = end + 1;
+  const fields = STAT_COUNTERS.exec(stat);
+  if (!fields) return undefined;
+  const state = fields[1];
   const group = Number(fields[2]);
-  const user = Number(fields[11]);
-  const system = Number(fields[12]);
-  const born = fields[19];
-  const residentPages = Number(fields[21]);
+  const user = Number(fields[3]);
+  const system = Number(fields[4]);
+  const born = fields[5];
+  const residentPages = Number(fields[6]);
   if (!Number.isSafeInteger(group) || group < 0 || !born || !/^\d+$/.test(born)) return undefined;
 
   const hasTicks = ticks !== undefined && Number.isFinite(ticks) && ticks > 0;
@@ -127,16 +132,12 @@ function parseLinuxProc(
     ? residentPages * pageSize
     : undefined;
 
-  return {
-    pid,
-    group,
-    started: `linux:${born}`,
-    seenAt,
-    ...(bornMs !== undefined ? { bornMs } : {}),
-    ...(cpuMs !== undefined ? { cpuMs } : {}),
-    ...(residentBytes !== undefined ? { residentBytes } : {}),
-    ...(state.includes("Z") || state.includes("X") ? { exited: true } : {}),
-  };
+  const row: ProcRow = { pid, group, started: `linux:${born}`, seenAt };
+  if (bornMs !== undefined) row.bornMs = bornMs;
+  if (cpuMs !== undefined) row.cpuMs = cpuMs;
+  if (residentBytes !== undefined) row.residentBytes = residentBytes;
+  if (state.includes("Z") || state.includes("X")) row.exited = true;
+  return row;
 }
 
 function isVanishedError(error: unknown): boolean {
@@ -247,16 +248,27 @@ export function computeGroupUsage({ holds, pass, prevPass, at, trust }: ComputeU
     return out;
   }
 
-  const byPid = new Map<number, ProcRow>();
-  const byGroup = new Map<number, ProcRow[]>();
+  const groups = new Set<number>();
+  for (const held of holds) groups.add(held.pid);
+
+  const leaders = new Map<number, ProcRow>();
+  const livingByGroup = new Map<number, ProcRow[]>();
+  const memberPids = prevPass ? new Set<number>() : null;
   for (const row of pass.rows) {
-    byPid.set(row.pid, row);
-    const list = byGroup.get(row.group);
+    // A leader in a different group, even an exited one, can disprove the hold's identity.
+    if (groups.has(row.pid)) leaders.set(row.pid, row);
+    if (!groups.has(row.group) || row.exited) continue;
+    const list = livingByGroup.get(row.group);
     if (list) list.push(row);
-    else byGroup.set(row.group, [row]);
+    else livingByGroup.set(row.group, [row]);
+    memberPids?.add(row.pid);
   }
 
-  const prevByPid = prevPass ? new Map(prevPass.rows.map((row) => [row.pid, row])) : null;
+  const prevByPid = new Map<number, ProcRow>();
+  if (prevPass && memberPids?.size) {
+    // Match by PID before checking the old group; migration is not a birth.
+    for (const row of prevPass.rows) if (memberPids.has(row.pid)) prevByPid.set(row.pid, row);
+  }
 
   for (const held of holds) {
     const key = holdKey(held);
@@ -266,21 +278,23 @@ export function computeGroupUsage({ holds, pass, prevPass, at, trust }: ComputeU
       continue;
     }
 
-    const leader = byPid.get(held.pid);
+    const leader = leaders.get(held.pid);
     if (leader && (leader.group !== held.pid || leader.started !== held.started)) {
       trust.set(key, false);
       out[held.id] = none();
       continue;
     }
 
-    const living = (byGroup.get(held.pid) ?? []).filter((row) => !row.exited);
+    const living = livingByGroup.get(held.pid) ?? [];
     // Without its leader, the group is still this hold's only if a member the last pass verified is in it now.
     const verified = !!leader || (!!known && living.some((row) => known.has(memberKey(row))));
     if (!verified) {
       out[held.id] = none();
       continue;
     }
-    trust.set(key, new Set(living.map(memberKey)));
+    const members = new Set<string>();
+    for (const row of living) members.add(memberKey(row));
+    trust.set(key, members);
     if (living.length === 0) {
       out[held.id] = none();
       continue;
@@ -299,7 +313,7 @@ export function computeGroupUsage({ holds, pass, prevPass, at, trust }: ComputeU
     // at different moments; the group's CPU is the sum of those rates and its window the longest of those spans.
     let cpu: number | null = null;
     let windowMs = 0;
-    if (prevPass && prevByPid) {
+    if (prevPass) {
       let rate = 0;
       let cpuValid = true;
       for (const row of living) {
