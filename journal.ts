@@ -12,27 +12,33 @@ type Entry = {
 };
 
 /** A damaged time still names its run, so an older block does not come back. A time that does not round-trip is damaged. */
-function parse(text: string): Entry[] {
+function parse(text: string): { entries: Entry[]; stableFrom?: number } {
   const entries: Entry[] = [];
   const now = Date.now();
+  let stableFrom: number | undefined = text.endsWith("\n") ? 0 : undefined;
   for (const raw of text.split("\n")) {
     if (!raw.trim()) continue;
     let value: unknown;
     try {
       value = JSON.parse(raw);
     } catch {
+      stableFrom = undefined;
       continue;
     }
-    if (!value || typeof value !== "object") continue;
-    const entry = value as Record<string, unknown>;
-    if (typeof entry.event !== "string") continue;
+    const entry = value && typeof value === "object" ? value as Record<string, unknown> : undefined;
+    if (!entry || typeof entry.event !== "string") {
+      stableFrom = undefined;
+      continue;
+    }
     const at = typeof entry.at === "string" ? Date.parse(entry.at) : Number.NaN;
     const hold = typeof entry.hold === "string" ? entry.hold : undefined;
     const taskId = typeof entry.taskId === "string" ? entry.taskId : undefined;
     if (!Number.isFinite(at) || new Date(at).toISOString() !== entry.at || at > now) {
+      stableFrom = undefined;
       if (hold) entries.push({ at: 0, event: "invalid", hold, demand: null, capacity: undefined, pressure: undefined });
       continue;
     }
+    if (stableFrom !== undefined) stableFrom = Math.max(stableFrom, at);
     entries.push({
       at,
       event: entry.event,
@@ -44,7 +50,7 @@ function parse(text: string): Entry[] {
       ahead: typeof entry.ahead === "number" && Number.isSafeInteger(entry.ahead) && entry.ahead >= 0 ? entry.ahead : undefined,
     });
   }
-  return entries;
+  return { entries, stableFrom };
 }
 
 function blockOf(entry: Entry | undefined, run: Run, readAt: number): Block | undefined {
@@ -95,9 +101,9 @@ function triesOf(run: Run, lines: Entry[]): { tries: number; firstAsked: number 
   return count >= 2 ? { tries: count, firstAsked } : undefined;
 }
 
-/** What the journal adds to each run, and how many lines that scan read. The text is scanned once, and the count is the log line, so it is not scanned again. */
-export function withJournal(runs: Run[], text: string, readAt: number): { runs: Run[]; lines: number } {
-  const lines = parse(text);
+/** Reuse is safe only from the newest event time and only if the scan found no ambiguous lines. */
+export function withJournal(runs: Run[], text: string, readAt: number): { runs: Run[]; lines: number; stableFrom?: number } {
+  const { entries: lines, stableFrom } = parse(text);
   const last = new Map<string, Entry>();
   const exited = new Map<string, number>();
   for (const entry of lines) {
@@ -110,6 +116,7 @@ export function withJournal(runs: Run[], text: string, readAt: number): { runs: 
   }
   return {
     lines: lines.length,
+    stableFrom,
     runs: runs.map((run) => {
       if (!run.id) return run;
       const exitedAt = run.state === "running" ? exited.get(`${run.id}\0${run.taskId}`) : undefined;

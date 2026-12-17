@@ -92,8 +92,10 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
   the current version, or skip the wait until the task ends. Skipping the wait can slow the
   computer or exhaust memory. **Write the message** puts an editable request in the message box;
   nothing is sent until you send it. The panel checks the queue and task again before writing.
-- **Check interval.** The clock button opens **How often to check**. The default is five
-  seconds; enter any number above zero and save to choose another interval.
+- **Check interval.** The panel groups queue file notifications for 25 milliseconds before
+  checking. The clock button opens **How often to check**, which controls the periodic check
+  even when a file notification is missed. The default is five seconds; enter any number above
+  zero and save to choose another interval.
 - **Unavailable readings.** If the saved queue cannot be read, the panel says so. If the
   computer's capacity is unavailable, Room map scales the Running bars to the requests and explains the
   fallback. A changed journal format can remove historical notes without stopping the queue.

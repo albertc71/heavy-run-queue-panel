@@ -1,0 +1,320 @@
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import fs from "node:fs";
+import files from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { LINE_KEY } from "../line.ts";
+import { PACE_KEY } from "../words.ts";
+
+const wall = Date.parse("2026-12-17T11:59:00.000Z");
+const demand = { cpu: 2, memoryBytes: 2 * 2 ** 30 };
+const wait = { id: "a91a7", taskId: "MILL-71", joined: wall - 5_000, state: "waiting", demand };
+const run = { ...wait, id: "c72b5", state: "running", admitted: wall - 4_000 };
+const record = (event, hold, at, extra) => JSON.stringify({
+  event, at: new Date(at).toISOString(), hold: hold.id, taskId: hold.taskId, demand, ...extra,
+}) + "\n";
+
+async function setup(t, { watching = false, exists = true, pace = 5 } = {}) {
+  const data = await files.mkdtemp(join(tmpdir(), "queue-refresh-"));
+  const load = join(data, "load");
+  const holds = join(load, "holds.json");
+  const journal = join(load, "journal.jsonl");
+  const previous = process.env.INFINITARY_DATA;
+  process.env.INFINITARY_DATA = data;
+  let server;
+  try {
+    server = await import(`../server.ts?refresh=${encodeURIComponent(t.name)}`);
+  } finally {
+    if (previous === undefined) delete process.env.INFINITARY_DATA;
+    else process.env.INFINITARY_DATA = previous;
+  }
+  if (exists) fs.mkdirSync(load);
+  let now = wall;
+  const timers = new Set();
+  let watcher;
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(performance, "now", () => 0);
+  if (watching) {
+    t.mock.method(globalThis, "setTimeout", (fn, ms) => {
+      const timer = { fn, ms };
+      timers.add(timer);
+      return timer;
+    });
+    t.mock.method(globalThis, "clearTimeout", timer => timers.delete(timer));
+    t.mock.method(fs, "watch", (path, listener) => {
+      fs.statSync(path);
+      watcher = new EventEmitter();
+      watcher.listener = listener;
+      watcher.close = () => {
+        const active = watcher;
+        watcher = undefined;
+        active.emit("close");
+      };
+      return watcher;
+    });
+  }
+  const tailReads = [];
+  let holdsReads = 0;
+  let interceptClose;
+  const open = files.open;
+  t.mock.method(files, "open", async (path, ...args) => {
+    if (path === holds) holdsReads++;
+    const handle = await open(path, ...args);
+    if (path === journal) {
+      const read = handle.read.bind(handle);
+      const close = handle.close.bind(handle);
+      handle.close = async () => {
+        await close();
+        if (interceptClose) await interceptClose();
+      };
+      handle.read = async (bytes, offset, length, position) => {
+        const result = await read(bytes, offset, length, position);
+        tailReads.push({ length, position, bytesRead: result.bytesRead });
+        return result;
+      };
+    }
+    return handle;
+  });
+  syncBuiltinESMExports();
+  t.after(async () => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    await files.rm(data, { recursive: true, force: true });
+  });
+
+  let latest;
+  let interceptGet;
+  let interceptSet;
+  const publications = [];
+  const logs = [];
+  const context = {
+    db: {
+      async get(key) {
+        if (key !== LINE_KEY) return { seconds: pace };
+        if (interceptGet) await interceptGet();
+        return structuredClone(latest);
+      },
+      async set(key, value) {
+        assert.equal(key, LINE_KEY);
+        if (interceptSet) await interceptSet();
+        latest = structuredClone(value);
+        publications.push(latest);
+      },
+    },
+    log: text => logs.push(text),
+  };
+  function gate(stage) {
+    let reached;
+    let release;
+    const entered = new Promise(resolve => { reached = resolve; });
+    const allowed = new Promise(resolve => { release = resolve; });
+    const pause = () => {
+      if (stage === "get") interceptGet = undefined;
+      else if (stage === "set") interceptSet = undefined;
+      else interceptClose = undefined;
+      reached();
+      return allowed;
+    };
+    if (stage === "get") interceptGet = pause;
+    else if (stage === "set") interceptSet = pause;
+    else interceptClose = pause;
+    return { entered, release };
+  }
+  return {
+    load, journal, tailReads, holdsReads: () => holdsReads, publications, logs, gate, timers,
+    setClock: at => { now = at; },
+    latest: () => latest,
+    read: () => server.actions.read(null, context),
+    start: () => server.background.line.run(context),
+    setHolds: runs => {
+      fs.writeFileSync(holds + ".new", JSON.stringify(runs));
+      fs.renameSync(holds + ".new", holds);
+    },
+    writeJournal: text => fs.writeFileSync(journal, text),
+    event: (name = "holds.json", event = "rename") => {
+      assert.ok(watcher, "server did not attach a watcher");
+      watcher.listener(event, name);
+    },
+    watcherError: () => {
+      assert.ok(watcher, "server did not attach a watcher");
+      watcher.emit("error", new Error("watch was lost"));
+    },
+    tick: ms => {
+      const timer = [...timers].find(timer => timer.ms === ms);
+      assert.ok(timer, `no timer for ${ms} ms`);
+      timers.delete(timer);
+      return timer.fn();
+    },
+  };
+}
+
+// HERQ-51: replay all orderings of the pace tick and a fired watcher batch while one store operation is blocked.
+for (const stage of ["get", "set"]) {
+  for (const order of [["watch", "pace"], ["pace", "watch"]]) {
+    test(`one background read and one latest follow-up: ${order.join(" then ")} during ${stage}`, async t => {
+      const c = await setup(t, { watching: true });
+      c.setHolds([]);
+      await c.start();
+      const hold = c.gate(stage);
+      c.setHolds([run]);
+      c.event();
+      const working = c.tick(25);
+      await hold.entered;
+
+      c.setHolds([wait]);
+      c.event();
+      const deadline = [...c.timers].find(timer => timer.ms === 25);
+      assert.ok(deadline);
+      for (let i = 0; i < 20; i++) c.event("journal.jsonl", "change");
+      assert.deepEqual([...c.timers].filter(timer => timer.ms === 25), [deadline]);
+      const queued = order.map(kind => c.tick(kind === "watch" ? 25 : 5000));
+      c.setHolds([wait, run]);
+      assert.equal(c.holdsReads(), 2);
+      hold.release();
+      await Promise.all([working, ...queued]);
+      assert.equal(c.holdsReads(), 3);
+      assert.deepEqual(c.latest().runs.map(item => item.id), [wait.id, run.id]);
+      assert.deepEqual(c.publications.map(value => value.runs.length), stage === "set" ? [0, 1, 2] : [0, 2]);
+      assert.equal([...c.timers].filter(timer => timer.ms === 5000).length, 1);
+    });
+  }
+}
+
+// HERQ-51: an explicit Ask to start sooner read must not reuse a wait captured before admission.
+for (const stage of ["get", "set"]) {
+  test(`explicit action revalidates holds across an in-flight store ${stage}`, async t => {
+    const c = await setup(t);
+    c.setHolds([wait]);
+    const hold = c.gate(stage);
+    const checking = c.read();
+    await hold.entered;
+    c.setHolds([{ ...wait, state: "running", admitted: wall }]);
+    const stillChecking = c.read();
+    hold.release();
+    const both = await Promise.all([checking, stillChecking]);
+    assert.deepEqual(both.map(value => value.runs[0].state), ["running", "running"]);
+    assert.equal(c.latest().runs[0].state, "running");
+    assert.deepEqual(c.publications.map(value => value.runs[0].state), stage === "set" ? ["waiting", "running"] : ["running"]);
+  });
+}
+
+// HERQ-51: missing notifications recover on the chosen pace, with the existing one-minute heartbeat.
+test("pace recovers a missing and a lost watcher without polling early on the host minute", async t => {
+  const c = await setup(t, { watching: true, exists: false, pace: 9 });
+  await c.start();
+  assert.deepEqual(c.latest().runs, []);
+  fs.mkdirSync(c.load);
+  c.setHolds([wait]);
+  await c.start();
+  assert.deepEqual(c.latest().runs, []);
+  await c.tick(9000);
+  assert.deepEqual(c.latest().runs, [wait]);
+  c.watcherError();
+  c.setClock(wall + 59_999);
+  await c.tick(9000);
+  assert.equal(c.publications.length, 2);
+  c.setClock(wall + 60_000);
+  c.event();
+  await c.tick(25);
+  assert.equal(c.latest().at, wall + 60_000);
+  assert.equal(c.publications.length, 3);
+});
+
+const asked = record("wait", { ...wait, id: "old41" }, wall - 10_000)
+  + record("wait", wait, wait.joined)
+  + record("exited", run, wall - 2_000);
+const blocked = free => record("blocked", wait, wall - 1_000, { capacity: { cpu: free, memoryBytes: 2 ** 30 } });
+
+// HERQ-51: skip only unchanged usable history; compare the actual queue facts after each kind of change.
+test("cache agrees with fresh facts on rotation, changed holds, future and partial records, and clock reversal", async t => {
+  const c = await setup(t);
+  c.setHolds([wait, run]);
+  c.writeJournal(asked + blocked(1));
+  const expectedWait = {
+    ...wait, tries: 2, firstAsked: wall - 10_000,
+    block: { at: wall - 1_000, free: { cpu: 1, memoryBytes: 2 ** 30 } },
+  };
+  const exited = { ...run, exitedAt: wall - 2_000 };
+  assert.deepEqual((await c.read()).runs, [expectedWait, exited]);
+  const meta = fs.statSync(c.journal, { bigint: true });
+  const canReuse = meta.mtimeNs % 1_000_000n !== 0n && meta.ctimeNs % 1_000_000n !== 0n && meta.ino !== 0n;
+  assert.deepEqual((await c.read()).runs, [expectedWait, exited]);
+  assert.equal(c.tailReads.length, canReuse ? 1 : 2);
+
+  const changedWait = { ...expectedWait, block: { ...expectedWait.block, free: { cpu: 0, memoryBytes: 2 ** 30 } } };
+  // Replacement of equal size and mtime must be seen without a watcher notification.
+  fs.writeFileSync(c.journal + ".new", asked + blocked(0));
+  fs.utimesSync(c.journal + ".new", Number(meta.atimeNs) / 1e9, Number(meta.mtimeNs) / 1e9);
+  fs.renameSync(c.journal + ".new", c.journal);
+  assert.equal(fs.statSync(c.journal, { bigint: true }).size, meta.size);
+  assert.deepEqual((await c.read()).runs, [changedWait, exited]);
+  const rotated = fs.statSync(c.journal, { bigint: true });
+  c.writeJournal(asked + blocked(1));
+  fs.utimesSync(c.journal, Number(rotated.atimeNs) / 1e9, Number(rotated.mtimeNs) / 1e9);
+  assert.deepEqual((await c.read()).runs, [expectedWait, exited]);
+  c.setHolds([run, wait]);
+  assert.deepEqual((await c.read()).runs, [exited, expectedWait]);
+
+  const future = record("admit", { ...wait, id: "early" }, wall + 2_000);
+  const additionalAsk = record("wait", wait, wall + 3_000);
+  c.writeJournal(asked + blocked(0) + future + additionalAsk.slice(0, -2));
+  assert.deepEqual((await c.read()).runs, [exited, changedWait]);
+  const partialReads = c.tailReads.length;
+  assert.deepEqual((await c.read()).runs, [exited, changedWait]);
+  assert.equal(c.tailReads.length, partialReads + 1);
+  fs.appendFileSync(c.journal, additionalAsk.slice(-2));
+  const { block, ...beforeFuture } = changedWait;
+  assert.deepEqual((await c.read()).runs, [exited, beforeFuture]);
+  c.setClock(wall + 4_000);
+  assert.deepEqual((await c.read()).runs, [exited, wait]);
+  c.setClock(wall - 1_500);
+  assert.deepEqual((await c.read()).runs, [exited, beforeFuture]);
+  c.setHolds([]);
+  const count = c.tailReads.length;
+  assert.deepEqual((await c.read()).runs, []);
+  assert.equal(c.tailReads.length, count);
+  fs.unlinkSync(c.journal);
+  c.setHolds([wait]);
+  assert.deepEqual((await c.read()).runs, [wait]);
+  fs.writeFileSync(join(c.load, "holds.json"), "not json");
+  assert.deepEqual(await c.read(), { at: wall - 1500, unreadable: true });
+});
+
+// HERQ-51: an old read that finishes after a newer one cannot erase the newer observation.
+test("a slow tail read cannot publish an older queue after a newer explicit read", async t => {
+  const c = await setup(t);
+  c.setHolds([wait]);
+  const futureBlock = { at: wall + 1_000, free: { cpu: 1, memoryBytes: 2 ** 30 } };
+  c.writeJournal(record("blocked", wait, futureBlock.at, { capacity: futureBlock.free }));
+  const slow = c.gate("close");
+  const old = c.read();
+  await slow.entered;
+  c.setClock(wall + 2_000);
+  assert.deepEqual((await c.read()).runs, [{ ...wait, block: futureBlock }]);
+  slow.release();
+  await old;
+  assert.deepEqual(c.publications.map(value => value.runs), [[{ ...wait, block: futureBlock }]]);
+});
+
+// HERQ-51: the byte limit applies to file I/O, not to a string sliced after loading the whole journal.
+test("a rotated oversized journal reads only its last MiB", async t => {
+  const c = await setup(t);
+  c.setHolds([wait]);
+  c.writeJournal(asked + blocked(0));
+  await c.read();
+  c.tailReads.length = 0;
+  const limit = 1024 * 1024;
+  const history = Array.from({ length: 6_500 }, (_, i) => record("release", {
+    ...run, id: `8aec234a-5ce9-4296-a11a-${String(i).padStart(12, "0")}`,
+  }, wall - 20_000 + i, { readings: 6, peakBytes: 475_009_024 }));
+  const bytes = blocked(1) + history.join("") + asked + blocked(0);
+  fs.writeFileSync(c.journal + ".new", bytes);
+  fs.renameSync(c.journal + ".new", c.journal);
+  const result = await c.read();
+  assert.deepEqual(result.runs[0].block, { at: wall - 1_000, free: { cpu: 0, memoryBytes: 2 ** 30 } });
+  assert.equal(c.tailReads.reduce((sum, read) => sum + read.bytesRead, 0), limit);
+  assert.equal(c.tailReads[0].position, BigInt(Buffer.byteLength(bytes) - limit));
+});
