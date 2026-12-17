@@ -35,8 +35,28 @@ try {
   const rail = page.locator("#rail");
   const list = page.locator("#list");
   const pictures = new Map();
+  const uneven = [];
+
+  // The tables stack a run per row, so the meters of a column must share a length whatever their numbers print.
+  async function meters(frame, name) {
+    const columns = await frame.evaluate((root) => {
+      const found = {};
+      for (const cell of root.querySelectorAll(".hrq-matrix .hrq-cell, .hrq-tbl-use .hrq-cell, .hrq-live-runs .hrq-cell")) {
+        const meter = cell.querySelector(".hrq-meter, .hrq-trend");
+        (found[cell.querySelector(".hrq-cell-l").textContent] ??= []).push(meter.getBoundingClientRect().width);
+      }
+      return found;
+    });
+    for (const [metric, widths] of Object.entries(columns)) {
+      // Layout rounds fractional tracks by less than half a pixel.
+      if (Math.max(...widths) - Math.min(...widths) < 0.5) continue;
+      uneven.push(`${name} ${metric}: ${widths.map((width) => Math.round(width * 10) / 10).join(", ")} px`);
+    }
+    return Object.values(columns).map((widths) => widths.length);
+  }
 
   async function capture(frame, name) {
+    await meters(frame, name);
     await page.mouse.move(0, 0);
     const png = await frame.screenshot({ animations: "disabled", omitBackground: true });
     assert.deepEqual(errors, []);
@@ -95,6 +115,32 @@ try {
   await list.getByRole("radio", { name: /Skip the wait for this version only/ }).check();
   await list.locator(".hrq-risk").waitFor();
   await capture(list, "ask-sooner");
+
+  // Draws the uneven asks in both tables, at every table width, in both styles that print numbers beside a meter.
+  const checked = await browser.newPage({ viewport: { width: 1200, height: 1200 }, locale: "en-US", timezoneId: "UTC", offline: true });
+  checked.setDefaultTimeout(5000);
+  checked.on("pageerror", (error) => errors.push(error.message));
+  await checked.clock.setFixedTime(new Date("2025-01-01T17:15:00Z"));
+  await checked.setContent('<main id="root"></main>');
+  await checked.evaluate(() => { window.unevenAsks = true; });
+  await checked.addScriptTag({ content: bundle.outputFiles[0].text });
+  await checked.locator("#rail section").getByRole("button", { name: "Show details" }).click();
+  for (const [view, table] of [["room", ".hrq-matrix"], ["table", ".hrq-tbl-wrap"]]) {
+    for (const runDisplay of ["meters", "trends"]) {
+      await checked.evaluate(async ([view, runDisplay]) => {
+        await window.queueStore.set("view", { view, where: "both" });
+        for (const surface of ["rail", "list"]) await window.queueStore.set(`display.${surface}`, { runDisplay });
+      }, [view, runDisplay]);
+      for (const [name, id, width] of [["rail", "#rail", 300], ["list", "#list", 800], ["narrow list", "#list", 500]]) {
+        const frame = checked.locator(id);
+        await frame.evaluate((root, width) => { root.style.width = `${width}px`; }, width);
+        await frame.locator(`${table} ${runDisplay === "trends" ? ".hrq-trend" : ".hrq-meter"}`).first().waitFor();
+        assert.deepEqual(await meters(frame, `${view} ${runDisplay} ${name}`), [4, 4]);
+      }
+    }
+  }
+  assert.deepEqual(errors, []);
+  assert.deepEqual(uneven, [], "Meters in one column differ in length");
 
   await mkdir(output);
   for (const [name, bytes] of pictures) {

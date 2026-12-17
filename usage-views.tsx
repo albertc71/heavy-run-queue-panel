@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import type { Run, RunUsage, UsagePoint } from "./line.ts";
 import {
   DEFAULT_SURFACE_DISPLAY,
@@ -152,6 +153,27 @@ function RunMath({ mode, value, asked, points, metric, nowAt }: {
   );
 }
 
+/** What a run's CPU and RAM meters compare: the reading, if there is one, and the request. */
+function readings(run: Run, usage: RunUsage | undefined) {
+  return [
+    { metric: "cpu" as const, label: "CPU", value: usage?.cpu ?? null, asked: run.demand.cpu },
+    {
+      metric: "ram" as const,
+      label: "RAM",
+      value: usage?.memoryBytes != null ? usage.memoryBytes / 2 ** 30 : null,
+      asked: run.demand.memoryBytes / 2 ** 30,
+    },
+  ];
+}
+
+/** Each column's longest "now / ask" among a table's runs, in characters of the mono font, for its style to reserve. */
+export function numberColumns(runs: Run[], usageByRunId: Record<string, RunUsage | undefined>): CSSProperties {
+  const rows = runs.map((run) => readings(run, run.id ? usageByRunId[run.id] : undefined));
+  const longest = (column: number) => Math.max(0, ...rows.map((row) =>
+    `${qty1(row[column].value)}/ ${round2(row[column].asked)}`.length));
+  return { "--hrq-cpu-chars": longest(0), "--hrq-ram-chars": longest(1) } as CSSProperties;
+}
+
 /**
  * A run's CPU and RAM, each against what it asked for, in the surface's display style.
  * Each cell carries its CPU or RAM label; a table whose headings name the columns hides them by style.
@@ -163,19 +185,10 @@ export function RunPair({ run, usage, points, nowAt, mode }: {
   nowAt: number;
   mode: RunDisplayMode;
 }) {
-  const metrics = [
-    { metric: "cpu" as const, label: "CPU", value: usage?.cpu ?? null, asked: run.demand.cpu },
-    {
-      metric: "ram" as const,
-      label: "RAM",
-      value: usage?.memoryBytes != null ? usage.memoryBytes / 2 ** 30 : null,
-      asked: run.demand.memoryBytes / 2 ** 30,
-    },
-  ];
   return (
     <>
-      {metrics.map(({ metric, label, value, asked }) => (
-        <span key={metric} className="hrq-cell">
+      {readings(run, usage).map(({ metric, label, value, asked }) => (
+        <span key={metric} className="hrq-cell" data-metric={metric}>
           <span className="hrq-cell-l">{label}</span>
           <RunMath mode={mode} value={value} asked={asked} points={points} metric={metric} nowAt={nowAt} />
         </span>

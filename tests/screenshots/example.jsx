@@ -23,9 +23,16 @@ const tasks = [
   task("OPS-4", "Package the sample project", "Packaging", 3),
 ];
 const closed = task("UI-5", "Compare the layouts", "Layout check", 2, "done");
+// capture.mjs sets this to check meter lengths beside running asks that print to different lengths.
+const uneven = window.unevenAsks;
 const line = {
   at: Date.now(),
-  runs: [
+  runs: uneven ? [
+    { id: "a", taskId: "APP-7", state: "running", joined: ago(9), admitted: ago(8), demand: demand(5, 12) },
+    { id: "b", taskId: "DOC-2", state: "running", joined: ago(7), admitted: ago(6), demand: demand(4, 2.44) },
+    { id: "c", taskId: "QA-12", state: "running", joined: ago(5), admitted: ago(4), demand: demand(4, 1.95) },
+    { id: "d", taskId: "DOC-2", state: "running", joined: ago(3), admitted: ago(2), demand: demand(2, 2) },
+  ] : [
     { id: "a", taskId: "APP-7", state: "running", joined: ago(19), admitted: ago(17), demand: demand(4, 6) },
     { id: "b", taskId: "DOC-2", state: "running", joined: ago(10), admitted: ago(7), demand: demand(2, 3) },
     { id: "c", taskId: "UI-5", state: "running", joined: ago(14), admitted: ago(12), exitedAt: ago(3), demand: demand(1, 1) },
@@ -37,7 +44,9 @@ const line = {
     { id: "h", taskId: "OPS-4", state: "waiting", joined: ago(2), demand: demand(2, 3) },
   ],
 };
-const observation = { cpu: { logicalCpus: 12, idleFraction: 0.35 }, memory: { totalBytes: 16 * GB } };
+const observation = uneven
+  ? { cpu: { logicalCpus: 20, idleFraction: 0.9 }, memory: { totalBytes: 31 * GB } }
+  : { cpu: { logicalCpus: 12, idleFraction: 0.35 }, memory: { totalBytes: 16 * GB } };
 const resources = {
   computers: [{ computerId: null, reading: { status: "fresh", ageMs: 400, memoryUsedBytes: Math.round(11.4 * GB), observation } }],
 };
@@ -48,7 +57,13 @@ const trend = (cpuSeries, ramSeries) => cpuSeries.map((cpu, idx) => ({
   cpu,
   memoryBytes: ramSeries[idx] == null ? null : Math.round(ramSeries[idx] * GB),
 }));
-const liveUsage = {
+const use = (cpu, gb) => ({ cpu, windowMs: 2000, memoryBytes: Math.round(gb * GB), at: nowAt });
+const liveUsage = uneven ? {
+  at: nowAt,
+  supported: true,
+  runs: { a: use(0, 0.02), b: use(0, 0.01), c: use(0.1, 0.4), d: use(0, 0.8) },
+  history: {},
+} : {
   at: nowAt,
   supported: true,
   runs: {
@@ -91,6 +106,9 @@ async function invoke(name) {
   if (name === "supported") return true;
   throw new Error(`Unexpected command: ${name}`);
 }
+
+// capture.mjs saves display settings here as the view menu would.
+window.queueStore = store;
 
 let press;
 const asks = { subscribe(listener) { press = listener; return () => { press = undefined; }; } };

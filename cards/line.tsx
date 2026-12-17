@@ -5,7 +5,7 @@ import { BlockView, RunDetails, mapRunKeys, runAriaLabel, useRunPopover } from "
 import { type Group, type LiveUsage, type Run, byTask, openSince, sections } from "../line.ts";
 import { PriorityMark } from "../priority-mark.tsx";
 import styles from "../queue.css";
-import { RunPair, SurfaceDisplayEditor, TotalHeader } from "../usage-views.tsx";
+import { RunPair, SurfaceDisplayEditor, TotalHeader, numberColumns } from "../usage-views.tsx";
 import {
   type ComputerResources,
   type TaskInfo,
@@ -226,8 +226,9 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
   ) : <Empty>{NOTHING_WAITING}</Empty>, [waiting, tasks, asks, now, display.showNames, display.showWaiting, host]);
 
   const displayRun = activeKey ? runsByKey.get(activeKey) : undefined;
+  const columns = numberColumns(display.showEnded ? [...live, ...ended] : live, usageByRun);
   return (
-    <div ref={areaRef} className="hrq-tbl-wrap">
+    <div ref={areaRef} className="hrq-tbl-wrap" style={columns}>
       {display.showGuide && (
         <p>Heavy runs, such as builds and test suites, take turns so this computer keeps enough processors and memory free. When there is room, urgent tasks go first, then tasks using the least memory, then the longest wait.</p>
       )}

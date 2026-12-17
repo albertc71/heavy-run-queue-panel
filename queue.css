@@ -489,18 +489,30 @@
 .hrq-rrow-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-2); font-size: var(--text-sm); min-width: 0; }
 .hrq-rrow-age { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--fg-3); text-align: right; white-space: nowrap; }
 
-/* Narrow rows share the table's columns, so a long key widens the key column for every row and the bars stay aligned.
-   The table holds the rows' edge padding, which would otherwise come out of the RAM column alone. */
-.is-rail .hrq-matrix:not(:has(.is-compact)) { grid-template-columns: minmax(58px, max-content) minmax(0, 1fr) minmax(0, 1fr); column-gap: 6px; padding-inline: 3px; }
+/* The rows share the table's columns, with a track for each meter and one for each number, so a longer number never
+   shortens its own row's meter. The table holds the rows' edge padding, which would otherwise come out of the edge columns. */
+.hrq-matrix:not(:has(.is-compact)) { grid-template-columns: minmax(0, 38%) minmax(12px, 1fr) max-content minmax(12px, 1fr) max-content 36px; column-gap: 8px; padding-inline: 5px; }
+.hrq-matrix :is(.hrq-cols, .hrq-rrow):not(.is-compact) { grid-column: 1 / -1; grid-template-columns: subgrid; margin-inline: -5px; }
+.hrq-matrix .hrq-rrow:not(.is-compact) > .hrq-cell, .hrq-matrix .hrq-rrow:not(.is-compact) .hrq-math { display: contents; }
+/* A meter sits closer to its own number than to the column before it. */
+.hrq-matrix .hrq-rrow:not(.is-compact) :is(.hrq-meter, .hrq-trend) { margin-right: -4px; }
+/* CPU and RAM headings, and the requests shown without readings, cover a meter's track and its number's. */
+.hrq-matrix .hrq-cols:not(.is-compact) > span:is(:nth-child(2), :nth-child(3)),
+.hrq-matrix .hrq-rrow:not(.is-compact) > .hrq-math-num { grid-column: span 2; }
+
+/* Narrow tables give the key column only its width, so a long key widens it for every row and the bars stay aligned. */
+.is-rail .hrq-matrix:not(:has(.is-compact)) { grid-template-columns: minmax(58px, max-content) minmax(12px, 1fr) max-content minmax(12px, 1fr) max-content; column-gap: 6px; padding-inline: 3px; }
 .is-rail .hrq-cols, .is-rail .hrq-rrow { gap: 6px; padding-inline: 3px; }
-.is-rail .hrq-cols:not(.is-compact), .is-rail .hrq-rrow:not(.is-compact) { grid-column: 1 / -1; grid-template-columns: subgrid; margin-inline: -3px; }
+.is-rail .hrq-cols:not(.is-compact), .is-rail .hrq-rrow:not(.is-compact) { margin-inline: -3px; }
+.is-rail .hrq-matrix .hrq-rrow:not(.is-compact) :is(.hrq-meter, .hrq-trend) { margin-right: -2px; }
 .is-rail .hrq-rrow-name, .is-rail .hrq-rrow-prio, .is-rail .hrq-rrow-age, .is-rail .hrq-cols > span:nth-child(4) { display: none; }
 .is-rail .hrq-rrow.is-compact, .is-rail .hrq-cols.is-compact { grid-template-columns: minmax(0, 1fr) 48px 48px; }
 
 @container (width < 560px) {
-  .hrq-card .hrq-matrix:not(:has(.is-compact)) { grid-template-columns: minmax(58px, max-content) minmax(0, 1fr) minmax(0, 1fr); column-gap: 6px; padding-inline: 3px; }
+  .hrq-card .hrq-matrix:not(:has(.is-compact)) { grid-template-columns: minmax(58px, max-content) minmax(12px, 1fr) max-content minmax(12px, 1fr) max-content; column-gap: 6px; padding-inline: 3px; }
   .hrq-card .hrq-cols, .hrq-card .hrq-rrow { gap: 6px; padding-inline: 3px; }
-  .hrq-card .hrq-matrix :is(.hrq-cols, .hrq-rrow):not(.is-compact) { grid-column: 1 / -1; grid-template-columns: subgrid; margin-inline: -3px; }
+  .hrq-card .hrq-matrix :is(.hrq-cols, .hrq-rrow):not(.is-compact) { margin-inline: -3px; }
+  .hrq-card .hrq-matrix .hrq-rrow:not(.is-compact) :is(.hrq-meter, .hrq-trend) { margin-right: -2px; }
   .hrq-card .hrq-rrow-name, .hrq-card .hrq-rrow-prio, .hrq-card .hrq-rrow-age, .hrq-card .hrq-cols > span:nth-child(4) { display: none; }
   .hrq-card .hrq-rrow.is-compact, .hrq-card .hrq-cols.is-compact { grid-template-columns: minmax(0, 1fr) 50px 50px; }
 }
@@ -526,6 +538,8 @@
 .hrq-tbl-wrap { position: relative; display: grid; gap: 2px; }
 .hrq-tbl-wrap [data-block-key]:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 .hrq-tbl-grp { display: grid; gap: 1px; margin-bottom: 2px; }
+/* A column may be narrower than its widest row, so one long row never widens the rest of the panel. */
+.hrq-tbl-wrap, .hrq-tbl-grp { grid-template-columns: minmax(0, 1fr); }
 .hrq-tbl-use {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
@@ -542,8 +556,22 @@
 }
 .hrq-tbl-use:hover { background: var(--bg-3); color: var(--fg-1); }
 .hrq-tbl-ask { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--fg-3); grid-column: 1 / 3; text-align: left; }
-.hrq-tbl-age { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--fg-3); white-space: nowrap; }
-.hrq-tbl-age:empty { display: none; }
+.hrq-tbl-age { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--fg-3); white-space: nowrap; text-align: right; min-width: calc(var(--hrq-age-chars, 0) * 1ch); }
+/* The Table views' rows are grids of their own, so every number and age reserves its column's longest width, which
+   gives each row the same meter length. The extra 3px is the gap inside a number. */
+.hrq-tbl-wrap .hrq-cell[data-metric="cpu"] .hrq-math-num { min-width: calc(var(--hrq-cpu-chars, 0) * 1ch + 3px); }
+.hrq-tbl-wrap .hrq-cell[data-metric="ram"] .hrq-math-num { min-width: calc(var(--hrq-ram-chars, 0) * 1ch + 3px); }
+/* A two-part age, such as 1h 15m, takes two lines beside meters, which have no width to give it. */
+.hrq-tbl-use:has(.hrq-cell) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) min-content; }
+.hrq-tbl-use:has(.hrq-cell) .hrq-tbl-age { white-space: normal; }
+/* The rail has no room to halve a row between CPU and RAM when one number is much longer, so its parts take their own
+   tracks and the two meters share what is left. */
+.hrq-tbl-use:not(.is-compact):has(.hrq-cell) { grid-template-columns: max-content minmax(4px, 1fr) max-content max-content minmax(4px, 1fr) max-content min-content; column-gap: 5px; }
+.hrq-tbl-use:not(.is-compact) .hrq-cell-l { width: auto; }
+/* Long numbers and ages shorten both meters before they push a row past the rail. */
+.hrq-tbl-use:not(.is-compact) :is(.hrq-meter, .hrq-trend) { min-width: 0; }
+.hrq-tbl-use:not(.is-compact) > .hrq-cell, .hrq-tbl-use:not(.is-compact) .hrq-math { display: contents; }
+.hrq-tbl-use:not(.is-compact) :is(.hrq-cell[data-metric="ram"] .hrq-cell-l, .hrq-tbl-age) { margin-left: 3px; }
 
 .hrq-task-live { grid-template-columns: 14px minmax(0, 1fr); }
 .hrq-live-runs { grid-column: 1 / -1; display: grid; gap: 2px; margin-top: 2px; }
