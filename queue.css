@@ -505,11 +505,10 @@
   .hrq-card .hrq-live-runs .hrq-rrow-age { display: block; }
 }
 
-.hrq-tip-use { font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hrq-tip-use { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .hrq-tip-use b { color: var(--accent); font-weight: 500; }
 .hrq-tip-use b.excess { color: var(--warn); }
 .hrq-tip-use b.gap { color: var(--fg-3); }
-.hrq-tip-over { color: var(--warn); }
 .hrq-tip-live > span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
 .hrq-tip {

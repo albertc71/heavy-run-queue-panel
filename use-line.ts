@@ -193,8 +193,9 @@ export function useSurfaceVisible(root: RefObject<HTMLElement | null>): boolean 
       if (last) setInView(last.isIntersecting && last.intersectionRatio > 0);
     }, {
       // Threshold 0 alone reports only crossing into touching, so moving from an edge touch to a visible sliver, or
-      // back, would go unreported; the smallest positive ratio reports both.
-      threshold: [0, Number.MIN_VALUE],
+      // back, would go unreported. Browsers keep thresholds in single precision, where Number.MIN_VALUE becomes 0,
+      // so the second threshold is a millionth of the root's area: still less than one row of any panel.
+      threshold: [0, 1e-6],
     });
     observer.observe(element);
     return () => observer.disconnect();

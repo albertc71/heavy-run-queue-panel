@@ -120,9 +120,11 @@ export function RunDetails({ run, task, now, computer, usage, supported, pinned,
   const cpuOver = cpuNow !== null && cpuNow > run.demand.cpu;
   const ramOver = usage?.memoryBytes != null && usage.memoryBytes > run.demand.memoryBytes;
   const cpuMeasured = cpuNow !== null && usage?.windowMs != null
-    ? `CPU averaged over the last ${(usage.windowMs / 1000).toFixed(1)} s`
+    ? `CPU averaged over ${(usage.windowMs / 1000).toFixed(1)} s${cpuOver ? ` · ${qtyDetail(cpuNow - run.demand.cpu)} above request` : ""}`
     : "No fresh CPU reading";
-  const ramMeasured = ramGbNow !== null ? "Resident memory now" : "No memory reading";
+  const ramMeasured = ramGbNow !== null
+    ? `Memory resident now${ramOver ? ` · ${qtyDetail(ramGbNow - ramGbAsked)} GB above request` : ""}`
+    : "No memory reading";
 
   return (
     <>
@@ -140,13 +142,11 @@ export function RunDetails({ run, task, now, computer, usage, supported, pinned,
             <dd className="hrq-tip-use">
               <b className={cpuNow === null ? "gap" : cpuOver ? "excess" : undefined}>{qtyDetail(cpuNow)}</b>
               <span> / {round2(run.demand.cpu)}</span>
-              {cpuOver && cpuNow !== null && <span className="hrq-tip-over"> +{qtyDetail(cpuNow - run.demand.cpu)} over</span>}
             </dd>
             <dt>RAM now</dt>
             <dd className="hrq-tip-use">
               <b className={ramGbNow === null ? "gap" : ramOver ? "excess" : undefined}>{qtyDetail(ramGbNow)}</b>
               <span> / {round2(ramGbAsked)} GB</span>
-              {ramOver && ramGbNow !== null && <span className="hrq-tip-over"> +{qtyDetail(ramGbNow - ramGbAsked)} over</span>}
             </dd>
           </>
         )}
@@ -184,7 +184,8 @@ export function RunDetails({ run, task, now, computer, usage, supported, pinned,
         <dd>{priorityOf(task) ?? "Unknown"}</dd>
       </dl>
       {running && (supported ? (
-        // One line each whatever the reading, so a new sample never moves the actions below or flips a pinned box.
+        // One line each whatever the reading, so a new sample never moves the actions below or flips a pinned box,
+        // and the readings above keep their widths, which size the wide box's columns.
         <p className="hrq-tip-nt hrq-tip-live">
           <span>{cpuMeasured}</span>
           <span>{ramMeasured}</span>
