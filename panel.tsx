@@ -8,7 +8,7 @@ import { useHeaderMenus } from "./menu-popover.tsx";
 import { PaceMenu } from "./pace.tsx";
 import { PriorityMark } from "./priority-mark.tsx";
 import styles from "./queue.css";
-import { RunPair, TotalHeader } from "./usage-views.tsx";
+import { RunPair, TotalHeader, numberColumns } from "./usage-views.tsx";
 import {
   type ComputerResources,
   type TaskInfo,
@@ -143,6 +143,18 @@ function RailTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
       />
     );
   }) : null, [queue, tasks, now, display.showNames, display.showWaiting, point]);
+  // A task's own row already gives the age of its only run.
+  const runAge = (group: Group, run: Run) => {
+    if (group.runs.length < 2) return "";
+    return run.exitedAt !== undefined ? ENDED : age(now - openSince(run));
+  };
+  const shownGroups = display.showEnded ? [...liveGroups, ...endedGroups] : liveGroups;
+  const columns = {
+    ...numberColumns(shownGroups.flatMap((group) => group.runs), usageByRun),
+    // An age wraps at its space, so its longest word is the width it reserves.
+    "--hrq-age-chars": Math.max(0, ...shownGroups.flatMap((group) =>
+      group.runs.flatMap((run) => runAge(group, run).split(" ").map((word) => word.length)))),
+  };
   const runningRows = useMemo(() => {
     const renderRunningGroups = (groups: Group[], tone: "ok" | "idle") => groups.map((group) => {
       const task = tasks.get(group.taskId);
@@ -175,9 +187,7 @@ function RailTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
                 ) : (
                   <span className="hrq-tbl-ask">{round2(run.demand.cpu)} CPU · {memoryLabel(run.demand.memoryBytes)}</span>
                 )}
-                <span className="hrq-tbl-age">
-                  {group.runs.length > 1 ? (run.exitedAt !== undefined ? ENDED : age(now - openSince(run))) : ""}
-                </span>
+                <span className="hrq-tbl-age">{runAge(group, run)}</span>
               </button>
             );
           })}
@@ -193,7 +203,7 @@ function RailTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
 
   const displayRun = activeKey ? runsByKey.get(activeKey) : undefined;
   return (
-    <div ref={areaRef} className="hrq-tbl-wrap">
+    <div ref={areaRef} className="hrq-tbl-wrap" style={columns}>
       <TotalHeader
         scope={display.totalScope}
         computer={computer}

@@ -27,6 +27,11 @@ loads the panel server, reads a live queue or writes a message. The clock, local
 and scale are fixed. The surrounding frame, dark theme and shared UI controls are stand-ins for
 the host, not a capture of the installed app.
 
+The command also fails, and writes nothing, when the meters in a CPU or RAM column of the Now / ask
+or Table views differ in length. It checks every captured frame, then draws running asks that print
+to different lengths, such as 12, 2.44 and 1.95 GB, with meters and recent trends on the rail and in
+the wide and narrow full list.
+
 Run `node subscriptions.mjs` from this directory to check subscription cleanup across empty,
 replaced and overlapping queues, and tasks leaving and rejoining the board. It uses the same
 offline Chromium, with a task-read bridge that can deliver an obsolete reply after unsubscribe.
