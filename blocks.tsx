@@ -119,20 +119,10 @@ export function RunDetails({ run, task, now, computer, usage, supported, pinned,
   const ramGbAsked = run.demand.memoryBytes / 2 ** 30;
   const cpuOver = cpuNow !== null && cpuNow > run.demand.cpu;
   const ramOver = usage?.memoryBytes != null && usage.memoryBytes > run.demand.memoryBytes;
-  const overParts = [
-    cpuOver && cpuNow !== null ? `+${qtyDetail(cpuNow - run.demand.cpu)} CPU` : "",
-    ramOver && ramGbNow !== null ? `+${qtyDetail(ramGbNow - ramGbAsked)} GB` : "",
-  ].filter(Boolean);
-  const measured = [
-    cpuNow !== null && usage?.windowMs != null
-      ? `CPU averaged over the last ${(usage.windowMs / 1000).toFixed(1)} s`
-      : "No fresh CPU reading",
-    ramGbNow !== null ? "resident memory now" : "no memory reading",
-  ].join(" · ");
-  const liveNote = !running ? null
-    : !supported ? "Per-run CPU and memory readings require Linux."
-    : cpuNow === null && ramGbNow === null ? "No live process reading for this run."
-    : `${measured}.${overParts.length ? ` ${overParts.join(" · ")} above request.` : ""}`;
+  const cpuMeasured = cpuNow !== null && usage?.windowMs != null
+    ? `CPU averaged over the last ${(usage.windowMs / 1000).toFixed(1)} s`
+    : "No fresh CPU reading";
+  const ramMeasured = ramGbNow !== null ? "Resident memory now" : "No memory reading";
 
   return (
     <>
@@ -150,11 +140,13 @@ export function RunDetails({ run, task, now, computer, usage, supported, pinned,
             <dd className="hrq-tip-use">
               <b className={cpuNow === null ? "gap" : cpuOver ? "excess" : undefined}>{qtyDetail(cpuNow)}</b>
               <span> / {round2(run.demand.cpu)}</span>
+              {cpuOver && cpuNow !== null && <span className="hrq-tip-over"> +{qtyDetail(cpuNow - run.demand.cpu)} over</span>}
             </dd>
             <dt>RAM now</dt>
             <dd className="hrq-tip-use">
               <b className={ramGbNow === null ? "gap" : ramOver ? "excess" : undefined}>{qtyDetail(ramGbNow)}</b>
               <span> / {round2(ramGbAsked)} GB</span>
+              {ramOver && ramGbNow !== null && <span className="hrq-tip-over"> +{qtyDetail(ramGbNow - ramGbAsked)} over</span>}
             </dd>
           </>
         )}
@@ -191,7 +183,13 @@ export function RunDetails({ run, task, now, computer, usage, supported, pinned,
         <dt>Priority</dt>
         <dd>{priorityOf(task) ?? "Unknown"}</dd>
       </dl>
-      {liveNote && <p className="hrq-tip-nt">{liveNote}</p>}
+      {running && (supported ? (
+        // One line each whatever the reading, so a new sample never moves the actions below or flips a pinned box.
+        <p className="hrq-tip-nt hrq-tip-live">
+          <span>{cpuMeasured}</span>
+          <span>{ramMeasured}</span>
+        </p>
+      ) : <p className="hrq-tip-nt">Per-run CPU and memory readings require Linux.</p>)}
       {notes(run).map((line) => (
         <p key={line} className="hrq-tip-nt">{line}</p>
       ))}
@@ -515,13 +513,18 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
 
   const renderNowAsk = () => {
     if (!display.showNowAsk || running.length === 0) return null;
-    const compact = display.runDisplay === "compact";
+    // Without per-run readings the table holds requests alone, in the wide layout whatever the chosen style.
+    const compact = supported && display.runDisplay === "compact";
     return (
-      <div className="hrq-matrix" role="region" aria-label="Running usage compared with requests">
+      <div
+        className="hrq-matrix"
+        role="region"
+        aria-label={supported ? "Running usage compared with requests" : "Running requests"}
+      >
         <div className={`hrq-cols${compact ? " is-compact" : ""}`}>
-          <span>{compact ? "Task" : <><b>Now</b> / ask</>}</span>
+          <span>{!supported ? "Asked for" : compact ? "Task" : <><b>Now</b> / ask</>}</span>
           <span>CPU</span>
-          <span>{compact ? "RAM" : "RAM · GB"}</span>
+          <span>{supported && !compact ? "RAM · GB" : "RAM"}</span>
           <span>Time</span>
         </div>
         {running.map((run) => {
@@ -640,13 +643,15 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
 
     const cpuWaiting = barSegments(waiting, "cpu", computer?.cpu ?? null);
     const memWaiting = barSegments(waiting, "memoryBytes", computer?.memoryBytes ?? null);
+    // Trend and compact guidance describe the table's live cells, so it shows only when they are drawn.
+    const liveTable = supported && display.showNowAsk && running.length > 0;
 
     return (
       <>
         {!rail && display.showGuide && computer && (
           <p>
             Each bar is this computer: {processorsLabel(computer.cpu)} and {memoryLabel(computer.memoryBytes)}.
-            {" "}A block’s length is what its run asked for, and the line inside shows current use.
+            {" "}A block’s length is what its run asked for{supported ? ", and the line inside shows current use" : ""}.
           </p>
         )}
         {!computer && runs.length > 0 && display.showGuide && (
@@ -683,9 +688,9 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
             <span><i className="wait" />waiting</span>
             <span><i className="urgent" />urgent task</span>
             <span>
-              {display.runDisplay === "trends"
+              {liveTable && display.runDisplay === "trends"
                 ? "Dashed line in each trend = request."
-                : display.runDisplay === "compact"
+                : liveTable && display.runDisplay === "compact"
                   ? "Point at a run for exact numbers."
                   : "Hover over a block for its details; click it to keep them open."}
             </span>

@@ -121,7 +121,8 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
   const usageByRun = liveUsage?.runs ?? {};
   const historyByRun = liveUsage?.history ?? {};
   const nowAt = liveUsage?.at ?? readAt;
-  const compact = display.runDisplay === "compact";
+  // Without per-run readings the rows hold requests alone, in the wide layout whatever the chosen style.
+  const compact = supported && display.runDisplay === "compact";
 
   const { activeKey, pinned, tipRef, blockHandlers } = useRunPopover({
     rail: false,
@@ -219,7 +220,7 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
       {display.showGuide && (
         <p>Heavy runs, such as builds and test suites, take turns so this computer keeps enough processors and memory free. When there is room, urgent tasks go first, then tasks using the least memory, then the longest wait.</p>
       )}
-      <div className={`hrq-task hrq-heading hrq-heading-live${compact && supported ? " is-compact" : ""}`}>
+      <div className={`hrq-task hrq-heading hrq-heading-live${compact ? " is-compact" : ""}`}>
         <h3>Running <b>{live.length}</b></h3>
         {supported ? (
           <>
@@ -227,7 +228,10 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
             <span>{compact ? "RAM" : "RAM · GB"}</span>
           </>
         ) : (
-          <span className="hrq-size">asked for</span>
+          <>
+            <span>CPU asked</span>
+            <span>RAM asked</span>
+          </>
         )}
         <span>Time</span>
       </div>

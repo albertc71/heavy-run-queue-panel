@@ -68,6 +68,57 @@ export const LINE_KEY = "line:2";
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object";
 
+/** Whether a reading taken at `at` may still be shown at `now`: not ahead of it and at most USAGE_FRESH_MS old. */
+export function isFreshAt(at: number, now: number): boolean {
+  const ageMs = now - at;
+  return ageMs >= 0 && ageMs <= USAGE_FRESH_MS;
+}
+
+const isMetric = (value: unknown): value is number | null =>
+  value === null || (typeof value === "number" && Number.isFinite(value) && value >= 0);
+
+function asRunUsage(value: unknown, now: number): RunUsage | null {
+  if (!isObject(value) || typeof value.at !== "number" || !isFreshAt(value.at, now)) return null;
+  const { cpu, windowMs, memoryBytes } = value;
+  if (!isMetric(cpu) || !isMetric(memoryBytes) || !isMetric(windowMs)) return null;
+  // A CPU reading always names the span it averages over, which is never longer than one sample.
+  if ((cpu === null) !== (windowMs === null) || (windowMs !== null && windowMs > SAMPLE_GAP_MS)) return null;
+  return { cpu, windowMs, memoryBytes, at: value.at };
+}
+
+function asTrend(value: unknown): UsagePoint[] | null {
+  if (!Array.isArray(value)) return null;
+  const points: UsagePoint[] = [];
+  for (const entry of value) {
+    if (!isObject(entry) || typeof entry.at !== "number" || !Number.isFinite(entry.at)) return null;
+    if (!isMetric(entry.cpu) || !isMetric(entry.memoryBytes)) return null;
+    // Oldest first, one point per sample.
+    if (points.length > 0 && entry.at <= points[points.length - 1].at) return null;
+    points.push({ at: entry.at, cpu: entry.cpu, memoryBytes: entry.memoryBytes });
+  }
+  return points;
+}
+
+/**
+ * A usage reply as a panel may draw it, or null when it is not a fresh reading. A run whose reading is malformed or
+ * stale is left out, and a trend that is not a list of readings is dropped, so one bad entry cannot stop the others.
+ */
+export function parseLiveUsage(value: unknown, now: number): LiveUsage | null {
+  if (!isObject(value) || typeof value.at !== "number" || !isFreshAt(value.at, now)) return null;
+  if (typeof value.supported !== "boolean" || !isObject(value.runs) || !isObject(value.history)) return null;
+  const runs: Record<string, RunUsage> = {};
+  for (const [id, entry] of Object.entries(value.runs)) {
+    const reading = asRunUsage(entry, now);
+    if (reading) runs[id] = reading;
+  }
+  const history: Record<string, UsagePoint[]> = {};
+  for (const [id, entry] of Object.entries(value.history)) {
+    const trend = asTrend(entry);
+    if (trend) history[id] = trend;
+  }
+  return { at: value.at, supported: value.supported, runs, history };
+}
+
 export function isTime(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= 8.64e15;
 }

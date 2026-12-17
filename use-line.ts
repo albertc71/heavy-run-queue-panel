@@ -1,6 +1,6 @@
 import type { PanelComputerResources, PanelProps, PanelStore, PanelTaskBoard, PanelTaskDetail } from "@infinitary/contracts";
 import { type RefObject, useEffect, useState } from "react";
-import { LINE_KEY, type LiveUsage, SAMPLE_INTERVAL_MS, type Shown, USAGE_FRESH_MS, shownReading } from "./line.ts";
+import { LINE_KEY, type LiveUsage, SAMPLE_INTERVAL_MS, type Shown, USAGE_FRESH_MS, isFreshAt, parseLiveUsage, shownReading } from "./line.ts";
 import {
   type ComputerResources,
   type ComputerSize,
@@ -177,7 +177,8 @@ export function useDisplaySettings(store: PanelStore): DisplaySettings {
  */
 export function useSurfaceVisible(root: RefObject<HTMLElement | null>): boolean {
   const [pageVisible, setPageVisible] = useState(() => document.visibilityState !== "hidden");
-  const [inView, setInView] = useState(true);
+  // Where the frame can say whether the root is on screen, nothing counts as seen until it does.
+  const [inView, setInView] = useState(() => typeof IntersectionObserver === "undefined");
   useEffect(() => {
     const onChange = () => setPageVisible(document.visibilityState !== "hidden");
     document.addEventListener("visibilitychange", onChange);
@@ -190,6 +191,10 @@ export function useSurfaceVisible(root: RefObject<HTMLElement | null>): boolean 
       const last = entries[entries.length - 1];
       // A folded or zero-height frame can still touch the viewport's edge, which counts as intersecting with no area.
       if (last) setInView(last.isIntersecting && last.intersectionRatio > 0);
+    }, {
+      // Threshold 0 alone reports only crossing into touching, so moving from an edge touch to a visible sliver, or
+      // back, would go unreported; the smallest positive ratio reports both.
+      threshold: [0, Number.MIN_VALUE],
     });
     observer.observe(element);
     return () => observer.disconnect();
@@ -197,24 +202,11 @@ export function useSurfaceVisible(root: RefObject<HTMLElement | null>): boolean 
   return pageVisible && inView;
 }
 
-function isLiveUsage(value: unknown): value is LiveUsage {
-  if (!value || typeof value !== "object") return false;
-  const reading = value as Partial<LiveUsage>;
-  return typeof reading.at === "number" && Number.isFinite(reading.at)
-    && typeof reading.supported === "boolean"
-    && !!reading.runs && typeof reading.runs === "object"
-    && !!reading.history && typeof reading.history === "object";
-}
-
-const isFresh = (at: number) => {
-  const ageMs = Date.now() - at;
-  return ageMs >= 0 && ageMs <= USAGE_FRESH_MS;
-};
-
 /**
  * Asks server.ts for a reading every two seconds only while active. A reading is shown only while it is
  * fresh: one older than USAGE_FRESH_MS, or older than the one shown, is dropped, so a failing or stalled
- * call shows gaps rather than old numbers. Never persists readings.
+ * call shows gaps rather than old numbers. Each run's reading and trend is checked before either surface draws it.
+ * Never persists readings.
  */
 export function useLiveUsage(invoke: PanelProps["invoke"], active: boolean): LiveUsage | null {
   const [usage, setUsage] = useState<LiveUsage | null>(null);
@@ -231,7 +223,7 @@ export function useLiveUsage(invoke: PanelProps["invoke"], active: boolean): Liv
     const expire = () => {
       clearTimeout(expiry);
       if (!live || shownAt === Number.NEGATIVE_INFINITY) return;
-      if (!isFresh(shownAt)) {
+      if (!isFreshAt(shownAt, Date.now())) {
         shownAt = Number.NEGATIVE_INFINITY;
         setUsage(null);
         return;
@@ -243,9 +235,10 @@ export function useLiveUsage(invoke: PanelProps["invoke"], active: boolean): Liv
       if (!live || (askedAt !== null && Date.now() - askedAt < USAGE_FRESH_MS)) return;
       const mine = Date.now();
       askedAt = mine;
-      void invoke<LiveUsage>("usage", null)
-        .then((next) => {
-          if (!live || !isLiveUsage(next) || next.at <= shownAt || !isFresh(next.at)) return;
+      void invoke<unknown>("usage", null)
+        .then((reply) => {
+          const next = parseLiveUsage(reply, Date.now());
+          if (!live || !next || next.at <= shownAt) return;
           shownAt = next.at;
           setUsage(next);
           expire();

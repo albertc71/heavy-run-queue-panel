@@ -13,8 +13,17 @@ import {
 
 const exec = promisify(execFile);
 
-/** Two surfaces polling every two seconds share one scan: a reading younger than this is reused. */
+/**
+ * Two surfaces polling every two seconds share one scan: a scan that began less than this long ago is reused.
+ * Measured from the scan's start, so one surface's two-second polls still start a scan every two seconds when
+ * each scan takes a second.
+ */
 export const MIN_SAMPLE_GAP_MS = 1_500;
+/**
+ * Birth times come from clock ticks after boot and a boot time each pass estimates from /proc/uptime,
+ * so two passes can place one birth a few ticks apart.
+ */
+const BIRTH_SLACK_MS = 100;
 const READ_CONCURRENCY = 32;
 
 /** A running hold and its process group: the group leader's number and birth stamp, as the app saved them. */
@@ -78,13 +87,13 @@ function readConfigNumber(name: "PAGESIZE" | "CLK_TCK"): Promise<number | undefi
 }
 
 /**
- * One process from /proc/<pid>/stat and /proc/<pid>/statm, without reading arguments or environment.
+ * One process from /proc/<pid>/stat, without reading arguments or environment.
  * Its birth stamp is `linux:` and stat's field 22, the same stamp the app saves for a hold's leader.
+ * Resident memory is field 24 of the same record, so both describe one process even if its number is reused.
  */
 function parseLinuxProc(
   pid: number,
   stat: string,
-  statm: string | undefined,
   pageSize: number | undefined,
   ticks: number | undefined,
   bootMs: number | undefined,
@@ -97,6 +106,7 @@ function parseLinuxProc(
   const user = Number(fields[11]);
   const system = Number(fields[12]);
   const born = fields[19];
+  const residentPages = Number(fields[21]);
   if (!Number.isSafeInteger(group) || group < 0 || !born || !/^\d+$/.test(born)) return undefined;
 
   const hasTicks = ticks !== undefined && Number.isFinite(ticks) && ticks > 0;
@@ -105,11 +115,9 @@ function parseLinuxProc(
     : undefined;
   const bornMs = bootMs !== undefined && hasTicks ? bootMs + (Number(born) * 1000) / ticks : undefined;
 
-  let residentBytes: number | undefined;
-  if (statm !== undefined && pageSize !== undefined) {
-    const pages = Number(statm.trim().split(/\s+/)[1]);
-    if (Number.isSafeInteger(pages) && pages >= 0) residentBytes = pages * pageSize;
-  }
+  const residentBytes = pageSize !== undefined && Number.isSafeInteger(residentPages) && residentPages >= 0
+    ? residentPages * pageSize
+    : undefined;
 
   return {
     pid,
@@ -184,15 +192,7 @@ export async function readLinuxProcPass(source: ProcSource = liveProc): Promise<
         if (!isVanishedError(error)) incomplete = true;
         continue;
       }
-      let statm: string | undefined;
-      try {
-        statm = await source.read(`/proc/${pid}/statm`);
-      } catch (error) {
-        if (isVanishedError(error)) continue;
-        // Its group is known, so only that group's memory becomes unavailable.
-        statm = undefined;
-      }
-      const row = parseLinuxProc(pid, stat, statm, pageSize, ticks, bootMs);
+      const row = parseLinuxProc(pid, stat, pageSize, ticks, bootMs);
       if (row) rows.push(row);
       else incomplete = true;
     }
@@ -205,8 +205,9 @@ export async function readLinuxProcPass(source: ProcSource = liveProc): Promise<
   return { rows, ended, beganWall };
 }
 
-function bornDuringWindow(row: ProcRow, prevPass: ProcPass): boolean {
-  return row.bornMs !== undefined && row.bornMs + 100 >= prevPass.beganWall;
+/** Born after the given pass began, allowing for drift in birth times, so that pass may not have seen it. */
+function bornSince(row: ProcRow, pass: ProcPass): boolean {
+  return row.bornMs !== undefined && row.bornMs + BIRTH_SLACK_MS >= pass.beganWall;
 }
 
 /**
@@ -294,14 +295,14 @@ export function computeGroupUsage({ holds, pass, prevPass, at, trust }: ComputeU
           break;
         }
         const prev = prevByPid.get(row.pid);
-        // Time a process spent before it joined this group is not this run's, so a member must have been one last pass too.
-        if (prev && prev.started === row.started && prev.group === row.group) {
-          if (prev.cpuMs === undefined || row.cpuMs < prev.cpuMs) {
+        if (prev && prev.started === row.started) {
+          // Time a process spent before it joined this group is not this run's, however young the process is.
+          if (prev.group !== row.group || prev.cpuMs === undefined || row.cpuMs < prev.cpuMs) {
             cpuValid = false;
             break;
           }
           deltaTotal += row.cpuMs - prev.cpuMs;
-        } else if (bornDuringWindow(row, prevPass)) {
+        } else if (bornSince(row, prevPass)) {
           deltaTotal += row.cpuMs;
         } else {
           cpuValid = false;
@@ -328,89 +329,129 @@ export type SamplerDeps = {
   readProcPass?: () => Promise<ProcPass>;
 };
 
+type SamplerState = {
+  /** Held groups' processes, and processes born during the pass, from the last complete pass. */
+  prevPass: ProcPass | null;
+  /** The last reading and when the scan that made it began. */
+  last: { snapshot: LiveUsage; startedAt: number } | null;
+  inFlight: Promise<LiveUsage> | null;
+  history: Map<string, UsagePoint[]>;
+  trust: GroupTrust;
+};
+
+const freshState = (): SamplerState => ({ prevPass: null, last: null, inFlight: null, history: new Map(), trust: new Map() });
+
+function clearReadings(state: SamplerState) {
+  state.prevPass = null;
+  state.history.clear();
+  state.trust.clear();
+}
+
 export function createUsageSampler(deps: SamplerDeps) {
   const getPlatform = deps.platform ?? platform;
   const now = deps.now ?? Date.now;
   const readPass = deps.readProcPass ?? readLinuxProcPass;
 
-  let prevPass: ProcPass | null = null;
-  let lastSnapshot: LiveUsage | null = null;
-  let inFlight: Promise<LiveUsage> | null = null;
+  // Forgetting replaces the whole state, so a scan that finishes afterwards writes only to the state it began with.
+  let state = freshState();
   let forget: ReturnType<typeof setTimeout> | undefined;
-  const history = new Map<string, UsagePoint[]>();
-  const trust: GroupTrust = new Map();
+  // The last pass, until every read it issued has settled; one stalled past its deadline still holds its reads.
+  let reading: Promise<ProcPass> | null = null;
 
-  function reset() {
-    clearTimeout(forget);
-    forget = undefined;
-    prevPass = null;
-    lastSnapshot = null;
-    history.clear();
-    trust.clear();
+  /** A pass, or an unreadable one once the deadline passes or while an earlier pass still has reads pending. */
+  async function boundedPass(): Promise<ProcPass> {
+    const wall = now();
+    const unreadable: ProcPass = { rows: null, ended: wall, beganWall: wall };
+    if (reading) return unreadable;
+    const pass = readPass();
+    reading = pass;
+    const settled = () => {
+      if (reading === pass) reading = null;
+    };
+    pass.then(settled, settled);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<ProcPass>((resolve) => {
+      timer = setTimeout(() => resolve(unreadable), SCAN_DEADLINE_MS);
+      timer.unref?.();
+    });
+    try {
+      return await Promise.race([pass, late]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
-  async function runSample(): Promise<LiveUsage> {
-    const at = now();
+  async function runSample(s: SamplerState): Promise<LiveUsage> {
+    const startedAt = now();
+    const finish = (snapshot: LiveUsage) => {
+      s.last = { snapshot, startedAt };
+      return snapshot;
+    };
     if (getPlatform() !== "linux") {
-      reset();
-      return (lastSnapshot = { at, supported: false, runs: {}, history: {} });
+      clearReadings(s);
+      return finish({ at: startedAt, supported: false, runs: {}, history: {} });
     }
 
     const holds = await deps.readHolds();
     if (holds.length === 0) {
-      reset();
-      return (lastSnapshot = { at, supported: true, runs: {}, history: {} });
+      clearReadings(s);
+      return finish({ at: startedAt, supported: true, runs: {}, history: {} });
     }
 
-    const pass = await readPass();
+    const pass = await boundedPass();
     const sampledAt = now();
     const activeIds = new Set(holds.map((h) => h.id));
-    for (const id of [...history.keys()]) {
-      if (!activeIds.has(id)) history.delete(id);
+    for (const id of [...s.history.keys()]) {
+      if (!activeIds.has(id)) s.history.delete(id);
     }
     const activeKeys = new Set(holds.map(holdKey));
-    for (const key of [...trust.keys()]) {
-      if (!activeKeys.has(key)) trust.delete(key);
+    for (const key of [...s.trust.keys()]) {
+      if (!activeKeys.has(key)) s.trust.delete(key);
     }
 
-    const runs = computeGroupUsage({ holds, pass, prevPass, at: sampledAt, trust });
-    // Keep only held groups' processes for the next CPU delta, not the whole process table.
+    const runs = computeGroupUsage({ holds, pass, prevPass: s.prevPass, at: sampledAt, trust: s.trust });
+    // Keep held groups' processes for the next CPU delta, not the whole process table. Processes born during this
+    // pass stay too: without their row here, a later pass would count one that moved into a held group as a newborn.
     const groups = new Set(holds.map((h) => h.pid));
-    prevPass = pass.rows ? { ...pass, rows: pass.rows.filter((row) => groups.has(row.group)) } : null;
+    s.prevPass = pass.rows
+      ? { ...pass, rows: pass.rows.filter((row) => groups.has(row.group) || bornSince(row, pass)) }
+      : null;
 
     const copy: Record<string, UsagePoint[]> = {};
     for (const [id, reading] of Object.entries(runs)) {
-      const kept = trimTrendHistory([...(history.get(id) ?? []), { at: reading.at, cpu: reading.cpu, memoryBytes: reading.memoryBytes }], sampledAt);
-      history.set(id, kept);
+      const kept = trimTrendHistory([...(s.history.get(id) ?? []), { at: reading.at, cpu: reading.cpu, memoryBytes: reading.memoryBytes }], sampledAt);
+      s.history.set(id, kept);
       copy[id] = kept.map((point) => ({ ...point }));
     }
 
-    return (lastSnapshot = { at: sampledAt, supported: true, runs, history: copy });
+    return finish({ at: sampledAt, supported: true, runs, history: copy });
   }
 
   return {
     async sample(): Promise<LiveUsage> {
+      // Once no surface has asked for a trend window, nothing it could show is kept, whether or not a scan finished.
       clearTimeout(forget);
-      try {
-        // A clock set back makes the age negative; that snapshot is not reused.
-        const ageMs = lastSnapshot ? now() - lastSnapshot.at : -1;
-        if (
-          lastSnapshot
-          && (!lastSnapshot.supported || Object.keys(lastSnapshot.runs).length > 0)
-          && ageMs >= 0 && ageMs < MIN_SAMPLE_GAP_MS
-        ) {
-          return lastSnapshot;
-        }
-        inFlight ??= runSample().finally(() => {
-          inFlight = null;
-        });
-        return await inFlight;
-      } finally {
-        // Once no surface asks for a trend window, nothing it could show is kept: not history, trust or the last pass.
-        clearTimeout(forget);
-        forget = setTimeout(reset, TREND_WINDOW_MS);
-        forget.unref?.();
+      forget = setTimeout(() => {
+        state = freshState();
+      }, TREND_WINDOW_MS);
+      forget.unref?.();
+
+      const s = state;
+      if (s.inFlight) return await s.inFlight;
+      // A clock set back makes the age negative; that reading is not reused.
+      const sinceStart = s.last ? now() - s.last.startedAt : -1;
+      if (
+        s.last
+        && (!s.last.snapshot.supported || Object.keys(s.last.snapshot.runs).length > 0)
+        && sinceStart >= 0 && sinceStart < MIN_SAMPLE_GAP_MS
+      ) {
+        return s.last.snapshot;
       }
+      const run: Promise<LiveUsage> = runSample(s).finally(() => {
+        if (s.inFlight === run) s.inFlight = null;
+      });
+      s.inFlight = run;
+      return await run;
     },
   };
 }
