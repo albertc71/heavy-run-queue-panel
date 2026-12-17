@@ -363,9 +363,9 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point }
           {stale && <div className="hrq-note">{stale}</div>}
         </>
       )}
-      <button type="button" className="hrq-more" onClick={openLine}>
-        {mode === "table" && display.showWaiting && waitingTasks > ROWS ? `Show all ${waitingTasks} waiting tasks` : "Show details"}
-      </button>
+      {mode === "table" && display.showWaiting && waitingTasks > ROWS && (
+        <button type="button" className="hrq-more" onClick={openLine}>{`Show all ${waitingTasks} waiting tasks`}</button>
+      )}
     </div>
   );
 }
