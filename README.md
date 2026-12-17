@@ -93,7 +93,9 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
   computer or exhaust memory. **Write the message** puts an editable request in the message box;
   nothing is sent until you send it. The panel checks the queue and task again before writing.
 - **Check interval.** The panel groups queue file notifications for 25 milliseconds before
-  checking. The clock button opens **How often to check**, which controls the periodic check
+  checking. If the queue is saved again while the panel reads it, that reading is dropped and the
+  panel reads once more straight away, unless it accepted a reading in the last 100 milliseconds.
+  The clock button opens **How often to check**, which controls the periodic check
   even when a file notification is missed. The default is five seconds; enter any number above
   zero and save to choose another interval.
 - **Unavailable readings.** If the saved queue cannot be read, the panel says so. If the

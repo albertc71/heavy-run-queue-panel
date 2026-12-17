@@ -11,10 +11,26 @@ type Entry = {
   ahead?: number;
 };
 
-/** A damaged time still names its run, so an older block does not come back. A time that does not round-trip is damaged. */
-function parse(text: string): { entries: Entry[]; stableFrom?: number } {
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\.\d{3}Z$/;
+
+/**
+ * A damaged time still names its run, so an older block does not come back. A time that does not round-trip is damaged.
+ * A line that names none of the current runs or their tasks changes only the line count and the newest time, so
+ * when its time is plainly sound it is counted without being converted or kept. Any doubt takes the full path.
+ */
+function parse(text: string, runs: Run[]): { entries: Entry[]; skipped: number; stableFrom?: number } {
   const entries: Entry[] = [];
   const now = Date.now();
+  // Times of this fixed width sort as text.
+  const latest = new Date(now).toISOString();
+  const holds = new Set(runs.map((run) => run.id));
+  const tasks = new Set(runs.map((run) => run.taskId));
+  // Exit keys join hold and task with NUL, so a NUL inside a current name could match an unrelated line.
+  const separable = !runs.some((run) => run.id?.includes("\0") || run.taskId.includes("\0"));
+  let skipped = 0;
+  let newestSkipped = "";
+  // The last date shown to exist. No time of the fixed pattern starts with the initial value.
+  let realDay = "-";
   let stableFrom: number | undefined = text.endsWith("\n") ? 0 : undefined;
   for (const raw of text.split("\n")) {
     if (!raw.trim()) continue;
@@ -30,9 +46,23 @@ function parse(text: string): { entries: Entry[]; stableFrom?: number } {
       stableFrom = undefined;
       continue;
     }
-    const at = typeof entry.at === "string" ? Date.parse(entry.at) : Number.NaN;
     const hold = typeof entry.hold === "string" ? entry.hold : undefined;
     const taskId = typeof entry.taskId === "string" ? entry.taskId : undefined;
+    const iso = entry.at;
+    if (separable && !(hold && holds.has(hold)) && !(taskId && tasks.has(taskId))
+      && typeof iso === "string" && iso.length === latest.length && iso <= latest && ISO_TIME.test(iso)) {
+      // The pattern bounds the clock, so only a date not just seen still needs converting.
+      if (!iso.startsWith(realDay)) {
+        const stamp = Date.parse(iso);
+        if (Number.isFinite(stamp) && new Date(stamp).toISOString() === iso) realDay = iso.slice(0, 10);
+      }
+      if (iso.startsWith(realDay)) {
+        skipped++;
+        if (iso > newestSkipped) newestSkipped = iso;
+        continue;
+      }
+    }
+    const at = typeof iso === "string" ? Date.parse(iso) : Number.NaN;
     if (!Number.isFinite(at) || new Date(at).toISOString() !== entry.at || at > now) {
       stableFrom = undefined;
       if (hold) entries.push({ at: 0, event: "invalid", hold, demand: null, capacity: undefined, pressure: undefined });
@@ -50,7 +80,8 @@ function parse(text: string): { entries: Entry[]; stableFrom?: number } {
       ahead: typeof entry.ahead === "number" && Number.isSafeInteger(entry.ahead) && entry.ahead >= 0 ? entry.ahead : undefined,
     });
   }
-  return { entries, stableFrom };
+  if (stableFrom !== undefined && newestSkipped) stableFrom = Math.max(stableFrom, Date.parse(newestSkipped));
+  return { entries, skipped, stableFrom };
 }
 
 function blockOf(entry: Entry | undefined, run: Run, readAt: number): Block | undefined {
@@ -103,7 +134,7 @@ function triesOf(run: Run, lines: Entry[]): { tries: number; firstAsked: number 
 
 /** Reuse is safe only from the newest event time and only if the scan found no ambiguous lines. */
 export function withJournal(runs: Run[], text: string, readAt: number): { runs: Run[]; lines: number; stableFrom?: number } {
-  const { entries: lines, stableFrom } = parse(text);
+  const { entries: lines, skipped, stableFrom } = parse(text, runs);
   const last = new Map<string, Entry>();
   const exited = new Map<string, number>();
   for (const entry of lines) {
@@ -115,7 +146,7 @@ export function withJournal(runs: Run[], text: string, readAt: number): { runs: 
     }
   }
   return {
-    lines: lines.length,
+    lines: lines.length + skipped,
     stableFrom,
     runs: runs.map((run) => {
       if (!run.id) return run;
