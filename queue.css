@@ -278,6 +278,14 @@
 .hrq-tip-dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 0; }
 .hrq-tip-dl dt { color: var(--fg-3); font-size: var(--text-xs); padding-top: 1px; }
 .hrq-tip-dl dd { margin: 0; }
-.hrq-tip-nt { margin: 6px 0 0; font-size: var(--text-xs); color: var(--fg-3); }
+/* The full list's box is wide and short so it fits inside the card: the title sits beside the key, the facts in two columns. */
+.hrq-tip.wide { display: grid; grid-template-columns: auto auto auto minmax(0, 1fr) auto; column-gap: 7px; align-items: center; }
+.hrq-tip.wide > * { grid-column: 1 / -1; }
+.hrq-tip.wide > .hrq-tip-h { display: contents; }
+.hrq-tip.wide .hrq-tip-tt { grid-column: 4; grid-row: 1; margin: 0; }
+.hrq-tip.wide .hrq-tip-st { grid-column: 5; grid-row: 1; }
+.hrq-tip.wide .hrq-tip-dl { margin-top: 6px; grid-template-columns: auto auto auto minmax(0, 1fr); }
+/* Scoped to the box so the card's own paragraph spacing does not leave a gap under each note. */
+.hrq-tip .hrq-tip-nt { margin: 6px 0 0; font-size: var(--text-xs); color: var(--fg-3); }
 .hrq-tip-bt { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .hrq-tip .hrq-ask { margin: 8px 0 0; padding: 10px; }
