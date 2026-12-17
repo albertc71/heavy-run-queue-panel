@@ -1,5 +1,6 @@
 import type { BackgroundTask, ServerContext } from "@infinitary/contracts";
-import { type BigIntStats, type FSWatcher, watch } from "node:fs";
+import { type BigIntStats, type FSWatcher, constants, watch } from "node:fs";
+import { hash } from "node:crypto";
 import { isUtf8 } from "node:buffer";
 import { open, readFile, stat } from "node:fs/promises";
 import { homedir, platform } from "node:os";
@@ -25,15 +26,13 @@ const WATCH_DELAY = 25;
 
 type Stamp = BigIntStats | null | undefined;
 type Clock = { wall: number; monotonic: number };
-type Read = {
-  reading: Reading;
-  holds: Stamp;
-  lineWords: string;
-  journal?: Stamp;
-  journalWords?: string;
+type History = {
+  journal: BigIntStats;
+  runs: Run[];
   reused?: { clock: Clock; revision: number };
 };
-type Enrichment = { journal: BigIntStats; clock: Clock; runs: Run[] };
+type Read = { reading: Reading; holds: Stamp; lineWords: string; history?: History; journalWords?: string };
+type Enrichment = { journal: BigIntStats; digest: string; clock: Clock; runs: Run[] };
 
 let enrichment: Enrichment | undefined;
 let changed = 0;
@@ -58,7 +57,7 @@ function sameStamp(a: Stamp, b: Stamp): boolean {
 }
 
 function precise(journal: BigIntStats): boolean {
-  // Coarse timestamps cannot distinguish two same-size writes in one tick.
+  // A coarse stamp is not useful for reuse, even before checking the bytes.
   return journal.ino !== 0n && journal.mtimeNs % 1_000_000n !== 0n && journal.ctimeNs % 1_000_000n !== 0n;
 }
 
@@ -80,13 +79,13 @@ function continuous(before: Clock, after: Clock): boolean {
   return elapsed >= 0 && Math.abs(elapsed - (after.monotonic - before.monotonic)) <= 5;
 }
 
-async function tail(expected: BigIntStats): Promise<{ text: string; complete: boolean } | undefined> {
-  const file = await open(JOURNAL, "r");
+async function tail(): Promise<{ journal: BigIntStats; bytes: Buffer; uncut: boolean } | undefined> {
+  const file = await open(JOURNAL, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
-    const from = await file.stat({ bigint: true });
-    if (!sameStamp(from, expected)) return;
-    const length = Number(from.size > BigInt(JOURNAL_LIMIT) ? BigInt(JOURNAL_LIMIT) : from.size);
-    const start = from.size - BigInt(length);
+    const journal = await file.stat({ bigint: true });
+    if (!journal.isFile()) throw new Error("not a regular file");
+    const length = Number(journal.size > BigInt(JOURNAL_LIMIT) ? BigInt(JOURNAL_LIMIT) : journal.size);
+    const start = journal.size - BigInt(length);
     const bytes = Buffer.allocUnsafe(length);
     let filled = 0;
     while (filled < length) {
@@ -94,13 +93,13 @@ async function tail(expected: BigIntStats): Promise<{ text: string; complete: bo
       if (!bytesRead) return;
       filled += bytesRead;
     }
-    return { text: bytes.toString("utf8"), complete: start === 0n && isUtf8(bytes) };
+    return { journal, bytes, uncut: start === 0n };
   } finally {
     await file.close();
   }
 }
 
-async function readLine(mine: number): Promise<Read | undefined> {
+async function readLine(mine: number): Promise<Read> {
   const time = clock();
   const at = time.wall;
   const revision = changed;
@@ -135,45 +134,41 @@ async function readLine(mine: number): Promise<Read | undefined> {
     invalidate();
     return { reading: { at, unreadable: true }, holds, lineWords: "heavy-run line file is not the expected shape" };
   }
-  const lineWords = "heavy-run line read";
+  const base: Read = { reading: { at, runs }, holds, lineWords: "heavy-run line read" };
   if (!runs.length) {
     invalidate();
-    return { reading: { at, runs }, holds, lineWords };
+    return base;
   }
-  let journal: Stamp;
   try {
-    journal = await stat(JOURNAL, { bigint: true });
-    if (!journal.isFile()) throw new Error("not a regular file");
+    const sample = await tail();
+    if (!sample) {
+      invalidate();
+      return { ...base, journalWords: "heavy-run journal changed during the read" };
+    }
+    const { journal, bytes } = sample;
+    const eligible = sample.uncut && bytes.length > 0 && precise(journal) && changed === revision;
+    // Even nanosecond stamps may be identical across two writes in the same filesystem tick.
+    const digest = eligible ? hash("sha256", bytes) : undefined;
     const kept = enrichment;
-    if (kept && precise(journal) && sameStamp(kept.journal, journal) && sameHolds(runs, kept.runs)
-      && continuous(kept.clock, time) && changed === revision) {
+    if (kept && digest === kept.digest && sameStamp(kept.journal, journal) && sameHolds(runs, kept.runs)
+      && continuous(kept.clock, time)) {
       if (mine === ticket) enrichment = { ...kept, clock: time };
-      return { reading: { at, runs: kept.runs }, holds, journal, lineWords, journalWords: "heavy-run journal read", reused: { clock: time, revision } };
+      return { ...base, journalWords: "heavy-run journal read", history: { journal, runs: kept.runs, reused: { clock: time, revision } } };
     }
     invalidate();
-    const sample = await tail(journal);
-    if (!sample) return;
-    const detailed = withJournal(runs, sample.text, at);
-    if (mine === ticket && changed === revision && sample.complete && detailed.lines && precise(journal)
+    const detailed = withJournal(runs, bytes.toString("utf8"), at);
+    if (mine === ticket && digest && isUtf8(bytes) && detailed.lines
       && detailed.stableFrom !== undefined && detailed.stableFrom <= at && continuous(time, clock())) {
-      enrichment = { journal, clock: time, runs: detailed.runs };
+      enrichment = { journal, digest, clock: time, runs: detailed.runs };
     }
     return {
-      reading: { at, runs: detailed.runs }, holds, journal, lineWords,
+      ...base, history: { journal, runs: detailed.runs },
       journalWords: detailed.lines ? "heavy-run journal read" : "heavy-run journal has no lines of the expected shape",
     };
   } catch (error) {
     invalidate();
-    const code = fileCode(error);
-    if (journal === undefined) journal = code === "ENOENT" ? null : await stamp(JOURNAL);
-    return { reading: { at, runs }, holds, journal, lineWords, journalWords: `heavy-run journal could not be read: ${code}` };
+    return { ...base, journalWords: `heavy-run journal could not be read: ${fileCode(error)}` };
   }
-}
-
-async function stillCurrent(outcome: Read): Promise<boolean> {
-  if ("journal" in outcome && !sameStamp(outcome.journal, await stamp(JOURNAL))) return false;
-  if (!sameStamp(outcome.holds, await stamp(HOLDS))) return false;
-  return !outcome.reused || (outcome.reused.revision === changed && continuous(outcome.reused.clock, clock()));
 }
 
 let publishing: Promise<unknown> = Promise.resolve();
@@ -186,20 +181,34 @@ function say(context: ServerContext, previous: string, words: string): string {
   return words;
 }
 
-function publish(context: ServerContext, mine: number, outcome: Read): Promise<void> {
+function publish(context: ServerContext, mine: number, outcome: Read): Promise<Reading | undefined> {
   // Checking tickets alone cannot order asynchronous writes already sent to the store.
   const next = publishing.then(async () => {
     if (mine < latestPublished) return;
     const stored = await context.db.get(LINE_KEY);
-    if (!await stillCurrent(outcome)) {
+    const history = outcome.history;
+    const [holds, journal] = await Promise.all([stamp(HOLDS), history && stamp(JOURNAL)]);
+    if (!sameStamp(holds, outcome.holds)) {
       if (mine === ticket) enrichment = undefined;
       return;
     }
+    let { reading, journalWords } = outcome;
+    if (history) {
+      const { reused } = history;
+      if (sameStamp(history.journal, journal) && (!reused || (reused.revision === changed && continuous(reused.clock, clock())))) {
+        reading = { at: reading.at, runs: history.runs };
+      } else {
+        // A journal append must not prevent a new holds snapshot or the saved-reading heartbeat.
+        if (mine === ticket) enrichment = undefined;
+        journalWords = "heavy-run journal changed during the read";
+      }
+    }
     latestPublished = mine;
-    if (keptReading(stored, outcome.reading)) return;
+    if (keptReading(stored, reading)) return reading;
     lastLineWords = say(context, lastLineWords, outcome.lineWords);
-    if (outcome.journalWords) lastJournalWords = say(context, lastJournalWords, outcome.journalWords);
-    await context.db.set(LINE_KEY, outcome.reading);
+    if (journalWords) lastJournalWords = say(context, lastJournalWords, journalWords);
+    await context.db.set(LINE_KEY, reading);
+    return reading;
   });
   publishing = next.catch(() => {});
   return next;
@@ -209,20 +218,20 @@ async function readExplicit(context: ServerContext): Promise<Reading> {
   for (let attempt = 0; attempt < 3; attempt++) {
     const mine = ++ticket;
     const outcome = await readLine(mine);
-    if (!outcome) continue;
-    await publish(context, mine, outcome);
-    if (await stillCurrent(outcome)) return outcome.reading;
+    const published = await publish(context, mine, outcome);
+    if (sameStamp(outcome.holds, await stamp(HOLDS))) return published ?? outcome.reading;
     if (mine === ticket) enrichment = undefined;
   }
   // Do not let a stale wait authorize a draft when holds never settle.
   return { at: Date.now(), unreadable: true };
 }
 
+type Startup = { resolve: () => void; reject: (error: unknown) => void };
 let refreshing: Promise<void> | undefined;
-let pending: ServerContext | undefined;
+let pending: { context: ServerContext; startup?: Startup } | undefined;
 
-function refresh(context: ServerContext): Promise<void> {
-  pending = context;
+function refresh(context: ServerContext, startup?: Startup): Promise<void> {
+  pending = { context, startup: startup ?? pending?.startup };
   return refreshing ??= (async () => {
     try {
       while (pending) {
@@ -231,9 +240,11 @@ function refresh(context: ServerContext): Promise<void> {
         try {
           const mine = ++ticket;
           const outcome = await readLine(mine);
-          if (outcome) await publish(next, mine, outcome);
+          await publish(next.context, mine, outcome);
+          next.startup?.resolve();
         } catch (error) {
-          next.log(`Could not refresh the heavy-run queue: ${String(error)}`);
+          if (next.startup) next.startup.reject(error);
+          else next.context.log(`Could not refresh the heavy-run queue: ${String(error)}`);
         }
       }
     } finally {
@@ -262,13 +273,17 @@ function follow(context: ServerContext) {
       }, WATCH_DELAY);
     });
     watcher = active;
-    active.on("error", () => active.close());
-    active.on("close", () => {
+    function lost() {
       if (watcher !== active) return;
       watcher = undefined;
       changed++;
       enrichment = undefined;
+    }
+    active.on("error", () => {
+      lost();
+      active.close();
     });
+    active.on("close", lost);
   } catch {
     // The folder appears with the first heavy run. The next pace tick tries again.
   }
@@ -330,8 +345,9 @@ export const background: Record<string, BackgroundTask> = {
       follow(context);
       if (paceTimer) return;
       const saved = await context.db.get(PACE_KEY);
-      if (!paceTimer) arm(context, paceSeconds(saved) ?? DEFAULT_SECONDS);
-      return refresh(context);
+      if (paceTimer) return;
+      arm(context, paceSeconds(saved) ?? DEFAULT_SECONDS);
+      return new Promise<void>((resolve, reject) => void refresh(context, { resolve, reject }));
     },
   },
 };

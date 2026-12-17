@@ -47,23 +47,43 @@ async function setup(t, { watching = false, exists = true, pace = 5 } = {}) {
     t.mock.method(fs, "watch", (path, listener) => {
       fs.statSync(path);
       watcher = new EventEmitter();
-      watcher.listener = listener;
+      const active = watcher;
+      let closed = false;
+      watcher.listener = (...args) => { if (!closed) listener(...args); };
       watcher.close = () => {
-        const active = watcher;
-        watcher = undefined;
+        if (closed) return;
+        closed = true;
         active.emit("close");
+      };
+      watcher.fail = () => {
+        closed = true;
+        active.emit("error", new Error("watch was lost"));
       };
       return watcher;
     });
   }
   const tailReads = [];
   let holdsReads = 0;
+  let parsedEvents = 0;
+  let journalStamp;
+  const stat = files.stat;
+  const parse = JSON.parse;
+  t.mock.method(JSON, "parse", (source, ...args) => {
+    if (typeof source === "string" && source.startsWith('{"event":')) parsedEvents++;
+    return parse(source, ...args);
+  });
+  t.mock.method(files, "stat", async (path, ...args) => {
+    const result = await stat(path, ...args);
+    return path === journal ? Object.assign(result, journalStamp) : result;
+  });
   let interceptClose;
   const open = files.open;
   t.mock.method(files, "open", async (path, ...args) => {
     if (path === holds) holdsReads++;
     const handle = await open(path, ...args);
     if (path === journal) {
+      const handleStat = handle.stat.bind(handle);
+      handle.stat = async (...args) => Object.assign(await handleStat(...args), journalStamp);
       const read = handle.read.bind(handle);
       const close = handle.close.bind(handle);
       handle.close = async () => {
@@ -88,6 +108,7 @@ async function setup(t, { watching = false, exists = true, pace = 5 } = {}) {
   let latest;
   let interceptGet;
   let interceptSet;
+  let onGet;
   const publications = [];
   const logs = [];
   const context = {
@@ -95,6 +116,7 @@ async function setup(t, { watching = false, exists = true, pace = 5 } = {}) {
       async get(key) {
         if (key !== LINE_KEY) return { seconds: pace };
         if (interceptGet) await interceptGet();
+        onGet?.();
         return structuredClone(latest);
       },
       async set(key, value) {
@@ -109,8 +131,9 @@ async function setup(t, { watching = false, exists = true, pace = 5 } = {}) {
   function gate(stage) {
     let reached;
     let release;
+    let reject;
     const entered = new Promise(resolve => { reached = resolve; });
-    const allowed = new Promise(resolve => { release = resolve; });
+    const allowed = new Promise((resolve, fail) => { release = resolve; reject = fail; });
     const pause = () => {
       if (stage === "get") interceptGet = undefined;
       else if (stage === "set") interceptSet = undefined;
@@ -121,11 +144,14 @@ async function setup(t, { watching = false, exists = true, pace = 5 } = {}) {
     if (stage === "get") interceptGet = pause;
     else if (stage === "set") interceptSet = pause;
     else interceptClose = pause;
-    return { entered, release };
+    return { entered, release, reject };
   }
   return {
     load, journal, tailReads, holdsReads: () => holdsReads, publications, logs, gate, timers,
     setClock: at => { now = at; },
+    setStamp: fields => { journalStamp = fields; },
+    onGet: fn => { onGet = fn; },
+    parsedEvents: () => parsedEvents,
     latest: () => latest,
     read: () => server.actions.read(null, context),
     start: () => server.background.line.run(context),
@@ -140,7 +166,7 @@ async function setup(t, { watching = false, exists = true, pace = 5 } = {}) {
     },
     watcherError: () => {
       assert.ok(watcher, "server did not attach a watcher");
-      watcher.emit("error", new Error("watch was lost"));
+      watcher.fail();
     },
     tick: ms => {
       const timer = [...timers].find(timer => timer.ms === ms);
@@ -151,7 +177,6 @@ async function setup(t, { watching = false, exists = true, pace = 5 } = {}) {
   };
 }
 
-// HERQ-51: replay all orderings of the pace tick and a fired watcher batch while one store operation is blocked.
 for (const stage of ["get", "set"]) {
   for (const order of [["watch", "pace"], ["pace", "watch"]]) {
     test(`one background read and one latest follow-up: ${order.join(" then ")} during ${stage}`, async t => {
@@ -183,7 +208,6 @@ for (const stage of ["get", "set"]) {
   }
 }
 
-// HERQ-51: an explicit Ask to start sooner read must not reuse a wait captured before admission.
 for (const stage of ["get", "set"]) {
   test(`explicit action revalidates holds across an in-flight store ${stage}`, async t => {
     const c = await setup(t);
@@ -201,7 +225,6 @@ for (const stage of ["get", "set"]) {
   });
 }
 
-// HERQ-51: missing notifications recover on the chosen pace, with the existing one-minute heartbeat.
 test("pace recovers a missing and a lost watcher without polling early on the host minute", async t => {
   const c = await setup(t, { watching: true, exists: false, pace: 9 });
   await c.start();
@@ -228,7 +251,43 @@ const asked = record("wait", { ...wait, id: "old41" }, wall - 10_000)
   + record("exited", run, wall - 2_000);
 const blocked = free => record("blocked", wait, wall - 1_000, { capacity: { cpu: free, memoryBytes: 2 ** 30 } });
 
-// HERQ-51: skip only unchanged usable history; compare the actual queue facts after each kind of change.
+test("history changing during every store read does not block fresh holds or the heartbeat", async t => {
+  const c = await setup(t, { watching: true });
+  c.setHolds([wait]);
+  c.writeJournal(blocked(1));
+  c.onGet(() => fs.appendFileSync(c.journal, record("release", run, wall - 2_000)));
+  await c.start();
+  assert.deepEqual(c.latest().runs, [wait]);
+  c.setClock(wall + 60_000);
+  await c.tick(5000);
+  assert.deepEqual(c.latest(), { at: wall + 60_000, runs: [wait] });
+  const admitted = { ...wait, state: "running", admitted: wall + 60_000 };
+  c.setHolds([admitted]);
+  const before = c.holdsReads();
+  assert.deepEqual((await c.read()).runs, [admitted]);
+  assert.equal(c.holdsReads(), before + 1);
+  assert.deepEqual(c.publications.map(value => value.runs), [[wait], [wait], [admitted]]);
+});
+
+for (const stage of ["get", "set"]) {
+  test(`startup reports a store ${stage} failure and pending watcher work still runs`, async t => {
+    const c = await setup(t, { watching: true });
+    c.setHolds([wait]);
+    const hold = c.gate(stage);
+    const startup = c.start();
+    await hold.entered;
+    c.setHolds([wait, run]);
+    c.event();
+    const pending = c.tick(25);
+    const rejected = assert.rejects(startup, /store is unavailable/);
+    hold.reject(new Error("store is unavailable"));
+    await rejected;
+    await pending;
+    assert.deepEqual(c.latest().runs, [wait, run]);
+    assert.equal(c.publications.length, 1);
+  });
+}
+
 test("cache agrees with fresh facts on rotation, changed holds, future and partial records, and clock reversal", async t => {
   const c = await setup(t);
   c.setHolds([wait, run]);
@@ -238,22 +297,32 @@ test("cache agrees with fresh facts on rotation, changed holds, future and parti
     block: { at: wall - 1_000, free: { cpu: 1, memoryBytes: 2 ** 30 } },
   };
   const exited = { ...run, exitedAt: wall - 2_000 };
+  // Keep both nanosecond fields identical across reads, including a rewrite within the same tick.
+  const sameTick = { mtimeNs: 1_797_508_735_012_345_678n, ctimeNs: 1_797_508_735_012_345_678n };
+  c.setStamp(sameTick);
   assert.deepEqual((await c.read()).runs, [expectedWait, exited]);
-  const meta = fs.statSync(c.journal, { bigint: true });
-  const canReuse = meta.mtimeNs % 1_000_000n !== 0n && meta.ctimeNs % 1_000_000n !== 0n && meta.ino !== 0n;
+  assert.equal(c.parsedEvents(), 4);
   assert.deepEqual((await c.read()).runs, [expectedWait, exited]);
-  assert.equal(c.tailReads.length, canReuse ? 1 : 2);
-
+  assert.equal(c.parsedEvents(), 4);
+  const signature = async () => {
+    const { dev, ino, size, mtimeNs, ctimeNs } = await files.stat(c.journal, { bigint: true });
+    return { dev, ino, size, mtimeNs, ctimeNs };
+  };
+  const original = await signature();
   const changedWait = { ...expectedWait, block: { ...expectedWait.block, free: { cpu: 0, memoryBytes: 2 ** 30 } } };
-  // Replacement of equal size and mtime must be seen without a watcher notification.
-  fs.writeFileSync(c.journal + ".new", asked + blocked(0));
-  fs.utimesSync(c.journal + ".new", Number(meta.atimeNs) / 1e9, Number(meta.mtimeNs) / 1e9);
-  fs.renameSync(c.journal + ".new", c.journal);
-  assert.equal(fs.statSync(c.journal, { bigint: true }).size, meta.size);
+  c.writeJournal(asked + blocked(0));
+  assert.deepEqual(await signature(), original);
   assert.deepEqual((await c.read()).runs, [changedWait, exited]);
-  const rotated = fs.statSync(c.journal, { bigint: true });
+  assert.equal(c.parsedEvents(), 8);
+
+  fs.writeFileSync(c.journal + ".new", asked + blocked(0));
+  fs.renameSync(c.journal + ".new", c.journal);
+  const rotated = await signature();
+  assert.notEqual(rotated.ino, original.ino);
+  assert.deepEqual(rotated, { ...original, ino: rotated.ino });
+  assert.deepEqual((await c.read()).runs, [changedWait, exited]);
+  assert.equal(c.parsedEvents(), 12);
   c.writeJournal(asked + blocked(1));
-  fs.utimesSync(c.journal, Number(rotated.atimeNs) / 1e9, Number(rotated.mtimeNs) / 1e9);
   assert.deepEqual((await c.read()).runs, [expectedWait, exited]);
   c.setHolds([run, wait]);
   assert.deepEqual((await c.read()).runs, [exited, expectedWait]);
@@ -262,9 +331,9 @@ test("cache agrees with fresh facts on rotation, changed holds, future and parti
   const additionalAsk = record("wait", wait, wall + 3_000);
   c.writeJournal(asked + blocked(0) + future + additionalAsk.slice(0, -2));
   assert.deepEqual((await c.read()).runs, [exited, changedWait]);
-  const partialReads = c.tailReads.length;
+  const partialReads = c.parsedEvents();
   assert.deepEqual((await c.read()).runs, [exited, changedWait]);
-  assert.equal(c.tailReads.length, partialReads + 1);
+  assert.equal(c.parsedEvents(), partialReads + 3);
   fs.appendFileSync(c.journal, additionalAsk.slice(-2));
   const { block, ...beforeFuture } = changedWait;
   assert.deepEqual((await c.read()).runs, [exited, beforeFuture]);
@@ -283,7 +352,6 @@ test("cache agrees with fresh facts on rotation, changed holds, future and parti
   assert.deepEqual(await c.read(), { at: wall - 1500, unreadable: true });
 });
 
-// HERQ-51: an old read that finishes after a newer one cannot erase the newer observation.
 test("a slow tail read cannot publish an older queue after a newer explicit read", async t => {
   const c = await setup(t);
   c.setHolds([wait]);
@@ -299,7 +367,6 @@ test("a slow tail read cannot publish an older queue after a newer explicit read
   assert.deepEqual(c.publications.map(value => value.runs), [[{ ...wait, block: futureBlock }]]);
 });
 
-// HERQ-51: the byte limit applies to file I/O, not to a string sliced after loading the whole journal.
 test("a rotated oversized journal reads only its last MiB", async t => {
   const c = await setup(t);
   c.setHolds([wait]);
