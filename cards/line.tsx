@@ -36,6 +36,7 @@ import {
   age,
   copySurfaceDisplay,
   gbValue,
+  layersTotals,
   notes,
   round2,
   saveSurfaceDisplay,
@@ -345,6 +346,7 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
               computer={computer}
               runs={live}
               usageByRunId={usageByRun}
+              layered={layersTotals(mode, display, waiting.length, seen)}
             />
           ) : <span />}
           <Button

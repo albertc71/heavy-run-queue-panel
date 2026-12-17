@@ -394,6 +394,8 @@
 .hrq-tot-pair i { font-style: normal; font-size: var(--text-xs); font-weight: 500; color: var(--fg-3); }
 .hrq-tot-pair b { font: 500 var(--text-base)/1.2 var(--font-mono); color: var(--fg-1); font-variant-numeric: tabular-nums; }
 .hrq-tot-pair b.gap { color: var(--fg-3); }
+/* A layer per changing number. layersTotals says when; a dash has nothing to repaint. */
+.hrq-tot-pair.is-layered b:not(.gap) { will-change: transform; }
 .hrq-tot-pair em { font: 400 var(--text-xs)/1.2 var(--font-mono); color: var(--fg-3); font-variant-numeric: tabular-nums; }
 .is-rail .hrq-tot-pair b, .hrq-tbl-wrap .hrq-tot-pair b { font-size: var(--text-sm); }
 

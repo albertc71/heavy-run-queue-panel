@@ -39,6 +39,7 @@ import {
   VIEW_ASK,
   activeViewFor,
   age,
+  layersTotals,
   memoryLabel,
   notes,
   round2,
@@ -293,6 +294,7 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point }
   useEffect(() => () => summarize?.(null), [summarize]);
 
   const openLine = () => void cards.emit({ id: CARD_ID, view: "line", title: CARD_TITLE, width: "wide" });
+  const layeredTotals = layersTotals(mode, display, waiting.length, seen);
   const waitingTasks = useMemo(() => mode === "table" ? byTask(waiting).length : 0, [mode, waiting]);
   const stale = line && !unreadable ? staleLabel(line.at, now) : undefined;
   const menus = useHeaderMenus(asks, root);
@@ -355,6 +357,7 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point }
             askHost={host}
             menuOpen={menus.menuOpen}
             rootRef={root}
+            layeredTotals={layeredTotals}
           />
           {stale && <div className="hrq-note">{stale}</div>}
         </>
