@@ -31,9 +31,9 @@ const line = {
     { id: "c", taskId: "UI-5", state: "running", joined: ago(14), admitted: ago(12), exitedAt: ago(3), demand: demand(1, 1) },
     { id: "d", taskId: "QA-12", state: "waiting", joined: ago(13), demand: demand(3, 4),
       block: { at: ago(10), free: demand(1, 2) }, tries: 3, firstAsked: ago(24) },
-    { id: "e", taskId: "QA-12", state: "waiting", joined: ago(9), demand: demand(2, 2) },
+    { id: "e", taskId: "QA-12", state: "waiting", joined: ago(9), demand: demand(2, 2), aheadAtJoin: 1 },
     { id: "f", taskId: "WEB-3", state: "waiting", joined: ago(6), demand: demand(3, 4) },
-    { id: "g", taskId: "API-8", state: "waiting", joined: ago(4), demand: demand(1, 2) },
+    { id: "g", taskId: "API-8", state: "waiting", joined: ago(4), demand: demand(1, 2), aheadAtJoin: 3 },
     { id: "h", taskId: "OPS-4", state: "waiting", joined: ago(2), demand: demand(2, 3) },
   ],
 };

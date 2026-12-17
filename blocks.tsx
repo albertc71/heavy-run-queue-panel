@@ -3,7 +3,7 @@ import { Button, Empty, MicroLabel, StatusDot } from "@infinitary/ui";
 import { type FocusEvent, type PointerEvent as ReactPointerEvent, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useAsk } from "./cards/ask.tsx";
 import type { Target } from "./cards/requests.ts";
-import { type LiveUsage, type Run, type RunUsage, type UsagePoint, openSince, sections } from "./line.ts";
+import { type LiveUsage, type Run, type RunUsage, type UsagePoint, openSince, sections, totalDemand } from "./line.ts";
 import { PriorityMark } from "./priority-mark.tsx";
 import { RunPair, TotalHeader } from "./usage-views.tsx";
 import { type ComputerResources, type ComputerSize, type TaskInfo, priorityOf, useComputerResources } from "./use-line.ts";
@@ -25,6 +25,7 @@ import {
   round2,
   shortName,
   size,
+  waitReason,
   wholePercent,
 } from "./words.ts";
 
@@ -588,6 +589,52 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     );
   };
 
+  const renderWaiting = () => {
+    if (!waiting.length) return <Empty>{NOTHING_WAITING}</Empty>;
+    const total = totalDemand(waiting);
+    return (
+      <div className="hrq-waits" role="region" aria-label="Waiting requests">
+        <div className="hrq-wait-head" aria-hidden="true">
+          <span>Asked for</span>
+          <span className="hrq-wait-why">Recorded reason</span>
+          <span>CPU</span>
+          <span>RAM · GB</span>
+          <span>Wait</span>
+        </div>
+        {waiting.map((run) => {
+          const blockKey = keysByRun.get(run)!;
+          const task = tasks.get(run.taskId);
+          const reason = waitReason(run);
+          return (
+            <button
+              key={blockKey}
+              type="button"
+              className={`hrq-wait-row${task?.priority === 0 ? " urgent" : ""}${activeKey === blockKey ? " lit" : ""}`}
+              aria-label={`${runAriaLabel(run, task, now)}. ${reason}`}
+              {...blockHandlers(blockKey)}
+            >
+              <span className="hrq-wait-task">
+                <StatusDot tone="ring" label="waiting" />
+                <span className="hrq-key">{task?.key || CLOSED_TASK}</span>
+                {task && <PriorityMark task={task} focusable={false} quiet />}
+                {task && display.showNames && <span className="hrq-title">{shortName(task)}</span>}
+              </span>
+              <span className="hrq-wait-why">{reason}</span>
+              <span>{round2(run.demand.cpu)}</span>
+              <span>{gbValue(run.demand.memoryBytes)}</span>
+              <span className="hrq-wait-age">{age(now - run.joined)}</span>
+            </button>
+          );
+        })}
+        <div className="hrq-wait-total" role="group" aria-label={`Total requested: ${size(total)}`}>
+          <span>Total requested</span>
+          <span>{round2(total.cpu)}</span>
+          <span>{gbValue(total.memoryBytes)}</span>
+        </div>
+      </div>
+    );
+  };
+
   const renderRoom = () => {
     const lane = (label: string, layout: ReturnType<typeof barSegments>, field: RestKind, hasRemainder: boolean) => {
       const summary = layout.scaledToCapacity
@@ -610,14 +657,12 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
               const lit = activeKey === blockKey;
               const pct = Math.min(100, Math.max(0, fraction * 100));
               const usage = usageFor(run);
-              const showFill = run.state === "running" && supported;
               const used = field === "cpu" ? usage?.cpu ?? null : usage?.memoryBytes ?? null;
               const asked = field === "cpu" ? run.demand.cpu : run.demand.memoryBytes;
               const fillPct = used !== null && asked > 0 ? Math.min(100, Math.max(0, (used / asked) * 100)) : 0;
               const fillCls = used === null ? "hrq-seg-fill gap" : used > asked ? "hrq-seg-fill excess" : "hrq-seg-fill";
               const cls = [
-                "hrq-seg",
-                run.state === "running" ? "run" : "wait",
+                "hrq-seg run",
                 urgent && "urgent",
                 endedRun && "hrq-ended",
                 lit && "lit",
@@ -632,7 +677,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
                   {...blockHandlers(blockKey)}
                 >
                   <span className="hrq-seg-txt">{task?.key || CLOSED_TASK}</span>
-                  {showFill && <i className={fillCls} style={{ width: used === null ? "100%" : `${fillPct}%` }} />}
+                  {supported && <i className={fillCls} style={{ width: used === null ? "100%" : `${fillPct}%` }} />}
                 </button>
               );
             })}
@@ -656,20 +701,18 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       );
     };
 
-    const cpuWaiting = barSegments(waiting, "cpu", computer?.cpu ?? null);
-    const memWaiting = barSegments(waiting, "memoryBytes", computer?.memoryBytes ?? null);
     // Trend and compact guidance describe the table's live cells, so it shows only when they are drawn.
     const liveTable = supported && display.showNowAsk && running.length > 0;
 
     return (
       <>
-        {!rail && display.showGuide && computer && (
+        {!rail && display.showGuide && running.length > 0 && computer && (
           <p>
             Each bar is this computer: {processorsLabel(computer.cpu)} and {memoryLabel(computer.memoryBytes)}.
             {" "}A block’s length is what its run asked for{supported ? ", and the line inside shows current use" : ""}.
           </p>
         )}
-        {!computer && runs.length > 0 && display.showGuide && (
+        {!computer && running.length > 0 && display.showGuide && (
           <p className="hrq-note">
             {rail
               ? "Computer size can’t be read; bars scale to asks."
@@ -687,27 +730,21 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
         {display.showWaiting ? (
           <>
             <SectionHeading name="Waiting" count={waiting.length} order={!rail && display.showGuide ? "longest wait first" : undefined} />
-            {waiting.length === 0 ? <Empty>{NOTHING_WAITING}</Empty> : (
-              <>
-                {lane("processors", cpuWaiting, "cpu", false)}
-                {lane("memory", memWaiting, "memoryBytes", false)}
-              </>
-            )}
+            {renderWaiting()}
           </>
         ) : running.length === 0 && waiting.length > 0 ? (
           <Empty>Waiting runs hidden ({waiting.length})</Empty>
         ) : null}
-        {!rail && display.showGuide && (
+        {!rail && display.showGuide && (running.length > 0 || (display.showWaiting && waiting.length > 0)) && (
           <div className="hrq-legend">
-            <span><i className="run" />running</span>
-            <span><i className="wait" />waiting</span>
+            {running.length > 0 && <span><i className="run" />running</span>}
             <span><i className="urgent" />urgent task</span>
             <span>
               {liveTable && display.runDisplay === "trends"
                 ? "Dashed line in each trend = request."
                 : liveTable && display.runDisplay === "compact"
                   ? "Point at a run for exact numbers."
-                  : "Hover over a block for its details; click it to keep them open."}
+                  : "Hover over a run for details; click to keep them open."}
             </span>
           </div>
         )}

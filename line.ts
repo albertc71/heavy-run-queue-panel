@@ -206,6 +206,16 @@ export function sections(runs: Run[]) {
   };
 }
 
+export function totalDemand(runs: Run[]): Demand {
+  let cpu = 0;
+  let memoryBytes = 0;
+  for (const { demand } of runs) {
+    cpu += demand.cpu;
+    memoryBytes += demand.memoryBytes;
+  }
+  return { cpu, memoryBytes };
+}
+
 /** When the age on a row is counted from. */
 export function openSince(run: Run): number {
   return run.exitedAt ?? (run.state === "running" ? run.admitted ?? run.joined : run.joined);

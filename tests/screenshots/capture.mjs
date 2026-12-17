@@ -56,6 +56,15 @@ try {
 
   await rail.locator("section").getByRole("button", { name: "Show details" }).click();
   await both("room", ".hrq-seg.rest");
+  // Room map lists each wait, even when two requests belong to the same task.
+  for (const frame of [rail, list]) {
+    const waiting = frame.getByRole("region", { name: "Waiting requests" });
+    const rows = waiting.getByRole("button");
+    assert.equal(await rows.count(), 5);
+    assert.match(await rows.nth(0).innerText(), /QA-12.*only 1 processor and 2 GB were free/s);
+    assert.match(await rows.nth(1).innerText(), /QA-12.*One run was ahead/s);
+    assert.equal(await waiting.getByRole("group", { name: "Total requested: 11 processors, 15 GB" }).count(), 1);
+  }
   await list.getByRole("button", { name: /^QA-12\./ }).first().click();
   await list.getByRole("dialog").getByRole("button", { name: "Open task" }).waitFor();
   await capture(list, "details");
