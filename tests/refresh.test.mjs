@@ -440,6 +440,21 @@ test("a save during a background read starts one re-read at once, which publishe
   assert.deepEqual([...c.timers].map(timer => timer.ms), [5000]);
 });
 
+test("a first read thrown away before anything was published is re-read without a notification", async t => {
+  const c = await setup(t, { watching: true });
+  c.setHolds(queue(0));
+  let saved = false;
+  c.holdReads(() => {
+    if (!saved) c.setHolds(queue(1));
+    saved = true;
+  });
+  await c.start();
+  assert.equal(c.holdsReads(), 2);
+  // The pace check joins the reads still running, so they have finished when it returns.
+  await c.tick(5000);
+  assert.deepEqual(c.publications.map(ids), [["v1"]]);
+});
+
 test("a re-read that is thrown away starts no further read until the next notification", async t => {
   const c = await idle(t);
   saveDuringEveryRead(c);
@@ -491,8 +506,9 @@ test("every order of saves, notifications, read ends, explicit reads and 100 ms 
   });
   const nextRead = () => new Promise(resolve => { arrived = resolve; });
 
-  // What the rules say should happen, kept apart from the server: one read at a time, one refresh waiting,
-  // and a re-read only after a first read was thrown away with nothing published for 100 ms.
+  // A bounded check: every order of these steps up to the length runs on the real server, and after each step
+  // its reads and publications are compared with the rules below, written apart from it: one read at a time,
+  // one refresh waiting, and a re-read only after a first read was thrown away with nothing published for 100 ms.
   let version = 0, time = 1_000, publishedAt = 0, stored = 0;
   let reading, waiting, reads = c.holdsReads();
   const written = [];
