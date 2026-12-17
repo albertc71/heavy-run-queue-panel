@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { readLinuxProcPass } from "../proc-usage.ts";
 
-// HERQ-51: extracting fewer fields must preserve a process's identity, counters and gaps.
+// Linux process identity and counters come from fixed stat field numbers, not the command name or trailing fields.
 test("bounded stat extraction across command names, separators, states and missing fields", {
   skip: process.platform !== "linux" && "requires Linux procfs and getconf",
 }, async () => {
