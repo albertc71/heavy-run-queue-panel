@@ -7,7 +7,7 @@ import { chromium } from "playwright";
 // and four while the full list is open too, with no layers on short, hidden, turned-off or closed states.
 // A surface put away and brought back holds its layers from its first frame, so none has to be added by painting again.
 // Chosen: today's spacing stays, so a number that gains or loses a digit may also repaint the text it moves.
-// Chosen: a surface scrolled away keeps its layers, so scrolling back paints nothing to add them.
+// Chosen: a surface scrolled away keeps the hint, so Chromium can keep its nearby layers; it may drop distant ones.
 // Drives the real rail and full list, and reads from Chromium which layers exist and which of them it repaints.
 const bundle = await build({
   absWorkingDir: import.meta.dirname,
