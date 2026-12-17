@@ -105,7 +105,7 @@ export function useTasks(reads: PanelProps["reads"], runs: Run[]): Map<string, T
           const detail: { stop?: () => void } = {};
           closed.set(id, detail);
           detail.stop = reads.subscribe("tasks.detail", { id }, (task: PanelTaskDetail) => {
-            // The bridge can deliver a reply after unsubscribe, including after another detail read for this id starts.
+            // Only the current subscription may supply this task's details, even if the same id was needed before.
             if (!live || closed.get(id) !== detail) return;
             found.set(id, pick(task));
             show();

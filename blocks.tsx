@@ -356,9 +356,12 @@ export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validK
   // After every redraw, whatever changed: details whose block, row or remainder is no longer drawn - hidden by a display
   // choice, ended or gone - close with it instead of staying where it was.
   useLayoutEffect(() => {
+    if (!activeKey) return;
     const anchor = anchorEl.current;
-    if (activeKey && !(anchor?.dataset.blockKey === activeKey && areaRef.current?.contains(anchor))
-      && !drawnFor(areaRef.current, activeKey)) {
+    if (anchor?.dataset.blockKey === activeKey && areaRef.current?.contains(anchor)) return;
+    // Admission can keep the run key but replace the waiting button with a running button.
+    anchorEl.current = drawnFor(areaRef.current, activeKey) ?? null;
+    if (!anchorEl.current) {
       setPinKey(null);
       setHoverKey(null);
     }
@@ -371,10 +374,8 @@ export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validK
     if (!pinned || pinnedTop.current?.key !== activeKey) pinnedTop.current = null;
     if (!activeKey || !root || !tip) return;
     const fit = () => {
-      const trigger = anchorEl.current?.isConnected && anchorEl.current.dataset.blockKey === activeKey
-        ? anchorEl.current
-        : drawnFor(areaRef.current, activeKey);
-      if (!trigger) return;
+      const trigger = anchorEl.current;
+      if (!trigger?.isConnected || trigger.dataset.blockKey !== activeKey) return;
       root.style.minHeight = "";
       tip.style.maxHeight = "";
       tip.style.overflow = "";
@@ -533,6 +534,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     fitBars();
     const observer = new ResizeObserver(fitBars);
     observer.observe(area);
+    // A font can change the label width without changing the area's dimensions.
+    area.querySelectorAll(".hrq-bar .hrq-seg-txt").forEach((label) => observer.observe(label));
     return () => observer.disconnect();
   }, [mode, rail, running, tasks, cpuRunning, memRunning, display.showGuide]);
 

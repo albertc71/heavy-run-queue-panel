@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { build } from "esbuild-wasm";
 import { chromium } from "playwright";
 
-// HERQ-51: no board read without wanted IDs, and stop detail reads when their task reopens or leaves the queue.
+// The queue reads the board only while it wants task names and stops details when a task reopens or leaves the queue.
 const bundle = await build({
   absWorkingDir: import.meta.dirname,
   stdin: { sourcefile: "subscriptions.jsx", resolveDir: import.meta.dirname, loader: "jsx", contents: `
