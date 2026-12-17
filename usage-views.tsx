@@ -36,11 +36,12 @@ function RunningIcon() {
   );
 }
 
-export function TotalHeader({ scope, computer, runs, usageByRunId }: {
+export function TotalHeader({ scope, computer, runs, usageByRunId, layered }: {
   scope: TotalScope;
   computer: ComputerResources | null;
   runs: Run[];
   usageByRunId: Record<string, RunUsage | undefined>;
+  layered?: boolean;
 }) {
   if (scope === "off") return null;
 
@@ -56,7 +57,7 @@ export function TotalHeader({ scope, computer, runs, usageByRunId }: {
           <span>This computer</span>
           <small>· all apps</small>
         </span>
-        <span className="hrq-tot-pair">
+        <span className={`hrq-tot-pair${layered ? " is-layered" : ""}`}>
           <span>
             <i>CPU</i>
             <b className={cpuNow === "—" ? "gap" : undefined}>{cpuNow}</b>

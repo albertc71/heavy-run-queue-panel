@@ -36,6 +36,7 @@ import {
   age,
   copySurfaceDisplay,
   gbValue,
+  layersTotals,
   notes,
   round2,
   saveSurfaceDisplay,
@@ -290,7 +291,7 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
   const cardRoot = useRef<HTMLDivElement>(null);
   // Readings are asked for while the card can be seen and shows a live run. The server measures every run still
   // holding its place, so ended runs get readings while a live one is shown beside them, and none without one.
-  const seen = useSurfaceVisible(cardRoot);
+  const { pageShown, seen } = useSurfaceVisible(cardRoot);
   const liveUsage = useLiveUsage(invoke, !unreadable && live.length > 0 && seen);
   const supported = useReadingsSupported(invoke, liveUsage);
   const computer = useComputerResources(
@@ -345,6 +346,7 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
               computer={computer}
               runs={live}
               usageByRunId={usageByRun}
+              layered={layersTotals(mode, display, waiting.length, pageShown)}
             />
           ) : <span />}
           <Button

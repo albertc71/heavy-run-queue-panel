@@ -34,6 +34,14 @@ column in the Now / ask, Table or Timeline views, or of a tile's two rows, do no
 every captured frame, then draws running asks of different sizes, such as 12, 2.44 and 1.95 GB,
 with meters and recent trends on the rail and in the wide and narrow full list.
 
+Run `node paint.mjs` from this directory after changing what redraws with a new computer reading. It
+opens the rail and the full list in the same offline Chromium and checks which graphics layers exist
+and which each reading paints again. On a long Room map, a reading that keeps each number's width
+paints only the changing CPU and RAM numbers, two on the rail and four while the full list is open.
+It also covers every view, total, waiting-list and visibility choice, that closing, hiding or
+shortening a list drops its layers, that a surface scrolled just below the screen keeps them, and that a surface
+hidden and shown again holds them in the first layer tree Chromium reports.
+
 Run `node subscriptions.mjs` from this directory to check subscription cleanup across empty,
 replaced and overlapping queues, and tasks leaving and rejoining the board. It uses the same
 offline Chromium, with a task-read bridge that can deliver an obsolete reply after unsubscribe.

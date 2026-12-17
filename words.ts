@@ -188,6 +188,24 @@ export function activeViewFor(setting: ViewSetting, surface: "rail" | "list"): V
   return setting.view;
 }
 
+/**
+ * Waiting runs from which a surface's list counts as long. Offline Chromium timed a computer reading at 2.5 ms p95
+ * with 50 waits without the layers and 1.8 ms with them; shorter lists gain too little to hold graphics memory.
+ */
+const LONG_WAITS = 50;
+
+/**
+ * Whether a surface gives its computer totals their own browser layers, so a new reading repaints the two numbers
+ * instead of the whole surface. A number that changes width moves the text beside it and repaints that too. Each
+ * layer holds graphics memory, so only a Room map with a long waiting list takes them, while its page is shown and the
+ * rail is unfolded. Scrolling it away keeps them: dropping them off screen and adding them on the way back painted the
+ * whole surface once more, about 10 ms on each return at 500 waits. Just off screen a surface so still holds its two
+ * small layers; Chromium itself drops them only several screens away.
+ */
+export function layersTotals(mode: ViewMode, display: SurfaceDisplaySetting, waiting: number, shown: boolean): boolean {
+  return shown && mode === "room" && display.showWaiting && waiting >= LONG_WAITS;
+}
+
 /** Earlier clocks saved milliseconds. Keep new values in seconds to avoid rounding or overflowing on save. */
 export function paceSeconds(value: unknown): number | undefined {
   const seconds = typeof value === "number" ? value / 1000

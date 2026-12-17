@@ -456,7 +456,7 @@ export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validK
   return { activeKey, pinned, tipRef, blockHandlers };
 }
 
-export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, display, liveUsage, supported, computer: parentComputer, asks, askHost, menuOpen = false, rootRef }: {
+export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, display, liveUsage, supported, computer: parentComputer, asks, askHost, menuOpen = false, rootRef, layeredTotals }: {
   mode: BlockMode;
   rail: boolean;
   runs: Run[];
@@ -473,6 +473,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   askHost: Host;
   menuOpen?: boolean;
   rootRef: RefObject<HTMLDivElement | null>;
+  layeredTotals?: boolean;
 }) {
   const { live, ended, waiting } = useMemo(() => sections(runs), [runs]);
   const running = useMemo(() => display.showEnded ? [...live, ...ended] : live, [display.showEnded, live, ended]);
@@ -1019,6 +1020,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
           computer={computer}
           runs={live}
           usageByRunId={usageByRun}
+          layered={layeredTotals}
         />
       )}
       {mode === "room" && renderRoom()}

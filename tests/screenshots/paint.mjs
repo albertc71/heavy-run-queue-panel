@@ -1,0 +1,370 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { build } from "esbuild-wasm";
+import { chromium } from "playwright";
+
+// Asked for: on long Room maps a new computer reading repaints only the changing CPU and RAM numbers, two on the rail
+// and four while the full list is open too, with no layers on short, hidden, turned-off or closed states.
+// A surface put away and brought back holds its layers from its first frame, so none has to be added by painting again.
+// Chosen: today's spacing stays, so a number that gains or loses a digit may also repaint the text it moves.
+// Chosen: a surface scrolled away keeps the hint, so Chromium can keep its nearby layers; it may drop distant ones.
+// Drives the real rail and full list, and reads from Chromium which layers exist and which of them it repaints.
+const bundle = await build({
+  absWorkingDir: import.meta.dirname,
+  stdin: { sourcefile: "paint.jsx", resolveDir: import.meta.dirname, loader: "jsx", contents: `
+    import { createRoot } from "react-dom/client";
+    import Panel from "../../panel.tsx";
+    import LineCard from "../../cards/line.tsx";
+    import { LINE_KEY } from "../../line.ts";
+    import { DISPLAY_KEYS, VIEW_KEY } from "../../words.ts";
+    import frame from "./frame.css";
+
+    const GB = 2 ** 30;
+    const start = Date.now();
+    Date.now = () => start;
+    const tasks = ["APP-7", "DOC-2", "QA-12", "WEB-3", "API-8", "OPS-4"].map((key, i) =>
+      ({ id: key, key, title: "Check the sample project " + i, shortTitle: "Check " + i, priority: i % 4, status: "active" }));
+    const run = (id, taskId, state, cpu, gb) => ({ id, taskId, state, joined: start - 600_000, demand: { cpu, memoryBytes: gb * GB },
+      ...(state === "running" ? { admitted: start - 300_000 } : {}) });
+    const running = [run("a", "APP-7", "running", 4, 6), run("b", "DOC-2", "running", 2, 3)];
+    const asks = [[3, 4], [2, 2], [3, 4], [1, 2], [2, 3]];
+    const lineWith = (waits) => ({ at: start, runs: [...running, ...Array.from({ length: waits }, (_, i) =>
+      run("w" + i, tasks[2 + i % 4].id, "waiting", ...asks[i % 5]))] });
+
+    const saved = new Map([[LINE_KEY, lineWith(5)]]);
+    const listeners = new Set();
+    const store = {
+      async get(key) { return saved.get(key); },
+      async set(key, value) { saved.set(key, value); for (const notify of listeners) notify(key); },
+      subscribe(notify) { listeners.add(notify); return () => listeners.delete(notify); },
+    };
+    const resources = new Set();
+    let reading = { idle: 0.35, used: 11.4 * GB, status: "fresh" };
+    const current = () => ({ computers: [{ computerId: null, reading: { status: reading.status, memoryUsedBytes: reading.used,
+      observation: { cpu: { logicalCpus: 12, idleFraction: reading.idle }, memory: { totalBytes: 16 * GB } } } }] });
+    const reads = {
+      subscribe(name, args, receive) {
+        if (name === "computers.resources") { resources.add(args); args(current()); return () => resources.delete(args); }
+        if (name === "tasks.board") receive({ tasks });
+        return () => {};
+      },
+    };
+    const use = (cpu, gb) => ({ cpu, windowMs: 2000, memoryBytes: gb * GB, at: start });
+    const usage = { at: start, supported: true, runs: { a: use(3.1, 4.8), b: use(1.5, 2.4) }, history: {} };
+    const invoke = async (name) => name === "supported" ? true : name === "usage" ? usage : saved.get(LINE_KEY);
+    const props = { store, reads, invoke, point: {}, asks: { subscribe: () => () => {} }, cards: { emit: () => {} } };
+    const rail = (collapsed) => ({ collapsed, show: () => {}, summarize: () => {} });
+
+    const styles = document.createElement("style");
+    styles.textContent = frame;
+    document.head.append(styles);
+    const roots = {};
+    const draw = (id, collapsed = false) => {
+      if (!roots[id]) {
+        const section = document.createElement("article");
+        section.id = id;
+        const body = document.createElement("section");
+        section.append(body);
+        // The rail stays first, as in the example page.
+        document.getElementById("root")[id === "rail" ? "prepend" : "append"](section);
+        roots[id] = { section, root: createRoot(body) };
+      }
+      roots[id].root.render(id === "rail" ? <Panel {...props} rail={rail(collapsed)} /> : <LineCard {...props} />);
+    };
+    window.lab = {
+      draw,
+      close(id) { roots[id].root.unmount(); roots[id].section.remove(); delete roots[id]; },
+      waits: (n) => store.set(LINE_KEY, lineWith(n)),
+      view: (view) => store.set(VIEW_KEY, { view, where: "both" }),
+      display: (surface, setting) => store.set(DISPLAY_KEYS[surface], setting),
+      read(patch) { reading = { ...reading, ...patch }; for (const receive of resources) receive(current()); },
+      unhinted(on) {
+        document.getElementById("unhinted")?.remove();
+        if (!on) return;
+        const off = document.createElement("style");
+        off.id = "unhinted";
+        off.textContent = "* { will-change: auto !important; }";
+        document.body.append(off);
+      },
+      place(id, where) { roots[id].section.style.marginTop = { offscreen: "200000px", below: innerHeight + "px" }[where] ?? ""; },
+      hide(ids, on) { for (const id of ids) roots[id].section.style.display = on ? "none" : ""; },
+      page(state) {
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+        document.dispatchEvent(new Event("visibilitychange"));
+      },
+      subscriptions: () => ({ store: listeners.size, resources: resources.size }),
+    };
+  ` },
+  bundle: true,
+  write: false,
+  jsx: "automatic",
+  loader: { ".css": "text" },
+  nodePaths: [join(import.meta.dirname, "node_modules")],
+  alias: { "@infinitary/ui": "./ui.jsx", react: "./node_modules/react" },
+  define: { "process.env.NODE_ENV": '"production"' },
+});
+
+const browser = await chromium.launch();
+try {
+  const page = await browser.newPage({ viewport: { width: 1200, height: 900 }, deviceScaleFactor: 2, offline: true });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.setContent('<main id="root"></main>');
+  await page.addScriptTag({ content: bundle.outputFiles[0].text });
+
+  const cdp = await page.context().newCDPSession(page);
+  let layers = [];
+  let step;
+  let trees = [];
+  // Chromium counts in each layer how often it has painted that layer's content again. Every tree it sends during a
+  // step is read, so a layer that appears or paints only for a moment is still caught.
+  cdp.on("LayerTree.layerTreeDidChange", (event) => {
+    if (!event.layers) return;
+    layers = event.layers;
+    trees.push(layers);
+    if (!step) return;
+    for (const layer of layers) {
+      if (!step.counts.has(layer.layerId) || layer.paintCount > step.counts.get(layer.layerId)) step.seen.set(layer.layerId, layer);
+    }
+  });
+  await cdp.send("DOM.enable");
+  await cdp.send("LayerTree.enable");
+
+  // Long enough for a saved change to be read and drawn, and for the visibility observer to answer a moved surface.
+  const settle = () => page.evaluate(async () => {
+    for (let i = 0; i < 6; i++) await new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+  });
+
+  /** What a layer draws in a panel, such as "list RAM" for a total or "rail button.hrq-wait-row"; else "page". */
+  async function layerName(layer) {
+    if (!layer.backendNodeId) return "page";
+    try {
+      const { object } = await cdp.send("DOM.resolveNode", { backendNodeId: layer.backendNodeId });
+      const { result } = await cdp.send("Runtime.callFunctionOn", { objectId: object.objectId, returnByValue: true,
+        functionDeclaration: `function () {
+          const element = this.closest ? this : this.parentElement;
+          const panel = element?.closest("article");
+          if (!panel) return "page";
+          return panel.id + " " + (element.matches(".hrq-tot-pair b") ? element.previousElementSibling.textContent
+            : element.localName + "." + [...element.classList].join("."));
+        }` });
+      return result.value;
+    } catch {
+      return "page";
+    }
+  }
+  /** Every layer the panels hold, painted or idle. */
+  const panelLayers = async (tree = layers) => (await Promise.all(tree.map(layerName))).filter((name) => name !== "page").sort();
+
+  const shown = () => page.evaluate(() => [...document.querySelectorAll(".hrq-tot-pair b")].map((b) => b.textContent));
+  const readings = [{ idle: 0.5, used: 10.2 * 2 ** 30 }, { idle: 0.35, used: 11.4 * 2 ** 30 }];
+  let sent = 0;
+  /** What Chromium paints or adds for one computer reading that changes every CPU and RAM number on screen. */
+  async function repaintedBy(reading) {
+    const before = await shown();
+    step = { counts: new Map(layers.map((layer) => [layer.layerId, layer.paintCount])), seen: new Map() };
+    await page.evaluate((next) => lab.read(next), reading);
+    await settle();
+    const painted = [...step.seen.values()];
+    step = undefined;
+    const after = await shown();
+    assert.ok(after.length && after.every((text, i) => text !== before[i]), `every total changes: ${before} -> ${after}`);
+    return { names: [...new Set(await Promise.all(painted.map(layerName)))].sort(), before, after };
+  }
+  /** Four readings that keep each number's width, the first being the first one after whatever changed before. */
+  async function repaintedByReadings() {
+    await page.mouse.move(0, 0);
+    await settle();
+    const each = [];
+    for (let i = 0; i < 4; i++) each.push((await repaintedBy(readings[sent++ % 2])).names);
+    return each;
+  }
+
+  /** The panels hold exactly these layers, and the hint adds no layer anywhere else. */
+  async function expectLayers(names, state) {
+    await settle();
+    assert.deepEqual(await panelLayers(), names, `${state}: one layer per total on screen`);
+    if (!names.length) return;
+    const hinted = layers.length;
+    await page.evaluate(() => lab.unhinted(true));
+    await settle();
+    assert.deepEqual(await panelLayers(), [], `${state}: no panel layers without the hint`);
+    assert.equal(layers.length, hinted - names.length, `${state}: the hint adds the total layers only`);
+    await page.evaluate(() => lab.unhinted(false));
+    await settle();
+  }
+
+  const rail = ["rail CPU", "rail RAM"];
+  const both = ["list CPU", "list RAM", ...rail];
+  async function expectTotalsOnly(names, state) {
+    const each = await repaintedByReadings();
+    assert.deepEqual(each, each.map(() => names), `${state}: each reading repaints those layers only`);
+    await expectLayers(names, state);
+    console.log(`${state}: each reading repainted ${names.length} numbers and nothing else (${names.join(", ")}).`);
+  }
+
+  // 9.6 processors and 9.9 GB against 10.2 and 10.0: every number gains a digit one way and loses it the other.
+  const narrow = { idle: 0.2, used: 9.9 * 2 ** 30 };
+  const wide = { idle: 0.15, used: 10 * 2 ** 30 };
+  async function expectWidthChange(names, state) {
+    await page.evaluate((next) => lab.read(next), narrow);
+    await settle();
+    for (const reading of [wide, narrow]) {
+      const painted = await repaintedBy(reading);
+      assert.ok(painted.after.every((text, i) => text.length !== painted.before[i].length), `every width changes: ${painted.after}`);
+      assert.deepEqual(painted.names.filter((name) => name !== "page"), names, `${state}: a new width repaints no other layer`);
+      assert.deepEqual(await panelLayers(), names, `${state}: a new width keeps the same layers`);
+    }
+    const same = await repaintedBy({ idle: 0.25, used: 8.8 * 2 ** 30 });
+    assert.deepEqual(same.names, names, `${state}: the next reading of the same width repaints the numbers alone`);
+    await page.evaluate((next) => lab.read(next), readings[(sent - 1) % 2]);
+    console.log(`${state}: gaining and losing a digit kept the same ${names.length} layers.`);
+  }
+
+  // The rail alone, then the full list opened beside it, closed and opened again.
+  for (const waits of [50, 500]) {
+    await page.evaluate((n) => lab.waits(n), waits);
+    await page.evaluate(() => lab.draw("rail"));
+    await page.waitForFunction((n) => document.querySelectorAll("#rail .hrq-wait-row").length === n, waits);
+    await settle();
+    await expectTotalsOnly(rail, `${waits} waiting, rail only`);
+    await expectWidthChange(rail, `${waits} waiting, rail only`);
+    for (const state of ["full list open", "full list opened again"]) {
+      await page.evaluate(() => lab.draw("list"));
+      await page.waitForFunction((n) => document.querySelectorAll("#list .hrq-wait-row").length === n, waits);
+      await settle();
+      await expectTotalsOnly(both, `${waits} waiting, ${state}`);
+      await expectWidthChange(both, `${waits} waiting, ${state}`);
+      await page.evaluate(() => lab.close("list"));
+      await settle();
+      await expectTotalsOnly(rail, `${waits} waiting, full list closed`);
+      await expectWidthChange(rail, `${waits} waiting, full list closed`);
+    }
+  }
+
+  // Short lists keep the page's own painting and take no layer.
+  await page.evaluate(() => lab.draw("list"));
+  for (const waits of [5, 49]) {
+    await page.evaluate((n) => lab.waits(n), waits);
+    await page.waitForFunction((n) => ["rail", "list"].every((id) => document.querySelectorAll(`#${id} .hrq-wait-row`).length === n), waits);
+    await expectLayers([], `${waits} waiting`);
+    const each = await repaintedByReadings();
+    assert.deepEqual(each, each.map(() => ["page"]), `${waits} waiting: the page repaints`);
+    console.log(`${waits} waiting: no layers.`);
+  }
+
+  // Bounded check: a number has its own layer exactly when its surface draws Room map, shows the computer total and
+  // the waiting list, that list has 50 or more runs, the page is shown and the rail is unfolded. Scrolled far off screen
+  // it is the browser that makes no layer. Every view, total choice and waiting choice at 0, 49, 50 and 51 waits, on both surfaces, each
+  // seen, far off screen, on a hidden page and, for the rail, folded. Each state reads the layers Chromium holds.
+  const views = ["room", "tiles", "timeline", "table"];
+  const scopes = ["computer", "running", "off"];
+  const lengths = [{ waits: 0, long: false }, { waits: 49, long: false }, { waits: 50, long: true }, { waits: 51, long: true }];
+  const places = {
+    seen: { rail: true, list: true, apply: async () => {} },
+    "rail scrolled away": { rail: false, list: true, apply: () => page.evaluate(() => lab.place("rail", "offscreen")) },
+    "list scrolled away": { rail: true, list: false, apply: () => page.evaluate(() => lab.place("list", "offscreen")) },
+    "page hidden": { rail: false, list: false, apply: () => page.evaluate(() => lab.page("hidden")) },
+    "rail folded": { rail: false, list: true, apply: () => page.evaluate(() => lab.draw("rail", true)) },
+  };
+  const restore = () => page.evaluate(() => {
+    lab.place("rail", "");
+    lab.place("list", "");
+    lab.page("visible");
+    lab.draw("rail", false);
+  });
+  let cases = 0;
+  for (const { waits, long } of lengths) {
+    await page.evaluate((n) => lab.waits(n), waits);
+    for (const view of views) {
+      await page.evaluate((next) => lab.view(next), view);
+      for (const totalScope of scopes) {
+        // The two surfaces take opposite waiting choices too, so neither can borrow the other's.
+        for (const [railWaiting, listWaiting] of [[true, true], [false, false], [true, false], [false, true]]) {
+          await page.evaluate(({ totalScope, railWaiting, listWaiting }) => Promise.all([
+            lab.display("rail", { totalScope, showWaiting: railWaiting }),
+            lab.display("list", { totalScope, showWaiting: listWaiting }),
+          ]), { totalScope, railWaiting, listWaiting });
+          for (const [place, visible] of Object.entries(places)) {
+            await restore();
+            await visible.apply();
+            const state = `${waits} waiting, ${view}, ${totalScope} total, waiting ${railWaiting}/${listWaiting}, ${place}`;
+            const totals = (id, showWaiting) =>
+              view === "room" && totalScope === "computer" && showWaiting && long && visible[id] ? [`${id} CPU`, `${id} RAM`] : [];
+            await expectLayers([...totals("list", listWaiting), ...totals("rail", railWaiting)], state);
+            if (totalScope === "running") {
+              // Running-only totals must be numbers here, or their having no layer would prove nothing.
+              for (const id of ["rail", "list"].filter((surface) => visible[surface])) {
+                await page.waitForFunction((surface) => {
+                  const numbers = [...document.querySelectorAll(`#${surface} .hrq-tot-pair b`)];
+                  return numbers.length === 2 && numbers.every((b) => b.textContent !== "—");
+                }, id);
+              }
+              await expectLayers([], `${state}, numeric`);
+            }
+            cases++;
+          }
+        }
+      }
+    }
+  }
+  console.log(`${cases} view, total, waiting, length and visibility states on both surfaces held the expected layers.`);
+
+  // Scrolled out of view but near, a surface keeps its layers; only far away, as above, does Chromium drop them.
+  await restore();
+  await page.evaluate(() => Promise.all([lab.view("room"), lab.display("rail", {}), lab.display("list", {})]));
+  await page.evaluate(() => lab.waits(50));
+  for (const [id, other] of [["rail", "list"], ["list", "rail"]]) {
+    await page.evaluate((hidden) => lab.hide([hidden], true), other);
+    await page.evaluate((surface) => lab.place(surface, "below"), id);
+    await settle();
+    assert.ok(await page.evaluate((surface) => document.getElementById(surface).getBoundingClientRect().top >= innerHeight, id),
+      `${id} is wholly below the screen`);
+    await expectLayers([`${id} CPU`, `${id} RAM`], `${id} just below the screen`);
+    await page.evaluate((hidden) => lab.hide([hidden], false), other);
+    await restore();
+  }
+  console.log("A rail and a full list just below the screen kept their layers.");
+
+  // Shrinking, hiding, losing the reading and closing drop the layers; each way back restores them.
+  await restore();
+  await page.evaluate(() => Promise.all([lab.view("room"), lab.display("rail", {}), lab.display("list", {})]));
+  let subscriptions;
+  for (let cycle = 0; cycle < 6; cycle++) {
+    await page.evaluate((n) => lab.waits(n), 500);
+    await expectLayers(both, "long");
+    subscriptions ??= await page.evaluate(() => lab.subscriptions());
+    await page.evaluate(() => lab.waits(5));
+    await expectLayers([], "shrunk");
+    await page.evaluate(() => lab.waits(500));
+    await expectLayers(both, "long again");
+    await page.evaluate(() => lab.page("hidden"));
+    await expectLayers([], "hidden");
+    await page.evaluate(() => lab.page("visible"));
+    await expectLayers(both, "restored");
+    await page.evaluate(() => lab.read({ status: "stale" }));
+    await expectLayers([], "no computer reading");
+    await page.evaluate(() => lab.read({ status: "fresh" }));
+    await expectLayers(both, "reading back");
+    await page.evaluate(() => lab.close("list"));
+    await expectLayers(rail, "list closed");
+    await page.evaluate(() => lab.draw("list"));
+    await expectLayers(both, "list reopened");
+    assert.deepEqual(await page.evaluate(() => lab.subscriptions()), subscriptions, "no added subscriptions");
+  }
+  // The first layer tree after a return is the one its first frame made. Layers added after that frame would be missing.
+  await page.evaluate(() => lab.hide(["rail", "list"], true));
+  await expectLayers([], "put away");
+  trees = [];
+  await page.evaluate(() => lab.hide(["rail", "list"], false));
+  await settle();
+  assert.deepEqual(await panelLayers(trees[0]), both, "a returning surface is layered in its first frame");
+
+  await page.evaluate(() => { lab.close("list"); lab.close("rail"); });
+  await expectLayers([], "unmounted");
+  assert.deepEqual(await page.evaluate(() => lab.subscriptions()), { store: 0, resources: 0 });
+  assert.deepEqual(errors, []);
+  console.log("6 shrink, hide, stale, close and reopen cycles kept layers and subscriptions bounded.");
+} finally {
+  await browser.close();
+}
