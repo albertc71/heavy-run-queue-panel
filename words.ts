@@ -197,10 +197,13 @@ const LONG_WAITS = 50;
 /**
  * Whether a surface gives its computer totals their own browser layers, so a new reading repaints the two numbers
  * instead of the whole surface. A number that changes width moves the text beside it and repaints that too. Each
- * layer holds graphics memory, so only a Room map that is on screen with a long waiting list takes them.
+ * layer holds graphics memory, so only a Room map with a long waiting list takes them, while its page is shown and the
+ * rail is unfolded. Whether it is scrolled into view is left out: that is known only after the first paint, and adding
+ * layers then painted the whole surface once more, 8 ms at 100 waits and 12 ms at 500 on every return to view. The
+ * browser makes no layer for content far off screen.
  */
-export function layersTotals(mode: ViewMode, display: SurfaceDisplaySetting, waiting: number, seen: boolean): boolean {
-  return seen && mode === "room" && display.showWaiting && waiting >= LONG_WAITS;
+export function layersTotals(mode: ViewMode, display: SurfaceDisplaySetting, waiting: number, shown: boolean): boolean {
+  return shown && mode === "room" && display.showWaiting && waiting >= LONG_WAITS;
 }
 
 /** Earlier clocks saved milliseconds. Keep new values in seconds to avoid rounding or overflowing on save. */

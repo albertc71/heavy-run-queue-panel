@@ -5,6 +5,7 @@ import { chromium } from "playwright";
 
 // Asked for: on long Room maps a new computer reading repaints only the changing CPU and RAM numbers, two on the rail
 // and four while the full list is open too, with no layers on short, hidden, turned-off or closed states.
+// A surface coming back into view already has its layers, so returning costs no second paint of the whole surface.
 // Chosen: today's spacing stays, so a number that gains or loses a digit may also repaint the text it moves.
 // Drives the real rail and full list, and reads from Chromium which layers exist and which of them it repaints.
 const bundle = await build({
@@ -85,6 +86,7 @@ const bundle = await build({
         document.body.append(off);
       },
       place(id, where) { roots[id].section.style.marginTop = where === "offscreen" ? "200000px" : ""; },
+      hide(ids, on) { for (const id of ids) roots[id].section.style.display = on ? "none" : ""; },
       page(state) {
         Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
         document.dispatchEvent(new Event("visibilitychange"));
@@ -249,9 +251,9 @@ try {
   }
 
   // Bounded check: a number has its own layer exactly when its surface draws Room map, shows the computer total and
-  // the waiting list, that list has 50 or more runs and the surface can be seen. Every view, total choice and waiting
-  // choice at 0, 49, 50 and 51 waits, on both surfaces, each seen, scrolled away, on a hidden page and, for the rail,
-  // folded. Each state reads the layers Chromium holds.
+  // the waiting list, that list has 50 or more runs and the surface can be seen; far off screen it is the browser that
+  // makes no layer. Every view, total choice and waiting choice at 0, 49, 50 and 51 waits, on both surfaces, each
+  // seen, far off screen, on a hidden page and, for the rail, folded. Each state reads the layers Chromium holds.
   const views = ["room", "tiles", "timeline", "table"];
   const scopes = ["computer", "running", "off"];
   const lengths = [{ waits: 0, long: false }, { waits: 49, long: false }, { waits: 50, long: true }, { waits: 51, long: true }];
@@ -331,6 +333,17 @@ try {
     await expectLayers(both, "list reopened");
     assert.deepEqual(await page.evaluate(() => lab.subscriptions()), subscriptions, "no added subscriptions");
   }
+  // A surface put away and brought back has its layers in its first paint; adding them afterwards would paint the
+  // whole surface a second time.
+  await page.evaluate(() => lab.hide(["rail", "list"], true));
+  await settle();
+  const atFirstPaint = await page.evaluate(() => {
+    lab.hide(["rail", "list"], false);
+    return [...document.querySelectorAll(".hrq-tot-pair b")].map((b) => getComputedStyle(b).willChange);
+  });
+  assert.deepEqual(atFirstPaint, Array(4).fill("transform"), "a returning surface is layered before it is painted");
+  await settle();
+
   await page.evaluate(() => { lab.close("list"); lab.close("rail"); });
   await expectLayers([], "unmounted");
   assert.deepEqual(await page.evaluate(() => lab.subscriptions()), { store: 0, resources: 0 });

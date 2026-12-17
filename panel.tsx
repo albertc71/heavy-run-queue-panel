@@ -258,7 +258,8 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point }
   const host = useMemo(() => ({ invoke, reads, point }), [invoke, reads, point]);
 
   const root = useRef<HTMLDivElement>(null);
-  const seen = useSurfaceVisible(root) && !rail?.collapsed;
+  const surface = useSurfaceVisible(root);
+  const seen = surface.seen && !rail?.collapsed;
   // Readings are asked for while the rail can be seen and shows a live run. The server measures every run still
   // holding its place, so ended runs get readings while a live one is shown beside them, and none without one.
   const liveUsage = useLiveUsage(invoke, !unreadable && live.length > 0 && seen);
@@ -294,7 +295,7 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point }
   useEffect(() => () => summarize?.(null), [summarize]);
 
   const openLine = () => void cards.emit({ id: CARD_ID, view: "line", title: CARD_TITLE, width: "wide" });
-  const layeredTotals = layersTotals(mode, display, waiting.length, seen);
+  const layeredTotals = layersTotals(mode, display, waiting.length, surface.pageShown && !rail?.collapsed);
   const waitingTasks = useMemo(() => mode === "table" ? byTask(waiting).length : 0, [mode, waiting]);
   const stale = line && !unreadable ? staleLabel(line.at, now) : undefined;
   const menus = useHeaderMenus(asks, root);
