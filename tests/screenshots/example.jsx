@@ -88,6 +88,7 @@ const reads = {
 async function invoke(name) {
   if (name === "read") return line;
   if (name === "usage") return liveUsage;
+  if (name === "supported") return true;
   throw new Error(`Unexpected command: ${name}`);
 }
 

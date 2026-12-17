@@ -70,8 +70,9 @@ test("an unchanged line under a minute old is not saved again", () => {
 });
 
 // Asked for: each running run's real CPU and memory, never stale numbers shown as current; one malformed run in a
-// reply must not stop the other runs drawing on either surface.
-test("a usage reply keeps each fresh, well-formed run and trend and drops only the malformed ones", () => {
+// reply must not stop the other runs drawing on either surface. A run's reading is the reply's own, so it can never
+// outlive the reply it came in.
+test("a usage reply keeps each well-formed run of its own time and each trend, and drops only the others", () => {
   const now = Date.parse("2026-01-15T12:00:00.000Z");
   const at = now - 1_200;
   const GB = 2 ** 30;
@@ -85,6 +86,7 @@ test("a usage reply keeps each fresh, well-formed run and trend and drops only t
       good,
       firstReading,
       stale: { ...good, at: now - 6_000 },
+      earlier: { ...good, at: at - 1 },
       ahead: { ...good, at: now + 1_000 },
       negative: { ...good, cpu: -0.5 },
       noWindow: { ...good, windowMs: null },

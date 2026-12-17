@@ -13,6 +13,7 @@ import {
   useDisplaySettings,
   useLine,
   useLiveUsage,
+  useReadingsSupported,
   useSurfaceVisible,
   useTasks,
   useViewSetting,
@@ -100,7 +101,7 @@ function Heading({ name, count, order, time }: { name: string; count: number; or
   );
 }
 
-function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, display, liveUsage, host, rootRef }: {
+function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, display, liveUsage, supported, host, rootRef }: {
   runs: Run[];
   tasks: Map<string, TaskInfo>;
   asks: Map<string, Target>;
@@ -109,6 +110,7 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
   computer: ComputerResources | null;
   display: SurfaceDisplaySetting;
   liveUsage: LiveUsage | null;
+  supported: boolean;
   host: Host;
   rootRef: RefObject<HTMLDivElement | null>;
 }) {
@@ -117,7 +119,6 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
   const { keysByRun, runsByKey } = mapRunKeys(runs);
   const areaRef = useRef<HTMLDivElement>(null);
 
-  const supported = liveUsage === null ? true : liveUsage.supported;
   const usageByRun = liveUsage?.runs ?? {};
   const historyByRun = liveUsage?.history ?? {};
   const nowAt = liveUsage?.at ?? readAt;
@@ -283,9 +284,11 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
   const { live, waiting } = sections(runs);
 
   const cardRoot = useRef<HTMLDivElement>(null);
-  // Ended runs' programs have exited, so only live ones are sampled, and only while the card can be seen.
+  // Readings are asked for while the card can be seen and shows a live run. The server measures every run still
+  // holding its place, so ended runs get readings while a live one is shown beside them, and none without one.
   const seen = useSurfaceVisible(cardRoot);
   const liveUsage = useLiveUsage(invoke, !unreadable && live.length > 0 && seen);
+  const supported = useReadingsSupported(invoke, liveUsage);
   const computer = useComputerResources(
     reads,
     !unreadable && runs.length > 0 && (mode === "room" || display.totalScope === "computer"),
@@ -436,6 +439,7 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
           computer={computer}
           display={display}
           liveUsage={liveUsage}
+          supported={supported}
           host={{ invoke, reads, point }}
           rootRef={cardRoot}
         />
@@ -451,6 +455,7 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
           point={point}
           display={display}
           liveUsage={liveUsage}
+          supported={supported}
           computer={computer}
           asks={asks}
           askHost={{ invoke, reads, point }}

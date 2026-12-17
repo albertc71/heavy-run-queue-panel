@@ -16,6 +16,7 @@ import {
   useDisplaySettings,
   useLine,
   useLiveUsage,
+  useReadingsSupported,
   useSurfaceVisible,
   useTasks,
   useViewSetting,
@@ -87,7 +88,7 @@ function TaskRow({ group, task, tone, now, showName, open }: {
   );
 }
 
-function RailTable({ runs, tasks, now, readAt, computer: headerComputer, display, liveUsage, reads, point, menuOpen, rootRef }: {
+function RailTable({ runs, tasks, now, readAt, computer: headerComputer, display, liveUsage, supported, reads, point, menuOpen, rootRef }: {
   runs: Run[];
   tasks: Map<string, TaskInfo>;
   now: number;
@@ -95,6 +96,7 @@ function RailTable({ runs, tasks, now, readAt, computer: headerComputer, display
   computer: ComputerResources | null;
   display: SurfaceDisplaySetting;
   liveUsage: LiveUsage | null;
+  supported: boolean;
   reads: PanelProps["reads"];
   point: PanelProps["point"];
   menuOpen: boolean;
@@ -105,7 +107,6 @@ function RailTable({ runs, tasks, now, readAt, computer: headerComputer, display
   const { keysByRun, runsByKey } = mapRunKeys(runs);
   const areaRef = useRef<HTMLDivElement>(null);
 
-  const supported = liveUsage === null ? true : liveUsage.supported;
   const usageByRun = liveUsage?.runs ?? {};
   const historyByRun = liveUsage?.history ?? {};
   const nowAt = liveUsage?.at ?? readAt;
@@ -125,37 +126,27 @@ function RailTable({ runs, tasks, now, readAt, computer: headerComputer, display
   const queue = byTask(waiting);
   const renderRunningGroups = (groups: Group[], tone: "ok" | "idle") => groups.map((group) => {
     const task = tasks.get(group.taskId);
-    const key = task?.key || CLOSED_TASK;
-    const title = shortName(task);
-    const closed = task?.status === "done" || task?.status === "dropped";
-    const open = task && (() => void point.openTask(task.id));
     return (
-      <div key={`${tone}-${group.taskId}`} className={tone === "idle" ? "hrq-tbl-grp hrq-ended" : "hrq-tbl-grp"}>
-        <div className="hrq-row">
-          <span className="hrq-mark" onClick={open}>{task && <PriorityMark task={task} />}</span>
-          <button
-            type="button"
-            className="hrq-run"
-            disabled={!open}
-            onClick={open}
-          >
-            <StatusDot tone={tone} label={tone} />
-            <span />
-            <span className="hrq-key">{key}</span>
-            <span className="hrq-title">{display.showNames ? title : ""}</span>
-            <span className="hrq-time">{tone === "idle" ? ENDED : rowAge(group.runs, now)}{closed ? ` ${CLOSED}` : ""}</span>
-          </button>
-        </div>
+      <div key={`${tone}-${group.taskId}`} className="hrq-tbl-grp">
+        <TaskRow
+          group={group}
+          task={task}
+          tone={tone}
+          now={now}
+          showName={display.showNames}
+          open={task && (() => void point.openTask(task.id))}
+        />
         {group.runs.map((run) => {
           const blockKey = keysByRun.get(run)!;
           const usage = run.id ? usageByRun[run.id] : undefined;
           const points = run.id ? historyByRun[run.id] : undefined;
           const lit = activeKey === blockKey;
+          // TaskRow dims an ended task's own row; each of its runs is dimmed here, so nothing is dimmed twice.
           return (
             <button
               key={blockKey}
               type="button"
-              className={`hrq-tbl-use${display.runDisplay === "compact" ? " is-compact" : ""}${lit ? " lit" : ""}`}
+              className={`hrq-tbl-use${display.runDisplay === "compact" ? " is-compact" : ""}${tone === "idle" ? " hrq-ended" : ""}${lit ? " lit" : ""}`}
               aria-label={runAriaLabel(run, task, now, usage, supported)}
               {...blockHandlers(blockKey)}
             >
@@ -245,8 +236,10 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point }
 
   const root = useRef<HTMLDivElement>(null);
   const seen = useSurfaceVisible(root) && !rail?.collapsed;
-  // Ended runs' programs have exited, so only live ones are sampled, and only while the rail can be seen.
+  // Readings are asked for while the rail can be seen and shows a live run. The server measures every run still
+  // holding its place, so ended runs get readings while a live one is shown beside them, and none without one.
   const liveUsage = useLiveUsage(invoke, !unreadable && live.length > 0 && seen);
+  const supported = useReadingsSupported(invoke, liveUsage);
   const computer = useComputerResources(
     reads,
     !unreadable && runs.length > 0 && (mode === "room" || display.totalScope === "computer"),
@@ -313,6 +306,7 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point }
             computer={computer}
             display={display}
             liveUsage={liveUsage}
+            supported={supported}
             reads={reads}
             point={point}
             menuOpen={menus.menuOpen}
@@ -333,6 +327,7 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point }
             point={point}
             display={display}
             liveUsage={liveUsage}
+            supported={supported}
             computer={computer}
             menuOpen={menus.menuOpen}
             rootRef={root}

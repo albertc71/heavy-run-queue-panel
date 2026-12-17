@@ -5,7 +5,7 @@ import { homedir, platform } from "node:os";
 import { join } from "node:path";
 import { withJournal } from "./journal.ts";
 import { LINE_KEY, type Reading, type Run, asRuns, keptReading } from "./line.ts";
-import { type HeldIdentity, asHeldIdentities, createUsageSampler } from "./proc-usage.ts";
+import { type HeldIdentity, asHeldIdentities, createUsageSampler, readingsSupported } from "./proc-usage.ts";
 import { DEFAULT_SECONDS, PACE_KEY, paceSeconds } from "./words.ts";
 
 /** Infinitary's data folder: INFINITARY_DATA when set, else this system's own place for it. */
@@ -144,6 +144,7 @@ const usageSampler = createUsageSampler({ readHolds: readRunningIdentities });
 export const actions = {
   read: (_input: unknown, context: ServerContext) => read(context),
   usage: () => usageSampler.sample(),
+  supported: () => readingsSupported(),
   pace: async (input: unknown, context: ServerContext) => {
     const seconds = paceSeconds(input);
     if (seconds === undefined) throw new Error("Enter a number of seconds above 0.");

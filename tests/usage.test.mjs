@@ -11,6 +11,9 @@ import { buildTrendShapes, computeRunningTotals, homeComputerResources } from ".
 // run's own process group, never inventing zeros, leaving gaps instead of invented history, and keeping 20 seconds.
 
 const GB = 2 ** 30;
+// Tests that read Linux's /proc, or this system's page size and clock tick, run only there.
+const LINUX_ONLY = process.platform !== "linux" && "reads Linux's /proc";
+const getconf = (name) => Number(execFileSync("getconf", [name], { encoding: "utf8" }));
 
 // Bounded check: running-only totals across every combination up to 4 runs and 5 states (781 cases).
 test("bounded check: running-only total sums live runs, withholds on any missing metric, and ignores waiting/ended", () => {
@@ -79,18 +82,23 @@ test("bounded check: running-only total sums live runs, withholds on any missing
  * hold's group, and only while that group is verifiably the hold's: its leader is seen with the saved birth stamp,
  * or, after the leader has gone, a member the previous pass verified is still in it. A reused leader number or a
  * leader in another group ends the run's readings. CPU counts only time spent in the group since the last pass,
- * so a process the last pass saw in another group withholds it, however young that process is.
+ * so a process the last pass saw in another group withholds it, however young that process is. Each process's CPU is
+ * its counters' change over the time between the two scans' readings of it, which a scan takes at different moments;
+ * one born since the last scan began counts from that moment, when its counters were zero.
  *
  * Every combination of the leader in two consecutive passes (5 x 5) and one child (7) is checked: 175 cases,
  * each beside a second run of the same task whose reading must not change.
  */
 const LEADERS = ["match", "reused", "other-group", "zombie", "absent"];
 const CHILDREN = ["steady", "no-cpu", "no-ram", "born-between", "joined-old", "joined-young", "exited"];
-const PREV = { ended: 1_000, beganWall: 10_000 };
-const CURR = { ended: 3_000, beganWall: 12_000 };
+const PREV = { began: 0, beganWall: 10_000 };
+const CURR = { began: 2_000, beganWall: 12_000 };
+// When each scan read each process: the leader early in both scans, the child late in the first and early in the
+// second, so the leader's counters are 2 s apart and the child's 1 s.
+const SEEN = { leader: { prev: 100, curr: 2_100 }, child: { prev: 1_200, curr: 2_200 }, other: { prev: 600, curr: 2_600 } };
 
 function leaderRow(state, pass) {
-  const base = { pid: 100, group: 100, started: "linux:500", cpuMs: pass === "prev" ? 100 : 300, residentBytes: 1000 };
+  const base = { pid: 100, group: 100, started: "linux:500", seenAt: SEEN.leader[pass], cpuMs: pass === "prev" ? 100 : 300, residentBytes: 1000 };
   if (state === "match") return base;
   if (state === "reused") return { ...base, started: "linux:999" };
   if (state === "other-group") return { ...base, group: 888 };
@@ -101,7 +109,7 @@ function leaderRow(state, pass) {
 const young = { started: "linux:1005", bornMs: PREV.beganWall + 50 };
 
 function childRow(state, pass) {
-  const base = { pid: 101, group: 100, started: "linux:550", bornMs: 5_500 };
+  const base = { pid: 101, group: 100, started: "linux:550", seenAt: SEEN.child[pass], bornMs: 5_500 };
   if (pass === "prev") {
     if (state === "born-between") return null;
     if (state === "joined-old") return { ...base, group: 999, cpuMs: 100, residentBytes: 1500 };
@@ -117,7 +125,7 @@ function childRow(state, pass) {
   return { ...base, cpuMs: 400, residentBytes: 2000 };
 }
 
-const otherRun = (pass) => ({ pid: 200, group: 200, started: "linux:600", cpuMs: pass === "prev" ? 50 : 550, residentBytes: 7000 });
+const otherRun = (pass) => ({ pid: 200, group: 200, started: "linux:600", seenAt: SEEN.other[pass], cpuMs: pass === "prev" ? 50 : 550, residentBytes: 7000 });
 
 function rows(leader, child, pass) {
   return [leaderRow(leader, pass), childRow(child, pass), otherRun(pass)].filter(Boolean);
@@ -138,17 +146,20 @@ function expectedFirstRun(leader1, leader2, child) {
   const members = [];
   if (leader2 === "match") {
     // The leader's CPU counts only if the last pass saw it in this group under the same stamp.
-    members.push({ ram: 1000, cpuMs: seen(leader1) ? 200 : null });
+    members.push({ ram: 1000, cpuMs: seen(leader1) ? 200 : null, spanMs: SEEN.leader.curr - SEEN.leader.prev });
   }
   if (childLivesNow) {
     const ram = child === "no-ram" ? null : 2000;
     const cpuMs = child === "no-cpu" || joined ? null : child === "born-between" ? 400 : 300;
-    members.push({ ram, cpuMs });
+    const spanMs = SEEN.child.curr - (child === "born-between" ? PREV.began : SEEN.child.prev);
+    members.push({ ram, cpuMs, spanMs });
   }
   if (members.length === 0) return none;
   const memoryBytes = members.some((m) => m.ram === null) ? null : members.reduce((sum, m) => sum + m.ram, 0);
-  const cpu = members.some((m) => m.cpuMs === null) ? null : members.reduce((sum, m) => sum + m.cpuMs, 0) / 2000;
-  return { cpu, windowMs: cpu === null ? null : 2000, memoryBytes, at: CURR.beganWall };
+  if (members.some((m) => m.cpuMs === null)) return { cpu: null, windowMs: null, memoryBytes, at: CURR.beganWall };
+  // Processors in use, to the hundredth, over the longest of the members' spans.
+  const cpu = Math.round(members.reduce((sum, m) => sum + m.cpuMs / m.spanMs, 0) * 100) / 100;
+  return { cpu, windowMs: Math.max(...members.map((m) => m.spanMs)), memoryBytes, at: CURR.beganWall };
 }
 
 test("bounded check: a run counts only its verified group's living processes and never invents a reading", () => {
@@ -182,27 +193,38 @@ test("bounded check: a run counts only its verified group's living processes and
 
 /*
  * A /proc built from this test process's own stat line, renumbered into one process group with each process's own
- * resident pages, so every field the scan reads keeps the format Linux writes. Each process's statm describes the
- * process that took its number after the scan read stat, as when a process exits and its number is reused at once.
- * Each read moves the scan's clock by readMs; reads counts them.
+ * resident pages and CPU ticks, so every field the scan reads keeps the format Linux writes. Each process's statm
+ * describes the process that took its number after the scan read stat, as when a process exits and its number is
+ * reused at once. The scan's clock starts at startAt, reading /proc/uptime moves it by uptimeMs and each other read
+ * moves it by readMs, except that a process given seenAt is read on a later turn, at that moment. reads counts the
+ * process reads and lists the listings.
  */
-const PAGE_SIZE = Number(execFileSync("getconf", ["PAGESIZE"], { encoding: "utf8" }));
-
-function recordedProc(processes, readMs = 0) {
+function recordedProc(processes, { readMs = 0, startAt = 0, uptimeMs = 0 } = {}) {
   const ownStat = readFileSync("/proc/self/stat", "utf8").trim();
   const uptime = readFileSync("/proc/uptime", "utf8");
   const name = ownStat.slice(ownStat.indexOf("("), ownStat.lastIndexOf(")") + 1);
   const fields = ownStat.slice(ownStat.lastIndexOf(")") + 2).split(" ");
-  let time = 0;
+  let time = startAt;
   let reads = 0;
+  let lists = 0;
   const source = {
-    list: async () => [...processes.map((p) => String(p.pid)), "self", "uptime", "meminfo"],
+    list: async () => {
+      lists++;
+      return [...processes.map((p) => String(p.pid)), "self", "uptime", "meminfo"];
+    },
     read: async (path) => {
-      if (path === "/proc/uptime") return uptime;
-      time += readMs;
+      if (path === "/proc/uptime") {
+        time += uptimeMs;
+        return uptime;
+      }
       reads++;
       const [, pid, file] = /^\/proc\/(\d+)\/(stat|statm)$/.exec(path);
       const proc = processes.find((p) => String(p.pid) === pid);
+      if (proc?.seenAt === undefined) time += readMs;
+      else {
+        await new Promise((resolve) => setImmediate(resolve));
+        time = proc.seenAt;
+      }
       const failure = proc?.fails?.[file];
       if (!proc || failure === "ENOENT") throw Object.assign(new Error(`${path} is gone`), { code: "ENOENT" });
       if (failure === "EACCES") throw Object.assign(new Error(`${path} is not readable`), { code: "EACCES" });
@@ -211,6 +233,8 @@ function recordedProc(processes, readMs = 0) {
       // Fields are numbered from 1 as in proc(5); fields from 3 on follow the name.
       const own = [...fields];
       own[5 - 3] = String(proc.group);
+      own[14 - 3] = String(proc.ticks ?? 0);
+      own[15 - 3] = "0";
       own[22 - 3] = String(proc.start);
       own[24 - 3] = String(proc.pages);
       return `${proc.pid} ${name} ${own.join(" ")}\n`;
@@ -218,11 +242,11 @@ function recordedProc(processes, readMs = 0) {
     clock: () => time,
     wall: () => 50_000,
   };
-  return { source, reads: () => reads };
+  return { source, reads: () => reads, lists: () => lists };
 }
 
-test("a scan that cannot read a listed process, or takes over 1.5 s, withholds the reading instead of a partial sum", async () => {
-  if (process.platform !== "linux") return;
+test("a scan that cannot read a listed process, or takes over 1.5 s, withholds the reading instead of a partial sum", { skip: LINUX_ONLY }, async () => {
+  const PAGE_SIZE = getconf("PAGESIZE");
   const holds = [{ id: "h1", pid: 100, started: "linux:500" }];
   const leader = { pid: 100, group: 100, start: 500, pages: 1200 };
   const member = { pid: 101, group: 100, start: 550, pages: 3400 };
@@ -242,14 +266,33 @@ test("a scan that cannot read a listed process, or takes over 1.5 s, withholds t
     garbled: { member: { ...member, fails: { stat: "garbled" } }, quick: null },
   };
   for (const [name, outcome] of Object.entries(outcomes)) {
-    assert.equal(await memoryOf(recordedProc([leader, outcome.member], 700)), outcome.quick, `${name}, quick`);
-    assert.equal(await memoryOf(recordedProc([leader, outcome.member], 800)), null, `${name}, slow`);
+    assert.equal(await memoryOf(recordedProc([leader, outcome.member], { readMs: 700 })), outcome.quick, `${name}, quick`);
+    assert.equal(await memoryOf(recordedProc([leader, outcome.member], { readMs: 800 })), null, `${name}, slow`);
   }
 
   // Once the deadline has passed the scan issues no further reads: the third process is never read.
-  const slow = recordedProc([leader, member, { pid: 102, group: 100, start: 560, pages: 10 }], 800);
+  const slow = recordedProc([leader, member, { pid: 102, group: 100, start: 560, pages: 10 }], { readMs: 800 });
   assert.equal(await memoryOf(slow), null);
   assert.equal(slow.reads(), 2);
+  // A scan already past its deadline before listing processes lists and reads none.
+  const lateStart = recordedProc([leader, member], { uptimeMs: 1_600 });
+  assert.equal(await memoryOf(lateStart), null);
+  assert.deepEqual({ lists: lateStart.lists(), reads: lateStart.reads() }, { lists: 0, reads: 0 });
+});
+
+// Asked for: processors in use, one busy processor reading as 1. A scan reads processes one after another, so the
+// time between its two readings of one process is not the time between the two scans' ends.
+test("CPU is each process's counter change over the time between its own two readings, however long each scan took", { skip: LINUX_ONLY }, async () => {
+  const ticks = getconf("CLK_TCK");
+  const holds = [{ id: "h1", pid: 100, started: "linux:500" }];
+  // The leader keeps one processor busy and its child is idle. The first scan reads the leader at 0.1 s and the child
+  // at 1.4 s; the second begins at 2 s and reads them at 2.1 s and 2.2 s.
+  const leader = { pid: 100, group: 100, start: 500, pages: 10 };
+  const child = { pid: 101, group: 100, start: 550, pages: 10, ticks: 0 };
+  const first = await readLinuxProcPass(recordedProc([{ ...leader, ticks: 0, seenAt: 100 }, { ...child, seenAt: 1_400 }]).source);
+  const second = await readLinuxProcPass(recordedProc([{ ...leader, ticks: 2 * ticks, seenAt: 2_100 }, { ...child, seenAt: 2_200 }], { startAt: 2_000 }).source);
+  const { cpu, windowMs } = computeGroupUsage({ holds, pass: second, prevPass: first, at: 52_000, trust: new Map() }).h1;
+  assert.deepEqual({ cpu, windowMs }, { cpu: 1, windowMs: 2000 });
 });
 
 /*
@@ -318,8 +361,9 @@ test("property check: trends keep 20 s and break at missing readings and missed 
   assert.ok(joinsSeen > 1000 && breaksAtMissedSamples > 100);
 });
 
+/** A complete scan that began at `at` on both clocks and read every process then. */
 function procPass(at, rows) {
-  return { ended: at, beganWall: at, rows };
+  return { began: at, beganWall: at, rows: rows.map((row) => ({ ...row, seenAt: at })) };
 }
 
 test("sampler shares one scan between surfaces, skips idle and unsupported hosts, and keeps identities private", async () => {
@@ -361,6 +405,8 @@ test("sampler shares one scan between surfaces, skips idle and unsupported hosts
   assert.equal(procCalls, 3);
   assert.equal(next.runs.h1.cpu, 0.07); // 200 ms of CPU over 3,000 ms
   assert.equal(next.runs.h1.windowMs, 3000);
+  // Each run carries its reply's time, so a panel drops it with the reply.
+  assert.equal(next.runs.h1.at, next.at);
   const serialized = JSON.stringify(next);
   assert.equal(serialized.includes("linux:10"), false);
   assert.equal(serialized.includes("pid"), false);
@@ -440,10 +486,10 @@ test("sampler polled every 2 s starts a scan at each poll when scans take 1 s, s
     readHolds: async () => holds,
     readProcPass: async () => {
       scans++;
-      const beganWall = clock;
+      const began = clock;
       clock += 1000;
       // The run uses a quarter of one processor: 500 ms of CPU every 2 s.
-      return { beganWall, ended: clock, rows: [{ pid: 100, group: 100, started: "linux:10", cpuMs: scans * 500, residentBytes: 4096 }] };
+      return { began, beganWall: began, rows: [{ pid: 100, group: 100, started: "linux:10", seenAt: clock, cpuMs: scans * 500, residentBytes: 4096 }] };
     },
   });
 
@@ -465,9 +511,9 @@ test("sampler withholds CPU from a process born during the last pass in another 
   // Born 50 ms after the first pass began, so its birth time alone cannot place it before or after that pass.
   const child = (group, cpuMs) => ({ pid: 101, group, started: "linux:1005", bornMs: 10_050, cpuMs, residentBytes: 300 });
   const passes = [
-    { beganWall: 10_000, ended: 1_000, rows: [leader(100), child(999, 100)] },
-    { beganWall: 12_000, ended: 3_000, rows: [leader(300), child(100, 400)] },
-    { beganWall: 14_000, ended: 5_000, rows: [leader(500), child(100, 700)] },
+    procPass(10_000, [leader(100), child(999, 100)]),
+    procPass(12_000, [leader(300), child(100, 400)]),
+    procPass(14_000, [leader(500), child(100, 700)]),
   ];
   let clock = 10_000;
   const sampler = createUsageSampler({
@@ -487,27 +533,33 @@ test("sampler withholds CPU from a process born during the last pass in another 
   assert.deepEqual((await sampler.sample()).runs.h1, { cpu: 0.25, windowMs: 2000, memoryBytes: 400, at: 14_000 });
 });
 
-// A scan or request that waited for its stalled read would hang here, so the test fails after 5 s instead.
-test("sampler gives up on a scan at 1.5 s, starts no scan while its reads are pending, and forgets 20 s after a request that never finished", { timeout: 5_000 }, async (t) => {
+// A request that waited for a stalled read would hang here, so the test fails after 5 s instead.
+test("sampler gives up on a scan or a holds read at 1.5 s, starts none beside a stalled one, and a late answer starts nothing", { timeout: 5_000 }, async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const settle = () => new Promise((resolve) => setImmediate(resolve));
   const holds = [{ id: "h1", pid: 100, started: "linux:10" }];
   const leader = { pid: 100, group: 100, started: "linux:10", cpuMs: 10, residentBytes: 100 };
   const child = { pid: 101, group: 100, started: "linux:20", cpuMs: 10, residentBytes: 300 };
+  const none = (at) => ({ cpu: null, windowMs: null, memoryBytes: null, at });
+  const noRuns = (at) => ({ at, supported: true, runs: {}, history: {} });
   let clock = 10_000;
   let scans = 0;
+  let holdsReads = 0;
   let finishScan;
   let answerHolds;
   let holdsStall = false;
   const sampler = createUsageSampler({
     platform: () => "linux",
     now: () => clock,
-    readHolds: () => (holdsStall ? new Promise((resolve) => (answerHolds = resolve)) : Promise.resolve(holds)),
+    readHolds: () => {
+      holdsReads++;
+      return holdsStall ? new Promise((resolve) => (answerHolds = resolve)) : Promise.resolve(holds);
+    },
     readProcPass: () => {
       scans++;
       if (scans === 2) return new Promise((resolve) => (finishScan = resolve));
-      // The leader is seen by the first and third scans; it has exited by the fourth.
-      return Promise.resolve(procPass(clock, scans === 4 ? [child] : [leader, child]));
+      // The leader is seen by the first scan; it has exited by the third.
+      return Promise.resolve(procPass(clock, scans === 3 ? [child] : [leader, child]));
     },
   });
 
@@ -518,7 +570,7 @@ test("sampler gives up on a scan at 1.5 s, starts no scan while its reads are pe
   const stalled = sampler.sample();
   await settle();
   t.mock.timers.tick(1500);
-  assert.deepEqual((await stalled).runs.h1, { cpu: null, windowMs: null, memoryBytes: null, at: 12_000 });
+  assert.deepEqual((await stalled).runs.h1, none(12_000));
 
   // While those reads are still pending, no new scan starts beside them.
   clock += 2000;
@@ -527,19 +579,31 @@ test("sampler gives up on a scan at 1.5 s, starts no scan while its reads are pe
   finishScan(procPass(clock, [leader, child]));
   await settle();
 
-  // A request whose read of the running holds never answers still lets the 20 s retention run out.
+  // The read of the running holds never answers: at 1.5 s the request answers with no runs, and scans nothing.
   clock += 2000;
   holdsStall = true;
   const unanswered = sampler.sample();
   await settle();
-  t.mock.timers.tick(20_000);
-  // When it answers late, its scan sees the leader, but that cannot vouch for the group after the state was forgotten.
-  answerHolds(holds);
-  await unanswered;
-  holdsStall = false;
+  t.mock.timers.tick(1500);
+  assert.deepEqual(await unanswered, noRuns(16_000));
+  // While it is still pending, the next request reads nothing beside it.
   clock += 2000;
-  // The leader has gone: with nothing kept, its child alone cannot show the group is still this run's.
-  assert.deepEqual((await sampler.sample()).runs.h1, { cpu: null, windowMs: null, memoryBytes: null, at: 18_000 });
+  assert.deepEqual(await sampler.sample(), noRuns(18_000));
+  assert.equal(holdsReads, 4);
+  assert.equal(scans, 2);
+
+  // 20 s after the last request nothing is kept, and the stalled read answering after that starts no scan.
+  t.mock.timers.tick(20_000);
+  answerHolds(holds);
+  await settle();
+  assert.equal(scans, 2);
+
+  // The next request reads afresh. The leader has gone, and with nothing kept its child alone cannot show the group
+  // is still this run's.
+  holdsStall = false;
+  clock += 22_000;
+  assert.deepEqual((await sampler.sample()).runs.h1, none(40_000));
+  assert.equal(scans, 3);
 });
 
 test("homeComputerResources extracts live busy CPUs and memoryUsedBytes without inventing zeros", () => {
@@ -599,8 +663,7 @@ test("asHeldIdentities extracts only valid running holds and drops waiting or ma
   );
 });
 
-test("isolated real Linux child workload produces live resident memory and CPU via server.ts", async (t) => {
-  if (process.platform !== "linux") return;
+test("isolated real Linux child workload produces live resident memory and CPU via server.ts", { skip: LINUX_ONLY }, async (t) => {
 
   const dataDir = mkdtempSync(join(tmpdir(), "hrq-live-"));
   mkdirSync(join(dataDir, "load"), { recursive: true });

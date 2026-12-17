@@ -259,3 +259,27 @@ export function useLiveUsage(invoke: PanelProps["invoke"], active: boolean): Liv
   }, [invoke, active]);
   return active ? usage : null;
 }
+
+/**
+ * Whether this computer gives per-run readings, so a view that is not asking for them, with nothing running or only
+ * ended runs, still draws requests alone where readings never come. server.ts answers once per surface; every usage
+ * reply says it too.
+ */
+export function useReadingsSupported(invoke: PanelProps["invoke"], usage: LiveUsage | null): boolean {
+  const [known, setKnown] = useState<boolean | null>(null);
+  useEffect(() => {
+    let live = true;
+    invoke<unknown>("supported", null).then((reply) => {
+      if (live && typeof reply === "boolean") setKnown(reply);
+    }, () => undefined);
+    return () => {
+      live = false;
+    };
+  }, [invoke]);
+  // Kept once a reply has said it, so the layout holds when readings stop, even if the question above went unanswered.
+  useEffect(() => {
+    if (usage) setKnown(usage.supported);
+  }, [usage]);
+  // Until either says, readings are expected, so a computer that gives them never flashes the requests-only layout.
+  return usage?.supported ?? known ?? true;
+}

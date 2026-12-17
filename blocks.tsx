@@ -429,7 +429,7 @@ export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validK
   return { activeKey, pinned, tipRef, blockHandlers, clear: () => { setPinKey(null); setHoverKey(null); } };
 }
 
-export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, display, liveUsage, computer: parentComputer, asks, askHost, menuOpen = false, rootRef }: {
+export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, display, liveUsage, supported, computer: parentComputer, asks, askHost, menuOpen = false, rootRef }: {
   mode: BlockMode;
   rail: boolean;
   runs: Run[];
@@ -440,6 +440,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   point: PanelProps["point"];
   display: SurfaceDisplaySetting;
   liveUsage: LiveUsage | null;
+  supported: boolean;
   computer?: ComputerResources | null;
   asks?: Map<string, Target>;
   askHost?: Host;
@@ -451,7 +452,6 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   const { keysByRun, runsByKey } = mapRunKeys(runs);
   const areaRef = useRef<HTMLDivElement>(null);
 
-  const supported = liveUsage === null ? true : liveUsage.supported;
   const usageByRun = liveUsage?.runs ?? {};
   const historyByRun = liveUsage?.history ?? {};
   const nowAt = liveUsage?.at ?? readAt;

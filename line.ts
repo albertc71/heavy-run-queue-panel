@@ -77,8 +77,9 @@ export function isFreshAt(at: number, now: number): boolean {
 const isMetric = (value: unknown): value is number | null =>
   value === null || (typeof value === "number" && Number.isFinite(value) && value >= 0);
 
-function asRunUsage(value: unknown, now: number): RunUsage | null {
-  if (!isObject(value) || typeof value.at !== "number" || !isFreshAt(value.at, now)) return null;
+/** A run's reading as part of a reply taken at `at`: the sampler stamps every run with its reply's time. */
+function asRunUsage(value: unknown, at: number): RunUsage | null {
+  if (!isObject(value) || value.at !== at) return null;
   const { cpu, windowMs, memoryBytes } = value;
   if (!isMetric(cpu) || !isMetric(memoryBytes) || !isMetric(windowMs)) return null;
   // A CPU reading always names the span it averages over, which is never longer than one sample.
@@ -101,14 +102,15 @@ function asTrend(value: unknown): UsagePoint[] | null {
 
 /**
  * A usage reply as a panel may draw it, or null when it is not a fresh reading. A run whose reading is malformed or
- * stale is left out, and a trend that is not a list of readings is dropped, so one bad entry cannot stop the others.
+ * not from this reply is left out, so it expires with the reply, and a trend that is not a list of readings is
+ * dropped, so one bad entry cannot stop the others.
  */
 export function parseLiveUsage(value: unknown, now: number): LiveUsage | null {
   if (!isObject(value) || typeof value.at !== "number" || !isFreshAt(value.at, now)) return null;
   if (typeof value.supported !== "boolean" || !isObject(value.runs) || !isObject(value.history)) return null;
   const runs: Record<string, RunUsage> = {};
   for (const [id, entry] of Object.entries(value.runs)) {
-    const reading = asRunUsage(entry, now);
+    const reading = asRunUsage(entry, value.at);
     if (reading) runs[id] = reading;
   }
   const history: Record<string, UsagePoint[]> = {};

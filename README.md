@@ -78,7 +78,9 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
   and recorded wait notes. Click or press Enter to pin its details. Open tasks can be opened from
   there; the full list also offers **Ask to start sooner** for eligible waiting tasks. In the
   full list, details open over the chart inside the card, so the card keeps its size and the
-  blocks stay still; only opening **Ask to start sooner** from pinned details can make it taller.
+  blocks stay still. Only pinned details taller than the card make it taller, from where they sat:
+  in a short card, such as one running row with the other sections hidden, or with **Ask to start
+  sooner** open. Details shown on hover or focus are cut to the card's height instead.
 - **Running and waiting.** Waiting runs appear in arrival order, not predicted start order.
   Infinitary considers priority, memory already held and arrival when scheduling. Ended runs
   appear dimmed. Wait notes describe recorded observations, not current rank or a prediction.
