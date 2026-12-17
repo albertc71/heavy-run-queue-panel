@@ -28,9 +28,10 @@ and scale are fixed. The surrounding frame, dark theme and shared UI controls ar
 the host, not a capture of the installed app.
 
 The command also fails, and writes nothing, when the meters in a CPU or RAM column of the Now / ask
-or Table views differ in length. It checks every captured frame, then draws running asks that print
-to different lengths, such as 12, 2.44 and 1.95 GB, with meters and recent trends on the rail and in
-the wide and narrow full list.
+or Table views differ in length, when a run's reading or request prints other than one decimal, or
+when the numbers, slashes or requests of a column in the Now / ask, Table or Timeline views do not
+line up. It checks every captured frame, then draws running asks of different sizes, such as 12,
+2.44 and 1.95 GB, with meters and recent trends on the rail and in the wide and narrow full list.
 
 Run `node subscriptions.mjs` from this directory to check subscription cleanup across empty,
 replaced and overlapping queues, and tasks leaving and rejoining the board. It uses the same

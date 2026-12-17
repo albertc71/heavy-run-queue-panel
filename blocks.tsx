@@ -5,7 +5,7 @@ import { useAsk } from "./cards/ask.tsx";
 import type { Target } from "./cards/requests.ts";
 import { type LiveUsage, type Run, type RunUsage, type UsagePoint, openSince, sections, totalDemand } from "./line.ts";
 import { PriorityMark } from "./priority-mark.tsx";
-import { RunPair, TotalHeader } from "./usage-views.tsx";
+import { RunPair, TotalHeader, numberColumns } from "./usage-views.tsx";
 import { type ComputerResources, type ComputerSize, type TaskInfo, priorityOf, useComputerResources } from "./use-line.ts";
 import {
   CLOSED_TASK,
@@ -551,6 +551,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
         className="hrq-matrix"
         role="region"
         aria-label={supported ? "Running usage compared with requests" : "Running requests"}
+        style={numberColumns(running, usageByRun)}
       >
         <div className={`hrq-cols${compact ? " is-compact" : ""}`}>
           <span>{!supported ? "Asked for" : compact ? "Task" : <><b>Now</b> / ask</>}</span>
@@ -976,7 +977,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
             is time running; a lane that fades in started earlier.
           </p>
         )}
-        <div className="hrq-tl">
+        <div className="hrq-tl" style={numberColumns(running, usageByRun)}>
           <div className="hrq-tl-sec"><SectionHeading name="Running" count={live.length} /></div>
           {running.length === 0 ? <div className="hrq-tl-sec"><Empty>{NOTHING_RUNNING}</Empty></div> : runningLanes}
           {display.showWaiting && (
