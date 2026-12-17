@@ -5,7 +5,7 @@ test suites. See what is running, what is waiting and what each run asked for. O
 list for more detail or prepare a request to start a waiting task sooner.
 
 <p align="center">
-  <img src="docs/rail-room.webp" alt="The side rail in Room map view, with whole-computer totals, live usage meters inside running blocks, Now / ask table, and waiting bars" width="320">
+  <img src="docs/rail-room.webp" alt="Room map on the rail with live Running bars and five waiting rows showing requests, wait reasons and totals" width="320">
 </p>
 
 <p align="center">
@@ -61,8 +61,10 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
 ## What it does
 
 - **Four views.** The chart button opens **How runs are shown**. Room map, the default, shows
-  processor and memory requests against this computer's capacity, with live usage drawn inside each
-  running block and an optional **Now / ask** table below. Tiles sizes each run by its
+  running requests against this computer's capacity, with live usage inside each block and an
+  optional **Now / ask** table below. **Waiting** lists each run's processor and memory request,
+  time in line and recorded reason, if available. The totals below can exceed the computer's
+  capacity because the runs don't all need to start at once. Tiles sizes each run by its
   requested memory. Timeline shows waiting and running intervals over the last 15 minutes.
   Table groups runs by task with per-run readings. Choose whether the selected view appears on the rail, in the full
   list, or both.
@@ -74,7 +76,7 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
 - **Flexible per-surface options.** The **Rail** and **Full list** tabs in **How runs are shown**
   and **Customize** in the full list configure display style, total scope, the **Now / ask table**,
   **Waiting runs**, **Ended runs**, **Task names**, and **Labels and legend** separately for each surface.
-- **Run details.** Hover or focus a block to see its task, priority, live use versus request, timing
+- **Run details.** Hover or focus a block or waiting row to see its task, priority, live use versus request, timing
   and recorded wait notes. Click or press Enter to pin its details. Open tasks can be opened from
   there; the full list also offers **Ask to start sooner** for eligible waiting tasks. In the
   full list, details open over the chart inside the card, so the card keeps its size and the
@@ -93,13 +95,13 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
 - **Check interval.** The clock button opens **How often to check**. The default is five
   seconds; enter any number above zero and save to choose another interval.
 - **Unavailable readings.** If the saved queue cannot be read, the panel says so. If the
-  computer's capacity is unavailable, Room map scales to the runs' requests and explains the
+  computer's capacity is unavailable, Room map scales the Running bars to the requests and explains the
   fallback. A changed journal format can remove historical notes without stopping the queue.
 
 ## Keys and commands
 
-Tab reaches blocks, buttons, priority marks and task keys. Enter or Space presses a button or
-pins a block's details. In the view menu, use Up or Down or Tab to move between choices and
+Tab reaches blocks, waiting rows, buttons, priority marks and task keys. Enter or Space presses a button or
+pins details. In the view menu, use Up or Down or Tab to move between choices and
 Enter or Space to select. In the check interval menu, Tab moves between controls and Enter in
 the field saves. Escape closes a menu or pinned details and returns focus to the panel.
 
