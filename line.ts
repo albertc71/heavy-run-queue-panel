@@ -37,9 +37,12 @@ export const TREND_WINDOW_MS = 20_000;
 export const USAGE_FRESH_MS = 5_000;
 
 export type RunUsage = {
-  /** Processor equivalents averaged over windowMs; null when unavailable. */
+  /**
+   * Processor equivalents in use: the sum, over the group's living processes, of each one's CPU time between its last
+   * two readings divided by the time between them. Null when unavailable.
+   */
   cpu: number | null;
-  /** The span cpu averages over, at most SAMPLE_GAP_MS; null with cpu. */
+  /** The longest of those times between readings, at most SAMPLE_GAP_MS; null with cpu. */
   windowMs: number | null;
   /** Summed resident memory bytes across living group processes; null when unavailable. */
   memoryBytes: number | null;
@@ -82,7 +85,7 @@ function asRunUsage(value: unknown, at: number): RunUsage | null {
   if (!isObject(value) || value.at !== at) return null;
   const { cpu, windowMs, memoryBytes } = value;
   if (!isMetric(cpu) || !isMetric(memoryBytes) || !isMetric(windowMs)) return null;
-  // A CPU reading always names the span it averages over, which is never longer than one sample.
+  // A CPU reading always names its longest measurement span, which is never longer than one sample.
   if ((cpu === null) !== (windowMs === null) || (windowMs !== null && windowMs > SAMPLE_GAP_MS)) return null;
   return { cpu, windowMs, memoryBytes, at: value.at };
 }

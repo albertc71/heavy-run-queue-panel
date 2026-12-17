@@ -84,15 +84,17 @@ test("bounded check: running-only total sums live runs, withholds on any missing
  * leader in another group ends the run's readings. CPU counts only time spent in the group since the last pass,
  * so a process the last pass saw in another group withholds it, however young that process is. Each process's CPU is
  * its counters' change over the time between the two scans' readings of it, which a scan takes at different moments;
- * one born since the last scan began counts from that moment, when its counters were zero.
+ * one born since the last scan read the time since boot counts from that scan's start, when its counters were zero.
  *
  * Every combination of the leader in two consecutive passes (5 x 5) and one child (7) is checked: 175 cases,
  * each beside a second run of the same task whose reading must not change.
  */
 const LEADERS = ["match", "reused", "other-group", "zombie", "absent"];
 const CHILDREN = ["steady", "no-cpu", "no-ram", "born-between", "joined-old", "joined-young", "exited"];
-const PREV = { began: 0, beganWall: 10_000 };
-const CURR = { began: 2_000, beganWall: 12_000 };
+// Each pass's start on the scan's clock and the time since boot it read, in ms, and when each reading was made.
+const PREV = { began: 0, bootAt: 10_000 };
+const CURR = { began: 2_000, bootAt: 12_000 };
+const READ_AT = { prev: 50_000, curr: 52_000 };
 // When each scan read each process: the leader early in both scans, the child late in the first and early in the
 // second, so the leader's counters are 2 s apart and the child's 1 s.
 const SEEN = { leader: { prev: 100, curr: 2_100 }, child: { prev: 1_200, curr: 2_200 }, other: { prev: 600, curr: 2_600 } };
@@ -106,19 +108,19 @@ function leaderRow(state, pass) {
   return null;
 }
 
-const young = { started: "linux:1005", bornMs: PREV.beganWall + 50 };
+const young = { started: "linux:1005", bornMs: PREV.bootAt + 50 };
 
 function childRow(state, pass) {
   const base = { pid: 101, group: 100, started: "linux:550", seenAt: SEEN.child[pass], bornMs: 5_500 };
   if (pass === "prev") {
     if (state === "born-between") return null;
     if (state === "joined-old") return { ...base, group: 999, cpuMs: 100, residentBytes: 1500 };
-    // Born 50 ms after the last pass began, inside the allowance for birth times that drift between passes.
+    // Born 50 ms after the last pass read the time since boot, and seen by that pass in another group.
     if (state === "joined-young") return { ...base, ...young, group: 999, cpuMs: 100, residentBytes: 1500 };
     return { ...base, cpuMs: 100, residentBytes: 1500 };
   }
   if (state === "joined-young") return { ...base, ...young, cpuMs: 400, residentBytes: 2000 };
-  if (state === "born-between") return { ...base, started: "linux:1150", bornMs: PREV.beganWall + 500, cpuMs: 400, residentBytes: 2000 };
+  if (state === "born-between") return { ...base, started: "linux:1150", bornMs: PREV.bootAt + 500, cpuMs: 400, residentBytes: 2000 };
   if (state === "no-cpu") return { ...base, residentBytes: 2000 };
   if (state === "no-ram") return { ...base, cpuMs: 400 };
   if (state === "exited") return { ...base, cpuMs: 400, residentBytes: 2000, exited: true };
@@ -133,7 +135,7 @@ function rows(leader, child, pass) {
 
 // The expected reading, worked out from the rule above for this combination.
 function expectedFirstRun(leader1, leader2, child) {
-  const none = { cpu: null, windowMs: null, memoryBytes: null, at: CURR.beganWall };
+  const none = { cpu: null, windowMs: null, memoryBytes: null, at: READ_AT.curr };
   const broken = (state) => state === "reused" || state === "other-group";
   const seen = (state) => state === "match" || state === "zombie";
   if (broken(leader1) || broken(leader2)) return none;
@@ -156,10 +158,10 @@ function expectedFirstRun(leader1, leader2, child) {
   }
   if (members.length === 0) return none;
   const memoryBytes = members.some((m) => m.ram === null) ? null : members.reduce((sum, m) => sum + m.ram, 0);
-  if (members.some((m) => m.cpuMs === null)) return { cpu: null, windowMs: null, memoryBytes, at: CURR.beganWall };
+  if (members.some((m) => m.cpuMs === null)) return { cpu: null, windowMs: null, memoryBytes, at: READ_AT.curr };
   // Processors in use, to the hundredth, over the longest of the members' spans.
   const cpu = Math.round(members.reduce((sum, m) => sum + m.cpuMs / m.spanMs, 0) * 100) / 100;
-  return { cpu, windowMs: Math.max(...members.map((m) => m.spanMs)), memoryBytes, at: CURR.beganWall };
+  return { cpu, windowMs: Math.max(...members.map((m) => m.spanMs)), memoryBytes, at: READ_AT.curr };
 }
 
 test("bounded check: a run counts only its verified group's living processes and never invents a reading", () => {
@@ -173,17 +175,17 @@ test("bounded check: a run counts only its verified group's living processes and
       for (const child of CHILDREN) {
         const trust = new Map();
         const prevPass = { ...PREV, rows: rows(leader1, child, "prev") };
-        computeGroupUsage({ holds, pass: prevPass, prevPass: null, at: PREV.beganWall, trust });
+        computeGroupUsage({ holds, pass: prevPass, prevPass: null, at: READ_AT.prev, trust });
         const res = computeGroupUsage({
           holds,
           pass: { ...CURR, rows: rows(leader2, child, "curr") },
           prevPass,
-          at: CURR.beganWall,
+          at: READ_AT.curr,
           trust,
         });
         const label = `leader ${leader1} then ${leader2}, child ${child}`;
         assert.deepEqual(res.h1, expectedFirstRun(leader1, leader2, child), label);
-        assert.deepEqual(res.h2, { cpu: 0.25, windowMs: 2000, memoryBytes: 7000, at: CURR.beganWall }, label);
+        assert.deepEqual(res.h2, { cpu: 0.25, windowMs: 2000, memoryBytes: 7000, at: READ_AT.curr }, label);
         checked++;
       }
     }
@@ -196,12 +198,14 @@ test("bounded check: a run counts only its verified group's living processes and
  * resident pages and CPU ticks, so every field the scan reads keeps the format Linux writes. Each process's statm
  * describes the process that took its number after the scan read stat, as when a process exits and its number is
  * reused at once. The scan's clock starts at startAt, reading /proc/uptime moves it by uptimeMs and each other read
- * moves it by readMs, except that a process given seenAt is read on a later turn, at that moment. reads counts the
- * process reads and lists the listings.
+ * moves it by readMs, except that a process given seenAt is read on a later turn, at that moment. /proc/uptime gives
+ * uptimeSec as the time since boot when given, and this system's own otherwise. reads counts the process reads and
+ * lists the listings.
  */
-function recordedProc(processes, { readMs = 0, startAt = 0, uptimeMs = 0 } = {}) {
+function recordedProc(processes, { readMs = 0, startAt = 0, uptimeMs = 0, uptimeSec } = {}) {
   const ownStat = readFileSync("/proc/self/stat", "utf8").trim();
-  const uptime = readFileSync("/proc/uptime", "utf8");
+  const ownUptime = readFileSync("/proc/uptime", "utf8");
+  const uptime = uptimeSec === undefined ? ownUptime : `${uptimeSec.toFixed(2)} ${ownUptime.split(" ")[1]}`;
   const name = ownStat.slice(ownStat.indexOf("("), ownStat.lastIndexOf(")") + 1);
   const fields = ownStat.slice(ownStat.lastIndexOf(")") + 2).split(" ");
   let time = startAt;
@@ -240,7 +244,6 @@ function recordedProc(processes, { readMs = 0, startAt = 0, uptimeMs = 0 } = {})
       return `${proc.pid} ${name} ${own.join(" ")}\n`;
     },
     clock: () => time,
-    wall: () => 50_000,
   };
   return { source, reads: () => reads, lists: () => lists };
 }
@@ -361,9 +364,9 @@ test("property check: trends keep 20 s and break at missing readings and missed 
   assert.ok(joinsSeen > 1000 && breaksAtMissedSamples > 100);
 });
 
-/** A complete scan that began at `at` on both clocks and read every process then. */
+/** A complete scan that began at `at`, read `at` as the time since boot and read every process then. */
 function procPass(at, rows) {
-  return { began: at, beganWall: at, rows: rows.map((row) => ({ ...row, seenAt: at })) };
+  return { began: at, bootAt: at, rows: rows.map((row) => ({ ...row, seenAt: at })) };
 }
 
 test("sampler shares one scan between surfaces, skips idle and unsupported hosts, and keeps identities private", async () => {
@@ -489,7 +492,7 @@ test("sampler polled every 2 s starts a scan at each poll when scans take 1 s, s
       const began = clock;
       clock += 1000;
       // The run uses a quarter of one processor: 500 ms of CPU every 2 s.
-      return { began, beganWall: began, rows: [{ pid: 100, group: 100, started: "linux:10", seenAt: clock, cpuMs: scans * 500, residentBytes: 4096 }] };
+      return { began, bootAt: began, rows: [{ pid: 100, group: 100, started: "linux:10", seenAt: clock, cpuMs: scans * 500, residentBytes: 4096 }] };
     },
   });
 
@@ -508,7 +511,7 @@ test("sampler polled every 2 s starts a scan at each poll when scans take 1 s, s
 test("sampler withholds CPU from a process born during the last pass in another group that then joins a run", async () => {
   const holds = [{ id: "h1", pid: 100, started: "linux:10" }];
   const leader = (cpuMs) => ({ pid: 100, group: 100, started: "linux:10", bornMs: 1_000, cpuMs, residentBytes: 100 });
-  // Born 50 ms after the first pass began, so its birth time alone cannot place it before or after that pass.
+  // Born 50 ms after the first pass read the time since boot, which saw it in another group.
   const child = (group, cpuMs) => ({ pid: 101, group, started: "linux:1005", bornMs: 10_050, cpuMs, residentBytes: 300 });
   const passes = [
     procPass(10_000, [leader(100), child(999, 100)]),
@@ -531,6 +534,39 @@ test("sampler withholds CPU from a process born during the last pass in another 
   clock += 2000;
   // Once the last pass saw it in the run's group, its time counts: 200 ms + 300 ms over 2 s.
   assert.deepEqual((await sampler.sample()).runs.h1, { cpu: 0.25, windowMs: 2000, memoryBytes: 400, at: 14_000 });
+});
+
+// A scan that is slow to start, as when it first asks the system for its clock tick and page size, reads the time since
+// boot late. Births are placed against that same reading whichever scan reads them, so a process born before it in
+// another group, then moved into the run's group, still cannot bring its earlier CPU time into the run.
+test("sampler withholds CPU from a process born in another group before a slow scan read the time since boot", { skip: LINUX_ONLY }, async () => {
+  const hz = getconf("CLK_TCK");
+  const ticksAt = (sec) => Math.round(sec * hz);
+  const holds = [{ id: "h1", pid: 100, started: `linux:${ticksAt(900)}` }];
+  const leader = (cpuSec) => ({ pid: 100, group: 100, start: ticksAt(900), pages: 10, ticks: ticksAt(cpuSec) });
+  // The first scan begins 1,000 s after boot and reads the time since boot 300 ms later. The child is born 50 ms into
+  // that scan, in another group; by the second scan, which starts and reads that time at once, it is in the run's.
+  const child = (group, cpuSec) => ({ pid: 101, group, start: ticksAt(1000.05), pages: 10, ticks: ticksAt(cpuSec) });
+  const scans = [
+    recordedProc([leader(0), child(999, 0.04)], { startAt: 10_000, uptimeSec: 1000.3 }),
+    recordedProc([leader(1), child(100, 0.5)], { startAt: 12_000, uptimeSec: 1002 }),
+    recordedProc([leader(2), child(100, 1)], { startAt: 14_000, uptimeSec: 1004 }),
+  ];
+  let clock = 10_000;
+  const sampler = createUsageSampler({
+    platform: () => "linux",
+    now: () => clock,
+    readHolds: async () => holds,
+    readProcPass: () => readLinuxProcPass(scans.shift().source),
+  });
+
+  await sampler.sample();
+  clock = 12_000;
+  // Some of the child's half second was spent in another group, so the run's CPU is withheld.
+  assert.equal((await sampler.sample()).runs.h1.cpu, null);
+  clock = 14_000;
+  // Once a scan saw it in the run's group, its time counts: 1 s + 0.5 s over 2 s.
+  assert.equal((await sampler.sample()).runs.h1.cpu, 0.75);
 });
 
 // A request that waited for a stalled read would hang here, so the test fails after 5 s instead.
@@ -604,6 +640,73 @@ test("sampler gives up on a scan or a holds read at 1.5 s, starts none beside a 
   clock += 22_000;
   assert.deepEqual((await sampler.sample()).runs.h1, none(40_000));
   assert.equal(scans, 3);
+});
+
+// Asked for: gaps instead of invented history, and 20 seconds of it. A request whose read of the running holds times
+// out measures nothing, so it is a missed sample like a scan that times out.
+test("a holds read that times out is a missed sample: neither CPU nor a trend joins across it, and trends keep 20 s", { timeout: 5_000 }, async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  const holds = [{ id: "h1", pid: 100, started: "linux:10" }];
+  let clock = 10_000;
+  let scans = 0;
+  let stall = false;
+  let answerHolds;
+  const sampler = createUsageSampler({
+    platform: () => "linux",
+    now: () => clock,
+    readHolds: () => (stall ? new Promise((resolve) => (answerHolds = resolve)) : Promise.resolve(holds)),
+    readProcPass: async () => {
+      scans++;
+      const began = clock;
+      // Each scan reads the run's one process 1.4 s after the first poll and 0.1 s after every later one; the run
+      // uses a quarter of one processor.
+      clock += scans === 1 ? 1_400 : 100;
+      return { began, bootAt: began, rows: [{ pid: 100, group: 100, started: "linux:10", seenAt: clock, cpuMs: clock / 4, residentBytes: 4096 }] };
+    },
+  });
+  const reading = (at, cpu) => ({ at, cpu, memoryBytes: 4096 });
+  const gap = (at) => ({ at, cpu: null, memoryBytes: null });
+
+  await sampler.sample();
+  // The poll at 12 s times out at 13.5 s.
+  stall = true;
+  clock = 12_000;
+  const missed = sampler.sample();
+  await settle();
+  clock = 13_500;
+  t.mock.timers.tick(1_500);
+  await missed;
+  answerHolds(holds);
+  await settle();
+  stall = false;
+
+  // The poll at 14 s reads the process 2.7 s after the last reading: within one sample's span, but a sample was missed.
+  clock = 14_000;
+  const after = await sampler.sample();
+  assert.equal(after.runs.h1.cpu, null);
+  assert.deepEqual(after.history.h1, [reading(11_400, null), gap(13_500), reading(14_100, null)]);
+  // The next poll measures again: 500 ms of CPU over 2 s.
+  clock = 16_000;
+  assert.equal((await sampler.sample()).runs.h1.cpu, 0.25);
+
+  // From 18 s every holds read stalls; each later poll is a missed sample while it is pending, for 22 s.
+  stall = true;
+  clock = 18_000;
+  const first = sampler.sample();
+  await settle();
+  clock = 19_500;
+  t.mock.timers.tick(1_500);
+  await first;
+  for (clock = 20_000; clock <= 40_000; clock += 2_000) await sampler.sample();
+  answerHolds(holds);
+  await settle();
+  stall = false;
+  clock = 42_000;
+  const back = await sampler.sample();
+  // 20 s back from the reading at 42.1 s holds only the missed polls from 24 s on.
+  const missedPolls = [24_000, 26_000, 28_000, 30_000, 32_000, 34_000, 36_000, 38_000, 40_000].map(gap);
+  assert.deepEqual(back.history.h1, [...missedPolls, reading(42_100, null)]);
 });
 
 test("homeComputerResources extracts live busy CPUs and memoryUsedBytes without inventing zeros", () => {

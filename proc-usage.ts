@@ -19,11 +19,6 @@ const exec = promisify(execFile);
  * each scan takes a second.
  */
 export const MIN_SAMPLE_GAP_MS = 1_500;
-/**
- * Birth times come from clock ticks after boot and a boot time each pass estimates from /proc/uptime,
- * so two passes can place one birth a few ticks apart.
- */
-const BIRTH_SLACK_MS = 100;
 const READ_CONCURRENCY = 32;
 
 /** Per-run readings come from Linux's /proc; other systems show requests alone. */
@@ -40,14 +35,18 @@ export type ProcRow = {
   started: string;
   /** When the scan read this process's counters, on the scan's own clock. */
   seenAt: number;
+  /** When the process was born, in milliseconds after boot. */
   bornMs?: number;
   cpuMs?: number;
   residentBytes?: number;
   exited?: boolean;
 };
 
-/** A scan that accounted for every process. began is on the clock of its rows' seenAt, beganWall on the wall clock. */
-export type CompletePass = { rows: ProcRow[]; began: number; beganWall: number };
+/**
+ * A scan that accounted for every process. began is on the clock of its rows' seenAt; bootAt is the time since boot
+ * the scan read before listing processes, in milliseconds, or null when it could not read it.
+ */
+export type CompletePass = { rows: ProcRow[]; began: number; bootAt: number | null };
 /** rows is null when the scan could not account for every process. */
 export type ProcPass = CompletePass | { rows: null };
 
@@ -106,7 +105,6 @@ function parseLinuxProc(
   seenAt: number,
   pageSize: number | undefined,
   ticks: number | undefined,
-  bootMs: number | undefined,
 ): ProcRow | undefined {
   const end = stat.lastIndexOf(")");
   if (end < 0) return undefined;
@@ -123,7 +121,7 @@ function parseLinuxProc(
   const cpuMs = hasTicks && Number.isSafeInteger(user) && user >= 0 && Number.isSafeInteger(system) && system >= 0
     ? ((user + system) * 1000) / ticks
     : undefined;
-  const bornMs = bootMs !== undefined && hasTicks ? bootMs + (Number(born) * 1000) / ticks : undefined;
+  const bornMs = hasTicks ? (Number(born) * 1000) / ticks : undefined;
 
   const residentBytes = pageSize !== undefined && Number.isSafeInteger(residentPages) && residentPages >= 0
     ? residentPages * pageSize
@@ -150,19 +148,16 @@ export type ProcSource = {
   list: () => Promise<string[]>;
   read: (path: string) => Promise<string>;
   clock: () => number;
-  wall: () => number;
 };
 
 const liveProc: ProcSource = {
   list: () => readdir("/proc"),
   read: (path) => readFile(path, "utf8"),
   clock: () => performance.now(),
-  wall: () => Date.now(),
 };
 
 export async function readLinuxProcPass(source: ProcSource = liveProc): Promise<ProcPass> {
   const began = source.clock();
-  const beganWall = source.wall();
   const late = () => source.clock() - began > SCAN_DEADLINE_MS;
   const [pageSize, ticks] = await Promise.all([
     readConfigNumber("PAGESIZE"),
@@ -170,12 +165,12 @@ export async function readLinuxProcPass(source: ProcSource = liveProc): Promise<
   ]);
   if (late()) return { rows: null };
 
-  let bootMs: number | undefined;
+  let bootAt: number | null = null;
   try {
     const uptimeSec = Number((await source.read("/proc/uptime")).trim().split(/\s+/)[0]);
-    if (Number.isFinite(uptimeSec) && uptimeSec >= 0) bootMs = beganWall - uptimeSec * 1000;
+    if (Number.isFinite(uptimeSec) && uptimeSec >= 0) bootAt = uptimeSec * 1000;
   } catch {
-    bootMs = undefined;
+    bootAt = null;
   }
   if (late()) return { rows: null };
 
@@ -206,7 +201,7 @@ export async function readLinuxProcPass(source: ProcSource = liveProc): Promise<
         if (!isVanishedError(error)) incomplete = true;
         continue;
       }
-      const row = parseLinuxProc(pid, stat, source.clock(), pageSize, ticks, bootMs);
+      const row = parseLinuxProc(pid, stat, source.clock(), pageSize, ticks);
       if (row) rows.push(row);
       else incomplete = true;
     }
@@ -215,12 +210,16 @@ export async function readLinuxProcPass(source: ProcSource = liveProc): Promise<
   // Every read finishes before the pass returns, so the next pass never overlaps this one.
   await Promise.all(Array.from({ length: Math.min(READ_CONCURRENCY, pids.length) }, worker));
   if (incomplete || late()) return { rows: null };
-  return { rows, began, beganWall };
+  return { rows, began, bootAt };
 }
 
-/** Born after the given pass began, allowing for drift in birth times, so that pass may not have seen it. */
+/**
+ * Born no earlier than the given pass read the time since boot, so that pass may not have seen it. Both times count
+ * from boot, so every pass places a birth at the same moment, and the pass that keeps a young process's row and the
+ * next pass, which counts a process missing from those rows as newborn, decide alike.
+ */
 function bornSince(row: ProcRow, pass: CompletePass): boolean {
-  return row.bornMs !== undefined && row.bornMs + BIRTH_SLACK_MS >= pass.beganWall;
+  return row.bornMs !== undefined && pass.bootAt !== null && row.bornMs >= pass.bootAt;
 }
 
 /**
@@ -367,6 +366,13 @@ type SamplerState = {
 
 const freshState = (): SamplerState => ({ prevPass: null, last: null, inFlight: null, history: new Map(), trust: new Map() });
 
+/** Adds a point to a run's trend and keeps only the trend window that ends at `at`. */
+function keepPoint(state: SamplerState, id: string, point: UsagePoint, at: number): UsagePoint[] {
+  const kept = trimTrendHistory([...(state.history.get(id) ?? []), point], at);
+  state.history.set(id, kept);
+  return kept;
+}
+
 function clearReadings(state: SamplerState) {
   state.prevPass = null;
   state.history.clear();
@@ -423,8 +429,14 @@ export function createUsageSampler(deps: SamplerDeps) {
     }
 
     const holds = await boundedHolds();
-    // Without the running holds no run can be named; what was kept stays for the next request.
-    if (holds === null) return finish({ at: now(), supported: true, runs: {}, history: {} });
+    if (holds === null) {
+      // Without the running holds no run can be named or measured. Each kept trend marks the missed sample and the
+      // next reading starts a new CPU baseline, so no line or CPU figure joins the readings on either side of it.
+      const at = now();
+      s.prevPass = null;
+      for (const id of [...s.history.keys()]) keepPoint(s, id, { at, cpu: null, memoryBytes: null }, at);
+      return finish({ at, supported: true, runs: {}, history: {} });
+    }
     if (holds.length === 0) {
       clearReadings(s);
       return finish({ at: startedAt, supported: true, runs: {}, history: {} });
@@ -451,8 +463,7 @@ export function createUsageSampler(deps: SamplerDeps) {
 
     const copy: Record<string, UsagePoint[]> = {};
     for (const [id, reading] of Object.entries(runs)) {
-      const kept = trimTrendHistory([...(s.history.get(id) ?? []), { at: reading.at, cpu: reading.cpu, memoryBytes: reading.memoryBytes }], sampledAt);
-      s.history.set(id, kept);
+      const kept = keepPoint(s, id, { at: reading.at, cpu: reading.cpu, memoryBytes: reading.memoryBytes }, sampledAt);
       copy[id] = kept.map((point) => ({ ...point }));
     }
 

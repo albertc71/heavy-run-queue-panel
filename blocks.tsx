@@ -120,7 +120,7 @@ export function RunDetails({ run, task, now, computer, usage, supported, pinned,
   const cpuOver = cpuNow !== null && cpuNow > run.demand.cpu;
   const ramOver = usage?.memoryBytes != null && usage.memoryBytes > run.demand.memoryBytes;
   const cpuMeasured = cpuNow !== null && usage?.windowMs != null
-    ? `CPU averaged over ${(usage.windowMs / 1000).toFixed(1)} s${cpuOver ? ` · ${qtyDetail(cpuNow - run.demand.cpu)} above request` : ""}`
+    ? `CPU over up to ${(usage.windowMs / 1000).toFixed(1)} s${cpuOver ? ` · ${qtyDetail(cpuNow - run.demand.cpu)} above request` : ""}`
     : "No fresh CPU reading";
   const ramMeasured = ramGbNow !== null
     ? `Memory resident now${ramOver ? ` · ${qtyDetail(ramGbNow - ramGbAsked)} GB above request` : ""}`
@@ -344,6 +344,15 @@ export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validK
     };
   }, [activeKey, pinned]);
 
+  // After every redraw, whatever changed: details whose block, row or remainder is no longer drawn - hidden by a display
+  // choice, ended or gone - close with it instead of staying where it was.
+  useLayoutEffect(() => {
+    if (activeKey && !areaRef.current?.querySelector(`[data-block-key="${CSS.escape(activeKey)}"]`)) {
+      setPinKey(null);
+      setHoverKey(null);
+    }
+  });
+
   // Position the floating details box inside the panel/card bounds; detailsSpot says why the full list's card never grows on hover.
   useLayoutEffect(() => {
     const root = rootRef.current;
@@ -456,12 +465,10 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   const historyByRun = liveUsage?.history ?? {};
   const nowAt = liveUsage?.at ?? readAt;
 
-  // Room map and Computer totals need computer size while runs exist; Tiles and Timeline read it when block details open.
-  const restReady = useRef({ cpu: false, mem: false });
+  // Only Room map draws the rest of this computer; whether it is drawn now is checked after each redraw.
   const validKey = (key: string | null) => {
     if (!key) return null;
-    if (key === "rest:cpu") return mode === "room" && restReady.current.cpu ? key : null;
-    if (key === "rest:memoryBytes") return mode === "room" && restReady.current.mem ? key : null;
+    if (key === "rest:cpu" || key === "rest:memoryBytes") return mode === "room" ? key : null;
     return runsByKey.has(key) ? key : null;
   };
 
@@ -482,7 +489,6 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   const memRunning = barSegments(running, "memoryBytes", computer?.memoryBytes ?? null);
   const hasCpuRest = mode === "room" && running.length > 0 && cpuRunning.scaledToCapacity && cpuRunning.totalAsked < cpuRunning.scale;
   const hasMemRest = mode === "room" && running.length > 0 && memRunning.scaledToCapacity && memRunning.totalAsked < memRunning.scale;
-  restReady.current = { cpu: hasCpuRest, mem: hasMemRest };
 
   // Wrap overflowing Room map bars (including padding/gaps at narrow rail widths) and mute labels that don't fit.
   useLayoutEffect(() => {
