@@ -1,6 +1,6 @@
 import type { PanelComputerResources, PanelProps, PanelStore, PanelTaskBoard, PanelTaskDetail } from "@infinitary/contracts";
-import { type RefObject, useEffect, useState } from "react";
-import { LINE_KEY, type LiveUsage, SAMPLE_INTERVAL_MS, type Shown, USAGE_FRESH_MS, isFreshAt, parseLiveUsage, shownReading } from "./line.ts";
+import { type RefObject, useEffect, useMemo, useState } from "react";
+import { LINE_KEY, type LiveUsage, SAMPLE_INTERVAL_MS, type Shown, USAGE_FRESH_MS, isFreshAt, parseLiveUsage, type Run, sections, shownReading } from "./line.ts";
 import {
   type ComputerResources,
   type ComputerSize,
@@ -21,9 +21,25 @@ export function useLine({ store, invoke }: Pick<PanelProps, "store" | "invoke">)
   const [line, setLine] = useState<Shown | null>(null);
   useEffect(() => {
     let live = true;
+    let prior: Shown | null = null;
+    let savedRuns: string | undefined;
     const load = () => {
       void store.get(LINE_KEY).then((value) => {
-        if (live) setLine(shownReading(value));
+        if (!live) return;
+        const next = shownReading(value);
+        // A saved heartbeat can advance the reading time without changing any of the JSON run records.
+        if (next && "runs" in next) {
+          const serialized = JSON.stringify(next.runs);
+          if (prior && "runs" in prior && serialized === savedRuns) {
+            if (next.at === prior.at) return;
+            next.runs = prior.runs;
+          }
+          savedRuns = serialized;
+        } else {
+          savedRuns = undefined;
+        }
+        prior = next;
+        setLine(next);
       });
     };
     load();
@@ -38,20 +54,34 @@ export function useLine({ store, invoke }: Pick<PanelProps, "store" | "invoke">)
   return line;
 }
 
+const NO_RUNS: Run[] = [];
+
+export function useRunSections(line: Shown | null) {
+  const runs = line && "runs" in line ? line.runs : NO_RUNS;
+  return useMemo(() => ({ runs, ...sections(runs) }), [runs]);
+}
+
 type BoardTask = PanelTaskBoard["tasks"][number];
 export type TaskInfo = Pick<BoardTask, "id" | "key" | "title" | "shortTitle" | "status" | "priority" | "place">;
 
 const pick = ({ id, key, title, shortTitle, status, priority, place }: BoardTask | PanelTaskDetail): TaskInfo =>
   ({ id, key, title, shortTitle, status, priority, place });
 
-/** The tasks of these ids, closed ones included. Other tasks' changes redraw nothing. */
-export function useTasks(reads: PanelProps["reads"], ids: string[]): Map<string, TaskInfo> {
-  const [tasks, setTasks] = useState<Map<string, TaskInfo>>(() => new Map());
-  const wanted = [...new Set(ids)].sort().join("\n");
+const NO_TASKS = new Map<string, TaskInfo>();
+
+/** Tasks wanted by the current runs, including closed ones. */
+export function useTasks(reads: PanelProps["reads"], runs: Run[]): Map<string, TaskInfo> {
+  const [tasks, setTasks] = useState(NO_TASKS);
+  const wanted = useMemo(() => [...new Set(runs.map((run) => run.taskId))].sort().join("\n"), [runs]);
+  const ids = useMemo(() => wanted ? wanted.split("\n") : [], [wanted]);
   useEffect(() => {
+    if (!ids.length) {
+      setTasks(NO_TASKS);
+      return;
+    }
+    let live = true;
     const found = new Map<string, TaskInfo>();
-    const closed = new Map<string, () => void>();
-    const open = new Set<string>();
+    const closed = new Map<string, { stop?: () => void }>();
     let shown = "";
     const show = () => {
       const next = JSON.stringify([...found]);
@@ -61,31 +91,44 @@ export function useTasks(reads: PanelProps["reads"], ids: string[]): Map<string,
       }
     };
     const stop = reads.subscribe("tasks.board", { closed: false }, (board: PanelTaskBoard) => {
-      open.clear();
+      if (!live) return;
       const listed = new Map(board.tasks.map((task) => [task.id, task]));
-      for (const id of listed.keys()) open.add(id);
-      for (const id of wanted ? wanted.split("\n") : []) {
+      for (const id of ids) {
         const task = listed.get(id);
-        if (task) found.set(id, pick(task));
-        // The board lists open work only, so a closed task's name is read once by its id.
-        else if (!closed.has(id)) {
+        if (task) {
+          const detail = closed.get(id);
+          closed.delete(id);
+          detail?.stop?.();
+          found.set(id, pick(task));
+        } else if (!closed.has(id)) {
           found.delete(id);
-          closed.set(id, reads.subscribe("tasks.detail", { id }, (task: PanelTaskDetail) => {
-            if (!open.has(id)) {
-              found.set(id, pick(task));
-              show();
-            }
-          }));
+          const detail: { stop?: () => void } = {};
+          closed.set(id, detail);
+          detail.stop = reads.subscribe("tasks.detail", { id }, (task: PanelTaskDetail) => {
+            // The bridge can deliver a reply after unsubscribe, including after another detail read for this id starts.
+            if (!live || closed.get(id) !== detail) return;
+            found.set(id, pick(task));
+            show();
+          });
         }
       }
       show();
     });
     return () => {
+      live = false;
       stop();
-      closed.forEach((end) => end());
+      closed.forEach((detail) => detail.stop?.());
     };
-  }, [reads, wanted]);
-  return tasks;
+  }, [reads, ids]);
+  return useMemo(() => {
+    if (!ids.length) return NO_TASKS;
+    const current = new Map<string, TaskInfo>();
+    for (const id of ids) {
+      const task = tasks.get(id);
+      if (task) current.set(id, task);
+    }
+    return current;
+  }, [ids, tasks]);
 }
 
 export const PRIORITY = ["Urgent", "High", "Normal", "Low"];
@@ -277,9 +320,10 @@ export function useReadingsSupported(invoke: PanelProps["invoke"], usage: LiveUs
     };
   }, [invoke]);
   // Kept once a reply has said it, so the layout holds when readings stop, even if the question above went unanswered.
+  const reported = usage?.supported;
   useEffect(() => {
-    if (usage) setKnown(usage.supported);
-  }, [usage]);
+    if (reported !== undefined) setKnown(reported);
+  }, [reported]);
   // Until either says, readings are expected, so a computer that gives them never flashes the requests-only layout.
   return usage?.supported ?? known ?? true;
 }
