@@ -224,7 +224,7 @@
 .is-rail .hrq-tile-name { display: none; }
 
 .hrq-tl { display: grid; grid-template-columns: 200px minmax(0, 1fr); column-gap: 10px; row-gap: 3px; align-items: center; }
-.is-rail .hrq-tl { grid-template-columns: 64px minmax(0, 1fr); column-gap: 6px; }
+.is-rail .hrq-tl { grid-template-columns: 64px minmax(0, 1fr); column-gap: 6px; overflow-x: clip; }
 .hrq-tl-sec { grid-column: 1 / -1; }
 .hrq-tl-row { display: contents; }
 .hrq-tl-lab { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; overflow: hidden; }
