@@ -2,6 +2,7 @@ import type { PanelProps } from "@infinitary/contracts";
 import { Empty, MicroLabel, StatusDot, useMinute, useRestLabel } from "@infinitary/ui";
 import { type RefObject, useEffect, useMemo, useRef } from "react";
 import { BlockView, RunDetails, mapRunKeys, runAriaLabel, useRunPopover } from "./blocks.tsx";
+import { type Target, taskRequests } from "./cards/requests.ts";
 import { type Group, type LiveUsage, type Run, byTask, openSince, sections } from "./line.ts";
 import { useHeaderMenus } from "./menu-popover.tsx";
 import { PaceMenu } from "./pace.tsx";
@@ -89,20 +90,21 @@ function TaskRow({ group, task, tone, now, showName, open }: {
   );
 }
 
-function RailTable({ runs, tasks, now, readAt, computer: headerComputer, display, liveUsage, supported, reads, point, menuOpen, rootRef }: {
+function RailTable({ runs, tasks, asks, now, readAt, computer: headerComputer, display, liveUsage, supported, host, menuOpen, rootRef }: {
   runs: Run[];
   tasks: Map<string, TaskInfo>;
+  asks: Map<string, Target>;
   now: number;
   readAt: number;
   computer: ComputerResources | null;
   display: SurfaceDisplaySetting;
   liveUsage: LiveUsage | null;
   supported: boolean;
-  reads: PanelProps["reads"];
-  point: PanelProps["point"];
+  host: Pick<PanelProps, "invoke" | "reads" | "point">;
   menuOpen: boolean;
   rootRef: RefObject<HTMLDivElement | null>;
 }) {
+  const { reads, point } = host;
   const { live, ended, waiting } = useMemo(() => sections(runs), [runs]);
   const liveGroups = useMemo(() => byTask(live), [live]);
   const endedGroups = useMemo(() => byTask(ended), [ended]);
@@ -219,8 +221,9 @@ function RailTable({ runs, tasks, now, readAt, computer: headerComputer, display
             usage={displayRun.id ? usageByRun[displayRun.id] : undefined}
             supported={supported}
             pinned={pinned}
-            rail
             point={point}
+            target={asks.get(displayRun.taskId)}
+            askHost={host}
           />
         </div>
       )}
@@ -238,6 +241,10 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point }
   const display = displaySettings.rail;
   const mode = activeViewFor(viewSetting, "rail");
   const unreadable = !!line && "unreadable" in line;
+
+  // `asks` is already the header buttons' presses.
+  const requests = useMemo(() => taskRequests(tasks.values(), runs), [tasks, runs]);
+  const host = useMemo(() => ({ invoke, reads, point }), [invoke, reads, point]);
 
   const root = useRef<HTMLDivElement>(null);
   const seen = useSurfaceVisible(root) && !rail?.collapsed;
@@ -306,14 +313,14 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point }
           <RailTable
             runs={runs}
             tasks={tasks}
+            asks={requests}
             now={now}
             readAt={line.at ?? now}
             computer={computer}
             display={display}
             liveUsage={liveUsage}
             supported={supported}
-            reads={reads}
-            point={point}
+            host={host}
             menuOpen={menus.menuOpen}
             rootRef={root}
           />
@@ -334,6 +341,8 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point }
             liveUsage={liveUsage}
             supported={supported}
             computer={computer}
+            asks={requests}
+            askHost={host}
             menuOpen={menus.menuOpen}
             rootRef={root}
           />

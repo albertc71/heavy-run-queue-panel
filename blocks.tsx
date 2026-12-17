@@ -93,7 +93,7 @@ function RunAsk({ target, host, canOpen, openTask }: {
   );
 }
 
-export function RunDetails({ run, task, now, computer, usage, supported, pinned, rail, point, target, askHost }: {
+export function RunDetails({ run, task, now, computer, usage, supported, pinned, point, target, askHost }: {
   run: Run;
   task?: TaskInfo;
   now: number;
@@ -101,10 +101,9 @@ export function RunDetails({ run, task, now, computer, usage, supported, pinned,
   usage?: RunUsage;
   supported: boolean;
   pinned: boolean;
-  rail: boolean;
   point: PanelProps["point"];
   target?: Target;
-  askHost?: Host;
+  askHost: Host;
 }) {
   const key = task?.key || CLOSED_TASK;
   const closed = task?.status === "done" || task?.status === "dropped";
@@ -200,7 +199,8 @@ export function RunDetails({ run, task, now, computer, usage, supported, pinned,
         <p className="hrq-tip-nt">This task is closed, but its run still has a place here.</p>
       )}
       {pinned ? (
-        !rail && run.state === "waiting" && askHost ? (
+        // An ended run is neither waiting nor running, so its details ask for nothing.
+        run.exitedAt === undefined ? (
           <RunAsk
             key={run.taskId}
             target={target}
@@ -469,8 +469,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   liveUsage: LiveUsage | null;
   supported: boolean;
   computer?: ComputerResources | null;
-  asks?: Map<string, Target>;
-  askHost?: Host;
+  asks: Map<string, Target>;
+  askHost: Host;
   menuOpen?: boolean;
   rootRef: RefObject<HTMLDivElement | null>;
 }) {
@@ -1033,9 +1033,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
             usage={usageFor(displayRun)}
             supported={supported}
             pinned={pinned}
-            rail={rail}
             point={point}
-            target={asks?.get(displayRun.taskId)}
+            target={asks.get(displayRun.taskId)}
             askHost={askHost}
           />
         </div>

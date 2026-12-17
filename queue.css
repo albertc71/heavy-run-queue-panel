@@ -579,6 +579,8 @@
   pointer-events: none;
 }
 .hrq-tip.pin { pointer-events: auto; }
+/* Its width is set to fit the panel, so padding and border must count inside it, in the Table view too. */
+.hrq-tip, .hrq-tip * { box-sizing: border-box; }
 .hrq-tip-h { display: flex; align-items: center; gap: 7px; }
 .hrq-tip-h .hrq-key { color: var(--fg-1); }
 .hrq-tip-st { margin-inline-start: auto; font-size: var(--text-xs); color: var(--fg-3); }
@@ -597,3 +599,6 @@
 .hrq-tip .hrq-tip-nt { margin: 6px 0 0; font-size: var(--text-xs); color: var(--fg-3); }
 .hrq-tip-bt { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .hrq-tip .hrq-ask { margin: 8px 0 0; padding: 10px; }
+/* A popup is narrow enough to wrap the question, and a fieldset draws its top edge through a wrapped legend.
+   A floated legend is laid out inside the box instead. */
+.hrq-tip .hrq-ask legend { float: left; }

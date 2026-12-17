@@ -43,7 +43,7 @@ import {
   staleLabel,
 } from "../words.ts";
 import { useAsk } from "./ask.tsx";
-import { type Target, targets } from "./requests.ts";
+import { type Target, taskRequests } from "./requests.ts";
 
 type Host = Pick<PanelProps, "invoke" | "reads" | "point">;
 
@@ -265,7 +265,6 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
             usage={displayRun.id ? usageByRun[displayRun.id] : undefined}
             supported={supported}
             pinned={pinned}
-            rail={false}
             point={host.point}
             target={asks.get(displayRun.taskId)}
             askHost={host}
@@ -329,7 +328,7 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
     }
   };
 
-  const asks = useMemo(() => new Map(targets(tasks.values(), waiting).map((target) => [target.task.id, target])), [tasks, waiting]);
+  const asks = useMemo(() => taskRequests(tasks.values(), runs), [tasks, runs]);
   const host = useMemo(() => ({ invoke, reads, point }), [invoke, reads, point]);
   const stale = line ? staleLabel(line.at, now) : undefined;
   const usageByRun = liveUsage?.runs ?? {};
