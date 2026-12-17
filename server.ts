@@ -249,8 +249,8 @@ function refresh(context: ServerContext, startup?: Startup): Promise<void> {
           const mine = ++ticket;
           const outcome = await readLine(mine);
           await publish(next.context, mine, outcome, () => {
-            // Saves at a steady rate can land inside every read that waits out WATCH_DELAY first; one begun now
-            // gets the whole gap. A re-read never earns another, and a refresh already pending serves instead.
+            // Saves at a steady rate can land inside every read that waits out WATCH_DELAY first; one begun at once
+            // has more of the gap before the next. A re-read never earns another; a pending refresh serves instead.
             if (!next.reread && performance.now() - publishedAt >= REREAD_QUIET) pending ??= { context: next.context, reread: true };
           });
           next.startup?.resolve();

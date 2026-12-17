@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { withJournal } from "../journal.ts";
 
-// The panel reads history faster by not converting or keeping lines about other runs and tasks, when their
-// time is plainly sound. That must never change what the read says: the runs, the line count and the time
-// from which the result may be reused.
+// Asked for as part of making the queue panel faster: the read passes over lines about other runs and tasks
+// without converting or keeping them when their time is plainly sound, and that must never change what it
+// says: the runs, the line count and the time from which the result may be reused.
 
 const demand = { cpu: 3, memoryBytes: 2 ** 30 };
 const now = Date.parse("2030-01-01T00:00:00.001Z");

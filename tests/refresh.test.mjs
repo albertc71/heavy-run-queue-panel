@@ -398,8 +398,8 @@ test("a rotated oversized journal reads only its last MiB", async t => {
   assert.equal(c.tailReads[0].position, BigInt(Buffer.byteLength(bytes) - limit));
 });
 
-// A save during a background read gets one read at once. It never leads to another, and it is not made
-// within 100 ms of a publication, which keeps the cost bounded while saves continue.
+// Asked for as part of making the queue panel faster: a save during a background read gets one read at once.
+// It never leads to another and is not made within 100 ms of a publication, which bounds the cost.
 const queue = version => [{ ...wait, id: `v${version}` }];
 const ids = reading => reading.runs.map(item => item.id);
 
