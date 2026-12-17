@@ -91,8 +91,10 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
 - **Running and waiting.** Waiting runs appear in arrival order, not predicted start order.
   Infinitary considers priority, memory already held and arrival when scheduling. Ended runs
   appear dimmed. Wait notes describe recorded observations, not current rank or a prediction.
-- **Full list.** Select **Show details** or the list button to see the queue in a larger card.
-  Table view shows each task's runs and their requested resources and elapsed times.
+- **Full list.** The list button in the panel header or the **Show heavy-run details** command
+  opens the queue in a larger card. When Table view on the rail has more than three waiting tasks,
+  **Show all N waiting tasks** opens it too. In the card, Table view shows each task's runs and
+  their requested resources and elapsed times.
 - **Ask to start sooner.** For an eligible task, choose to make it urgent, skip the wait for
   the current version, or skip the wait until the task ends. A task with a waiting run asks about
   its waiting runs. A task whose runs are all running can ask too, and the request then covers only

@@ -34,6 +34,9 @@ column in the Now / ask, Table or Timeline views, or of a tile's two rows, do no
 every captured frame, then draws running asks of different sizes, such as 12, 2.44 and 1.95 GB,
 with meters and recent trends on the rail and in the wide and narrow full list.
 
+It also fails when the rail shows a link under its runs anywhere but Table view with more than
+three waiting tasks, where the link reads **Show all N waiting tasks**.
+
 Run `node paint.mjs` from this directory after changing what redraws with a new computer reading. It
 opens the rail and the full list in the same offline Chromium and checks which graphics layers exist
 and which each reading paints again. On a long Room map, a reading that keeps each number's width

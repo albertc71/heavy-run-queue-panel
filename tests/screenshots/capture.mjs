@@ -4,6 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { build } from "esbuild-wasm";
 import { chromium } from "playwright";
+import { LINE_KEY } from "../../line.ts";
 
 const output = process.argv[2];
 if (!output) throw new Error("Usage: npm run capture -- <new-directory>");
@@ -113,11 +114,14 @@ try {
       await frame.getByText("UI-5", { exact: true }).first().waitFor({ state: "attached" });
       assert.match(await frame.innerText(), /QA-12/);
       assert.equal(await frame.getByRole("dialog").count(), 0);
+      // The rail links to the full list only where its Table view hides waiting tasks.
+      const links = id === "rail" && view === "table" ? ["Show all 4 waiting tasks"] : [];
+      assert.deepEqual(await frame.locator(".hrq-more").allInnerTexts(), links);
       await capture(frame, `${id}-${view}`);
     }
   }
 
-  await rail.locator("section").getByRole("button", { name: "Show details" }).click();
+  await rail.getByRole("button", { name: "Show details" }).click();
   await both("room", ".hrq-seg.rest");
   // Room map lists each wait, even when two requests belong to the same task.
   for (const frame of [rail, list]) {
@@ -159,6 +163,13 @@ try {
   await list.locator(".hrq-risk").waitFor();
   await capture(list, "ask-sooner");
 
+  // Three waiting tasks fit the table's three rows, so the link leaves with the fourth.
+  await page.evaluate(async (key) => {
+    const line = await window.queueStore.get(key);
+    await window.queueStore.set(key, { ...line, runs: line.runs.filter((run) => run.taskId !== "OPS-4") });
+  }, LINE_KEY);
+  await rail.locator(".hrq-more").waitFor({ state: "detached" });
+
   // Draws the uneven asks in both tables, the Timeline and the Tiles, at every width, in both styles that print numbers
   // beside a meter.
   const checked = await browser.newPage({ viewport: { width: 1200, height: 1200 }, locale: "en-US", timezoneId: "UTC", offline: true });
@@ -168,7 +179,7 @@ try {
   await checked.setContent('<main id="root"></main>');
   await checked.evaluate(() => { window.unevenAsks = true; });
   await checked.addScriptTag({ content: bundle.outputFiles[0].text });
-  await checked.locator("#rail section").getByRole("button", { name: "Show details" }).click();
+  await checked.locator("#rail").getByRole("button", { name: "Show details" }).click();
   for (const [view, table] of [["room", ".hrq-matrix"], ["table", ".hrq-tbl-wrap"], ["timeline", ".hrq-tl"], ["tiles", ".hrq-tiles"]]) {
     // A table's column holds the four runs; each tile holds one run's two rows.
     const stacked = view === "tiles" ? [2, 2, 2, 2] : [4, 4];
