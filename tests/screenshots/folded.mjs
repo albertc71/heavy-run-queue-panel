@@ -4,11 +4,13 @@ import { join, resolve } from "node:path";
 import { build } from "esbuild-wasm";
 import { chromium } from "playwright";
 
-// Asked for: while the panel is folded on the rail it calls rail.summarize with "N running", "M waiting" (strong once
-// the longest wait passes 10 minutes) and "longest Xm" while any run waits; for two minutes after a run starts having
-// waited a minute, a line led by its task key comes first; "Can't read runs" stays; nothing changes while it is open.
+// Asked for: while the panel is folded on the rail it calls rail.summarize with the running count, then the waiting
+// count (strong once the longest wait passes 10 minutes), in words short enough that both fit beside the header's
+// buttons ("2 run · 0 wait"), and no longest wait; for two minutes after a run starts having waited a minute, a line
+// led by its task key comes first; "Can't read runs" stays; nothing changes while it is open.
 // Drives the real Panel with a recording rail on a fake clock. The host's folded header is not run: the strip drawn
-// from the recorded parts is a stand-in, so nothing here shows how the host fits or animates it.
+// from the recorded parts is a stand-in laid out as the host lays it out, so it shows which parts fit, not how the
+// host animates them.
 // Usage: node folded.mjs [pictures-dir]; BASELINE=<copy of the panel before the change> also compares the open panel.
 const pictures = process.argv[2] && resolve(process.argv[2]);
 if (pictures) mkdirSync(pictures);
@@ -22,6 +24,8 @@ async function bundle(panelRoot) {
       import Panel from ${JSON.stringify(join(panelRoot, "panel.tsx"))};
       import { LINE_KEY } from ${JSON.stringify(join(panelRoot, "line.ts"))};
       import frame from "./frame.css";
+      import inter from "@fontsource-variable/inter/files/inter-latin-wght-normal.woff2";
+      import mono from "@fontsource/jetbrains-mono/files/jetbrains-mono-latin-400-normal.woff2";
 
       const GB = 2 ** 30;
       const tasks = ["APP-7", "DOC-2", "QA-12", "WEB-3"].map((key, i) =>
@@ -65,13 +69,17 @@ async function bundle(panelRoot) {
         calls: () => calls.at(-1) ?? null,
         count: () => calls.length,
         html: () => body.innerHTML,
+        fonts: async () => {
+          document.fonts.add(await new FontFace("Inter", \`url(\${inter})\`, { weight: "100 900" }).load());
+          document.fonts.add(await new FontFace("JetBrains Mono", \`url(\${mono})\`).load());
+        },
         gb: GB,
       };
     ` },
     bundle: true,
     write: false,
     jsx: "automatic",
-    loader: { ".css": "text" },
+    loader: { ".css": "text", ".woff2": "dataurl" },
     nodePaths: [join(import.meta.dirname, "node_modules")],
     alias: { "@infinitary/ui": join(import.meta.dirname, "ui.jsx"), react: join(import.meta.dirname, "node_modules/react") },
     define: { "process.env.NODE_ENV": '"production"' },
@@ -80,6 +88,9 @@ async function bundle(panelRoot) {
 }
 
 const MIN = 60_000;
+// A rail is a fifth of the window and never under 300 px; 349 px is the rail of a window about 1745 px wide.
+const RAIL = 349;
+const NARROWEST = 300;
 const browser = await chromium.launch();
 try {
   const open = async (panelRoot, collapsed) => {
@@ -91,6 +102,7 @@ try {
     await page.clock.pauseAt(new Date("2026-12-18T09:30:00.000Z"));
     await page.setContent('<main id="root"></main>');
     await page.addScriptTag({ content: await bundle(panelRoot) });
+    await page.evaluate(() => lab.fonts());
     await page.evaluate((folded) => lab.draw(folded), collapsed);
     return { page, errors };
   };
@@ -108,113 +120,136 @@ try {
   }, wanted);
   const said = (page) => page.evaluate(() => lab.calls());
 
-  // A stand-in for the host's folded header at the narrowest real rail, drawn from the recorded parts only. Like the
-  // host (SaidParts), without a line it draws whole parts in order, never an onRest part, and leaves out the first
-  // part that does not fit with every part after it; with a line, every part not said on rest is drawn whole and the
-  // line takes the cut. The sizes are estimates, not a measurement of the host.
-  async function strip(page, name, width = 300) {
-    if (!pictures) return;
-    await page.evaluate(() => document.fonts.load("11px 'JetBrains Mono'"));
+  // A stand-in for the host's collapsed panel header, drawn from the recorded parts only, laid out as the host lays it
+  // out (SidePanelChrome): the panel is the rail less 12 px each side; the header has 16 px before the title, 8 px
+  // after the collapse button and 8 px gaps; the uppercase 11 px title, tracked 0.09em; the summary's room; the 24 px
+  // list button and the 24 px collapse button. Like the host (SaidParts), without a line it draws whole parts in
+  // order, never an onRest part, measured in 11 px mono with a dot of "·" and 4 px each side between two of them, and
+  // leaves out the first part that does not fit with every part after it; with a line, the line takes the title's
+  // place, every part not said on rest is drawn whole and the line takes the cut. The title is set in Inter, a little
+  // wider than the host's own face, so the room here errs small.
+  async function strip(page, name, rail = RAIL) {
     const drawn = await page.evaluate((railWidth) => {
       document.getElementById("strip")?.remove();
       const parts = lab.calls() ?? [];
       const texts = parts.filter((part) => "text" in part);
       const line = parts.find((part) => "line" in part);
+      const strip = document.createElement("div");
+      strip.id = "strip";
+      strip.style.cssText = `box-sizing:border-box;width:${railWidth}px;padding:0 12px;margin:8px 0;background:#0a0e18`;
+      const header = document.createElement("header");
+      header.style.cssText = "display:flex;align-items:center;gap:8px;padding:8px 8px 8px 16px;color:#98a5bf";
+      const compact = document.createElement("span");
+      const summary = document.createElement("span");
+      summary.style.cssText = "font:11px 'JetBrains Mono',monospace;color:#8190ae;white-space:nowrap";
+      const button = (mark) => {
+        const box = document.createElement("span");
+        box.style.cssText = "flex:none;box-sizing:border-box;width:24px;height:24px;display:inline-grid;place-items:center;border:1px solid #303d5c;border-radius:12px;font:11px monospace;color:#8190ae";
+        box.textContent = mark;
+        return box;
+      };
+      if (line) {
+        compact.style.cssText = "display:flex;align-items:center;gap:8px;min-width:0;flex:1";
+        const dot = document.createElement("i");
+        dot.style.cssText = "width:8px;height:8px;border-radius:4px;background:#4cc38a;flex:none";
+        const lead = document.createElement("span");
+        lead.style.cssText = "font:11px 'JetBrains Mono',monospace;color:#e6e9ef;flex:none";
+        lead.textContent = line.lead;
+        const words = document.createElement("span");
+        words.style.cssText = "font:12.5px Inter,sans-serif;color:#e6e9ef;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
+        words.textContent = line.line;
+        summary.style.flex = "none";
+        compact.append(dot, lead, words, summary);
+        header.append(compact);
+      } else {
+        compact.style.cssText = "min-width:0;flex:1;overflow-x:clip;text-overflow:ellipsis;white-space:nowrap;text-align:end";
+        const title = document.createElement("span");
+        title.style.cssText = "font:500 11px Inter,sans-serif;letter-spacing:0.09em;text-transform:uppercase;white-space:nowrap";
+        title.textContent = "Heavy-run queue";
+        compact.append(summary);
+        header.append(title, compact);
+      }
+      header.append(button("≡"), button("^"));
+      strip.append(header);
+      document.body.prepend(strip);
       const measure = document.createElement("canvas").getContext("2d");
       measure.font = "11px 'JetBrains Mono', monospace";
       const wide = (text) => measure.measureText(text).width;
-      const bar = document.createElement("div");
-      bar.id = "strip";
-      bar.style.cssText = `font:11px 'JetBrains Mono',monospace;display:flex;gap:8px;align-items:center;width:${railWidth}px;height:40px;padding:0 12px;margin:8px 0;box-sizing:border-box;border:1px solid #3a3f4b;border-radius:8px;background:#20242c;color:#b7bdc9`;
-      const left = document.createElement("span");
-      left.style.cssText = "display:flex;gap:8px;align-items:center;white-space:nowrap;min-width:0;flex:1 1 0;overflow:hidden";
-      const right = document.createElement("span");
-      right.style.cssText = "white-space:nowrap;flex:none";
       const dot = wide("·") + 8;
-      let room = railWidth - 24 - 16 - 8;
+      const room = compact.clientWidth;
       const shown = new Set();
-      if (line) {
-        texts.forEach((part, i) => { if (!part.onRest) shown.add(i); });
-      } else {
-        const title = document.createElement("span");
-        title.style.cssText = "letter-spacing:1px";
-        title.textContent = "HEAVY-RUN QUEUE";
-        left.append("› ", title);
-        room -= wide("HEAVY-RUN QUEUE") + 15 + 8;
-        let used = null;
-        for (const [i, part] of texts.entries()) {
-          if (part.onRest) continue;
-          const next = used === null ? wide(part.text) : used + dot + wide(part.text);
-          if (used !== null && next > room + 0.5) break;
-          used = next;
-          shown.add(i);
-        }
+      let used = null;
+      for (const [i, part] of texts.entries()) {
+        if (part.onRest) continue;
+        if (line) { shown.add(i); continue; }
+        const next = used === null ? wide(part.text) : used + dot + wide(part.text);
+        if (used !== null && next > room + 0.5) break;
+        used = next;
+        shown.add(i);
       }
-      if (line) {
-        left.innerHTML = '<i style="width:8px;height:8px;border-radius:4px;background:#4cc38a;display:inline-block;flex:none"></i>';
-        const lead = document.createElement("span");
-        lead.style.cssText = "color:#e6e9ef;flex:none";
-        lead.textContent = line.lead;
-        const words = document.createElement("span");
-        words.style.cssText = "color:#e6e9ef;overflow:hidden;text-overflow:ellipsis";
-        words.textContent = line.line;
-        left.append(lead, words);
-      }
-      let first = true;
       for (const [i, part] of texts.entries()) {
         if (!shown.has(i)) continue;
-        if (!first) right.append(" · ");
-        first = false;
+        if (summary.childNodes.length) {
+          const between = document.createElement("span");
+          between.style.margin = "0 4px";
+          between.textContent = "·";
+          summary.append(between);
+        }
         const piece = document.createElement(part.strong ? "b" : "span");
-        if (part.strong) piece.style.color = "#6aa7ff";
+        if (part.strong) piece.style.cssText = "font-weight:inherit;color:#e9edf7";
         piece.textContent = part.text;
-        right.append(piece);
+        summary.append(piece);
       }
-      bar.append(left, right);
-      document.body.prepend(bar);
       return texts.filter((_, i) => shown.has(i)).map((part) => part.text);
-    }, width);
-    await page.locator("#strip").screenshot({ path: join(pictures, `${name}.png`) });
+    }, rail);
+    if (pictures) await page.locator("#strip").screenshot({ path: join(pictures, `${name}.png`) });
     return drawn;
   }
 
-  // Folded: counts, longest wait and the strong rule.
+  // Folded: counts and the strong rule.
   const folded = await open(root, true);
   const { page } = folded;
   await runs(page, [["r1", "APP-7", "running", 20 * MIN, 0], ["r2", "DOC-2", "running", 5 * MIN, 0],
     ["w1", "QA-12", "waiting", 9 * MIN + 30_000], ["w2", "QA-12", "waiting", 4 * MIN], ["w3", "WEB-3", "waiting", 1 * MIN]]);
   await settle(page);
-  assert.deepEqual(await said(page), [{ text: "3 waiting" }, { text: "longest 9m" }, { text: "2 running" }]);
-  const narrow = await strip(page, "folded-waiting");
-  if (narrow) assert.equal(narrow[0], "3 waiting", "the waiting count is the first part the narrow header draws");
+  assert.deepEqual(await said(page), [{ text: "2 run" }, { text: "3 wait" }]);
+  assert.deepEqual(await strip(page, "folded-waiting"), ["2 run", "3 wait"], "both counts are drawn whole beside the buttons");
+  assert.equal((await strip(page, "folded-waiting-300", NARROWEST))[0], "2 run", "on the narrowest rail the running count leads");
   await settle(page, 29_000);
-  assert.deepEqual(await said(page), [{ text: "3 waiting" }, { text: "longest 9m" }, { text: "2 running" }], "9m59s is still 9m");
+  assert.deepEqual(await said(page), [{ text: "2 run" }, { text: "3 wait" }], "9m59s is not strong");
   await settle(page, 1_000);
-  assert.deepEqual(await said(page), [{ text: "3 waiting" }, { text: "longest 10m" }, { text: "2 running" }], "exactly 10m is not strong");
+  assert.deepEqual(await said(page), [{ text: "2 run" }, { text: "3 wait" }], "exactly 10m is not strong");
   await settle(page, 1_000);
-  assert.deepEqual(await said(page), [{ text: "3 waiting", strong: true }, { text: "longest 10m" }, { text: "2 running" }], "past 10m is strong, with no new reading");
-  await strip(page, "folded-strong");
-  await strip(page, "folded-strong-335", 335);
+  assert.deepEqual(await said(page), [{ text: "3 wait", strong: true }, { text: "2 run" }], "past 10m is strong and leads, with no new reading");
+  assert.deepEqual(await strip(page, "folded-strong"), ["3 wait", "2 run"], "the strong waiting count is drawn first");
+  assert.equal((await strip(page, "folded-strong-300", NARROWEST))[0], "3 wait", "on the narrowest rail the strong waiting count leads");
+
+  // Folded: two-digit counts still fit side by side.
+  await runs(page, [...Array.from({ length: 12 }, (_, i) => ["r" + i, "APP-7", "running", (i + 1) * MIN, 0]),
+    ...Array.from({ length: 10 }, (_, i) => ["w" + i, "QA-12", "waiting", (i + 1) * 30_000])]);
+  await settle(page);
+  assert.deepEqual(await said(page), [{ text: "12 run" }, { text: "10 wait" }]);
+  assert.deepEqual(await strip(page, "folded-two-digits"), ["12 run", "10 wait"], "two-digit counts are drawn whole side by side");
 
   // Folded: a start after a wait leads for two minutes, a newer one replaces it, short waits give none.
   await runs(page, [["r1", "APP-7", "running", 20 * MIN, 0], ["r2", "QA-12", "running", 30_000, 13 * MIN],
     ["w2", "QA-12", "waiting", 9 * MIN]]);
   await settle(page);
   assert.deepEqual(await said(page), [{ line: "started after waiting 13m", lead: "QA-12", tone: "ok" },
-    { text: "1 waiting" }, { text: "longest 9m" }, { text: "2 running", onRest: true }]);
-  const beside = await strip(page, "folded-start");
-  if (beside) assert.ok(!beside.includes("2 running"), "the running count is not drawn beside a start line");
+    { text: "2 run", onRest: true }, { text: "1 wait" }]);
+  assert.deepEqual(await strip(page, "folded-start"), ["1 wait"], "the running count is not drawn beside a start line");
   await settle(page, 89_000);
   assert.equal((await said(page))[0].line, "started after waiting 13m", "still there 1m59s after the start");
   await settle(page, 1_000);
-  assert.deepEqual((await said(page)).map((part) => part.text ?? part.line), ["1 waiting", "longest 10m", "2 running"], "gone two minutes after the start, with no new reading");
+  assert.deepEqual((await said(page)).map((part) => part.text ?? part.line), ["1 wait", "2 run"], "gone two minutes after the start, with no new reading, the wait now past 10m leading");
   await runs(page, [["r1", "APP-7", "running", 90_000, 13 * MIN], ["r2", "DOC-2", "running", 10_000, 3 * MIN]]);
   await settle(page);
   assert.deepEqual((await said(page))[0], { line: "started after waiting 3m", lead: "DOC-2", tone: "ok" }, "a newer start replaces the older one");
   await settle(page, 2 * MIN);
   await runs(page, [["r3", "WEB-3", "running", 5_000, 59_000]]);
   await settle(page);
-  assert.deepEqual(await said(page), [{ text: "0 waiting" }, { text: "1 running" }], "a wait under a minute is no news");
+  assert.deepEqual(await said(page), [{ text: "1 run" }, { text: "0 wait" }], "a wait under a minute is no news");
+  assert.deepEqual(await strip(page, "folded-running"), ["1 run", "0 wait"], "both counts are drawn with nothing waiting");
 
   // Folded: a run that starts after a wait and leaves the line within seconds keeps its line for the two minutes.
   await page.evaluate(() => lab.line([]));
@@ -225,7 +260,7 @@ try {
   await page.evaluate(() => lab.line([]));
   await settle(page, 20_000);
   assert.deepEqual(await said(page), [{ line: "started after waiting 13m", lead: "DOC-2", tone: "ok" },
-    { text: "0 waiting", onRest: true }, { text: "0 running", onRest: true }],
+    { text: "0 run", onRest: true }, { text: "0 wait", onRest: true }],
     "the line stays after its run left the line, with the task already off the board");
   await strip(page, "folded-start-run-gone");
   await settle(page, 95_000);
@@ -247,7 +282,7 @@ try {
   await race.page.clock.setFixedTime(new Date("2026-12-18T09:30:30.500Z"));
   await race.page.evaluate(() => lab.read());
   await settle(race.page);
-  assert.deepEqual(await said(race.page), [{ text: "1 waiting", strong: true }, { text: "longest 10m" }, { text: "0 running" }],
+  assert.deepEqual(await said(race.page), [{ text: "1 wait", strong: true }, { text: "0 run" }],
     "a redraw at 10m00.5s says so before any timer fires");
   assert.deepEqual(race.errors, []);
   await race.page.close();
@@ -271,7 +306,7 @@ try {
     assert.deepEqual(shots[1], shots[0], "the open panel draws the same HTML as before the change");
     console.log("The open panel's HTML matches the baseline at the start and three minutes later.");
   }
-  console.log("Folded summary: counts, longest wait, strong past 10m, start line for two minutes, replacement and unreadable all held.");
+  console.log("Folded summary: both counts fit at a 349 px rail, strong and first past 10m, start line for two minutes, replacement and unreadable all held.");
 } finally {
   await browser.close();
 }
