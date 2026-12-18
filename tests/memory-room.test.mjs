@@ -94,3 +94,13 @@ test("the memory bar's blocks, other apps and free add up to the whole computer"
   assert.equal(drawn, computer.memoryBytes);
   assert.equal(bar.overflows, false);
 });
+
+test("an ended run holds what it still uses, so free is the same whether the surface shows it or not", () => {
+  // HERQ-94 memory-room: free must not change with the Ended runs display setting. Run c ended and still resides in 0.5 GB.
+  const ended = { ...run("c", 1), exitedAt: joined + 60_000 };
+  const shown = memoryRoom([runs[0], runs[1], ended], usage, resources(11.5));
+  const hidden = memoryRoom([runs[0], runs[1]], usage, resources(11.5));
+  assert.deepEqual(shown, { totalBytes: 16 * GB, heldBytes: 9.5 * GB, otherBytes: 3.75 * GB, freeBytes: 2.75 * GB });
+  assert.deepEqual(hidden, { totalBytes: 16 * GB, heldBytes: 9 * GB, otherBytes: 4.25 * GB, freeBytes: 2.75 * GB });
+  assert.equal(footprintBytes(ended, usage.c), 0.5 * GB);
+});

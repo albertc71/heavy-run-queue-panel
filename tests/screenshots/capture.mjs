@@ -109,8 +109,9 @@ try {
   }
 
   // HERQ-94 memory-room. The sample computer has 16 GB with 11.4 GB in use; the running runs hold 4.8, 2.4 and 0.4 GB
-  // of it and asked for 6, 3 and 1 GB, so other apps are 3.8 GB, 10 GB are asked for and 2.2 GB are free. A waiting run
-  // that asks for 4 GB is 1.8 GB short; one that asks for 2 GB fits.
+  // of it and asked for 6, 3 and 1 GB. The third run's program ended, so it holds only the 0.4 GB it still uses:
+  // other apps are 3.8 GB, 9.4 GB are held and 2.8 GB are free. A waiting run that asks for 4 GB is 1.2 GB short;
+  // one that asks for 2 GB fits.
   async function memoryBar(frame, name, { heading, other, free, wrapped = false }) {
     const lanes = frame.locator(".hrq-lane");
     assert.equal(await lanes.nth(0).locator(".hrq-lane-s").innerText(), "7 of 12", `${name} processors stay asks`);
@@ -159,9 +160,9 @@ try {
   }
 
   async function memoryNowBoth(frame, name) {
-    await memoryNow(frame, `${name} short`, { index: 0, heading: "1\\.8 GB short", key: /runs asked 10 GB\s+other apps 3\.8 GB\s+QA-12 needs 4 GB/ });
+    await memoryNow(frame, `${name} short`, { index: 0, heading: "1\\.2 GB short", key: /runs asked 9.4 GB\s+other apps 3\.8 GB\s+QA-12 needs 4 GB/ });
     await page.keyboard.press("Escape");
-    await memoryNow(frame, `${name} fits`, { index: 1, heading: "fits now", key: /runs asked 10 GB\s+other apps 3\.8 GB\s+QA-12 needs 2 GB/ });
+    await memoryNow(frame, `${name} fits`, { index: 1, heading: "fits now", key: /runs asked 9.4 GB\s+other apps 3\.8 GB\s+QA-12 needs 2 GB/ });
     await page.keyboard.press("Escape");
     assert.equal(await frame.getByRole("dialog").count(), 0);
   }
@@ -176,7 +177,7 @@ try {
       const links = id === "rail" && view === "table" ? ["Show all 4 waiting tasks"] : [];
       assert.deepEqual(await frame.locator(".hrq-more").allInnerTexts(), links);
       await capture(frame, `${id}-${view}`);
-      if (view === "room") await memoryBar(frame, `${id}-room`, { heading: "2.2 GB free of 16 GB", other: "3.8", free: "2.2" });
+      if (view === "room") await memoryBar(frame, `${id}-room`, { heading: "2.8 GB free of 16 GB", other: "3.8", free: "2.8" });
       // Only the block views open details of a waiting run; the tables list it with its request beside it.
       if (view !== "table") await memoryNowBoth(frame, `${id}-${view}`);
       else assert.equal(await frame.locator(".hrq-mem").count(), 0);
@@ -297,7 +298,7 @@ try {
     await frame.locator(".hrq-seg.other").waitFor();
     const lane = frame.locator(".hrq-lane").nth(1);
     const summary = lane.locator(".hrq-lane-s");
-    assert.equal(await summary.innerText(), "1.58 GB free of 15.38 GB", `odd ${id} heading`);
+    assert.equal(await summary.innerText(), "2.18 GB free of 15.38 GB", `odd ${id} heading`);
     const fits = () => summary.evaluate((el) => {
       const own = el.getBoundingClientRect();
       const box = el.parentElement.getBoundingClientRect();

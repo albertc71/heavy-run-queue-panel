@@ -133,7 +133,8 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
   zero and save to choose another interval.
 - **How memory room is counted.** Other apps are the computer's memory in use less the summed resident memory
   of the running runs, never below zero. Free is the computer's memory less each running run's larger of ask and
-  resident memory, less other apps, never below zero. Without a reading for the computer's memory in use or for every
+  resident memory, less other apps, never below zero. A run whose program ended counts only its resident memory, as
+  Infinitary's line drops its reservation to that, so free reads the same with Ended runs shown or hidden. Without a reading for the computer's memory in use or for every
   running run, such as on systems other than Linux, the bar keeps its **not asked for** block and the details leave
   out **Memory now**. It uses only the readings the panel already takes.
 - **Unavailable readings.** If the saved queue cannot be read, the panel says so. If the

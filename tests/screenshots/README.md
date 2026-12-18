@@ -35,8 +35,8 @@ column in the Now / ask, Table or Timeline views, or of a tile's two rows, do no
 every captured frame, then draws running asks of different sizes, such as 12, 2.44 and 1.95 GB,
 with meters and recent trends on the rail and in the wide and narrow full list.
 
-It also fails when the Room map's memory bar does not read "2.2 GB free of 16 GB" with its other-apps and free
-blocks drawn in proportion, when a waiting run's pinned details in Room map, Tiles or Timeline do not say "1.8 GB short"
+It also fails when the Room map's memory bar does not read "2.8 GB free of 16 GB" with its other-apps and free
+blocks drawn in proportion, when a waiting run's pinned details in Room map, Tiles or Timeline do not say "1.2 GB short"
 in the danger colour (4 GB asked) or "fits now" (2 GB asked) with their boxes inside the details, or when they promise a
 start. It then draws a nearly full computer, where nothing is free and the bar wraps, and a run without a memory
 reading, where the bar and details leave memory room out, and a total that is not a whole number of GB, where the

@@ -398,16 +398,22 @@ export function barSegments(
  */
 export type MemoryRoom = {
   totalBytes: number;
-  /** Each running run's larger of its ask and its resident memory, summed. */
+  /** Each running run's larger of its ask and its resident memory, summed; an ended run counts its resident memory. */
   heldBytes: number;
   /** Memory in use on this computer beyond the running runs' resident memory. */
   otherBytes: number;
   freeBytes: number;
 };
 
-/** What a running run takes from the computer: its ask, or more when it resides in more than it asked for. */
+/**
+ * What a running run takes from the computer: its ask, or more when it resides in more than it asked for. A run whose
+ * program ended takes only what its processes still use, as Infinitary's line drops its reservation to that, so free
+ * memory reads the same whether the surface shows ended runs or not.
+ */
 export const footprintBytes = (run: Run, usage: RunUsage | undefined): number =>
-  Math.max(run.demand.memoryBytes, usage?.memoryBytes ?? 0);
+  run.exitedAt !== undefined
+    ? usage?.memoryBytes ?? run.demand.memoryBytes
+    : Math.max(run.demand.memoryBytes, usage?.memoryBytes ?? 0);
 
 /**
  * Other apps are the computer's memory in use less the running runs' resident memory, never below zero (a resident
