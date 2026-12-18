@@ -164,14 +164,13 @@ export function createPaceGate<T>({
     },
     /**
      * Commits any buffered reading when the wait timer fires or a synced usage poll finishes.
-     * Enforces the active check interval so a delayed or skipped-tick flush never redraws early,
-     * unless `force` aligns a newly-activated synced check.
+     * In standalone mode, an early timer wakeup re-arms the remaining wait instead of redrawing early;
+     * in synced mode, useLiveUsage paces ticks so computer resources always flush in lockstep with liveUsage.
      */
-    flush(at: number, options?: { force?: boolean }): PaceGateEffect<T> {
-      if (!options?.force && shownAt !== null) {
+    flush(at: number): PaceGateEffect<T> {
+      if (!isSynced && shownAt !== null) {
         const elapsed = at - shownAt;
         if (elapsed >= 0 && elapsed < interval) {
-          if (isSynced) return { kind: "none" };
           return hasPending && pending !== null && (shown === null || !same(shown, pending))
             ? { kind: "wait", delayMs: Math.max(1, interval - elapsed) }
             : { kind: "none" };

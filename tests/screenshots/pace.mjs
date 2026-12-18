@@ -202,10 +202,15 @@ try {
 
   let usageGate = null;
   let usageGateWaiters = 0;
-  const holdNextUsage = () => {
+  const holdNextUsage = (limit = Infinity) => {
     let release;
     const promise = new Promise((resolve) => { release = resolve; });
-    usageGate = { promise, release };
+    const gate = { promise, release, remaining: limit };
+    usageGate = gate;
+    return () => {
+      if (usageGate === gate) usageGate = null;
+      gate.release();
+    };
   };
   const releaseHeldUsage = () => {
     const gate = usageGate;
@@ -221,9 +226,11 @@ try {
   });
   await page.exposeFunction("hostUsage", async (now, storedPace, runningIds) => {
     let sampleNow = now;
-    if (usageGate) {
+    const gate = usageGate;
+    if (gate && gate.remaining > 0) {
+      gate.remaining--;
       usageGateWaiters++;
-      await usageGate.promise;
+      await gate.promise;
       sampleNow = await page.evaluate(() => Date.now());
     }
     serverClock = sampleNow;
@@ -679,6 +686,124 @@ try {
   await settle();
   assert.deepEqual((await snapshot()).rail.totals, ["6.0", "12.0"], "rail refreshes 1 full second after 4,600 ms commit");
   assert.deepEqual((await snapshot()).list.totals, ["6.0", "12.0"], "list refreshes 1 full second after 4,600 ms commit");
+
+  // 6b. Delayed reply inside minSampleGapMs (400 ms after skipped tick, 600 ms before next tick) causes a steady-state reused scan:
+  // both surfaces must still flush computer resources and schedule a full 1 s interval (not backdated to the reused scan).
+  await page.clock.runFor(50);
+  await page.evaluate(() => lab.pushResource(0.40, 12.5));
+  await settle();
+  profile = { rateA: 2.9, gbA: 4.4, rateB: 1.6, gbB: 2.3 };
+  holdNextUsage();
+  await page.clock.runFor(950); // poll held
+  await settle(true);
+  await page.clock.runFor(1000); // skipped tick flushes 7.2 / 12.5
+  await settle(true);
+  const atReuseSkip = await snapshot();
+  assert.deepEqual(atReuseSkip.rail.totals, ["7.2", "12.5"]);
+  await page.clock.runFor(50);
+  await page.evaluate(() => lab.pushResource(0.30, 13.2));
+  await settle(true);
+  await page.clock.runFor(350); // 400 ms after skipped tick (600 ms before next tick < 750 ms minSampleGapMs)
+  releaseHeldUsage();
+  await settle();
+  assert.deepEqual((await snapshot()).rail, atReuseSkip.rail, "delayed reply at +400 ms does not redraw early");
+  assert.deepEqual((await snapshot()).list, atReuseSkip.list, "list holds on delayed reply at +400 ms");
+  await page.clock.runFor(600); // next tick: server reuses the +400 ms scan!
+  await settle();
+  const atReusedTick = await snapshot();
+  assert.deepEqual(atReusedTick.rail.totals, ["8.4", "13.2"], "reused steady-state tick flushes computer totals on rail");
+  assert.deepEqual(atReusedTick.list.totals, ["8.4", "13.2"], "reused steady-state tick flushes computer totals on list");
+  assert.deepEqual(atReusedTick.rail.rows, [["2.9", "4.4"], ["1.6", "2.3"]], "reused steady-state tick shows run rows on rail");
+  assert.deepEqual(atReusedTick.list.rows, [["2.9", "4.4"], ["1.6", "2.3"]], "reused steady-state tick shows run rows on list");
+  // Next tick must stay a full 1,000 ms later (not 400 ms later from the reused scan's timestamp).
+  await page.clock.runFor(50);
+  await page.evaluate(() => lab.pushResource(0.20, 14.0));
+  await page.clock.runFor(850); // +900 ms after tick (past +400 ms backdated schedule)
+  await settle();
+  assert.deepEqual((await snapshot()).rail, atReusedTick.rail, "reused steady-state tick schedules a full 1 s interval on rail");
+  assert.deepEqual((await snapshot()).list, atReusedTick.list, "reused steady-state tick schedules a full 1 s interval on list");
+  await page.clock.runFor(100); // +1,000 ms
+  await settle();
+  assert.deepEqual((await snapshot()).rail.totals, ["9.6", "14.0"], "rail updates 1 full second after reused steady-state tick");
+  assert.deepEqual((await snapshot()).list.totals, ["9.6", "14.0"], "list updates 1 full second after reused steady-state tick");
+
+  // 6c. Superseded stalled reply (past sampleGapMs = 2,500 ms) is dropped by requestSeq even when arriving while the superseding poll is in flight.
+  usageGateWaiters = 0;
+  const releaseStalled = holdNextUsage(2); // Hold call #1 (rail + list) past sampleGapMs.
+  await page.clock.runFor(1000); // t+1,000: call #1 held
+  await settle(true);
+  assert.equal(usageGateWaiters, 2, "both surfaces hold stalled call #1");
+  await page.clock.runFor(1000); // t+2,000: skipped (1,000 < 2,500)
+  await settle(true);
+  await page.clock.runFor(1000); // t+3,000: skipped (2,000 < 2,500), lastCommitAt = t+3,000
+  await settle(true);
+  profile = { rateA: 3.3, gbA: 4.7, rateB: 1.7, gbB: 2.4 };
+  await page.evaluate(() => lab.pushResource(0.55, 10.6));
+  const releaseSuperseding = holdNextUsage(2); // Hold superseding call #2 briefly in flight while obsolete call #1 finishes.
+  await page.clock.runFor(1000); // t+4,000: 3,000 >= 2,500 -> call #2 supersedes call #1 and is now in flight
+  await settle(true);
+  assert.equal(usageGateWaiters, 4, "both surfaces start superseding call #2");
+  const beforeSupersede = await snapshot();
+  assert.deepEqual(beforeSupersede.rail.totals, ["9.6", "14.0"], "computer totals still held while superseding call #2 is in flight");
+  await page.clock.runFor(50); // t+4,050: obsolete call #1 resolves while call #2 is still in flight (1,050 ms after lastCommitAt)
+  releaseStalled();
+  await settle(true);
+  assert.deepEqual((await snapshot()).rail, beforeSupersede.rail, "superseded stalled reply causes 0 redraws on rail while superseding poll is in flight");
+  assert.deepEqual((await snapshot()).list, beforeSupersede.list, "superseded stalled reply causes 0 redraws on list while superseding poll is in flight");
+  await page.clock.runFor(150); // t+4,200: superseding call #2 finishes and commits cleanly!
+  releaseSuperseding();
+  await settle();
+  const atSuperseded = await snapshot();
+  assert.deepEqual(atSuperseded.rail.totals, ["5.4", "10.6"], "superseding poll commits on rail");
+  assert.deepEqual(atSuperseded.list.totals, ["5.4", "10.6"], "superseding poll commits on list");
+  await page.clock.runFor(50);
+  await page.evaluate(() => lab.pushResource(0.75, 8.8));
+  await page.clock.runFor(950); // t+5,200: next normal tick 1 full second after t+4,200 commit
+  await settle();
+  assert.deepEqual((await snapshot()).rail.totals, ["3.0", "8.8"], "normal tick resumes cleanly after superseded reply");
+
+  // 6d. Mid-interval stale recovery stays synced with the next on-pace useLiveUsage tick (no missed computer flush).
+  await page.clock.runFor(400);
+  await page.evaluate(() => lab.pushResource(0.75, 8.8, "stale"));
+  await settle();
+  assert.deepEqual((await snapshot()).rail.totals, ["—", "—"], "mid-interval stale clears immediately");
+  await page.clock.runFor(100);
+  await page.evaluate(() => lab.pushResource(0.90, 8.0, "fresh"));
+  await settle();
+  assert.deepEqual((await snapshot()).rail.totals, ["1.2", "8.0"], "mid-interval fresh recovers immediately");
+  await page.clock.runFor(100);
+  await page.evaluate(() => lab.pushResource(0.80, 9.0, "fresh"));
+  await settle();
+  assert.deepEqual((await snapshot()).rail.totals, ["1.2", "8.0"], "post-recovery update waits for next synced tick");
+  await page.clock.runFor(400); // reaches exact 1,000 ms tick!
+  await settle();
+  assert.deepEqual((await snapshot()).rail.totals, ["2.4", "9.0"], "synced tick after mid-interval stale recovery flushes computer together with usage");
+  assert.deepEqual((await snapshot()).list.totals, ["2.4", "9.0"], "list flushes computer together with usage after stale recovery");
+
+  // 6e. Lengthening pace while a poll is in flight measures elapsed from lastCommitAt (not in-flight poll start).
+  holdNextUsage();
+  await page.clock.runFor(1000); // t+1,000: poll issued and held (lastCommitAt is t+0)
+  await settle(true);
+  await page.clock.runFor(200); // t+1,200: lengthen pace from 1 s to 3 s while 1,000 ms poll is in flight
+  await page.locator("#rail").getByRole("button", { name: "Choose how often to check" }).click();
+  await page.locator("#rail .hrq-pace input").fill("3");
+  await page.locator("#rail .hrq-pace").getByRole("button", { name: "Save" }).click();
+  await page.locator("#rail .hrq-pace").waitFor({ state: "detached" });
+  await settle(true);
+  const beforeLengthened = await snapshot();
+  await page.clock.runFor(300); // t+1,500: release held 1,000 ms poll — must NOT redraw at 1.5 s under new 3 s pace!
+  releaseHeldUsage();
+  await settle();
+  assert.deepEqual((await snapshot()).rail, beforeLengthened.rail, "held poll released after lengthening to 3 s does not redraw at 1.5 s");
+  await page.clock.runFor(50);
+  await page.evaluate(() => lab.pushResource(0.50, 10.5));
+  await page.clock.runFor(1350); // t+2,900: still steady
+  await settle();
+  assert.deepEqual((await snapshot()).rail, beforeLengthened.rail, "lengthened 3 s pace holds through 2.9 s");
+  await page.clock.runFor(100); // t+3,000: refreshes at exact 3 s from lastCommitAt (NOT 4 s from in-flight poll start!)
+  await settle();
+  assert.deepEqual((await snapshot()).rail.totals, ["6.0", "10.5"], "lengthened 3 s pace refreshes at 3.0 s from lastCommitAt on rail");
+  assert.deepEqual((await snapshot()).list.totals, ["6.0", "10.5"], "lengthened 3 s pace refreshes at 3.0 s from lastCommitAt on list");
 
   assert.deepEqual(errors, []);
   console.log("pace journey passed: default 5 s, custom 10 s / 2 s / reset, all views, trends, CostBox, stale recovery, transitions and delayed replies.");
