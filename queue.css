@@ -672,7 +672,7 @@
    A floated legend is laid out inside the box instead. */
 .hrq-tip .hrq-ask legend { float: left; }
 
-/* Memory room: the Room map's other-apps stripes and free gap, and the waiting details' Memory now bar. */
+/* Room: the Room map's other-apps stripes and free gap on the processors and memory bars, and the waiting details' Memory now bar. */
 .hrq-room { display: flex; gap: 2px; height: 100%; min-width: 4px; }
 .hrq-bar[data-wrap="true"] .hrq-room { height: 18px; flex-shrink: 0; }
 .hrq-seg.other .hrq-seg-txt { padding: 0 2px; }

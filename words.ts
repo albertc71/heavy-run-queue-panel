@@ -374,7 +374,7 @@ export type BarLayout = {
   segments: BarSegment[];
 };
 
-/** `sizeOf` replaces what a block measures, which is its run's ask unless the Room map draws memory room. */
+/** `sizeOf` replaces what a block measures, which is its run's ask unless the Room map draws the processors or memory room. */
 export function barSegments(
   runs: Run[],
   field: CapacityField,

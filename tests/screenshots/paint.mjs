@@ -306,9 +306,9 @@ try {
             const layered = (id, showWaiting) => view === "room" && showWaiting && long && visible[id];
             const totals = (id, showWaiting) => layered(id, showWaiting) && totalScope === "computer" ? [`${id} CPU`, `${id} RAM`] : [];
             // The bars follow the computer reading whatever the total shows, so they are layered on every long Room map.
-            const memory = (id, showWaiting) => layered(id, showWaiting) ? room(id) : [];
+            const bars = (id, showWaiting) => layered(id, showWaiting) ? room(id) : [];
             const expected = [...totals("list", listWaiting), ...totals("rail", railWaiting),
-              ...memory("list", listWaiting), ...memory("rail", railWaiting)];
+              ...bars("list", listWaiting), ...bars("rail", railWaiting)];
             await expectLayers(expected, state);
             if (totalScope === "running") {
               // Running-only totals must be numbers here, or their having no layer would prove nothing.
@@ -381,7 +381,7 @@ try {
   // surface asks for only once it is seen again, so they take their layers when they arrive, as their blocks do.
   assert.deepEqual(await panelLayers(trees[0]), both.filter((name) => !name.includes("is-layered")).sort(),
     "a returning surface layers its totals in its first frame");
-  await expectLayers(both, "a returning surface layers its memory bar once its readings arrive");
+  await expectLayers(both, "a returning surface layers its bars once its readings arrive");
 
   await page.evaluate(() => { lab.close("list"); lab.close("rail"); });
   await expectLayers([], "unmounted");
