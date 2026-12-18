@@ -265,6 +265,32 @@ try {
   await capture(skipList, "skipped-details", skipPage);
   await skipPage.keyboard.press("Escape");
 
+  // A long task name and an urgent task do not push the mark out of its row or recolour it, in the full list at its
+  // wide and narrow widths and on the rail.
+  const edge = await browser.newPage({ viewport: { width: 1200, height: 1200 }, deviceScaleFactor: 2, locale: "en-US", timezoneId: "UTC", offline: true });
+  edge.setDefaultTimeout(5000);
+  edge.on("pageerror", (error) => errors.push(error.message));
+  await edge.clock.setFixedTime(new Date("2025-01-01T17:15:00Z"));
+  await edge.setContent('<main id="root"></main>');
+  await edge.evaluate(() => { window.skippedWait = "urgent-long"; });
+  await edge.addScriptTag({ content: bundle.outputFiles[0].text });
+  await edge.locator("#rail").getByRole("button", { name: "Show details" }).click();
+  for (const [name, id, width] of [["rail", "#rail", 300], ["list", "#list", 800], ["narrow list", "#list", 500]]) {
+    const frame = edge.locator(id);
+    await frame.evaluate((root, width) => { root.style.width = `${width}px`; }, width);
+    const row = frame.locator(".hrq-matrix .hrq-rrow").filter({ has: edge.locator(".hrq-skip") });
+    await row.waitFor();
+    const [pid, mark, key] = await Promise.all([".hrq-rrow-pid", ".hrq-skip", ".hrq-key"].map((part) => row.locator(part).first().boundingBox()));
+    assert.ok(mark.x >= pid.x - 0.5 && mark.x + mark.width <= pid.x + pid.width + 0.5, `${name}: the mark stays inside its row's task column`);
+    assert.ok(mark.x >= key.x + key.width - 0.5, `${name}: the mark follows the key`);
+    assert.equal(await row.locator(".hrq-skip-words").isVisible(), name === "list", `${name}: words only where the card is wide`);
+    assert.equal(await row.locator(".hrq-skip").evaluate((el) => getComputedStyle(el).color), await frame.locator(".hrq-lane-l").first().evaluate((el) => getComputedStyle(el).color), `${name}: the mark stays grey on an urgent task`);
+    // Where marks fit, the urgent task still shows its own double arrow, and the legend is unchanged.
+    assert.equal(await row.locator(".hrq-rrow-prio").isVisible(), name === "list", `${name}: the priority mark where it fits`);
+    if (name === "list") assert.equal(await frame.locator(".hrq-legend").innerText(), "Hover over a run for details; click to keep them open.");
+    await capture(frame, `${name.replace(" ", "-")}-skipped-urgent-long`, edge);
+  }
+
   assert.deepEqual(errors, []);
   assert.deepEqual(uneven, [], "Meters in one column differ in length");
   assert.deepEqual(unaligned, [], "Numbers in one column print other than one decimal or do not line up");

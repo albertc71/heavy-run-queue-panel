@@ -30,9 +30,14 @@ if (longKeys) {
   tasks.push(task(longKeys.normal, "Ordinary task", "Ordinary", 2));
   tasks.push(task(longKeys.running, "Running long key", "Running long", 0));
 }
-// capture.mjs sets this to draw a run that started by skipping the wait beside two that did not.
+// capture.mjs sets this to draw a run that started by skipping the wait beside two that did not. "urgent-long" makes
+// its task urgent and gives it a name too long for its row.
 const skipped = window.skippedWait;
-if (skipped) tasks.push(task("REL-1", "Build the release installers", "Release build", 1));
+if (skipped) {
+  tasks.push(skipped === "urgent-long"
+    ? task("REL-1", "Build and sign the release installers for every desktop platform", "Build and sign the release installers for every desktop platform", 0)
+    : task("REL-1", "Build the release installers", "Release build", 1));
+}
 const closed = task("UI-5", "Compare the layouts", "Layout check", 2, "done");
 // capture.mjs sets this to check meter lengths beside running asks that print to different lengths.
 const uneven = window.unevenAsks;
