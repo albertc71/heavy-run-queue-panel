@@ -193,10 +193,11 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
   below zero. A running run's block is the larger of its ask and its use, and an ended run's is its use. The heading's
   free is the computer's processors less the runs' use less other apps, never below zero, which is the idle
   processors: "4.2 free for runs" with 3.3 left as a gap after the blocks and 0.9 idle inside them, drawn hollow. A hollow
-  end is drawn from asks and use alone, so when the computer has fewer idle processors than the hollow ends it stays and
-  the key line and hovers say how much of it, or none, is free now; when asks plus other apps pass capacity, excess hollow
-  ends trim proportionally so the bar stays on one line at capacity (and if live use plus other apps still pass capacity,
-  the bar scales past it with top and bottom edge ticks marking capacity).
+  end is the idle part of a run's ask, counted free only as far as the computer has idle processors: when asks plus other
+  apps pass capacity, excess hollow ends trim proportionally to stay on one line at capacity (disappearing completely once
+  live use and other apps fill the computer), and if live use plus other apps still pass capacity, the bar scales past it
+  with top and bottom edge ticks marking capacity. The key line and hovers still report the full hollow total and how much
+  of it is free now.
   Infinitary's line counts processors from what is idle and charges a run's ask only until its first full sample, so
   the hollow part is free to it as far as the computer is idle. A block's use line is drawn from the left, and a run past its ask is orange from the
   ask on; memory blocks keep their unused part solid. Without a reading for the computer's CPU in use or for every

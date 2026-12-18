@@ -519,7 +519,7 @@ function RoomDetails({ kind, memory, processors, pinned }: {
             ? `${cpu ? "Processors" : "Memory"} in use on this computer beyond what the running heavy runs use.`
             : cpu
               ? `Idle processors: the gap after the blocks${hollowInFree(processors)}. Infinitary counts processors from use, so it counts ${processors && processors.hollow > processors.hollowFree ? "the idle ones" : "these"} as free.${processors && processors.reserve > 0 ? " The reserve is already taken out." : ""} It starts runs from these, keeping a share back, and also checks memory and the line’s order, so a waiting run may still wait.`
-              : `What is left after what the running runs hold and other apps${memory && memory.reserveBytes > 0 ? " and the reserved block" : ""}. A run holds its request, or its use when larger, or only its use once its program ended.${memory && memory.heldUnusedBytes > 0 ? ` Running runs hold ${memoryLabel(memory.heldUnusedBytes)} more than they use right now, so ${memoryLabel(memory.ramUnusedBytes)} is unused on this computer even when less is free for new runs.` : ""} Infinitary also ${memory && memory.reserveBytes > 0 ? "" : "keeps a safety margin, "}checks processors and starts runs in line order, so a waiting run may still wait.`}
+              : `What is left after what the running runs hold and other apps${memory && gbValue(memory.reserveBytes) > 0 ? " and the reserved block" : ""}. A run holds its request, or its use when larger, or only its use once its program ended.${memory && gbValue(memory.heldUnusedBytes) > 0 ? ` Running runs hold ${memoryLabel(memory.heldUnusedBytes)} more than they use right now, so ${memoryLabel(memory.ramUnusedBytes)} is unused on this computer even when less is free for new runs.` : ""} Infinitary also ${memory && gbValue(memory.reserveBytes) > 0 ? "" : "keeps a safety margin, "}checks processors and starts runs in line order, so a waiting run may still wait.`}
       </p>
       {!pinned && <p className="hrq-tip-nt">Click to keep this open.</p>}
     </>
@@ -861,7 +861,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   const memRunning = useMemo(() => {
     if (!room) {
       const layout = barSegments(running, "memoryBytes", memory);
-      if (!layout.overflows) return { ...layout, capFraction: null as number | null };
+      const overScale = layout.overflows && (memory === null || gbValue(layout.totalAsked) > gbValue(memory));
+      if (!overScale) return { ...layout, overflows: false, capFraction: null as number | null };
       return {
         ...layout,
         scale: layout.totalAsked,
@@ -871,7 +872,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     }
     // A run that resides in more than it asked for takes that much room, so its block grows and the bar still adds up.
     const layout = barSegments(running, "memoryBytes", memory, (run) => footprintBytes(run, run.id ? usageByRun[run.id] : undefined));
-    const overScale = layout.totalAsked + room.otherBytes > room.totalBytes;
+    const overScale = gbValue(layout.totalAsked + room.otherBytes) > gbValue(room.totalBytes);
     const scale = overScale ? layout.totalAsked + room.otherBytes : room.totalBytes;
     return {
       ...layout,
@@ -1045,6 +1046,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   const roomLanes = useMemo(() => {
     if (mode !== "room" || !running.length) return null;
     const showCap = display.totalScope !== "computer";
+    const anyHasCap = showCap && Boolean(cpuRoom || room);
     const lane = (
       label: string,
       layout: ReturnType<typeof barSegments> & { capFraction: number | null },
@@ -1066,11 +1068,11 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       // The three parts share the room box by weights that add to one. Flex grows a row only by the share its weights
       // add up to, so weights that sum to less (a fraction of a processor) would leave part of the box blank.
       const roomSum = roomShown ? roomShown.other + roomShown.free + roomShown.reserved : 0;
-      const hasCap = showCap && !!roomShown;
+      const laneHasCap = showCap && !!roomShown;
       const capLeft = layout.capFraction !== null ? `calc(2px + (100% - 4px) * ${layout.capFraction})` : null;
       return (
-        <div className={`hrq-lane${hasCap ? " has-cap" : ""}`} key={`${label}-${field}`}>
-          <span className="hrq-lane-l">{hasCap ? `${label} · ${roomShown!.capLabel}` : label}</span>
+        <div className={`hrq-lane${anyHasCap ? " has-cap" : ""}`} key={`${label}-${field}`}>
+          <span className="hrq-lane-l">{laneHasCap ? `${label} · ${roomShown!.capLabel}` : label}</span>
           <div className="hrq-bar" data-one-line="true" data-overflows={layout.overflows ? "true" : undefined}>
             {layout.segments.map(({ run, fraction }) => {
               const blockKey = keysByRun.get(run)!;
@@ -1228,9 +1230,9 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   // or removes a line, and never the bars above it.
   const hollowNow = cpuRoom?.hollow ?? 0;
   const hollowFreeNow = cpuRoom?.hollowFree ?? 0;
-  const heldUnusedNow = room?.heldUnusedBytes ?? 0;
+  const heldUnusedNow = room && gbValue(room.heldUnusedBytes) > 0 ? room.heldUnusedBytes : 0;
   const cpuReserveClipped = Boolean(cpuRoom && cpuRoom.reserve > 0 && cpuRoom.reserved < cpuRoom.reserve - 1e-9);
-  const memReserveClipped = Boolean(room && room.reserveBytes > 0 && room.reservedBytes < room.reserveBytes - 1);
+  const memReserveClipped = Boolean(room && gbValue(room.reserveBytes) > 0 && gbValue(room.reservedBytes) < gbValue(room.reserveBytes));
   const reserveClipped = cpuReserveClipped || memReserveClipped;
   const reservedKey = withReserved
     ? [
@@ -1241,7 +1243,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
             : processorsLabel(cpuRoom.reserve)
           : `${processorsLabel(cpuRoom.reserve)}${cpuReserveClipped ? ` (${round2(cpuRoom.reserved)} drawn)` : ""}`
         : null,
-      room && room.reserveBytes > 0
+      room && gbValue(room.reserveBytes) > 0
         ? rail
           ? `${memoryLabel(room.reserveBytes)}${memReserveClipped ? ` (${gbValue(room.reservedBytes)} fits)` : ""}`
           : `${memoryLabel(room.reserveBytes)}${memReserveClipped ? ` (${memoryLabel(room.reservedBytes)} drawn)` : ""}`
@@ -1285,7 +1287,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
         </span>
       )}
       {heldUnusedNow > 0 && room && (
-        <span className="hrq-held-key">
+        <span className={`hrq-held-key${layeredTotals ? " is-layered" : ""}`}>
           <i />
           {rail
             ? `Held unused: ${memoryLabel(heldUnusedNow)} · ${memoryLabel(room.ramUnusedBytes)} RAM unused`

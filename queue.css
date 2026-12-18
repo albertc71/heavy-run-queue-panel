@@ -697,7 +697,7 @@
 .hrq-seg.other .hrq-seg-short, .hrq-seg.other[data-short="true"] .hrq-seg-txt:not(.hrq-seg-short) { display: none; }
 .hrq-seg.other[data-short="true"] .hrq-seg-short { display: block; }
 /* A layer each for the numbers a computer reading changes, as for the totals; layersTotals says when. */
-.hrq-lane-s.is-layered, .hrq-seg.is-layered { will-change: transform; }
+.hrq-lane-s.is-layered, .hrq-seg.is-layered, .hrq-held-key.is-layered { will-change: transform; }
 .hrq-seg.other {
   color: var(--fg-2);
   font-family: var(--font-ui);

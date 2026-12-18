@@ -12,12 +12,13 @@ import { homeComputerResources, memoryRoom, processorBlock, processorRoom, trimP
 //      use less the runs' use. It is also the gap plus the part of the hollow ends that is free.
 //   4. The hollow ends are what the running runs asked for and do not use, whether or not any of it is free.
 //   5. Reserved room off draws and takes out nothing.
-//   6. (HERQ-149) ramUnusedBytes and heldUnusedBytes are never below zero; ramUnusedBytes is total minus memory in use,
-//      and heldUnusedBytes is held memory minus running runs' resident memory (clamped at zero).
-//   7. (HERQ-149) Trimming hollow idle ends on an overflowing processors bar never shrinks any run below its live use
-//      or grows it past its raw ask/use block. When live use plus other apps fit within capacity, trimmed blocks plus
-//      other apps sum to capacity without scaling ticks; when live use plus other apps exceed capacity, every hollow
-//      end trims to zero so the bar scales to live use plus other apps.
+//   6. (HERQ-149) Unused computer memory and memory held unused by running runs are never negative; unused computer
+//      memory is what the computer leaves unused, and held unused memory is what active runs hold above what they use.
+//   7. (HERQ-149) Trimming idle asks on an overflowing processors bar never shrinks any run below its live use or grows
+//      it past its ask-or-use block. Fitting bars stay untouched. When live use plus other apps fit within capacity,
+//      each run trims the same share of its idle ask so the drawn blocks and other apps fill capacity with no ticks.
+//      When live use plus other apps exceed capacity, every idle ask trims to zero so the bar scales to live use plus
+//      other apps with ticks marking capacity.
 //
 // Method: a property test with a fixed seed, not a proof or an exhaustive or bounded check. The inputs are real-number
 // readings (a computer's CPU and memory in use, each run's use and resident memory) that no finite bound lists, and the
@@ -162,21 +163,30 @@ test("trimmed processor blocks stay between live use and raw block, and fit capa
     }
     const rawSum = rawSizes.reduce((sum, value) => sum + value, 0);
     const usedSum = uses.reduce((sum, value) => sum + value, 0);
+    const drawnSum = result.sizes.reduce((sum, value) => sum + value, 0);
+    const hollows = runs.map((run, i) => (run.exitedAt !== undefined ? 0 : Math.max(0, rawSizes[i] - uses[i])));
+    const hollowTotal = hollows.reduce((sum, value) => sum + value, 0);
     if (rawSum + room.other <= room.total + 1e-9) {
       untouched++;
-      assert.equal(result.trimmed, false, `${label}: fitting bar is not trimmed`);
       assert.equal(result.overScale, false, `${label}: fitting bar does not scale past capacity`);
       assert.equal(result.scale, room.total, `${label}: fitting bar keeps capacity scale`);
+      for (let i = 0; i < runs.length; i++) {
+        assert.equal(result.sizes[i], rawSizes[i], `${label} run ${i}: fitting bar leaves block untouched`);
+      }
     } else if (usedSum + room.other <= room.total + 1e-9) {
       trimmedFit++;
-      assert.equal(result.trimmed, true, `${label}: hollow overflow trims`);
+      const share = hollowTotal > 0 ? Math.min(1, (rawSum + room.other - room.total) / hollowTotal) : 0;
       assert.equal(result.overScale, false, `${label}: hollow overflow fits capacity`);
       assert.equal(result.scale, room.total, `${label}: hollow overflow keeps capacity scale`);
-      assert.ok(Math.abs(result.drawnSum + room.other - room.total) <= 1e-6, `${label}: trimmed sum + other != total`);
+      assert.ok(Math.abs(drawnSum + room.other - room.total) <= 1e-6, `${label}: trimmed sum + other != total`);
+      for (let i = 0; i < runs.length; i++) {
+        const expectedSize = Math.max(uses[i], rawSizes[i] - hollows[i] * share);
+        assert.ok(Math.abs(result.sizes[i] - expectedSize) <= 1e-6, `${label} run ${i}: trimmed proportionally (${result.sizes[i]} vs ${expectedSize})`);
+      }
     } else {
       trimmedOver++;
       assert.equal(result.overScale, true, `${label}: live overflow scales past capacity`);
-      assert.ok(Math.abs(result.drawnSum + room.other - result.scale) <= 1e-6, `${label}: scaled sum + other != scale`);
+      assert.ok(Math.abs(result.scale - (usedSum + room.other)) <= 1e-6, `${label}: live overflow scales to usedSum + other`);
       for (let i = 0; i < runs.length; i++) {
         assert.ok(Math.abs(result.sizes[i] - uses[i]) <= 1e-6, `${label} run ${i}: live overflow trims hollow to zero`);
       }
@@ -193,6 +203,11 @@ test("the memory bar's parts never go below zero and add to the computer when th
   for (let index = 0; index < CASES; index++) {
     const { runs, usage, computer } = generate(random);
     const resident = runs.reduce((sum, run) => sum + usage[run.id].memoryBytes, 0);
+    const expectedHeld = runs.reduce(
+      (sum, run) => sum + (run.exitedAt !== undefined ? usage[run.id].memoryBytes : Math.max(run.demand.memoryBytes, usage[run.id].memoryBytes)),
+      0,
+    );
+    const expectedHeldUnused = Math.max(0, expectedHeld - resident);
     for (const reserveOn of [false, true]) {
       const room = memoryRoom(runs, usage, computer, reserveOn);
       assert.ok(room, `case ${index}: every reading is here`);
@@ -201,7 +216,7 @@ test("the memory bar's parts never go below zero and add to the computer when th
         assert.ok(room[part] >= 0 && Number.isFinite(room[part]), `${label}: ${part} is ${room[part]}`);
       }
       assert.ok(Math.abs(room.ramUnusedBytes - Math.max(0, computer.memoryBytes - computer.memoryUsedBytes)) < 1, `${label}: ramUnusedBytes`);
-      assert.ok(Math.abs(room.heldUnusedBytes - Math.max(0, room.heldBytes - resident)) < 1, `${label}: heldUnusedBytes`);
+      assert.ok(Math.abs(room.heldUnusedBytes - expectedHeldUnused) < 1, `${label}: heldUnusedBytes`);
       if (room.heldUnusedBytes > 0) heldUnusedCases++;
       assert.ok(room.reservedBytes <= room.reserveBytes, label);
       if (!reserveOn) assert.deepEqual([room.reserveBytes, room.reservedBytes], [0, 0], `${label}: off draws nothing`);

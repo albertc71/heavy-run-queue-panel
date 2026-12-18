@@ -67,8 +67,8 @@ the reserve inside the bar.
 Run `node paint.mjs` from this directory after changing what redraws with a new computer reading. It
 opens the rail and the full list in the same offline Chromium and checks which graphics layers exist
 and which each reading paints again. On a long Room map, a reading that keeps each number's width
-paints only the changing CPU and RAM numbers and each bar's heading, other-apps block and free block, eight
-on the rail and sixteen while the full list is open.
+paints only the changing CPU and RAM numbers, each bar's heading, other-apps block and free block, and the Held unused
+key line, nine on the rail and eighteen while the full list is open.
 It also covers every view, total, waiting-list and visibility choice, that closing, hiding or
 shortening a list drops its layers, that Reserved room on adds each bar's reserved block as a layer (the processors
 one repaints with a reading, the memory one does not), that a surface scrolled just below the screen keeps them, and that a surface

@@ -412,8 +412,8 @@ try {
     }
   }
 
-  // Memory room beside a computer that is nearly full: other apps pass what is left, no memory is free, the bar wraps
-  // instead of spilling and the shortfall is the whole ask.
+  // Memory room beside a computer that is nearly full: other apps pass what is left, no memory is free, the bar stays on
+  // one line with edge ticks marking capacity and an Asks + other legend line, and the shortfall is the whole ask.
   async function variant(flags) {
     const found = await browser.newPage({ viewport: { width: 1200, height: 1200 }, locale: "en-US", timezoneId: "UTC", offline: true });
     found.setDefaultTimeout(5000);
@@ -429,14 +429,41 @@ try {
   for (const [id, frame] of [["rail", crowded.locator("#rail")], ["list", crowded.locator("#list")]]) {
     await frame.locator(".hrq-seg.other").first().waitFor();
     await memoryBar(frame, `crowded ${id}`, { heading: "0 GB free for runs", other: "8.15", free: null, ticks: true });
-    await frame.locator(".hrq-lane").nth(1).locator(".hrq-seg.other").hover();
-    await frame.page().mouse.move(0, 0);
+    const capKey = frame.locator(".hrq-cap-key");
+    assert.equal(await capKey.count(), 1, `crowded ${id} overflow tick legend`);
+    assert.equal(
+      (await capKey.innerText()).replace(/\s+/g, " ").trim(),
+      id === "rail"
+        ? "Asks + other: 17.55 GB · ticks mark 16 GB"
+        : "Promised asks plus other apps reach 17.55 GB (15.75 GB used); the ticks mark 16 GB.",
+      `crowded ${id} overflow tick legend text`,
+    );
+    assert.ok((await capKey.boundingBox()).height < 36, `crowded ${id} overflow tick legend stays on one line`);
     await frame.getByRole("button", { name: /^QA-12\..*Waiting for/ }).first().click();
     const mem = frame.getByRole("dialog").locator(".hrq-mem");
     await mem.waitFor();
     assert.match(await mem.locator(".hrq-mem-h").innerText(), /^Memory now\s+4 GB short$/);
     assert.equal(await mem.locator(".hrq-mem-over").count(), 1);
     await crowded.keyboard.press("Escape");
+  }
+
+  // With Running only total scope the header hides computer capacity, so lane labels append · cap and widen on the full list.
+  const runningOnly = await variant({});
+  await runningOnly.evaluate(async () => {
+    for (const surface of ["rail", "list"]) await window.queueStore.set(`display.${surface}`, { totalScope: "running" });
+  });
+  for (const [id, frame] of [["rail", runningOnly.locator("#rail")], ["list", runningOnly.locator("#list")]]) {
+    await frame.locator(".hrq-lane.has-cap").first().waitFor();
+    assert.deepEqual(await frame.locator(".hrq-lane-l").allInnerTexts(), ["processors · 12", "memory · 16 GB"], `running only ${id} lane labels`);
+    assert.equal(await frame.locator(".hrq-lane.has-cap").count(), 2, `running only ${id} has-cap on both lanes`);
+    if (id === "list") {
+      const [col, lefts] = await frame.locator(".hrq-lane").evaluateAll((lanes) => [
+        getComputedStyle(lanes[0]).gridTemplateColumns.split(" ")[0],
+        lanes.map((lane) => Math.round(lane.querySelector(".hrq-bar").getBoundingClientRect().left)),
+      ]);
+      assert.equal(col, "112px", "running only list widens label column to 112px");
+      assert.equal(lefts[0], lefts[1], "running only list keeps both bars aligned");
+    }
   }
 
   // A total that is not a whole number of GB prints two decimals on "free for runs"; it must stay inside the lane's last column.
@@ -524,6 +551,16 @@ try {
       await processorFallback(frame, `no ${what} ${id}`);
       await memoryBar(frame, `no ${what} ${id}`, { heading: "2.8 GB free for runs", other: "3.8", free: "2.8" });
     }
+    // Under Running only when one bar falls back, both lanes keep has-cap so the bars stay aligned while only the room lane appends · cap.
+    await partial.evaluate(async () => {
+      await window.queueStore.set("display.list", { totalScope: "running" });
+    });
+    const partialList = partial.locator("#list");
+    await partialList.locator(".hrq-lane.has-cap").first().waitFor();
+    assert.deepEqual(await partialList.locator(".hrq-lane-l").allInnerTexts(), ["processors", "memory · 16 GB"], `no ${what} running only labels`);
+    assert.equal(await partialList.locator(".hrq-lane.has-cap").count(), 2, `no ${what} running only applies has-cap to both lanes`);
+    const lefts = await partialList.locator(".hrq-lane .hrq-bar").evaluateAll((bars) => bars.map((bar) => Math.round(bar.getBoundingClientRect().left)));
+    assert.equal(lefts[0], lefts[1], `no ${what} running only keeps both bars aligned`);
     assert.equal(
       await guideOf(partial.locator("#list")),
       "Each bar is this computer: 12 processors and 16 GB. On the processors bar a block’s length is what its run asked for, and the line inside shows current use. On the memory bar a block is its run’s ask, or its use when larger, or only its use once its program ended; the line inside shows current use, and an orange end shows use past the ask. Free is what is left after the runs and other apps. Infinitary also keeps some back and starts runs in line order, so free room is not a promise to start.",

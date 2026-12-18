@@ -522,7 +522,7 @@ export type ProcessorRoom = {
   runsHeld: number;
   /** Processors in use on this computer beyond the running runs' use. */
   other: number;
-  /** The hollow ends together: what running runs asked for and do not use. Drawn whether or not it is free. */
+  /** The hollow ends together: what running runs asked for and do not use. The bar trims excess hollow on overflow. */
   hollow: number;
   /** The part of the hollow ends the heading counts as free: none while other apps use what the runs leave, and less when the reserve is taken out. */
   hollowFree: number;
@@ -608,10 +608,6 @@ export type TrimmedProcessorLayout = {
   scale: number;
   /** True when live CPU use + other apps exceed `room.total`, so the bar scales past capacity and draws edge ticks. */
   overScale: boolean;
-  /** Sum of the drawn block sizes. */
-  drawnSum: number;
-  /** True when at least one run's hollow idle end was trimmed. */
-  trimmed: boolean;
 };
 
 /**
@@ -643,8 +639,6 @@ export function trimProcessorBlocks(
     sizes,
     scale: overScale ? drawnSum + room.other : room.total,
     overScale,
-    drawnSum,
-    trimmed: trimShare > 0,
   };
 }
 
