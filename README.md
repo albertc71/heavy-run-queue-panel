@@ -96,6 +96,11 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
   a long key, its mark and a tile's elapsed time, without scrolling sideways. Room map's running
   bars show keys alone, and Now / ask rows hide marks where they are narrow, such as on the rail;
   hover or focus a block or row, or read its label, for its priority.
+  A run that started because its wait was skipped carries a small grey jump mark after its key in
+  Now / ask, titled "Started by skipping the wait". The full list adds "skipped the wait" after the task name,
+  and its details say "Started: by skipping the wait, at" the time. When the running asks pass this computer's
+  processors or memory, a note under the Room map bars names the runs that skipped. Runs started on capacity or
+  on an idle computer show nothing, and the legend is unchanged.
 - **Full list.** The list button in the panel header or the **Show heavy-run details** command
   opens the queue in a larger card. When Table view on the rail has more than three waiting tasks,
   **Show all N waiting tasks** opens it too. In the card, Table view shows each task's runs and

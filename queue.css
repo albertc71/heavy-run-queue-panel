@@ -524,6 +524,10 @@
 .hrq-rrow-pid { display: flex; align-items: center; gap: 6px; min-width: 0; text-align: left; overflow: hidden; }
 .hrq-rrow-prio { display: inline-flex; flex: none; }
 .hrq-rrow-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-2); font-size: var(--text-sm); min-width: 0; }
+/* Neutral grey whatever the row's state: a skipped wait is a fact about how the run started, never a warning. */
+.hrq-skip { display: inline-flex; flex: none; align-items: center; gap: 4px; color: var(--fg-3); font-size: var(--text-xs); white-space: nowrap; }
+.hrq-skip svg { flex: none; }
+.hrq-skip-note .hrq-key { color: var(--fg-1); }
 .hrq-rrow-age { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--fg-3); text-align: right; white-space: nowrap; }
 
 /* The rows share the table's columns, with a track for each meter and one for each number, so a longer number never
@@ -542,7 +546,7 @@
 .is-rail .hrq-cols, .is-rail .hrq-rrow { gap: 6px; padding-inline: 3px; }
 .is-rail .hrq-cols:not(.is-compact), .is-rail .hrq-rrow:not(.is-compact) { margin-inline: -3px; }
 .is-rail .hrq-matrix .hrq-rrow:not(.is-compact) :is(.hrq-meter, .hrq-trend) { margin-right: -2px; }
-.is-rail .hrq-rrow-name, .is-rail .hrq-rrow-prio, .is-rail .hrq-rrow-age, .is-rail .hrq-cols > span:nth-child(4) { display: none; }
+.is-rail .hrq-rrow-name, .is-rail .hrq-rrow-prio, .is-rail .hrq-rrow-age, .is-rail .hrq-cols > span:nth-child(4), .is-rail .hrq-skip-words { display: none; }
 .is-rail .hrq-rrow.is-compact, .is-rail .hrq-cols.is-compact { grid-template-columns: minmax(0, 1fr) 48px 48px; }
 
 @container (width < 560px) {
@@ -550,7 +554,7 @@
   .hrq-card .hrq-cols, .hrq-card .hrq-rrow { gap: 6px; padding-inline: 3px; }
   .hrq-card .hrq-matrix :is(.hrq-cols, .hrq-rrow):not(.is-compact) { margin-inline: -3px; }
   .hrq-card .hrq-matrix .hrq-rrow:not(.is-compact) :is(.hrq-meter, .hrq-trend) { margin-right: -2px; }
-  .hrq-card .hrq-rrow-name, .hrq-card .hrq-rrow-prio, .hrq-card .hrq-rrow-age, .hrq-card .hrq-cols > span:nth-child(4) { display: none; }
+  .hrq-card .hrq-rrow-name, .hrq-card .hrq-rrow-prio, .hrq-card .hrq-rrow-age, .hrq-card .hrq-cols > span:nth-child(4), .hrq-card .hrq-skip-words { display: none; }
   .hrq-card .hrq-rrow.is-compact, .hrq-card .hrq-cols.is-compact { grid-template-columns: minmax(0, 1fr) 50px 50px; }
 }
 

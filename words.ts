@@ -475,6 +475,33 @@ export function waitReason(run: Run): string {
     : ahead > 1 ? `${ahead} runs were ahead when this run joined.` : "No wait reason is available.";
 }
 
+/** The mark's hover title and the full list's words for a run that started by skipping the wait. */
+export const SKIPPED_WAIT_TITLE = "Started by skipping the wait";
+export const SKIPPED_WAIT_WORDS = "skipped the wait";
+
+/**
+ * Which of this computer's two sizes the running asks pass, and the runs that skipped the wait, as the note's words:
+ * each named key with the text before it, then the closing count. Up to three keys are named, otherwise the first two
+ * and "and N more". Neither skipped: no note.
+ */
+export function skipNoteParts(over: { cpu: boolean; memory: boolean }, keys: string[]): {
+  sizes: string;
+  named: { before: string; key: string }[];
+  more: string;
+} | null {
+  if ((!over.cpu && !over.memory) || keys.length === 0) return null;
+  const many = keys.length > 3;
+  const shown = many ? keys.slice(0, 2) : keys;
+  return {
+    sizes: over.cpu && over.memory ? "processors and memory" : over.cpu ? "processors" : "memory",
+    named: shown.map((key, i) => ({
+      key,
+      before: i === 0 ? "" : i === shown.length - 1 && !many ? " and " : ", ",
+    })),
+    more: many ? ` and ${keys.length - 2} more` : "",
+  };
+}
+
 /** What is worth knowing about one run, in the order to read it. */
 export function notes(run: Run): string[] {
   const out: string[] = [];
