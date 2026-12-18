@@ -104,9 +104,24 @@ test("a usage reply keeps each well-formed run of its own time and each trend, a
   };
   assert.deepEqual(parseLiveUsage(reply, now), { at, supported: true, runs: { good, firstReading }, history: { good: trend } });
 
-  // The whole reply is dropped only when it is not a fresh reading: up to 5 s old and not ahead of the clock.
-  assert.equal(parseLiveUsage({ ...reply, at: now - 5_000 }, now)?.at, now - 5_000);
-  assert.equal(parseLiveUsage({ ...reply, at: now - 5_001 }, now), null);
+  // The whole reply is dropped when older than two check intervals plus the 1.5 s scan deadline, or ahead of the clock.
+  // Default check interval is 5 s (fresh up to 11.5 s, window up to 6.5 s); custom intervals scale the same bounds.
+  assert.equal(parseLiveUsage({ ...reply, at: now - 11_500 }, now)?.at, now - 11_500);
+  assert.equal(parseLiveUsage({ ...reply, at: now - 11_501 }, now), null);
+  assert.equal(parseLiveUsage({ ...reply, at: now - 5_500 }, now, 2_000)?.at, now - 5_500);
+  assert.equal(parseLiveUsage({ ...reply, at: now - 5_501 }, now, 2_000), null);
+  assert.equal(parseLiveUsage({ ...reply, at: now - 31_500 }, now, 15_000)?.at, now - 31_500);
+  assert.equal(parseLiveUsage({ ...reply, at: now - 31_501 }, now, 15_000), null);
+  const tenSec = {
+    at,
+    supported: true,
+    runs: {
+      ok: { ...good, windowMs: 11_500 },
+      tooLong: { ...good, windowMs: 11_501 },
+    },
+    history: {},
+  };
+  assert.deepEqual(Object.keys(parseLiveUsage(tenSec, now, 10_000).runs), ["ok"]);
   assert.equal(parseLiveUsage({ ...reply, at: now + 1 }, now), null);
   assert.equal(parseLiveUsage({ ...reply, supported: "yes" }, now), null);
   assert.equal(parseLiveUsage({ ...reply, history: null }, now), null);

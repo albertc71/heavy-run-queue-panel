@@ -6,7 +6,7 @@ import type { Target } from "./cards/requests.ts";
 import { type FinishedView, peakShare, ranLabel } from "./finished.ts";
 import { type Focus, NO_FOCUS, focusClass } from "./focus.ts";
 import { FinishedSection, finishedKey, shownFinished } from "./finished-view.tsx";
-import { type Ended, type LiveUsage, type Run, type RunUsage, type UsagePoint, openSince, sections, skippedWait, totalDemand } from "./line.ts";
+import { DEFAULT_PACE_MS, type Ended, type LiveUsage, type Run, type RunUsage, type UsagePoint, openSince, sections, skippedWait, totalDemand } from "./line.ts";
 import { PriorityMark } from "./priority-mark.tsx";
 import { SkipMark } from "./skip-mark.tsx";
 import { RunPair, TotalHeader, numberColumns, pairColumns } from "./usage-views.tsx";
@@ -118,14 +118,15 @@ function inLineText(run: Run): string {
     : `${age(wait)}, from ${clock(run.joined)}`;
 }
 
-function RunAsk({ target, host, room, canOpen, openTask }: {
+function RunAsk({ target, host, room, canOpen, openTask, paceMs = DEFAULT_PACE_MS }: {
   target?: Target;
   host: Host;
   room: MemoryRoom | null;
   canOpen: boolean;
   openTask: () => void;
+  paceMs?: number;
 }) {
-  const { button, review } = useAsk(target, host, () => room);
+  const { button, review } = useAsk(target, host, () => room, paceMs);
   return (
     <>
       {(canOpen || button) && (
@@ -203,7 +204,7 @@ function MemoryNow({ room, run, name }: { room: MemoryRoom; run: Run; name: stri
   );
 }
 
-export function RunDetails({ run, task, now, computer, room, processors = null, roomMode = false, usage, supported, pinned, point, target, askHost }: {
+export function RunDetails({ run, task, now, computer, room, processors = null, roomMode = false, usage, supported, pinned, point, target, askHost, paceMs = DEFAULT_PACE_MS }: {
   run: Run;
   task?: TaskInfo;
   now: number;
@@ -223,6 +224,7 @@ export function RunDetails({ run, task, now, computer, room, processors = null, 
   point: PanelProps["point"];
   target?: Target;
   askHost: Host;
+  paceMs?: number;
 }) {
   const key = task?.key || CLOSED_TASK;
   const closed = task?.status === "done" || task?.status === "dropped";
@@ -359,6 +361,7 @@ export function RunDetails({ run, task, now, computer, room, processors = null, 
           room={room ?? null}
           canOpen={canOpen}
           openTask={() => { if (canOpen && task) void point.openTask(task.id); }}
+          paceMs={paceMs}
         />
       ) : (
         <p className="hrq-tip-nt">Click to keep this open.</p>
@@ -574,7 +577,7 @@ export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validK
   const suppressFocusEl = useRef<HTMLElement | null>(null);
   const tipRef = useRef<HTMLDivElement>(null);
   // Where a pinned box sat before its content grew (Ask to start sooner), so it grows the card from there.
-  // It lasts as long as the pin: new samples redraw the box every two seconds and must not move it.
+  // It lasts as long as the pin: new samples redraw the box at each check interval and must not move it.
   const pinnedTop = useRef<{ key: string; top: number } | null>(null);
 
   const validPin = menuOpen ? null : validKey(pinKey);
@@ -740,7 +743,7 @@ export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validK
   return { activeKey, pinned, tipRef, blockHandlers, dismiss };
 }
 
-export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, display, liveUsage, supported, computer: parentComputer, asks, askHost, menuOpen = false, rootRef, layeredTotals, finished = null, onShowAllFinished, focus = NO_FOCUS, focusBox = null }: {
+export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, display, liveUsage, supported, computer: parentComputer, asks, askHost, menuOpen = false, rootRef, layeredTotals, finished = null, onShowAllFinished, focus = NO_FOCUS, focusBox = null, paceMs = DEFAULT_PACE_MS }: {
   mode: BlockMode;
   rail: boolean;
   runs: Run[];
@@ -765,6 +768,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   focus?: Focus;
   /** The box above Running, drawn by the surface because it owns Show all. */
   focusBox?: ReactNode;
+  paceMs?: number;
 }) {
   const { live, ended, waiting } = useMemo(() => sections(runs), [runs]);
   const finishedByKey = useMemo(
@@ -799,7 +803,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   });
 
   // The surface already reads capacity for Room map or the computer total, even before a reading arrives.
-  const ownComputer = useComputerResources(reads, mode !== "room" && display.totalScope !== "computer" && activeKey !== null);
+  const ownComputer = useComputerResources(reads, mode !== "room" && display.totalScope !== "computer" && activeKey !== null, paceMs);
   const computer = parentComputer ?? ownComputer;
 
   const displayRun = activeKey && !activeKey.startsWith("rest:") ? runsByKey.get(activeKey) : undefined;
@@ -944,7 +948,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
                 {skippedWait(run) && <SkipMark />}
               </span>
               {supported ? (
-                <RunPair run={run} usage={usage} points={points} nowAt={nowAt} mode={display.runDisplay} />
+                <RunPair run={run} usage={usage} points={points} nowAt={nowAt} mode={display.runDisplay} paceMs={paceMs} />
               ) : (
                 <>
                   <span className="hrq-math-num"><i>{round2(run.demand.cpu)} CPU</i></span>
@@ -958,7 +962,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       </div>
     );
   }, [mode, running, keysByRun, tasks, now, readAt, liveUsage, supported, activeKey, display.showNowAsk,
-    display.showNames, display.runDisplay, blockHandlers, focus]);
+    display.showNames, display.runDisplay, blockHandlers, focus, paceMs]);
 
   const roomWaiting = useMemo(() => {
     if (mode !== "room" || !display.showWaiting) return null;
@@ -1339,6 +1343,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
               points={sample?.points}
               nowAt={sample.at}
               mode={display.runDisplay}
+              paceMs={paceMs}
             />
           </span>
         ) : (
@@ -1348,7 +1353,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
         )}
       </button>
     );
-  }, [keysByRun, tasks, now, supported, display.showNames, display.runDisplay, blockHandlers, focus]);
+  }, [keysByRun, tasks, now, supported, display.showNames, display.runDisplay, blockHandlers, focus, paceMs]);
   const waitingTiles = useMemo(() => mode === "tiles" && display.showWaiting
     ? waiting.map((run) => tile(run, waitingKey === keysByRun.get(run))) : null,
   [mode, waiting, keysByRun, waitingKey, display.showWaiting, tile]);
@@ -1475,12 +1480,13 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
               points={sample?.points}
               nowAt={sample.at}
               mode={display.runDisplay}
+              paceMs={paceMs}
             />
           </button>
         )}
       </div>
     );
-  }, [keysByRun, tasks, now, supported, display.showNames, display.runDisplay, end, from, rangeStyle, xPct, blockHandlers, focus]);
+  }, [keysByRun, tasks, now, supported, display.showNames, display.runDisplay, end, from, rangeStyle, xPct, blockHandlers, focus, paceMs]);
 
   const waitingLanes = useMemo(() => mode === "timeline" && display.showWaiting
     ? waiting.map((run) => timelineLane(run, waitingKey === keysByRun.get(run))) : null,
@@ -1562,6 +1568,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
             point={point}
             target={asks.get(displayRun.taskId)}
             askHost={askHost}
+            paceMs={paceMs}
           />
         </div>
       )}

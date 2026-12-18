@@ -323,6 +323,8 @@ try {
   // Details of a running run hold still above Open task: with the details pinned, a reading that crosses the run's ask,
   // changes how much of the hollow end is free, or drops out, changes the sentence and not where the same button sits.
   const pinned = await open();
+  // Use a 0.2 s pace so the six rapid reading transitions below complete quickly without waiting 5 s each.
+  await pinned.evaluate(() => window.queueStore.set("pace", { seconds: 0.2 }));
   let at = Date.parse("2025-01-01T17:15:00Z");
   for (const id of ["rail", "list"]) {
     const frame = pinned.locator(`#${id}`);
@@ -344,24 +346,24 @@ try {
     // Each step moves the clock on, answers the next poll with the reading, and waits for it to be drawn.
     async function step(change, expected, state) {
       const before = await pinned.evaluate(() => window.usageAsked());
+      if (change.idle !== undefined) await pinned.evaluate((idle) => window.setResources(11.4, idle), change.idle);
       if (change.usage) {
-        at += 2000;
+        at += 200;
         await pinned.clock.setFixedTime(new Date(at));
         await pinned.evaluate(([at, usage]) => window.setUsage(at, usage), [at, change.usage]);
-        await pinned.waitForFunction((before) => window.usageAsked() >= before + 2, before);
       }
-      if (change.idle !== undefined) await pinned.evaluate((idle) => window.setResources(11.4, idle), change.idle);
+      await pinned.waitForFunction((before) => window.usageAsked() >= before + 2, before);
       await pinned.evaluate(() => new Promise((done) => requestAnimationFrame(() => setTimeout(done))));
       if (expected) assert.match(await sentence(), expected, `${id} ${state}`);
       assert.deepEqual(await placed(), home, `${id} Open task stays where it was: ${state}`);
     }
     await step({ idle: 0 }, /so the bar counts none of the 0\.9 hollow processors as free now\.$/, "none of the hollow is free");
     // A hundredths reading: the idle amount is told to two decimals, as the free amount beside it is.
-    await step({ usage: { a: { cpu: 3.94, windowMs: 2000 } } }, /^0\.06 of the 4 processors it asked for are idle\. Infinitary counts processors from use, so the bar counts none of the 0\.06 hollow processors as free now\.$/, "a hundredths of the hollow is idle");
-    await step({ idle: 0.35, usage: { a: { cpu: 4 } } }, /^$/, "the run is at its ask");
+    await step({ usage: { a: { cpu: 3.94, windowMs: 200 } } }, /^0\.06 of the 4 processors it asked for are idle\. Infinitary counts processors from use, so the bar counts none of the 0\.06 hollow processors as free now\.$/, "a hundredths of the hollow is idle");
+    await step({ idle: 0.35, usage: { a: { cpu: 4, windowMs: 200 } } }, /^$/, "the run is at its ask");
     await step({ usage: { a: { cpu: null, windowMs: null } } }, /^$/, "the run's CPU reading drops out");
     await step({ usage: { b: { cpu: null, windowMs: null } } }, /^$/, "another run's CPU reading drops out too");
-    await step({ usage: { a: { cpu: 3.1, windowMs: 2000 }, b: { cpu: 2.5, windowMs: 2000 } } }, /^0\.9 of the 4 processors it asked for are idle\. Infinitary counts processors from use, so the bar shows them as free\.$/, "the readings return");
+    await step({ usage: { a: { cpu: 3.1, windowMs: 200 }, b: { cpu: 2.5, windowMs: 200 } } }, /^0\.9 of the 4 processors it asked for are idle\. Infinitary counts processors from use, so the bar shows them as free\.$/, "the readings return");
     await pinned.keyboard.press("Escape");
   }
   await pinned.close();

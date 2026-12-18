@@ -23,7 +23,7 @@ const bundle = await build({
     import Panel from "../../panel.tsx";
     import LineCard from "../../cards/line.tsx";
     import { FINISHED_KEY, LINE_KEY, packFinished } from "../../line.ts";
-    import { DISPLAY_KEYS, VIEW_KEY } from "../../words.ts";
+    import { DISPLAY_KEYS, PACE_KEY, VIEW_KEY } from "../../words.ts";
     import frame from "./frame.css";
 
     const GB = 2 ** 30;
@@ -62,7 +62,7 @@ const bundle = await build({
         return () => {};
       },
     };
-    const use = (cpu, gb) => ({ cpu, windowMs: 2000, memoryBytes: gb * GB, at: start });
+    const use = (cpu, gb) => ({ cpu, windowMs: 1000, memoryBytes: gb * GB, at: start });
     // With 9 GB asked and 7.3 GB resident, free memory is 7 - used + 7.3 GB, so every reading below, and the widths test's, heads the
     // memory bar with one decimal and the heading never changes width.
     const usage = { at: start, supported: true, runs: { a: use(3.1, 4.9), b: use(1.5, 2.4) }, history: {} };
@@ -110,6 +110,7 @@ const bundle = await build({
       // A change that must repaint a Finished section, to show the count can see one.
       touch() { for (const time of document.querySelectorAll(".hrq-fin-time")) time.textContent += " "; },
       view: (view) => store.set(VIEW_KEY, { view, where: "both" }),
+      pace: (seconds) => store.set(PACE_KEY, { seconds }),
       display: (surface, setting) => store.set(DISPLAY_KEYS[surface], setting),
       read(patch) { reading = { ...reading, ...patch }; for (const receive of resources) receive(current()); },
       unhinted(on) {
@@ -261,6 +262,26 @@ try {
     await page.evaluate((next) => lab.read(next), readings[(sent - 1) % 2]);
     console.log(`${state}: gaining and losing a digit kept the same ${names.length} layers.`);
   }
+
+  // Under the default 5 s check interval, a computer reading arriving right away must not update totals or repaint any layer.
+  await page.evaluate(() => lab.waits(50));
+  await page.evaluate(() => lab.draw("rail"));
+  await page.waitForFunction(() => document.querySelectorAll("#rail .hrq-wait-row").length === 50);
+  await settle();
+  const heldBefore = await shown();
+  step = { counts: new Map(layers.map((layer) => [layer.layerId, layer.paintCount])), seen: new Map() };
+  await page.evaluate((next) => lab.read(next), readings[0]);
+  await settle();
+  const heldPainted = [...step.seen.values()];
+  step = undefined;
+  assert.deepEqual(await shown(), heldBefore, "default 5 s pace holds an early computer reading");
+  assert.deepEqual(heldPainted, [], "an early computer reading paints zero layers");
+  console.log("Default 5 s pace held an early computer reading and painted 0 layers.");
+  // Use a 10 ms pace for the layer-isolation sweeps so each reading flushes during settle().
+  await page.evaluate(() => lab.pace(0.01));
+  await settle();
+  await page.evaluate((next) => lab.read(next), readings[1]);
+  await settle();
 
   // The rail alone, then the full list opened beside it, closed and opened again.
   for (const waits of [50, 500]) {

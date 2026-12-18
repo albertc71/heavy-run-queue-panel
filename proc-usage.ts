@@ -3,22 +3,20 @@ import { readdir, readFile } from "node:fs/promises";
 import { platform } from "node:os";
 import { promisify } from "node:util";
 import {
+  DEFAULT_PACE_MS,
   type LiveUsage,
   type RunUsage,
-  SAMPLE_GAP_MS,
   SCAN_DEADLINE_MS,
   TREND_WINDOW_MS,
   type UsagePoint,
+  minSampleGapMs,
+  sampleGapMs,
+  scheduleAfter,
+  trendWindowMs,
 } from "./line.ts";
 
 const exec = promisify(execFile);
 
-/**
- * Two surfaces polling every two seconds share one scan: a scan that began less than this long ago is reused.
- * Measured from the scan's start, so one surface's two-second polls still start a scan every two seconds when
- * each scan takes a second.
- */
-export const MIN_SAMPLE_GAP_MS = 1_500;
 const READ_CONCURRENCY = 32;
 
 /** Per-run readings come from Linux's /proc; other systems show requests alone. */
@@ -238,9 +236,10 @@ export type ComputeUsageInput = {
   prevPass: CompletePass | null;
   at: number;
   trust: GroupTrust;
+  maxGapMs?: number;
 };
 
-export function computeGroupUsage({ holds, pass, prevPass, at, trust }: ComputeUsageInput): Record<string, RunUsage> {
+export function computeGroupUsage({ holds, pass, prevPass, at, trust, maxGapMs = sampleGapMs(DEFAULT_PACE_MS) }: ComputeUsageInput): Record<string, RunUsage> {
   const out: Record<string, RunUsage> = {};
   const none = (): RunUsage => ({ cpu: null, windowMs: null, memoryBytes: null, at });
   if (!pass.rows) {
@@ -341,7 +340,7 @@ export function computeGroupUsage({ holds, pass, prevPass, at, trust }: ComputeU
           break;
         }
         const spanMs = row.seenAt - sinceAt;
-        if (!(spanMs > 0 && spanMs <= SAMPLE_GAP_MS)) {
+        if (!(spanMs > 0 && spanMs <= maxGapMs)) {
           cpuValid = false;
           break;
         }
@@ -357,8 +356,8 @@ export function computeGroupUsage({ holds, pass, prevPass, at, trust }: ComputeU
   return out;
 }
 
-export function trimTrendHistory(points: UsagePoint[], now: number): UsagePoint[] {
-  return points.filter((point) => point.at <= now && now - point.at <= TREND_WINDOW_MS);
+export function trimTrendHistory(points: UsagePoint[], now: number, windowMs: number = TREND_WINDOW_MS): UsagePoint[] {
+  return points.filter((point) => point.at <= now && now - point.at <= windowMs);
 }
 
 export type SamplerDeps = {
@@ -366,6 +365,7 @@ export type SamplerDeps = {
   now?: () => number;
   readHolds: () => Promise<HeldIdentity[]>;
   readProcPass?: () => Promise<ProcPass>;
+  intervalMs?: number;
 };
 
 type SamplerState = {
@@ -384,9 +384,9 @@ const freshState = (): SamplerState => ({ prevPass: null, last: null, inFlight: 
  * Adds a point to a run's trend and keeps only the trend window that ends at `at`. It replaces a point of the same
  * moment, as when two surfaces ask within one millisecond while a read is stalled: a trend holds one point per moment.
  */
-function keepPoint(state: SamplerState, id: string, point: UsagePoint, at: number): UsagePoint[] {
+function keepPoint(state: SamplerState, id: string, point: UsagePoint, at: number, windowMs: number): UsagePoint[] {
   const earlier = (state.history.get(id) ?? []).filter((kept) => kept.at !== point.at);
-  const kept = trimTrendHistory([...earlier, point], at);
+  const kept = trimTrendHistory([...earlier, point], at, windowMs);
   state.history.set(id, kept);
   return kept;
 }
@@ -404,7 +404,19 @@ export function createUsageSampler(deps: SamplerDeps) {
 
   // Forgetting replaces the whole state, so a scan that finishes afterwards writes only to the state it began with.
   let state = freshState();
-  let forget: ReturnType<typeof setTimeout> | undefined;
+  let intervalMs = deps.intervalMs ?? DEFAULT_PACE_MS;
+  let stopForget: (() => void) | undefined;
+
+  const armForget = () => {
+    stopForget?.();
+    stopForget = scheduleAfter(() => {
+      stopForget = undefined;
+      // Emptied as well as replaced, so nothing still holding the old state keeps its readings past the window.
+      clearReadings(state);
+      state.last = null;
+      state = freshState();
+    }, trendWindowMs(intervalMs), { unref: true });
+  };
 
   /**
    * A stage that answers `unread` once SCAN_DEADLINE_MS passes, and while an earlier call's work is still pending:
@@ -435,8 +447,9 @@ export function createUsageSampler(deps: SamplerDeps) {
   const boundedHolds = bounded<HeldIdentity[] | null>(deps.readHolds, null);
   const boundedPass = bounded<ProcPass>(readPass, { rows: null });
 
-  async function runSample(s: SamplerState): Promise<LiveUsage> {
+  async function runSample(s: SamplerState, sampleIntervalMs: number): Promise<LiveUsage> {
     const startedAt = now();
+    const windowMs = trendWindowMs(sampleIntervalMs);
     const finish = (snapshot: LiveUsage) => {
       s.last = { snapshot, startedAt };
       return snapshot;
@@ -452,7 +465,7 @@ export function createUsageSampler(deps: SamplerDeps) {
       // next reading starts a new CPU baseline, so no line or CPU figure joins the readings on either side of it.
       const at = now();
       s.prevPass = null;
-      for (const id of [...s.history.keys()]) keepPoint(s, id, { at, cpu: null, memoryBytes: null }, at);
+      for (const id of [...s.history.keys()]) keepPoint(s, id, { at, cpu: null, memoryBytes: null }, at, windowMs);
       return finish({ at, supported: true, runs: {}, history: {} });
     }
     if (holds.length === 0) {
@@ -471,7 +484,9 @@ export function createUsageSampler(deps: SamplerDeps) {
       if (!activeKeys.has(key)) s.trust.delete(key);
     }
 
-    const runs = computeGroupUsage({ holds, pass, prevPass: s.prevPass, at: sampledAt, trust: s.trust });
+    const runs = computeGroupUsage({
+      holds, pass, prevPass: s.prevPass, at: sampledAt, trust: s.trust, maxGapMs: sampleGapMs(sampleIntervalMs),
+    });
     // Keep held groups' processes for the next CPU delta, not the whole process table. Processes born during this
     // pass stay too: without their row here, a later pass would count one that moved into a held group as a newborn.
     const groups = new Set(holds.map((h) => h.pid));
@@ -481,7 +496,7 @@ export function createUsageSampler(deps: SamplerDeps) {
 
     const copy: Record<string, UsagePoint[]> = {};
     for (const [id, reading] of Object.entries(runs)) {
-      const kept = keepPoint(s, id, { at: reading.at, cpu: reading.cpu, memoryBytes: reading.memoryBytes }, sampledAt);
+      const kept = keepPoint(s, id, { at: reading.at, cpu: reading.cpu, memoryBytes: reading.memoryBytes }, sampledAt, windowMs);
       copy[id] = kept.map((point) => ({ ...point }));
     }
 
@@ -489,16 +504,15 @@ export function createUsageSampler(deps: SamplerDeps) {
   }
 
   return {
-    async sample(): Promise<LiveUsage> {
+    setInterval(nextMs: number) {
+      intervalMs = nextMs;
+      // Lengthening the check interval must keep prevPass and trust alive until the next poll arrives.
+      if (stopForget) armForget();
+    },
+    async sample(ms?: number): Promise<LiveUsage> {
+      if (ms !== undefined) intervalMs = ms;
       // Once no surface has asked for a trend window, nothing it could show is kept, whether or not a scan finished.
-      clearTimeout(forget);
-      forget = setTimeout(() => {
-        // Emptied as well as replaced, so nothing still holding the old state keeps its readings past the window.
-        clearReadings(state);
-        state.last = null;
-        state = freshState();
-      }, TREND_WINDOW_MS);
-      forget.unref?.();
+      armForget();
 
       const s = state;
       if (s.inFlight) return await s.inFlight;
@@ -507,11 +521,11 @@ export function createUsageSampler(deps: SamplerDeps) {
       if (
         s.last
         && (!s.last.snapshot.supported || Object.keys(s.last.snapshot.runs).length > 0)
-        && sinceStart >= 0 && sinceStart < MIN_SAMPLE_GAP_MS
+        && sinceStart >= 0 && sinceStart < minSampleGapMs(intervalMs)
       ) {
         return s.last.snapshot;
       }
-      const run: Promise<LiveUsage> = runSample(s).finally(() => {
+      const run: Promise<LiveUsage> = runSample(s, intervalMs).finally(() => {
         if (s.inFlight === run) s.inFlight = null;
       });
       s.inFlight = run;

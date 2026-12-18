@@ -27,19 +27,170 @@ export type Run = {
 
 export type Block = { at: number; free: Demand | null; pressure?: "warning" | "critical" };
 
-/** Each visible surface asks for a reading this often while it shows running work. */
-export const SAMPLE_INTERVAL_MS = 2_000;
+/** Default check interval in seconds, matching the "Check every 5 seconds (Default)" option. */
+export const DEFAULT_PACE_SECONDS = 5;
+export const DEFAULT_PACE_MS = DEFAULT_PACE_SECONDS * 1000;
+/** Node and Chromium turn a setTimeout delay past the signed 32-bit limit into 1 ms. */
+export const MAX_TIMEOUT_MS = 2_147_483_647;
 /** A process scan that takes longer is discarded, so a reading never stands for a slower pass. */
 export const SCAN_DEADLINE_MS = 1_500;
-/**
- * The longest time two consecutive samples can be apart: one interval plus a scan that used its
- * whole deadline. A longer span means a sample was missed, so its CPU is withheld and trends break there.
- */
-export const SAMPLE_GAP_MS = SAMPLE_INTERVAL_MS + SCAN_DEADLINE_MS;
-/** Trends keep this much history, and the server forgets everything once nobody asked for this long. */
+/** Minimum history window kept for trends and server-side state, and sample count kept at longer intervals. */
 export const TREND_WINDOW_MS = 20_000;
-/** A panel stops showing a reading this old: two missed samples, so it never shows stale numbers as current. */
-export const USAGE_FRESH_MS = 5_000;
+export const TREND_SAMPLES = 10;
+
+/** Positive check interval in milliseconds; floors at 1 ms so timers stay positive and preserves Infinity for huge values. */
+export function paceToMs(seconds: number): number {
+  const ms = Math.round(seconds * 1000);
+  return Number.isFinite(ms) ? Math.max(1, ms) : Number.POSITIVE_INFINITY;
+}
+
+/**
+ * The longest time two consecutive samples can be apart at a given check interval: one interval plus a scan
+ * that used its whole deadline. A longer span means a sample was missed, so CPU is withheld and trends break there.
+ */
+export function sampleGapMs(intervalMs: number = DEFAULT_PACE_MS): number {
+  return intervalMs + SCAN_DEADLINE_MS;
+}
+
+/** Trends keep at least 20 s and at least 10 check intervals; the server forgets everything after that much silence. */
+export function trendWindowMs(intervalMs: number = DEFAULT_PACE_MS): number {
+  return Math.max(TREND_WINDOW_MS, TREND_SAMPLES * intervalMs);
+}
+
+/** A panel stops showing a reading older than two missed intervals plus a scan deadline, never showing stale numbers as current. */
+export function usageFreshMs(intervalMs: number = DEFAULT_PACE_MS): number {
+  return 2 * intervalMs + SCAN_DEADLINE_MS;
+}
+
+/**
+ * Two surfaces polling at the same interval share one scan when a scan began less than three quarters of an
+ * interval ago, while one surface's own ticks still start a fresh scan even when a scan takes a second.
+ */
+export function minSampleGapMs(intervalMs: number = DEFAULT_PACE_MS): number {
+  return Math.floor(intervalMs * 0.75);
+}
+
+/** Runs `fn` after `remainingMs`, chaining timeouts at MAX_TIMEOUT_MS so huge intervals never wrap to 1 ms. */
+export function scheduleAfter(
+  fn: () => void,
+  remainingMs: number,
+  options?: { unref?: boolean },
+): () => void {
+  let active = true;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const arm = (left: number) => {
+    const delay = Math.min(Math.max(0, left), MAX_TIMEOUT_MS);
+    timer = setTimeout(() => {
+      if (!active) return;
+      if (left > delay) {
+        arm(left - delay);
+        return;
+      }
+      timer = undefined;
+      fn();
+    }, delay);
+    if (options?.unref) timer.unref?.();
+  };
+  arm(remainingMs);
+  return () => {
+    active = false;
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+  };
+}
+
+export type PaceGateEffect<T> =
+  | { kind: "none" }
+  | { kind: "cancel" }
+  | { kind: "emit"; value: T | null }
+  | { kind: "wait"; delayMs: number };
+
+/**
+ * Gates host-pushed readings so once a fresh value is shown, newer fresh readings wait for the chosen check interval
+ * (or for a synced per-run usage tick when paired with one). Unavailable readings clear at once, and the first fresh
+ * reading after none shows at once.
+ */
+export function createPaceGate<T>({
+  intervalMs = DEFAULT_PACE_MS,
+  same,
+  synced = false,
+}: {
+  intervalMs?: number;
+  same: (a: T, b: T) => boolean;
+  synced?: boolean;
+}) {
+  let interval = intervalMs;
+  let isSynced = synced;
+  let shown: T | null = null;
+  let shownAt: number | null = null;
+  let hasPending = false;
+  let pending: T | null = null;
+
+  const commit = (value: T, at: number): PaceGateEffect<T> => {
+    shown = value;
+    shownAt = at;
+    hasPending = false;
+    pending = null;
+    return { kind: "emit", value };
+  };
+
+  const schedulePending = (at: number): PaceGateEffect<T> => {
+    if (!hasPending || pending === null || isSynced) return { kind: "cancel" };
+    const elapsed = shownAt === null ? interval : at - shownAt;
+    if (elapsed < 0 || elapsed >= interval) return commit(pending, at);
+    return { kind: "wait", delayMs: Math.max(1, interval - elapsed) };
+  };
+
+  return {
+    shown: () => shown,
+    receive(next: T | null, at: number): PaceGateEffect<T> {
+      if (next === null) {
+        hasPending = false;
+        pending = null;
+        if (shown === null) return { kind: "cancel" };
+        shown = null;
+        shownAt = null;
+        return { kind: "emit", value: null };
+      }
+      if (shown === null) return commit(next, at);
+      if (same(shown, next)) {
+        hasPending = false;
+        pending = null;
+        return { kind: "cancel" };
+      }
+      hasPending = true;
+      pending = next;
+      return schedulePending(at);
+    },
+    /** Commits any buffered reading when the wait timer fires or a synced usage poll finishes. */
+    flush(at: number): PaceGateEffect<T> {
+      if (shown !== null) shownAt = at;
+      if (!hasPending || pending === null) return { kind: "none" };
+      if (shown !== null && same(shown, pending)) {
+        hasPending = false;
+        pending = null;
+        return { kind: "none" };
+      }
+      return commit(pending, at);
+    },
+    setInterval(nextMs: number, at: number): PaceGateEffect<T> {
+      interval = nextMs;
+      return schedulePending(at);
+    },
+    setSynced(nextSynced: boolean, at: number): PaceGateEffect<T> {
+      if (isSynced === nextSynced) return { kind: "none" };
+      isSynced = nextSynced;
+      return schedulePending(at);
+    },
+    reset(): PaceGateEffect<T> {
+      shown = null;
+      shownAt = null;
+      hasPending = false;
+      pending = null;
+      return { kind: "cancel" };
+    },
+  };
+}
 
 export type RunUsage = {
   /**
@@ -47,7 +198,7 @@ export type RunUsage = {
    * two readings divided by the time between them. Null when unavailable.
    */
   cpu: number | null;
-  /** The longest of those times between readings, at most SAMPLE_GAP_MS; null with cpu. */
+  /** The longest of those times between readings, at most sampleGapMs for the check interval; null with cpu. */
   windowMs: number | null;
   /** Summed resident memory bytes across living group processes; null when unavailable. */
   memoryBytes: number | null;
@@ -65,7 +216,7 @@ export type LiveUsage = {
   at: number;
   supported: boolean;
   runs: Record<string, RunUsage>;
-  /** In-memory 20-second history per run ID, oldest first. Never saved to disk. */
+  /** In-memory recent history per run ID, oldest first. Never saved to disk. */
   history: Record<string, UsagePoint[]>;
 };
 
@@ -130,22 +281,22 @@ export const LINE_KEY = "line:2";
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object";
 
-/** Whether a reading taken at `at` may still be shown at `now`: not ahead of it and at most USAGE_FRESH_MS old. */
-export function isFreshAt(at: number, now: number): boolean {
+/** Whether a reading taken at `at` may still be shown at `now`: not ahead of it and within the freshness window for `intervalMs`. */
+export function isFreshAt(at: number, now: number, intervalMs: number = DEFAULT_PACE_MS): boolean {
   const ageMs = now - at;
-  return ageMs >= 0 && ageMs <= USAGE_FRESH_MS;
+  return ageMs >= 0 && ageMs <= usageFreshMs(intervalMs);
 }
 
 const isMetric = (value: unknown): value is number | null =>
   value === null || (typeof value === "number" && Number.isFinite(value) && value >= 0);
 
 /** A run's reading as part of a reply taken at `at`: the sampler stamps every run with its reply's time. */
-function asRunUsage(value: unknown, at: number): RunUsage | null {
+function asRunUsage(value: unknown, at: number, maxGapMs: number): RunUsage | null {
   if (!isObject(value) || value.at !== at) return null;
   const { cpu, windowMs, memoryBytes } = value;
   if (!isMetric(cpu) || !isMetric(memoryBytes) || !isMetric(windowMs)) return null;
   // A CPU reading always names its longest measurement span, which is never longer than one sample.
-  if ((cpu === null) !== (windowMs === null) || (windowMs !== null && windowMs > SAMPLE_GAP_MS)) return null;
+  if ((cpu === null) !== (windowMs === null) || (windowMs !== null && windowMs > maxGapMs)) return null;
   return { cpu, windowMs, memoryBytes, at: value.at };
 }
 
@@ -167,12 +318,13 @@ function asTrend(value: unknown): UsagePoint[] | null {
  * not from this reply is left out, so it expires with the reply, and a trend that is not a list of readings is
  * dropped, so one bad entry cannot stop the others.
  */
-export function parseLiveUsage(value: unknown, now: number): LiveUsage | null {
-  if (!isObject(value) || typeof value.at !== "number" || !isFreshAt(value.at, now)) return null;
+export function parseLiveUsage(value: unknown, now: number, intervalMs: number = DEFAULT_PACE_MS): LiveUsage | null {
+  if (!isObject(value) || typeof value.at !== "number" || !isFreshAt(value.at, now, intervalMs)) return null;
   if (typeof value.supported !== "boolean" || !isObject(value.runs) || !isObject(value.history)) return null;
+  const maxGapMs = sampleGapMs(intervalMs);
   const runs: Record<string, RunUsage> = {};
   for (const [id, entry] of Object.entries(value.runs)) {
-    const reading = asRunUsage(entry, value.at);
+    const reading = asRunUsage(entry, value.at, maxGapMs);
     if (reading) runs[id] = reading;
   }
   const history: Record<string, UsagePoint[]> = {};

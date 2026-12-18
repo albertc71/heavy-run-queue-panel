@@ -35,6 +35,8 @@ try {
     await page.setContent('<main id="root"></main>');
     await page.addScriptTag({ content: bundle.outputFiles[0].text });
     await page.locator("#rail").getByRole("button", { name: "Show details" }).click();
+    // Use a fast pace so rapid resource changes below settle without waiting 5 s each.
+    await page.evaluate(() => window.queueStore.set("pace", { seconds: 0.02 }));
     const frame = page.locator(`#${id}`);
     const box = frame.locator(".hrq-cost");
     const text = async () => (await box.innerText()).replace(/\s+/g, " ").trim();
@@ -98,7 +100,7 @@ try {
 
     // Without a reading of what is in use, nothing says the runs fit; the asks alone can still pass the size.
     await page.evaluate(() => window.setResources(null, 0.35));
-    await frame.getByText(OVER).waitFor();
+    await frame.getByText(/In use unavailable/).waitFor();
     assert.equal(
       await text(),
       `Memory 6+ / 16 GB In use unavailable + 6 for QA-12 CPU 12.8 / 12 7.8 busy + 5 for QA-12 ${OVER}`,

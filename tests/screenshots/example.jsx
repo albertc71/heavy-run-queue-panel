@@ -4,7 +4,8 @@ import { createRoot } from "react-dom/client";
 import { useState } from "react";
 import Panel from "../../panel.tsx";
 import LineCard from "../../cards/line.tsx";
-import { FINISHED_KEY, LINE_KEY, packFinished } from "../../line.ts";
+import { FINISHED_KEY, LINE_KEY, paceToMs, packFinished } from "../../line.ts";
+import { DEFAULT_SECONDS, PACE_KEY, paceSeconds } from "../../words.ts";
 import manifest from "../../manifest.json";
 import styles from "./frame.css";
 
@@ -166,11 +167,11 @@ window.drafted = [];
 
 const nowAt = Date.now();
 const trend = (cpuSeries, ramSeries) => cpuSeries.map((cpu, idx) => ({
-  at: nowAt - (cpuSeries.length - 1 - idx) * 2000,
+  at: nowAt - (cpuSeries.length - 1 - idx) * 5000,
   cpu,
   memoryBytes: ramSeries[idx] == null ? null : Math.round(ramSeries[idx] * GB),
 }));
-const use = (cpu, gb) => ({ cpu, windowMs: 2000, memoryBytes: Math.round(gb * GB), at: nowAt });
+const use = (cpu, gb) => ({ cpu, windowMs: 5000, memoryBytes: Math.round(gb * GB), at: nowAt });
 let liveUsage = longKeys ? {
   at: nowAt,
   supported: true,
@@ -186,12 +187,12 @@ let liveUsage = longKeys ? {
   supported: true,
   runs: {
     // room.mjs sets appCpu to put APP-7 at its ask or below it, and logicalCpus to size the computer under the asks.
-    a: { cpu: window.appCpu ?? 3.1, windowMs: 2000, memoryBytes: Math.round(4.8 * GB), at: nowAt },
+    a: { cpu: window.appCpu ?? 3.1, windowMs: 5000, memoryBytes: Math.round(4.8 * GB), at: nowAt },
     // room.mjs sets docMemoryGb to 3.6 to draw DOC-2 using more memory than its 3 GB ask, as it already does for CPU.
-    b: { cpu: 2.5, windowMs: 2000, memoryBytes: Math.round((window.docMemoryGb ?? 2.4) * GB), at: nowAt },
+    b: { cpu: 2.5, windowMs: 5000, memoryBytes: Math.round((window.docMemoryGb ?? 2.4) * GB), at: nowAt },
     // UI-5's program ended but its processes still use a little, so the processors bar can split.
-    c: { cpu: 0.1, windowMs: 2000, memoryBytes: Math.round(0.4 * GB), at: nowAt },
-    ...(skipped ? { r: { cpu: 3.4, windowMs: 2000, memoryBytes: Math.round(3.8 * GB), at: nowAt } } : {}),
+    c: { cpu: 0.1, windowMs: 5000, memoryBytes: Math.round(0.4 * GB), at: nowAt },
+    ...(skipped ? { r: { cpu: 3.4, windowMs: 5000, memoryBytes: Math.round(3.8 * GB), at: nowAt } } : {}),
   },
   history: {
     a: trend([2.1, 2.5, 2.8, 3.4, 3.0, 2.7, 2.9, 3.2, 3.5, 3.3, 3.1], [4.1, 4.3, 4.4, 4.7, 4.9, 4.8, 4.6, 4.7, 4.9, 4.8, 4.8]),
@@ -288,7 +289,16 @@ window.invoked = [];
 async function invoke(name) {
   window.invoked.push(name);
   if (name === "read") return line;
-  if (name === "usage") return liveUsage;
+  if (name === "usage") {
+    const ms = paceToMs(paceSeconds(saved.get(PACE_KEY)) ?? DEFAULT_SECONDS);
+    return {
+      ...liveUsage,
+      runs: Object.fromEntries(Object.entries(liveUsage.runs).map(([id, reading]) => [
+        id,
+        reading.windowMs == null ? reading : { ...reading, windowMs: Math.min(reading.windowMs, ms) },
+      ])),
+    };
+  }
   if (name === "supported") return true;
   throw new Error(`Unexpected command: ${name}`);
 }

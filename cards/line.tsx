@@ -19,10 +19,10 @@ import {
   useFinishedView,
   useFocus,
   useLine,
-  useLiveUsage,
   useReadOnEnable,
   useReadingsSupported,
   useRunSections,
+  useSurfaceReadings,
   useSurfaceVisible,
   useTasks,
   useViewSetting,
@@ -59,7 +59,7 @@ import { type Target, taskRequests } from "./requests.ts";
 type Host = Pick<PanelProps, "invoke" | "reads" | "point">;
 const NO_FINISHED: Ended[] = [];
 
-function TaskBlock({ group, task, target, roomFor, now, showName, host, mark }: {
+function TaskBlock({ group, task, target, roomFor, now, showName, host, mark, paceMs }: {
   group: Group;
   task?: TaskInfo;
   target?: Target;
@@ -68,8 +68,9 @@ function TaskBlock({ group, task, target, roomFor, now, showName, host, mark }: 
   showName: boolean;
   host: Host;
   mark: string;
+  paceMs: number;
 }) {
-  const { button, review } = useAsk(target, host, roomFor);
+  const { button, review } = useAsk(target, host, roomFor, paceMs);
   const closed = task?.status === "done" || task?.status === "dropped";
   return (
     <li className={[group.runs[0].exitedAt === undefined ? "hrq-task" : "hrq-task hrq-ended", mark].filter(Boolean).join(" ")}>
@@ -116,7 +117,7 @@ function Heading({ name, count, order, time }: { name: string; count: number; or
   );
 }
 
-function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, display, liveUsage, supported, host, rootRef, finished, focus, focusBox }: {
+function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, display, liveUsage, supported, host, rootRef, finished, focus, focusBox, paceMs }: {
   runs: Run[];
   tasks: Map<string, TaskInfo>;
   asks: Map<string, Target>;
@@ -131,6 +132,7 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
   finished: FinishedView | null;
   focus: Focus;
   focusBox: ReactNode;
+  paceMs: number;
 }) {
   const { live, ended, waiting } = useMemo(() => sections(runs), [runs]);
   const finishedByKey = useMemo(() => new Map(shownFinished(finished, true).map((run) => [finishedKey(run), run])), [finished]);
@@ -160,7 +162,7 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
     deps: [runs, tasks, headerComputer?.cpu, headerComputer?.memoryBytes, display, now, finished],
   });
   // Details give each run's share of this computer, read while they are open if the header total does not.
-  const detailsComputer = useComputerResources(host.reads, display.totalScope !== "computer" && activeKey !== null);
+  const detailsComputer = useComputerResources(host.reads, display.totalScope !== "computer" && activeKey !== null, paceMs);
   const computer = headerComputer ?? detailsComputer;
 
   const runningRows = useMemo(() => {
@@ -206,7 +208,7 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
                         <span className="hrq-key">{run.exitedAt === undefined ? "run" : ENDED}</span>
                       </span>
                       {supported ? (
-                        <RunPair run={run} usage={usage} points={points} nowAt={nowAt} mode={display.runDisplay} />
+                        <RunPair run={run} usage={usage} points={points} nowAt={nowAt} mode={display.runDisplay} paceMs={paceMs} />
                       ) : (
                         <>
                           <span className="hrq-math-num"><i>{round2(run.demand.cpu)} CPU</i></span>
@@ -234,7 +236,7 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
       {display.showEnded && endedGroups.length > 0 && renderRunningList(endedGroups)}
     </>;
   }, [liveGroups, endedGroups, keysByRun, tasks, now, readAt, liveUsage, supported, activeKey,
-    display.showNames, display.showEnded, display.runDisplay, compact, host, blockHandlers, focus]);
+    display.showNames, display.showEnded, display.runDisplay, compact, host, blockHandlers, focus, paceMs]);
 
   const waitingList = useMemo(() => !display.showWaiting ? null : waiting.length ? (
     <ul>
@@ -249,10 +251,11 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
           showName={display.showNames}
           host={host}
           mark={focusClass(focus, group.taskId)}
+          paceMs={paceMs}
         />
       ))}
     </ul>
-  ) : <Empty>{NOTHING_WAITING}</Empty>, [waiting, tasks, asks, roomFor, now, display.showNames, display.showWaiting, host, focus]);
+  ) : <Empty>{NOTHING_WAITING}</Empty>, [waiting, tasks, asks, roomFor, now, display.showNames, display.showWaiting, host, focus, paceMs]);
 
   const displayRun = activeKey ? runsByKey.get(activeKey) : undefined;
   const displayFinished = activeKey ? finishedByKey.get(activeKey) : undefined;
@@ -301,6 +304,7 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
             point={host.point}
             target={asks.get(displayRun.taskId)}
             askHost={host}
+            paceMs={paceMs}
           />
         </div>
       )}
@@ -352,12 +356,14 @@ export default function LineCard({ store, invoke, reads, point, view }: PanelPro
   // Readings are asked for while the card can be seen and shows a live run. The server measures every run still
   // holding its place, so ended runs get readings while a live one is shown beside them, and none without one.
   const { pageShown, seen } = useSurfaceVisible(cardRoot);
-  const liveUsage = useLiveUsage(invoke, !unreadable && live.length > 0 && seen);
-  const supported = useReadingsSupported(invoke, liveUsage);
-  const computer = useComputerResources(
+  const { paceMs, liveUsage, computer } = useSurfaceReadings({
     reads,
-    !unreadable && runs.length > 0 && (mode === "room" || display.totalScope === "computer"),
-  );
+    invoke,
+    store,
+    usageActive: !unreadable && live.length > 0 && seen,
+    computerActive: !unreadable && runs.length > 0 && (mode === "room" || display.totalScope === "computer"),
+  });
+  const supported = useReadingsSupported(invoke, liveUsage);
 
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [editSurface, setEditSurface] = useState<SurfaceName>("list");
@@ -512,6 +518,7 @@ export default function LineCard({ store, invoke, reads, point, view }: PanelPro
           finished={finished}
           focus={focus}
           focusBox={focusBox}
+          paceMs={paceMs}
         />
       ) : (
         <BlockView
@@ -534,6 +541,7 @@ export default function LineCard({ store, invoke, reads, point, view }: PanelPro
           finished={finished}
           focus={focus}
           focusBox={focusBox}
+          paceMs={paceMs}
         />
       )}
       {stale && <p className="hrq-note">{stale}</p>}

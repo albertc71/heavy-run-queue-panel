@@ -6,7 +6,7 @@ import { open, readFile, stat } from "node:fs/promises";
 import { homedir, platform } from "node:os";
 import { join } from "node:path";
 import { withJournal, withinWindow } from "./journal.ts";
-import { FINISHED_KEY, type Finished, LINE_KEY, type Reading, type Run, asRuns, finishedWindowMs, keptReading, packFinished } from "./line.ts";
+import { DEFAULT_PACE_MS, FINISHED_KEY, type Finished, LINE_KEY, MAX_TIMEOUT_MS, type Reading, type Run, asRuns, finishedWindowMs, keptReading, paceToMs, packFinished } from "./line.ts";
 import { type HeldIdentity, asHeldIdentities, createUsageSampler, readingsSupported } from "./proc-usage.ts";
 import { DEFAULT_SECONDS, DISPLAY_KEYS, PACE_KEY, paceSeconds, parseSurfaceDisplay } from "./words.ts";
 
@@ -367,10 +367,10 @@ function follow(context: ServerContext) {
 
 function arm(context: ServerContext, seconds: number) {
   if (paceTimer) clearTimeout(paceTimer);
-  const period = Math.max(1, Math.round(seconds * 1000));
+  const period = paceToMs(seconds);
   function schedule(remaining: number) {
     // Node turns a timeout beyond the signed 32-bit limit into a 1 ms timeout.
-    const delay = Math.min(remaining, 2_147_483_647);
+    const delay = Math.min(remaining, MAX_TIMEOUT_MS);
     const timer = setTimeout(async () => {
       if (remaining > delay) return schedule(remaining - delay);
       const started = Date.now();
@@ -384,6 +384,7 @@ function arm(context: ServerContext, seconds: number) {
         if (paceTimer === timer) schedule(Math.max(1, period - (Date.now() - started)));
       }
     }, delay);
+    timer.unref?.();
     paceTimer = timer;
   }
   schedule(period);
@@ -399,15 +400,34 @@ async function readRunningIdentities(): Promise<HeldIdentity[]> {
 }
 
 const usageSampler = createUsageSampler({ readHolds: readRunningIdentities });
+let currentPaceMs: number | undefined;
+
+async function resolvePaceMs(context?: ServerContext): Promise<number> {
+  if (currentPaceMs !== undefined) return currentPaceMs;
+  if (!context) return DEFAULT_PACE_MS;
+  try {
+    const saved = await context.db.get(PACE_KEY);
+    // Keep a newer pace saved by actions.pace while this read was in flight.
+    if (currentPaceMs === undefined) {
+      currentPaceMs = paceToMs(paceSeconds(saved) ?? DEFAULT_SECONDS);
+      usageSampler.setInterval(currentPaceMs);
+    }
+  } catch {
+    return DEFAULT_PACE_MS;
+  }
+  return currentPaceMs ?? DEFAULT_PACE_MS;
+}
 
 export const actions = {
   read: (_input: unknown, context: ServerContext) => readExplicit(context),
-  usage: () => usageSampler.sample(),
+  usage: async (_input?: unknown, context?: ServerContext) => usageSampler.sample(await resolvePaceMs(context)),
   supported: () => readingsSupported(),
   pace: async (input: unknown, context: ServerContext) => {
     const seconds = paceSeconds(input);
     if (seconds === undefined) throw new Error("Enter a number of seconds above 0.");
     await context.db.set(PACE_KEY, { seconds });
+    currentPaceMs = paceToMs(seconds);
+    usageSampler.setInterval(currentPaceMs);
     arm(context, seconds);
   },
 };
@@ -422,7 +442,10 @@ export const background: Record<string, BackgroundTask> = {
       if (paceTimer) return;
       const saved = await context.db.get(PACE_KEY);
       if (paceTimer) return;
-      arm(context, paceSeconds(saved) ?? DEFAULT_SECONDS);
+      const seconds = paceSeconds(saved) ?? DEFAULT_SECONDS;
+      currentPaceMs = paceToMs(seconds);
+      usageSampler.setInterval(currentPaceMs);
+      arm(context, seconds);
       return new Promise<void>((resolve, reject) => void refresh(context, { resolve, reject }));
     },
   },

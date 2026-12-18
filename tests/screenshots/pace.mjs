@@ -1,0 +1,471 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { build } from "esbuild-wasm";
+import { chromium } from "playwright";
+import { paceToMs } from "../../line.ts";
+import { createUsageSampler } from "../../proc-usage.ts";
+import { DEFAULT_SECONDS, paceSeconds } from "../../words.ts";
+
+// Asked for (check-interval refresh): every reading and redraw path on the rail and full list — processors bar, memory bar,
+// other apps, free, reserved, header totals, run rows (Room map Now/ask, Table, Tiles, Timeline), Recent trends,
+// RunDetails/RoomDetails/MemoryNow and Ask-to-start-sooner CostBox — must refresh at the Check every N seconds
+// interval chosen in the clock dropdown (default 5 s), not every 1-2 s.
+const bundle = await build({
+  absWorkingDir: import.meta.dirname,
+  stdin: {
+    sourcefile: "pace-journey.jsx",
+    resolveDir: import.meta.dirname,
+    loader: "jsx",
+    contents: `
+      import { createRoot } from "react-dom/client";
+      import Panel from "../../panel.tsx";
+      import LineCard from "../../cards/line.tsx";
+      import { LINE_KEY } from "../../line.ts";
+      import { DISPLAY_KEYS, PACE_KEY, VIEW_KEY } from "../../words.ts";
+      import manifest from "../../manifest.json";
+      import frame from "./frame.css";
+
+      const GB = 2 ** 30;
+      const start = Date.now();
+      const ago = (m) => start - m * 60_000;
+      const demand = (cpu, gb) => ({ cpu, memoryBytes: gb * GB });
+      const tasks = [
+        { id: "APP-7", key: "APP-7", projectId: "p1", title: "Build the desktop app", shortTitle: "Desktop build", priority: 1, status: "active" },
+        { id: "DOC-2", key: "DOC-2", projectId: "p2", title: "Render the guide preview", shortTitle: "Guide preview", priority: 2, status: "active" },
+        { id: "QA-12", key: "QA-12", projectId: "p3", title: "Run the browser tests", shortTitle: "Browser tests", priority: 1, status: "active" },
+      ];
+      const runningLine = () => ({
+        at: Date.now(),
+        runs: [
+          { id: "a", taskId: "APP-7", state: "running", joined: ago(19), admitted: ago(17), demand: demand(4, 6) },
+          { id: "b", taskId: "DOC-2", state: "running", joined: ago(10), admitted: ago(7), demand: demand(2, 3) },
+          { id: "d", taskId: "QA-12", state: "waiting", joined: ago(5), demand: demand(3, 4), aheadAtJoin: 0 },
+        ],
+      });
+      const waitingOnlyLine = () => ({
+        at: Date.now(),
+        runs: [
+          { id: "d", taskId: "QA-12", state: "waiting", joined: ago(5), demand: demand(3, 4), aheadAtJoin: 0 },
+        ],
+      });
+
+      const saved = new Map([[LINE_KEY, runningLine()]]);
+      const listeners = new Set();
+      const store = {
+        async get(key) { return saved.get(key); },
+        async set(key, value) { saved.set(key, value); for (const fn of listeners) fn(key); },
+        async delete(key) { saved.delete(key); for (const fn of listeners) fn(key); },
+        subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+      };
+
+      const resourceListeners = new Set();
+      let currentRes = {
+        computers: [{
+          computerId: null,
+          label: "this computer",
+          reading: {
+            status: "fresh", ageMs: 200, memoryUsedBytes: Math.round(10.0 * GB),
+            observation: { status: "sampled", epoch: "e1", sequence: 1, sampleMs: 1000, cpu: { logicalCpus: 12, idleFraction: 0.5 }, memory: { totalBytes: 16 * GB } },
+          },
+        }],
+      };
+      const reads = {
+        subscribe(name, args, receive) {
+          if (typeof args === "function") [args, receive] = [undefined, args];
+          if (name === "computers.resources") {
+            resourceListeners.add(receive);
+            receive(currentRes);
+            return () => resourceListeners.delete(receive);
+          }
+          if (name === "tasks.board") {
+            receive({ tasks, projects: [{ id: "p1", key: "APP", name: "APP" }, { id: "p2", key: "DOC", name: "DOC" }, { id: "p3", key: "QA", name: "QA" }] });
+            return () => {};
+          }
+          return () => {};
+        },
+      };
+
+      window.usageCalls = [];
+      async function invoke(name, input) {
+        if (name === "read") return saved.get(LINE_KEY);
+        if (name === "supported") return true;
+        if (name === "pace") {
+          const seconds = await window.hostPace(input);
+          await store.set(PACE_KEY, { seconds });
+          return;
+        }
+        if (name === "usage") {
+          const now = Date.now();
+          window.usageCalls.push(now - start);
+          const running = (saved.get(LINE_KEY)?.runs ?? []).filter((r) => r.state === "running").map((r) => r.id);
+          return window.hostUsage(now, saved.get(PACE_KEY) ?? null, running);
+        }
+        throw new Error("unexpected " + name);
+      }
+
+      window.lab = {
+        pushResource(idleFraction, usedGb, status = "fresh") {
+          currentRes = {
+            computers: [{
+              computerId: null,
+              label: "this computer",
+              reading: status === "fresh" ? {
+                status: "fresh", ageMs: 200, memoryUsedBytes: Math.round(usedGb * GB),
+                observation: { status: "sampled", epoch: "e1", sequence: 2, sampleMs: 1000, cpu: { logicalCpus: 12, idleFraction }, memory: { totalBytes: 16 * GB } },
+              } : { status: "unknown", reason: "stale" },
+            }],
+          };
+          for (const fn of resourceListeners) fn(currentRes);
+        },
+        setLine(kind) { return store.set(LINE_KEY, kind === "waiting" ? waitingOnlyLine() : runningLine()); },
+        setView(view) { return store.set(VIEW_KEY, { view, where: "both" }); },
+        setDisplay(surface, setting) { return store.set(DISPLAY_KEYS[surface], setting); },
+        clearLog() { window.usageCalls = []; },
+      };
+
+      let press;
+      const asks = { subscribe(fn) { press = fn; return () => { press = undefined; }; } };
+      const point = { openTask: async () => {}, draft: async () => true };
+
+      function App() {
+        const props = { store, reads, invoke, point, asks, cards: { emit: () => {} } };
+        return <>
+          <style>{frame}</style>
+          <aside id="rail">
+            <header>{manifest.title}
+              {manifest.header.map(({ id, label }) => (
+                <button key={id} aria-label={label} onClick={() => press?.(id, "click")}>{id}</button>
+              ))}
+            </header>
+            <section><Panel {...props} /></section>
+          </aside>
+          <article id="list">
+            <header>Heavy-run queue · this computer</header>
+            <section><LineCard {...props} /></section>
+          </article>
+        </>;
+      }
+      createRoot(document.getElementById("root")).render(<App />);
+    `,
+  },
+  bundle: true,
+  write: false,
+  jsx: "automatic",
+  loader: { ".css": "text" },
+  nodePaths: [join(import.meta.dirname, "node_modules")],
+  alias: { "@infinitary/ui": "./ui.jsx", react: "./node_modules/react" },
+  define: { "process.env.NODE_ENV": '"production"' },
+});
+
+const GB = 2 ** 30;
+const browser = await chromium.launch();
+try {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 1200 }, offline: true });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+
+  const startMs = Date.parse("2026-12-18T18:00:00Z");
+  let serverClock = startMs;
+  let lastProcClock = startMs;
+  let cpuA = 0;
+  let cpuB = 0;
+  let profile = { rateA: 2.0, gbA: 4.0, rateB: 1.0, gbB: 2.0 };
+  let activeIds = ["a", "b"];
+  let procScans = 0;
+
+  const sampler = createUsageSampler({
+    platform: () => "linux",
+    now: () => serverClock,
+    readHolds: async () => activeIds.map((id, i) => ({ id, pid: 100 + i, started: "linux:10" })),
+    readProcPass: async () => {
+      procScans++;
+      const dt = Math.max(0, serverClock - lastProcClock);
+      cpuA += dt * profile.rateA;
+      cpuB += dt * profile.rateB;
+      lastProcClock = serverClock;
+      return {
+        began: serverClock,
+        bootAt: serverClock,
+        rows: [
+          { pid: 100, group: 100, started: "linux:10", seenAt: serverClock, cpuMs: cpuA, residentBytes: Math.round(profile.gbA * GB) },
+          { pid: 101, group: 101, started: "linux:10", seenAt: serverClock, cpuMs: cpuB, residentBytes: Math.round(profile.gbB * GB) },
+        ],
+      };
+    },
+  });
+
+  await page.exposeFunction("hostPace", (input) => {
+    const seconds = paceSeconds(input);
+    if (seconds === undefined) throw new Error("Enter a number of seconds above 0.");
+    sampler.setInterval(paceToMs(seconds));
+    return seconds;
+  });
+  await page.exposeFunction("hostUsage", async (now, storedPace, runningIds) => {
+    serverClock = now;
+    activeIds = runningIds;
+    const ms = paceToMs(paceSeconds(storedPace) ?? DEFAULT_SECONDS);
+    return sampler.sample(ms);
+  });
+
+  await page.clock.install({ time: new Date(startMs) });
+  await page.setContent('<main id="root"></main>');
+  await page.addScriptTag({ content: bundle.outputFiles[0].text });
+
+  const settle = async () => {
+    await page.clock.runFor(5);
+    await page.evaluate(() => new Promise((r) => queueMicrotask(r)));
+  };
+  await settle();
+  await page.locator("#rail .hrq-tot-pair b").first().waitFor();
+
+  // Advance one 5 s cycle so both runs have their first CPU delta too (first pass only has memory).
+  await page.clock.runFor(5000);
+  await settle();
+  await page.locator("#rail .hrq-seg.other").first().waitFor();
+  await page.locator("#list .hrq-seg.other").first().waitFor();
+
+  const snapshot = async () => {
+    const dom = await page.evaluate(() => {
+      const read = (id) => {
+        const el = document.getElementById(id);
+        return {
+          totals: [...el.querySelectorAll(".hrq-tot-pair b")].map((b) => b.textContent),
+          lanes: [...el.querySelectorAll(".hrq-lane")].map((lane) => ({
+            label: lane.querySelector(".hrq-lane-l")?.textContent,
+            heading: lane.querySelector(".hrq-lane-s")?.textContent,
+            otherFlex: lane.querySelector(".hrq-seg.other")?.style.flex ?? null,
+            freeFlex: lane.querySelector(".hrq-seg.rest")?.style.flex ?? null,
+            reservedFlex: lane.querySelector(".hrq-seg.reserved")?.style.flex ?? null,
+            fills: [...lane.querySelectorAll(".hrq-seg.run .hrq-seg-fill")].map((f) => f.style.width),
+          })),
+          rows: [...el.querySelectorAll(".hrq-matrix .hrq-rrow, .hrq-tbl-use, .hrq-live-runs .hrq-rrow, .hrq-tile.run, .hrq-tl-couple")].map((r) =>
+            [...r.querySelectorAll(".hrq-math-num b")].map((b) => b.textContent)
+          ),
+          keys: [...el.querySelectorAll(".hrq-room-keys span")].map((s) => s.textContent.trim()),
+        };
+      };
+      return { rail: read("rail"), list: read("list"), calls: [...window.usageCalls] };
+    });
+    return { ...dom, scans: procScans };
+  };
+
+  // 1. Default 5 s cadence (with Reserved room on to verify reserved blocks too):
+  await page.evaluate(() => Promise.all(["rail", "list"].map((s) => lab.setDisplay(s, { showReserved: true }))));
+  await settle();
+  await page.locator("#rail .hrq-seg.reserved").first().waitFor();
+  await page.locator("#list .hrq-seg.reserved").first().waitFor();
+
+  await page.clock.runFor(5000);
+  await settle();
+  await page.evaluate(() => lab.clearLog());
+  const base = await snapshot();
+  assert.deepEqual(base.rail.totals, ["6.0", "10.0"]);
+  assert.deepEqual(base.list.totals, ["6.0", "10.0"]);
+  assert.equal(base.rail.lanes[0].heading, "4.8 free of 12");
+  assert.equal(base.rail.lanes[1].heading, "1.4 GB free of 16 GB");
+
+  // Push changing host resources every 1.5 s and change run usage profile — NOTHING may move before 5 s!
+  profile = { rateA: 3.5, gbA: 5.0, rateB: 2.5, gbB: 2.8 };
+  for (const [step, idle, used] of [[1500, 0.25, 13.0], [1500, 0.70, 9.0], [1500, 0.20, 13.5]]) {
+    await page.clock.runFor(step);
+    await page.evaluate(([i, u]) => lab.pushResource(i, u), [idle, used]);
+    await settle();
+    const during = await snapshot();
+    assert.deepEqual(during.rail, base.rail, `rail must not update before 5 s (idle=${idle})`);
+    assert.deepEqual(during.list, base.list, `list must not update before 5 s (idle=${idle})`);
+    assert.equal(during.scans, base.scans, "no extra /proc scan before 5 s");
+    assert.deepEqual(during.calls, [], "no usage invoke before 5 s");
+  }
+
+  // Advance across the 5 s boundary: BOTH surfaces refresh ONCE together with the newest values!
+  await page.clock.runFor(500);
+  await settle();
+  const at5 = await snapshot();
+  assert.equal(at5.scans, base.scans + 1, "two surfaces share one /proc scan at 5 s");
+  assert.deepEqual(at5.rail.totals, ["9.6", "13.5"], "rail header totals updated at 5 s");
+  assert.deepEqual(at5.list.totals, ["9.6", "13.5"], "list header totals updated at 5 s");
+  assert.equal(at5.rail.lanes[0].heading, "1.92 free of 12", "rail processors bar updated at 5 s");
+  assert.equal(at5.list.lanes[0].heading, "1.92 free of 12", "list processors bar updated at 5 s");
+  assert.equal(at5.rail.lanes[1].heading, "0 GB free of 16 GB", "rail memory bar updated at 5 s");
+  assert.equal(at5.list.lanes[1].heading, "0 GB free of 16 GB", "list memory bar updated at 5 s");
+  assert.deepEqual(at5.rail.rows, [["3.5", "5.0"], ["2.5", "2.8"]], "rail run rows updated at 5 s");
+  assert.deepEqual(at5.list.rows, [["3.5", "5.0"], ["2.5", "2.8"]], "list run rows updated at 5 s");
+
+  // 2. Open the clock dropdown, save custom "10" seconds, and verify 10 s cadence + valid CPU + connected trends:
+  await page.locator("#rail").getByRole("button", { name: "Choose how often to check" }).click();
+  await page.locator("#rail .hrq-pace").waitFor();
+  assert.equal(await page.locator("#rail .hrq-pace button").first().getAttribute("aria-pressed"), "true", "5 s default ticked");
+  await page.locator("#rail .hrq-pace input").fill("10");
+  await page.locator("#rail .hrq-pace").getByRole("button", { name: "Save" }).click();
+  await page.locator("#rail .hrq-pace").waitFor({ state: "detached" });
+  await settle();
+
+  profile = { rateA: 1.5, gbA: 3.5, rateB: 1.0, gbB: 2.0 };
+  await page.evaluate(() => lab.clearLog());
+  const base10 = await snapshot();
+  // Push host changes across 9 s (crossing old 2 s and 5 s marks!) — ZERO updates on rail or full list.
+  for (const [step, idle, used] of [[2000, 0.60, 10.0], [3000, 0.40, 11.5], [4000, 0.50, 10.5]]) {
+    await page.clock.runFor(step);
+    await page.evaluate(([i, u]) => lab.pushResource(i, u), [idle, used]);
+    await settle();
+    const cur = await snapshot();
+    assert.deepEqual(cur.rail, base10.rail, `rail must hold steady across ${step} ms under 10 s pace`);
+    assert.deepEqual(cur.list, base10.list, `list must hold steady across ${step} ms under 10 s pace`);
+    assert.equal(cur.scans, base10.scans, "no /proc scan before 10 s");
+  }
+  // At 10 s: ONE synchronized refresh with valid CPU (not dashes!) over the 10 s window.
+  await page.clock.runFor(1000);
+  await settle();
+  const at10 = await snapshot();
+  assert.equal(at10.scans, base10.scans + 1, "one shared /proc scan at 10 s");
+  assert.deepEqual(at10.rail.totals, ["6.0", "10.5"]);
+  assert.deepEqual(at10.list.totals, ["6.0", "10.5"]);
+  assert.deepEqual(at10.rail.rows, [["1.5", "3.5"], ["1.0", "2.0"]], "10 s CPU delta stays valid (not dashes)");
+  assert.deepEqual(at10.list.rows, [["1.5", "3.5"], ["1.0", "2.0"]]);
+
+  // RunDetails reports the real 10.0 s window and RoomDetails reflects the paced other-apps reading.
+  await page.locator("#rail .hrq-lane").first().locator(".hrq-seg.run", { hasText: "APP-7" }).click();
+  assert.match(await page.locator("#rail").getByRole("dialog").innerText(), /CPU over up to 10\.0 s/, "RunDetails names 10.0 s window");
+  await page.keyboard.press("Escape");
+  await page.locator("#list .hrq-lane").first().locator(".hrq-seg.other").hover();
+  assert.match(await page.locator("#list").getByRole("status").innerText(), /Other apps\s+3\.5 of this computer’s 12 processors/, "RoomDetails shows paced other-apps reading");
+  await page.mouse.move(0, 0);
+
+  // Recent trends at 10 s pace keep connected lines (L commands in SVG path) across consecutive 10 s samples.
+  await page.evaluate(() => Promise.all(["rail", "list"].map((s) => lab.setDisplay(s, { runDisplay: "trends" }))));
+  await settle();
+  await page.clock.runFor(10_000);
+  await settle();
+  const trendPaths = await page.evaluate(() =>
+    [...document.querySelectorAll(".hrq-trend path[stroke='currentColor']")].map((p) => p.getAttribute("d") ?? "")
+  );
+  assert.ok(trendPaths.length >= 4 && trendPaths.every((d) => /L/.test(d)), `10 s trends stay connected: ${JSON.stringify(trendPaths)}`);
+
+  // Change dropdown to 2 s and confirm faster 2 s refresh works immediately.
+  await page.evaluate(() => Promise.all(["rail", "list"].map((s) => lab.setDisplay(s, {}))));
+  await page.locator("#rail").getByRole("button", { name: "Choose how often to check" }).click();
+  await page.locator("#rail .hrq-pace input").fill("2");
+  await page.locator("#rail .hrq-pace").getByRole("button", { name: "Save" }).click();
+  await page.locator("#rail .hrq-pace").waitFor({ state: "detached" });
+  await settle();
+  const base2 = await snapshot();
+  profile = { rateA: 3.0, gbA: 4.6, rateB: 1.8, gbB: 2.5 };
+  await page.clock.runFor(1000);
+  await page.evaluate(() => lab.pushResource(0.35, 11.2));
+  await settle();
+  assert.deepEqual((await snapshot()).rail, base2.rail, "2 s pace still holds at 1 s");
+  await page.clock.runFor(1000);
+  await settle();
+  const at2 = await snapshot();
+  assert.deepEqual(at2.rail.totals, ["7.8", "11.2"], "2 s pace refreshes at 2 s");
+  assert.deepEqual(at2.list.totals, ["7.8", "11.2"], "list refreshes at 2 s");
+  assert.deepEqual(at2.rail.rows, [["3.0", "4.6"], ["1.8", "2.5"]]);
+
+  // Reset to Default (5 s) from the dropdown.
+  await page.locator("#rail").getByRole("button", { name: "Choose how often to check" }).click();
+  await page.locator("#rail .hrq-pace button").first().click();
+  await page.locator("#rail .hrq-pace").waitFor({ state: "detached" });
+  await settle();
+  await page.clock.runFor(5000);
+  await settle();
+  const back5 = await snapshot();
+  await page.evaluate(() => lab.pushResource(0.45, 10.8));
+  await page.clock.runFor(3000);
+  await settle();
+  assert.deepEqual((await snapshot()).rail, back5.rail, "reset to Default holds past 3 s");
+  await page.clock.runFor(2000);
+  await settle();
+  assert.deepEqual((await snapshot()).rail.totals, ["6.6", "10.8"], "reset to Default updates at 5 s");
+
+  // 3. Check Table, Tiles, Timeline views on both rail and full list:
+  for (const view of ["table", "tiles", "timeline"]) {
+    await page.evaluate((v) => lab.setView(v), view);
+    await settle();
+    const beforeView = await snapshot();
+    profile = { rateA: 2.2, gbA: 4.1, rateB: 1.2, gbB: 2.1 };
+    await page.evaluate(() => lab.pushResource(0.55, 9.8));
+    await page.clock.runFor(3000);
+    await settle();
+    assert.deepEqual((await snapshot()).rail, beforeView.rail, `${view} rail holds before 5 s`);
+    assert.deepEqual((await snapshot()).list, beforeView.list, `${view} list holds before 5 s`);
+    await page.clock.runFor(2000);
+    await settle();
+    const afterView = await snapshot();
+    assert.deepEqual(afterView.rail.totals, ["5.4", "9.8"], `${view} rail totals update at 5 s`);
+    assert.deepEqual(afterView.list.totals, ["5.4", "9.8"], `${view} list totals update at 5 s`);
+    assert.deepEqual(afterView.rail.rows, [["2.2", "4.1"], ["1.2", "2.1"]], `${view} rail run rows update at 5 s`);
+    assert.deepEqual(afterView.list.rows, [["2.2", "4.1"], ["1.2", "2.1"]], `${view} list run rows update at 5 s`);
+    profile = { rateA: 3.1, gbA: 4.9, rateB: 1.9, gbB: 2.6 };
+    await page.evaluate(() => lab.pushResource(0.30, 12.0));
+    await page.clock.runFor(5000);
+    await settle();
+  }
+
+  // 4. Ask to start sooner CostBox + stale clear/recovery on both rail and full list:
+  await page.evaluate(() => lab.setView("room"));
+  await settle();
+  for (const id of ["rail", "list"]) {
+    const frame = page.locator(`#${id}`);
+    await frame.getByRole("region", { name: "Waiting requests" }).getByRole("button").first().click();
+    await frame.getByRole("button", { name: "Ask to start QA-12 sooner" }).click();
+    await frame.getByRole("radio", { name: /Skip the wait for this version only/ }).check();
+    const cost = frame.locator(".hrq-cost");
+    const memNow = frame.locator(".hrq-mem");
+    await cost.waitFor();
+    const costBefore = await cost.innerText();
+    const memBefore = await memNow.innerText();
+    await page.evaluate(() => lab.pushResource(0.80, 7.0));
+    await page.clock.runFor(2000);
+    await settle();
+    assert.equal(await cost.innerText(), costBefore, `${id} CostBox holds before 5 s`);
+    assert.equal(await memNow.innerText(), memBefore, `${id} MemoryNow holds before 5 s`);
+    await page.clock.runFor(3000);
+    await settle();
+    assert.notEqual(await cost.innerText(), costBefore, `${id} CostBox updates at 5 s`);
+    assert.notEqual(await memNow.innerText(), memBefore, `${id} MemoryNow updates at 5 s`);
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => lab.pushResource(0.30, 12.0));
+    await page.clock.runFor(5000);
+    await settle();
+  }
+
+  // Stale computer reading clears immediately (never held for 5 s), and fresh recovers immediately.
+  await page.evaluate(() => lab.pushResource(0.30, 12.0, "stale"));
+  await settle();
+  assert.deepEqual((await snapshot()).rail.totals, ["—", "—"], "stale clears rail immediately");
+  assert.deepEqual((await snapshot()).list.totals, ["—", "—"], "stale clears list immediately");
+  await page.evaluate(() => lab.pushResource(0.40, 11.0, "fresh"));
+  await settle();
+  assert.deepEqual((await snapshot()).rail.totals, ["7.2", "11.0"], "fresh recovers rail immediately");
+  assert.deepEqual((await snapshot()).list.totals, ["7.2", "11.0"], "fresh recovers list immediately");
+
+  // 5. Waiting-only -> running mid-interval transition stays synchronized (no double tick at old 5 s mark):
+  await page.evaluate(() => lab.setLine("waiting"));
+  await settle();
+  await page.evaluate(() => lab.pushResource(0.50, 10.0));
+  await page.clock.runFor(5000);
+  await settle();
+  assert.deepEqual((await snapshot()).rail.totals, ["6.0", "10.0"]);
+  await page.clock.runFor(2000);
+  await page.evaluate(() => lab.pushResource(0.25, 13.0));
+  await settle();
+  assert.deepEqual((await snapshot()).rail.totals, ["6.0", "10.0"], "waiting-only holds before 5 s");
+  // Now a run starts running at t + 2.5 s -> initial poll runs at once and syncs computer; next tick is +5 s (not +2.5 s!).
+  await page.clock.runFor(500);
+  await page.evaluate(() => lab.setLine("running"));
+  await settle();
+  const afterStart = await snapshot();
+  assert.deepEqual(afterStart.rail.totals, ["9.0", "13.0"], "transition to running flushes fresh reading once");
+  await page.evaluate(() => lab.pushResource(0.75, 8.5));
+  await page.clock.runFor(3000);
+  await settle();
+  assert.deepEqual((await snapshot()).rail.totals, ["9.0", "13.0"], "no stray double-tick after waiting -> running transition");
+  await page.clock.runFor(2000);
+  await settle();
+  assert.deepEqual((await snapshot()).rail.totals, ["3.0", "8.5"], "synced tick updates at 5 s after transition");
+
+  assert.deepEqual(errors, []);
+  console.log("pace journey passed: default 5 s, custom 10 s / 2 s / reset, all views, trends, CostBox, stale recovery and transitions.");
+} finally {
+  await browser.close();
+}

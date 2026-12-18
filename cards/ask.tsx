@@ -1,7 +1,7 @@
 import type { PanelProps } from "@infinitary/contracts";
 import { Button } from "@infinitary/ui";
 import { useEffect, useId, useRef, useState } from "react";
-import { shownReading } from "../line.ts";
+import { DEFAULT_PACE_MS, shownReading } from "../line.ts";
 import { type ComputerResources, useComputerResources } from "../use-line.ts";
 import type { MemoryRoom } from "../words.ts";
 import { type Choice, type SkipCost, type Target, coveredWaits, requestText, skipCost, targets } from "./requests.ts";
@@ -49,6 +49,7 @@ export function useAsk(
   { invoke, reads, point }: Host,
   /** The memory room to count against, from the computer reading the box takes once its choices are open. */
   roomFor?: (computer: ComputerResources | null) => MemoryRoom | null,
+  paceMs: number = DEFAULT_PACE_MS,
 ) {
   const signature = target?.signature ?? "";
   // A task's table row and a popup can both be open; a shared radio name would let one clear the other's mark.
@@ -126,7 +127,7 @@ export function useAsk(
     </Button>
   );
   // Subscribed from the moment the choices open, so a reading is already here when a skip is picked.
-  const computer = useComputerResources(reads, !!target && step.open);
+  const computer = useComputerResources(reads, !!target && step.open, paceMs);
   const cost = target && skipCost(computer, coveredWaits(target, step.choice), target.task.key, roomFor?.(computer) ?? null);
   const runs = target?.waits.length === 1 ? "its waiting run" : `all ${target?.waits.length} of its waiting runs`;
   const review = (
