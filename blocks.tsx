@@ -331,7 +331,7 @@ function RoomDetails({ kind, room, pinned }: { kind: RoomKind; room: MemoryRoom;
       </p>
       <p className="hrq-tip-nt">
         {other
-          ? "Memory in use on this computer beyond what the running heavy runs hold."
+          ? "Memory in use on this computer beyond what the running heavy runs use."
           : "What is left after what the running runs hold and other apps. A run holds its request, or its use when larger, or only its use once its program ended. Infinitary also keeps a safety margin, checks processors and starts runs in line order, so a waiting run may still wait."}
       </p>
       {!pinned && <p className="hrq-tip-nt">Click to keep this open.</p>}
