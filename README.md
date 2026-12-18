@@ -152,7 +152,8 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
   **No KEY runs**. The task on screen gets a 3 px accent bar and a faint accent fill on its rows (hover, pinned and ended
   rows look different); Room map's bars only dim. The box names only the project, so with no project focused there is no box
   and the edge alone marks the task. When no task is on screen, the rail keeps the last one you viewed for as long as the same
-  project stays focused, and both surfaces edge it until another task is shown or the focus changes. A phone has no task on screen, so it follows the project and edges the last task viewed on a computer when its focus is the same as the one that task was viewed under; each window or phone saves only when its own task or focus changes. The folded rail's header is unchanged.
+  project stays focused, and both surfaces edge it until another task is shown or the focus changes; at All projects
+  nothing stays edged once a task leaves the screen. A phone has no task on screen, so it follows the project and edges the last task viewed on a computer when its focus is the same as the one that task was viewed under; each window or phone saves only when its own task or focus changes. The folded rail's header is unchanged.
   This is not keyboard focus.
 - **Full list.** The list button in the panel header or the **Show heavy-run details** command
   opens the queue in a larger card. When Table view on the rail has more than three waiting tasks,
