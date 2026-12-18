@@ -1,6 +1,9 @@
 /** What a run asked for, or what the computer had left. */
 export type Demand = { cpu: number; memoryBytes: number };
 
+/** What let a run start, as the journal's admit line records it: room for it, the computer being idle, or a request to skip the wait. */
+export type AdmitBasis = "capacity" | "installed" | "override";
+
 /** One run, as the server read and checked it. */
 export type Run = {
   id?: string;
@@ -18,6 +21,8 @@ export type Run = {
   block?: Block;
   /** Runs ranked ahead when this wait joined, not its current place. */
   aheadAtJoin?: number;
+  /** Why it started, when the journal still holds its admit line; absent for a waiting run or an unread basis. */
+  basis?: AdmitBasis;
 };
 
 export type Block = { at: number; free: Demand | null; pressure?: "warning" | "critical" };
@@ -126,6 +131,15 @@ export function parseLiveUsage(value: unknown, now: number): LiveUsage | null {
 
 export function isTime(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= 8.64e15;
+}
+
+export function asBasis(value: unknown): AdmitBasis | undefined {
+  return value === "capacity" || value === "installed" || value === "override" ? value : undefined;
+}
+
+/** A run that is running because its wait was skipped. Capacity, installed and unread bases show nothing. */
+export function skippedWait(run: Run): boolean {
+  return run.state === "running" && run.basis === "override";
 }
 
 export function asDemand(value: unknown): Demand | null {

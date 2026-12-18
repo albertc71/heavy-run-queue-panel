@@ -3,8 +3,9 @@ import { Button, Empty, MicroLabel, StatusDot } from "@infinitary/ui";
 import { type FocusEvent, type PointerEvent as ReactPointerEvent, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAsk } from "./cards/ask.tsx";
 import type { Target } from "./cards/requests.ts";
-import { type LiveUsage, type Run, type RunUsage, type UsagePoint, openSince, sections, totalDemand } from "./line.ts";
+import { type LiveUsage, type Run, type RunUsage, type UsagePoint, openSince, sections, skippedWait, totalDemand } from "./line.ts";
 import { PriorityMark } from "./priority-mark.tsx";
+import { SkipMark } from "./skip-mark.tsx";
 import { RunPair, TotalHeader, numberColumns, pairColumns } from "./usage-views.tsx";
 import { type ComputerResources, type ComputerSize, type TaskInfo, priorityOf, useComputerResources } from "./use-line.ts";
 import {
@@ -25,6 +26,8 @@ import {
   round2,
   shortName,
   size,
+  skipNoteParts,
+  SKIPPED_WAIT_TITLE,
   waitReason,
   wholePercent,
 } from "./words.ts";
@@ -49,10 +52,11 @@ export function runAriaLabel(run: Run, task: TaskInfo | undefined, now: number, 
     ? `${ENDED} ${age(now - run.exitedAt)} ago`
     : `${run.state === "running" ? "Running" : "Waiting"} for ${age(now - openSince(run))}`;
   const asked = `Asked for ${size(run.demand)}`;
-  if (run.state !== "running" || !supported) return `${key}. ${title}. ${priority}. ${status}. ${asked}`;
+  const skipped = skippedWait(run) ? `. ${SKIPPED_WAIT_TITLE}` : "";
+  if (run.state !== "running" || !supported) return `${key}. ${title}. ${priority}. ${status}. ${asked}${skipped}`;
   const cpuText = usage?.cpu != null ? `${qtyDetail(usage.cpu)} processors` : "CPU unavailable";
   const ramText = usage?.memoryBytes != null ? `${qtyDetail(gbValue(usage.memoryBytes))} GB resident` : "RAM unavailable";
-  return `${key}. ${title}. ${priority}. ${status}. ${asked}. Now ${cpuText} and ${ramText}`;
+  return `${key}. ${title}. ${priority}. ${status}. ${asked}${skipped}. Now ${cpuText} and ${ramText}`;
 }
 
 function runStatusWord(run: Run): string {
@@ -161,12 +165,22 @@ export function RunDetails({ run, task, now, computer, usage, supported, pinned,
               <dt>Ended</dt>
               <dd>{age(now - run.exitedAt)} ago, at {clock(run.exitedAt)}</dd>
               <dt>Started</dt>
-              <dd>{run.admitted !== undefined ? clock(run.admitted) : `joined at ${clock(run.joined)}`}</dd>
+              <dd>
+                {skippedWait(run)
+                  ? `by skipping the wait, at ${clock(startedAt)}`
+                  : run.admitted !== undefined ? clock(run.admitted) : `joined at ${clock(run.joined)}`}
+              </dd>
             </>
           ) : (
             <>
               <dt>Running for</dt>
               <dd>{age(now - startedAt)}, since {clock(startedAt)}</dd>
+              {skippedWait(run) && (
+                <>
+                  <dt>Started</dt>
+                  <dd>by skipping the wait, at {clock(startedAt)}</dd>
+                </>
+              )}
             </>
           )
         ) : (
@@ -533,6 +547,18 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     return () => observer.disconnect();
   }, [mode, rail, running, tasks, cpuRunning, memRunning, display.showGuide]);
 
+  // Only runs that skipped the wait can be blamed for asks past the computer, so an idle start of a large run says nothing.
+  const skipNote = useMemo(() => {
+    if (mode !== "room") return null;
+    const keys: string[] = [];
+    for (const run of running) {
+      if (!skippedWait(run)) continue;
+      const key = tasks.get(run.taskId)?.key || CLOSED_TASK;
+      if (!keys.includes(key)) keys.push(key);
+    }
+    return skipNoteParts({ cpu: cpuRunning.overflows, memory: memRunning.overflows }, keys);
+  }, [mode, running, tasks, cpuRunning, memRunning]);
+
   const usageFor = (run: Run): RunUsage | undefined => (run.id ? usageByRun[run.id] : undefined);
   const historyFor = (run: Run): UsagePoint[] | undefined => (run.id ? historyByRun[run.id] : undefined);
 
@@ -580,6 +606,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
                 {display.showNames && (
                   <span className="hrq-rrow-name">{task ? shortName(task) : CLOSED_TASK}</span>
                 )}
+                {skippedWait(run) && <SkipMark />}
               </span>
               {supported ? (
                 <RunPair run={run} usage={usage} points={points} nowAt={nowAt} mode={display.runDisplay} />
@@ -740,6 +767,11 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
         {running.length === 0 ? <Empty>{NOTHING_RUNNING}</Empty> : (
           <>
             {roomLanes}
+            {skipNote && (
+              <p className="hrq-note hrq-skip-note">
+                Asks pass this computer’s {skipNote.sizes} because {skipNote.keys} skipped the wait.
+              </p>
+            )}
             {nowAsk}
           </>
         )}

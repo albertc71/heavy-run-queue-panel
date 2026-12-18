@@ -30,6 +30,9 @@ if (longKeys) {
   tasks.push(task(longKeys.normal, "Ordinary task", "Ordinary", 2));
   tasks.push(task(longKeys.running, "Running long key", "Running long", 0));
 }
+// capture.mjs sets this to draw a run that started by skipping the wait beside two that did not.
+const skipped = window.skippedWait;
+if (skipped) tasks.push(task("REL-1", "Build the release installers", "Release build", 1));
 const closed = task("UI-5", "Compare the layouts", "Layout check", 2, "done");
 // capture.mjs sets this to check meter lengths beside running asks that print to different lengths.
 const uneven = window.unevenAsks;
@@ -43,8 +46,8 @@ const line = {
     { id: "c", taskId: "QA-12", state: "running", joined: ago(5), admitted: ago(4), demand: demand(4, 1.95) },
     { id: "d", taskId: "DOC-2", state: "running", joined: ago(3), admitted: ago(2), demand: demand(2, 2) },
   ] : [
-    { id: "a", taskId: "APP-7", state: "running", joined: ago(19), admitted: ago(17), demand: demand(4, 6) },
-    { id: "b", taskId: "DOC-2", state: "running", joined: ago(10), admitted: ago(7), demand: demand(2, 3) },
+    { id: "a", taskId: "APP-7", state: "running", joined: ago(19), admitted: ago(17), demand: demand(4, 6), ...(skipped ? { basis: "installed" } : {}) },
+    { id: "b", taskId: "DOC-2", state: "running", joined: ago(10), admitted: ago(7), demand: demand(2, 3), ...(skipped ? { basis: "capacity" } : {}) },
     { id: "c", taskId: "UI-5", state: "running", joined: ago(14), admitted: ago(12), exitedAt: ago(3), demand: demand(1, 1) },
     { id: "d", taskId: "QA-12", state: "waiting", joined: ago(13), demand: demand(3, 4),
       block: { at: ago(10), free: demand(1, 2) }, tries: 3, firstAsked: ago(24) },
@@ -52,6 +55,7 @@ const line = {
     { id: "f", taskId: "WEB-3", state: "waiting", joined: ago(6), demand: demand(3, 4) },
     { id: "g", taskId: "API-8", state: "waiting", joined: ago(4), demand: demand(1, 2), aheadAtJoin: 3 },
     { id: "h", taskId: "OPS-4", state: "waiting", joined: ago(2), demand: demand(2, 3) },
+    ...(skipped ? [{ id: "r", taskId: "REL-1", state: "running", joined: ago(5), admitted: ago(4), demand: demand(4, 8), basis: "override" }] : []),
     ...(mixed ? [{ id: "i", taskId: "QA-12", state: "running", joined: ago(20), admitted: ago(18), demand: demand(2, 2) }] : []),
   ],
 };
@@ -96,6 +100,7 @@ const liveUsage = longKeys ? {
     a: { cpu: 3.1, windowMs: 2000, memoryBytes: Math.round(4.8 * GB), at: nowAt },
     b: { cpu: 2.5, windowMs: 2000, memoryBytes: Math.round(2.4 * GB), at: nowAt },
     c: { cpu: null, windowMs: null, memoryBytes: Math.round(0.4 * GB), at: nowAt },
+    ...(skipped ? { r: { cpu: 3.4, windowMs: 2000, memoryBytes: Math.round(3.8 * GB), at: nowAt } } : {}),
   },
   history: {
     a: trend([2.1, 2.5, 2.8, 3.4, 3.0, 2.7, 2.9, 3.2, 3.5, 3.3, 3.1], [4.1, 4.3, 4.4, 4.7, 4.9, 4.8, 4.6, 4.7, 4.9, 4.8, 4.8]),

@@ -98,10 +98,10 @@ try {
     return Object.values(columns).map(({ stacked }) => stacked.length).filter(Boolean);
   }
 
-  async function capture(frame, name) {
+  async function capture(frame, name, on = page) {
     await meters(frame, name);
     await numbers(frame, name);
-    await page.mouse.move(0, 0);
+    await on.mouse.move(0, 0);
     const png = await frame.screenshot({ animations: "disabled", omitBackground: true });
     assert.deepEqual(errors, []);
     const webp = execFileSync("magick", ["png:-", "-strip", "-define", "webp:lossless=true", "webp:-"], { input: png });
@@ -218,6 +218,50 @@ try {
   await beside.keyboard.press("Escape");
   await side.getByRole("region", { name: "Waiting requests" }).getByRole("button").first().click();
   await side.getByRole("button", { name: "Ask to start QA-12 sooner" }).waitFor();
+  // A run that started by skipping the wait carries a neutral mark: on the rail beside its key, in the full list with
+  // words after its name. Runs started on capacity or on an idle computer carry nothing.
+  const skipPage = await browser.newPage({ viewport: { width: 1200, height: 1200 }, deviceScaleFactor: 2, locale: "en-US", timezoneId: "UTC", offline: true });
+  skipPage.setDefaultTimeout(5000);
+  skipPage.on("pageerror", (error) => errors.push(error.message));
+  await skipPage.clock.setFixedTime(new Date("2025-01-01T17:15:00Z"));
+  await skipPage.setContent('<main id="root"></main>');
+  await skipPage.evaluate(() => { window.skippedWait = true; });
+  await skipPage.addScriptTag({ content: bundle.outputFiles[0].text });
+  const skipRail = skipPage.locator("#rail");
+  const skipList = skipPage.locator("#list");
+  await skipRail.getByRole("button", { name: "Show details" }).click();
+  await skipRail.locator(".hrq-matrix .hrq-rrow").first().waitFor();
+  await skipList.locator(".hrq-matrix .hrq-rrow").first().waitFor();
+  const muted = await skipRail.locator(".hrq-lane-l").first().evaluate((el) => getComputedStyle(el).color);
+  for (const [name, frame] of [["rail", skipRail], ["list", skipList]]) {
+    const rows = frame.locator(".hrq-matrix .hrq-rrow");
+    assert.equal(await rows.locator(".hrq-skip").count(), 1, `${name}: one run skipped the wait`);
+    const row = rows.filter({ has: skipPage.locator(".hrq-skip") });
+    assert.match(await row.innerText(), /^REL-1/);
+    assert.equal(await row.locator(".hrq-skip").getAttribute("title"), "Started by skipping the wait");
+    assert.match(await row.getAttribute("aria-label"), /Started by skipping the wait/);
+    assert.equal(await row.locator(".hrq-skip").evaluate((el) => getComputedStyle(el).color), muted, `${name}: the mark is neutral grey`);
+    // The rail has room for the mark alone; the full list adds the words after the task name.
+    const words = await row.locator(".hrq-skip-words").isVisible();
+    assert.equal(words, name === "list", `${name}: words after the name`);
+    if (name === "list") {
+      const [title, mark] = await Promise.all([row.locator(".hrq-rrow-name"), row.locator(".hrq-skip")].map((part) => part.boundingBox()));
+      assert.ok(mark.x >= title.x + title.width - 1, "the mark follows the task name");
+    }
+    assert.equal(await frame.locator(".hrq-skip-note").innerText(), "Asks pass this computer’s memory because REL-1 skipped the wait.");
+    assert.equal(await frame.locator(".hrq-skip-note").evaluate((el) => getComputedStyle(el).color), muted, `${name}: the note is muted`);
+    // Urgency stays the double arrow's; the mark adds nothing to the legend.
+    assert.deepEqual(await frame.locator(".hrq-legend").allInnerTexts(), name === "list" ? ["Hover over a run for details; click to keep them open."] : []);
+  }
+  await capture(skipRail, "rail-skipped", skipPage);
+  await capture(skipList, "list-skipped", skipPage);
+  await skipList.getByRole("button", { name: /^REL-1\..*Running/ }).first().click();
+  const started = skipList.getByRole("dialog");
+  await started.getByText("by skipping the wait, at 5:11 PM").waitFor();
+  assert.equal(await started.locator("dt", { hasText: "Started" }).count(), 1);
+  await capture(skipList, "skipped-details", skipPage);
+  await skipPage.keyboard.press("Escape");
+
   assert.deepEqual(errors, []);
   assert.deepEqual(uneven, [], "Meters in one column differ in length");
   assert.deepEqual(unaligned, [], "Numbers in one column print other than one decimal or do not line up");

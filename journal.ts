@@ -1,4 +1,4 @@
-import { type Block, type Demand, type Run, asDemand, isTime } from "./line.ts";
+import { type AdmitBasis, type Block, type Demand, type Run, asBasis, asDemand, isTime } from "./line.ts";
 
 type Entry = {
   at: number;
@@ -9,6 +9,7 @@ type Entry = {
   capacity: unknown;
   pressure: unknown;
   ahead?: number;
+  basis?: AdmitBasis;
 };
 
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\.\d{3}Z$/;
@@ -77,6 +78,7 @@ function parse(text: string, runs: Run[]): { entries: Entry[]; skipped: number; 
       demand: asDemand(entry.demand),
       capacity: entry.capacity,
       pressure: entry.pressure,
+      ...(asBasis(entry.basis) ? { basis: asBasis(entry.basis) } : {}),
       ahead: typeof entry.ahead === "number" && Number.isSafeInteger(entry.ahead) && entry.ahead >= 0 ? entry.ahead : undefined,
     });
   }
@@ -137,8 +139,13 @@ export function withJournal(runs: Run[], text: string, readAt: number): { runs: 
   const { entries: lines, skipped, stableFrom } = parse(text, runs);
   const last = new Map<string, Entry>();
   const exited = new Map<string, number>();
+  // A hold's start is its newest admit with no lapse after it, so a run admitted again after a lapse shows its own
+  // basis, not the earlier one's. A wait line does not end it: the app journals a run that starts at once as admit, then wait.
+  const started = new Map<string, Entry>();
   for (const entry of lines) {
     if (entry.hold) last.set(entry.hold, entry);
+    if (entry.hold && entry.event === "admit") started.set(entry.hold, entry);
+    else if (entry.hold && entry.event === "lapse") started.delete(entry.hold);
     if (entry.hold && entry.taskId) {
       const key = `${entry.hold}\0${entry.taskId}`;
       if (entry.event === "exited") exited.set(key, entry.at);
@@ -156,11 +163,15 @@ export function withJournal(runs: Run[], text: string, readAt: number): { runs: 
       const aheadAtJoin = observed?.event === "wait" && observed.at >= run.joined && observed.at <= readAt
         && sameSize(observed, run) ? observed.ahead : undefined;
       const asked = triesOf(run, lines);
+      const admit = run.state === "running" ? started.get(run.id) : undefined;
+      const basis = admit?.basis !== undefined && admit.taskId === run.taskId && isTime(admit.at)
+        && admit.at >= run.joined && admit.at <= readAt ? admit.basis : undefined;
       return {
         ...run,
         ...(exitedAt !== undefined ? { exitedAt } : {}),
         ...(block ? { block } : {}),
         ...(aheadAtJoin !== undefined ? { aheadAtJoin } : {}),
+        ...(basis ? { basis } : {}),
         ...(asked ?? {}),
       };
     }),

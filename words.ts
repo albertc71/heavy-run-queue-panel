@@ -476,6 +476,22 @@ export function waitReason(run: Run): string {
 }
 
 /** What is worth knowing about one run, in the order to read it. */
+/** The mark's hover title and the full list's words for a run that started by skipping the wait. */
+export const SKIPPED_WAIT_TITLE = "Started by skipping the wait";
+export const SKIPPED_WAIT_WORDS = "skipped the wait";
+
+/** Task keys as a sentence list: "A", "A and B", "A, B and C", then "A, B and 2 more". */
+export function keyList(keys: string[]): string {
+  if (keys.length <= 3) return keys.length < 2 ? keys.join("") : `${keys.slice(0, -1).join(", ")} and ${keys[keys.length - 1]}`;
+  return `${keys.slice(0, 2).join(", ")} and ${keys.length - 2} more`;
+}
+
+/** Which of this computer's two sizes the running asks pass, and the runs that skipped the wait. Neither skipped: no note. */
+export function skipNoteParts(over: { cpu: boolean; memory: boolean }, keys: string[]): { sizes: string; keys: string } | null {
+  if ((!over.cpu && !over.memory) || keys.length === 0) return null;
+  return { sizes: over.cpu && over.memory ? "processors and memory" : over.cpu ? "processors" : "memory", keys: keyList(keys) };
+}
+
 export function notes(run: Run): string[] {
   const out: string[] = [];
   if (run.exitedAt !== undefined) out.push("Its program ended, but others it started are still open and hold its place.");
