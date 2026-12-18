@@ -73,6 +73,10 @@ const fewRuns = [
 const finished = finishedMode === "few" ? { from: ago(90), runs: fewRuns } : finishedMode === "all" ? { from: ago(90), runs: endedRuns }
   : finishedMode === "cut" ? { from: ago(25), runs: endedRuns.filter((run) => run.left > ago(25)) }
     : finishedMode === "old" ? { from: ago(90), runs: endedRuns.map((run) => ({ ...run, left: ago(75) })) } : undefined;
+
+// capture.mjs sets this to leave the processors bar without a run's CPU reading while every memory reading stays,
+// and sets idleFraction (null for no reading) to move the computer's CPU in use, which the header and other apps take.
+const missingCpu = window.missingCpu;
 const line = {
   at: Date.now(),
   ...(finished ? { finished } : {}),
@@ -118,7 +122,7 @@ const resourceReading = (memoryUsedGb, idleFraction, status = "fresh") => ({
     },
   }],
 });
-let resources = resourceReading(memoryUsedGb, observation.cpu.idleFraction);
+let resources = resourceReading(memoryUsedGb, window.idleFraction === undefined ? observation.cpu.idleFraction : window.idleFraction);
 // skip-cost.mjs moves what the computer is doing and counts who is still reading it.
 const watchers = new Set();
 window.resourceReaders = () => watchers.size;
@@ -151,7 +155,8 @@ const liveUsage = longKeys ? {
   runs: {
     a: { cpu: 3.1, windowMs: 2000, memoryBytes: Math.round(4.8 * GB), at: nowAt },
     b: { cpu: 2.5, windowMs: 2000, memoryBytes: Math.round(2.4 * GB), at: nowAt },
-    c: { cpu: null, windowMs: null, memoryBytes: Math.round(0.4 * GB), at: nowAt },
+    // UI-5's program ended but its processes still use a little, so the processors bar can split.
+    c: { cpu: 0.1, windowMs: 2000, memoryBytes: Math.round(0.4 * GB), at: nowAt },
     ...(skipped ? { r: { cpu: 3.4, windowMs: 2000, memoryBytes: Math.round(3.8 * GB), at: nowAt } } : {}),
   },
   history: {
@@ -162,6 +167,7 @@ const liveUsage = longKeys ? {
 };
 
 if (missingReading) delete liveUsage.runs.b;
+if (missingCpu) liveUsage.runs.a = { ...liveUsage.runs.a, cpu: null, windowMs: null };
 
 const saved = new Map([[LINE_KEY, line]]);
 const listeners = new Set();

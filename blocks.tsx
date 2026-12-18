@@ -14,6 +14,7 @@ import {
   CLOSED_TASK,
   ENDED,
   type MemoryRoom,
+  type ProcessorRoom,
   NOTHING_RUNNING,
   NOTHING_WAITING,
   type SurfaceDisplaySetting,
@@ -28,6 +29,8 @@ import {
   memoryLabel,
   memoryRoom,
   notes,
+  processorHeading,
+  processorRoom,
   processorsLabel,
   qtyDetail,
   roomHeading,
@@ -45,6 +48,23 @@ export type BlockMode = "room" | "tiles" | "timeline";
 type Host = Pick<PanelProps, "invoke" | "reads" | "point">;
 type RestKind = "cpu" | "memoryBytes";
 type Sample = { usage?: RunUsage; points?: UsagePoint[]; at: number };
+
+const REST_KEYS = new Set([
+  "rest:cpu", "rest:memoryBytes", "rest:memoryOther", "rest:memoryFree", "rest:cpuOther", "rest:cpuFree",
+]);
+
+/** What a bar's striped other-apps block and free gap draw, in the unit of the bar. */
+type DrawnRoom = {
+  other: number;
+  free: number;
+  heading: string;
+  otherKey: string;
+  freeKey: string;
+  otherAria: string;
+  freeAria: string;
+  /** What a run's block measures, which also sets how much of the block the use line fills. */
+  sizeOf: (run: Run, usage: RunUsage | undefined) => number;
+};
 
 const MINUTE = 60_000;
 const FIVE_MINUTES = 5 * MINUTE;
@@ -406,23 +426,34 @@ function RestDetails({ kind, layout, computer, pinned }: {
   );
 }
 
-type RoomKind = "memoryOther" | "memoryFree";
+type RoomKind = "memoryOther" | "memoryFree" | "cpuOther" | "cpuFree";
 
-/** What the striped other-apps block and the free gap of the memory bar stand for, in words. */
-function RoomDetails({ kind, room, pinned }: { kind: RoomKind; room: MemoryRoom; pinned: boolean }) {
-  const other = kind === "memoryOther";
+/** What the striped other-apps block and the free gap of the processors or memory bar stand for, in words. */
+function RoomDetails({ kind, memory, processors, pinned }: {
+  kind: RoomKind;
+  memory: MemoryRoom | null;
+  processors: ProcessorRoom | null;
+  pinned: boolean;
+}) {
+  const other = kind === "memoryOther" || kind === "cpuOther";
+  const cpu = kind === "cpuOther" || kind === "cpuFree";
+  const amount = cpu
+    ? processors && `${round2(other ? processors.other : processors.free)} of this computer’s ${processorsLabel(processors.total)}`
+    : memory && `${memoryLabel(other ? memory.otherBytes : memory.freeBytes)} of this computer’s ${memoryLabel(memory.totalBytes)}`;
+  // A reading may go missing while its box is open, and then the bar has drawn the fallback.
+  if (!amount) return null;
   return (
     <>
       <div className="hrq-tip-h">
         <span className="hrq-key">{other ? "Other apps" : "Free"}</span>
       </div>
-      <p className="hrq-tip-tt">
-        {memoryLabel(other ? room.otherBytes : room.freeBytes)} of this computer’s {memoryLabel(room.totalBytes)}
-      </p>
+      <p className="hrq-tip-tt">{amount}</p>
       <p className="hrq-tip-nt">
         {other
-          ? "Memory in use on this computer beyond what the running heavy runs use."
-          : "What is left after what the running runs hold and other apps. A run holds its request, or its use when larger, or only its use once its program ended. Infinitary also keeps a safety margin, checks processors and starts runs in line order, so a waiting run may still wait."}
+          ? `${cpu ? "Processors" : "Memory"} in use on this computer beyond what the running heavy runs use.`
+          : cpu
+            ? "Idle processors: what no running run and no other app is using. Infinitary starts runs from these, keeping a share back, and also checks memory and the line’s order, so a waiting run may still wait."
+            : "What is left after what the running runs hold and other apps. A run holds its request, or its use when larger, or only its use once its program ended. Infinitary also keeps a safety margin, checks processors and starts runs in line order, so a waiting run may still wait."}
       </p>
       {!pinned && <p className="hrq-tip-nt">Click to keep this open.</p>}
     </>
@@ -678,7 +709,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   // Only Room map draws the rest of this computer; whether it is drawn now is checked after each redraw.
   const validKey = (key: string | null) => {
     if (!key) return null;
-    if (key === "rest:cpu" || key === "rest:memoryBytes" || key === "rest:memoryOther" || key === "rest:memoryFree") {
+    if (REST_KEYS.has(key)) {
       return mode === "room" ? key : null;
     }
     if (key.startsWith("done:")) return finishedByKey.has(key) ? key : null;
@@ -716,7 +747,16 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   const waitingKey = displayRun?.state === "waiting" ? activeKey : null;
   const cpu = computer?.cpu ?? null;
   const memory = computer?.memoryBytes ?? null;
-  const cpuRunning = useMemo(() => barSegments(running, "cpu", cpu), [running, cpu]);
+  const cpuAsks = useMemo(() => barSegments(running, "cpu", cpu), [running, cpu]);
+  // The processors bar draws what each run uses now, as Infinitary counts processors from what is idle, once every
+  // reading is here. Otherwise it keeps the asks and the block of processors nobody asked for.
+  const cpuRoom = useMemo(() => processorRoom(running, usageByRun, computer), [running, liveUsage, computer]);
+  const cpuRunning = useMemo(() => {
+    if (!cpuRoom) return cpuAsks;
+    // The runs and the header are sampled over different windows, so the runs can add up to a little more than the
+    // computer. The blocks then shrink together to fit, where the memory bar would wrap.
+    return { ...barSegments(running, "cpu", cpu, (run) => usageByRun[run.id ?? ""]?.cpu ?? 0), overflows: false };
+  }, [running, cpu, cpuRoom, cpuAsks, liveUsage]);
   // What the bar and the waiting details draw is the runs this surface shows as running: a hidden ended run's memory
   // then counts among other apps, as the bar has no block to show it as.
   const room = useMemo(() => memoryRoom(running, usageByRun, computer), [running, liveUsage, computer]);
@@ -726,7 +766,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     const layout = barSegments(running, "memoryBytes", memory, (run) => footprintBytes(run, run.id ? usageByRun[run.id] : undefined));
     return { ...layout, overflows: layout.totalAsked + room.otherBytes > layout.scale };
   }, [running, memory, room, liveUsage]);
-  const hasCpuRest = mode === "room" && running.length > 0 && cpuRunning.scaledToCapacity && cpuRunning.totalAsked < cpuRunning.scale;
+  const hasCpuRest = mode === "room" && running.length > 0 && !cpuRoom && cpuRunning.scaledToCapacity && cpuRunning.totalAsked < cpuRunning.scale;
   const hasMemRest = mode === "room" && running.length > 0 && !room && memRunning.scaledToCapacity && memRunning.totalAsked < memRunning.scale;
 
   // Wrap overflowing Room map bars (including padding/gaps at narrow rail widths) and mute labels that don't fit.
@@ -741,8 +781,13 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
           bar.dataset.wrap = "true";
         }
         bar.querySelectorAll<HTMLElement>(".hrq-seg[data-block-key]").forEach((seg) => {
-          const label = seg.querySelector<HTMLElement>(".hrq-seg-txt");
-          if (!label) return;
+          // The other-apps block holds a short label too, "other", for when "other apps" is the wider one.
+          delete seg.dataset.short;
+          const full = seg.querySelector<HTMLElement>(".hrq-seg-txt");
+          if (!full) return;
+          const short = seg.querySelector<HTMLElement>(".hrq-seg-short");
+          if (short && full.offsetWidth > seg.clientWidth) seg.dataset.short = "true";
+          const label = seg.dataset.short ? short! : full;
           if (label.offsetWidth > seg.clientWidth) seg.dataset.mute = "true";
           else delete seg.dataset.mute;
         });
@@ -754,7 +799,9 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     // A font can change the label width without changing the area's dimensions.
     area.querySelectorAll(".hrq-bar .hrq-seg-txt").forEach((label) => observer.observe(label));
     return () => observer.disconnect();
-  }, [mode, rail, running, tasks, cpuRunning, memRunning, display.showGuide]);
+  // cpuRoom and room are dependencies because a new reading moves the line between other apps and free, and with it
+  // which label of the other-apps block fits.
+  }, [mode, rail, running, tasks, cpuRunning, memRunning, cpuRoom, room, display.showGuide]);
 
   // Only runs that skipped the wait can be blamed for asks past the computer, so an idle start of a large run says nothing.
   const skipNote = useMemo(() => {
@@ -768,8 +815,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     // The note blames a skip for asks past the computer, so it reads the asks alone; the memory bar's own flag also
     // counts other apps and run footprints, which a skip did not cause.
     const memoryAsksPass = barSegments(running, "memoryBytes", memory).overflows;
-    return skipNoteParts({ cpu: cpuRunning.overflows, memory: memoryAsksPass }, keys);
-  }, [mode, running, tasks, cpuRunning, memory]);
+    return skipNoteParts({ cpu: cpuAsks.overflows, memory: memoryAsksPass }, keys);
+  }, [mode, running, tasks, cpuAsks, memory]);
 
   const usageFor = (run: Run): RunUsage | undefined => (run.id ? usageByRun[run.id] : undefined);
   const historyFor = (run: Run): UsagePoint[] | undefined => (run.id ? historyByRun[run.id] : undefined);
@@ -886,8 +933,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
 
   const roomLanes = useMemo(() => {
     if (mode !== "room" || !running.length) return null;
-    const lane = (label: string, layout: ReturnType<typeof barSegments>, field: RestKind, hasRemainder: boolean, memoryRoomShown?: MemoryRoom | null) => {
-      const summary = memoryRoomShown ? roomHeading(memoryRoomShown) : layout.scaledToCapacity
+    const lane = (label: string, layout: ReturnType<typeof barSegments>, field: RestKind, hasRemainder: boolean, roomShown?: DrawnRoom | null) => {
+      const summary = roomShown ? roomShown.heading : layout.scaledToCapacity
         ? field === "cpu"
           ? `${round2(layout.totalAsked)} of ${round2(layout.scale)}`
           : `${memoryLabel(layout.totalAsked)} of ${memoryLabel(layout.scale)}`
@@ -896,7 +943,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
           : `${memoryLabel(layout.totalAsked)} asked`;
       const restKey = `rest:${field}`;
       // A new computer reading moves other apps and free, and on a long list only their layers may paint again.
-      const layered = !!memoryRoomShown && !!layeredTotals;
+      const layered = !!roomShown && !!layeredTotals;
       return (
         <div className="hrq-lane" key={`${label}-${field}`}>
           <span className="hrq-lane-l">{label}</span>
@@ -910,9 +957,9 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
               const usage = usageFor(run);
               const used = field === "cpu" ? usage?.cpu ?? null : usage?.memoryBytes ?? null;
               const asked = field === "cpu" ? run.demand.cpu : run.demand.memoryBytes;
-              // A memory block drawn from room is sized by what its run holds, so the line fills an ended run's block,
-              // which is all use, instead of covering its share of the ask.
-              const size = field === "memoryBytes" && memoryRoomShown ? footprintBytes(run, usage) : asked;
+              // A block drawn from room is sized by what its run takes, so the line fills an ended run's block, which
+              // is all use, instead of covering its share of the ask.
+              const size = roomShown ? roomShown.sizeOf(run, usage) : asked;
               const fillPct = used !== null && size > 0 ? Math.min(100, Math.max(0, (used / size) * 100)) : 0;
               const fillCls = used === null ? "hrq-seg-fill gap" : used > asked ? "hrq-seg-fill excess" : "hrq-seg-fill";
               const cls = [
@@ -948,35 +995,40 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
                 {display.showGuide && <span className="hrq-seg-txt">not asked for</span>}
               </button>
             )}
-            {memoryRoomShown && memoryRoomShown.otherBytes + memoryRoomShown.freeBytes > 0 && (
-              // Other apps and free trade memory with each reading but together hold the same room, so they share one
+            {roomShown && roomShown.other + roomShown.free > 0 && (
+              // Other apps and free trade room with each reading but together hold the same room, so they share one
               // box of a fixed length. Beside the run blocks, a block that grew would change how the flex row shares out
               // its overflow, and every run block would paint again at each reading.
               <div
                 className="hrq-room"
                 style={{
-                  width: `${((memoryRoomShown.otherBytes + memoryRoomShown.freeBytes) / layout.scale) * 100}%`,
+                  width: `${((roomShown.other + roomShown.free) / layout.scale) * 100}%`,
                   flexShrink: layout.overflows ? 0 : 1,
                 }}
               >
-                {memoryRoomShown.otherBytes > 0 && (
+                {roomShown.other > 0 && (
                   <button
                     type="button"
-                    className={`hrq-seg other${layered ? " is-layered" : ""}${activeKey === "rest:memoryOther" ? " lit" : ""}`}
-                    style={{ flex: `${memoryRoomShown.otherBytes} 1 0` }}
-                    aria-label={`Other apps: ${memoryLabel(memoryRoomShown.otherBytes)} in use outside the running heavy runs`}
-                    {...blockHandlers("rest:memoryOther")}
+                    className={`hrq-seg other${layered ? " is-layered" : ""}${activeKey === roomShown.otherKey ? " lit" : ""}`}
+                    style={{ flex: `${roomShown.other} 1 0` }}
+                    aria-label={roomShown.otherAria}
+                    {...blockHandlers(roomShown.otherKey)}
                   >
-                    {display.showGuide && <span className="hrq-seg-txt">other apps</span>}
+                    {display.showGuide && (
+                      <>
+                        <span className="hrq-seg-txt">other apps</span>
+                        <span className="hrq-seg-txt hrq-seg-short">other</span>
+                      </>
+                    )}
                   </button>
                 )}
-                {memoryRoomShown.freeBytes > 0 && (
+                {roomShown.free > 0 && (
                   <button
                     type="button"
-                    className={`hrq-seg rest${layered ? " is-layered" : ""}${activeKey === "rest:memoryFree" ? " lit" : ""}`}
-                    style={{ flex: `${memoryRoomShown.freeBytes} 1 0` }}
-                    aria-label={`Free memory: ${memoryLabel(memoryRoomShown.freeBytes)}`}
-                    {...blockHandlers("rest:memoryFree")}
+                    className={`hrq-seg rest${layered ? " is-layered" : ""}${activeKey === roomShown.freeKey ? " lit" : ""}`}
+                    style={{ flex: `${roomShown.free} 1 0` }}
+                    aria-label={roomShown.freeAria}
+                    {...blockHandlers(roomShown.freeKey)}
                   >
                     {display.showGuide && <span className="hrq-seg-txt">free</span>}
                   </button>
@@ -989,11 +1041,32 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       );
     };
 
+    const cpuDrawn: DrawnRoom | null = cpuRoom && {
+      other: cpuRoom.other,
+      free: cpuRoom.free,
+      heading: processorHeading(cpuRoom),
+      otherKey: "rest:cpuOther",
+      freeKey: "rest:cpuFree",
+      otherAria: `Other apps: ${processorsLabel(cpuRoom.other)} in use outside the running heavy runs`,
+      freeAria: `Free processors: ${round2(cpuRoom.free)}`,
+      sizeOf: (_run, usage) => usage?.cpu ?? 0,
+    };
+    const memoryDrawn: DrawnRoom | null = room && {
+      other: room.otherBytes,
+      free: room.freeBytes,
+      heading: roomHeading(room),
+      otherKey: "rest:memoryOther",
+      freeKey: "rest:memoryFree",
+      otherAria: `Other apps: ${memoryLabel(room.otherBytes)} in use outside the running heavy runs`,
+      freeAria: `Free memory: ${memoryLabel(room.freeBytes)}`,
+      sizeOf: footprintBytes,
+    };
+
     return <>
-      {lane("processors", cpuRunning, "cpu", hasCpuRest)}
-      {lane("memory", memRunning, "memoryBytes", hasMemRest, room)}
+      {lane("processors", cpuRunning, "cpu", hasCpuRest, cpuDrawn)}
+      {lane("memory", memRunning, "memoryBytes", hasMemRest, memoryDrawn)}
     </>;
-  }, [mode, running, cpuRunning, memRunning, room, layeredTotals, hasCpuRest, hasMemRest, keysByRun, tasks, now, liveUsage,
+  }, [mode, running, cpuRunning, memRunning, cpuRoom, room, layeredTotals, hasCpuRest, hasMemRest, keysByRun, tasks, now, liveUsage,
     supported, activeKey, display.showGuide, blockHandlers]);
 
   const renderRoom = () => {
@@ -1005,8 +1078,21 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
         {!rail && display.showGuide && running.length > 0 && computer && (
           <p>
             Each bar is this computer: {processorsLabel(computer.cpu)} and {memoryLabel(computer.memoryBytes)}.
-            {" "}A block’s length is what its run asked for{supported ? ", and the line inside shows current use" : ""}.
-            {room && " On the memory bar a block is what its run holds: its ask, or its use when larger, or only its use once its program ended. Free is what is left after what the runs hold and other apps. Infinitary also keeps a safety margin, checks processors and starts runs in line order, so free memory is not a promise to start."}
+            {cpuRoom || room ? (
+              <>
+                {cpuRoom
+                  ? " On the processors bar a block is what its run uses now, as Infinitary counts idle processors, not asks."
+                  : ` On the processors bar a block’s length is what its run asked for${supported ? ", and the line inside shows current use" : ""}.`}
+                {room
+                  ? " On the memory bar a block is what its run holds: its ask, or its use when larger, or only its use once its program ended."
+                  : ` On the memory bar a block’s length is what its run asked for${supported ? ", and the line inside shows current use" : ""}.`}
+                {" "}Free is what is left after the runs and other apps. Infinitary also keeps some back and starts runs in line order, so free room is not a promise to start.
+              </>
+            ) : (
+              <>
+                {" "}A block’s length is what its run asked for{supported ? ", and the line inside shows current use" : ""}.
+              </>
+            )}
           </p>
         )}
         {!computer && running.length > 0 && display.showGuide && (
@@ -1296,7 +1382,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   };
 
   const activeRest: RestKind | null = activeKey === "rest:cpu" ? "cpu" : activeKey === "rest:memoryBytes" ? "memoryBytes" : null;
-  const activeRoom: RoomKind | null = activeKey === "rest:memoryOther" ? "memoryOther" : activeKey === "rest:memoryFree" ? "memoryFree" : null;
+  const activeRoom: RoomKind | null = activeKey === "rest:memoryOther" ? "memoryOther" : activeKey === "rest:memoryFree" ? "memoryFree"
+    : activeKey === "rest:cpuOther" ? "cpuOther" : activeKey === "rest:cpuFree" ? "cpuFree" : null;
 
   // Drawn before the Finished section in the page, so Tab from a pinned run reaches its buttons first.
   const pinnedTips = (
@@ -1318,9 +1405,9 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
           />
         </div>
       )}
-      {activeRoom && room && (
+      {activeRoom && (activeRoom.startsWith("cpu") ? cpuRoom : room) && (
         <div ref={tipRef} className={`hrq-tip${pinned ? " pin" : ""}${rail ? "" : " wide"}`} role={pinned ? "dialog" : "status"}>
-          <RoomDetails kind={activeRoom} room={room} pinned={pinned} />
+          <RoomDetails kind={activeRoom} memory={room} processors={cpuRoom} pinned={pinned} />
         </div>
       )}
       {activeRest && computer && (
