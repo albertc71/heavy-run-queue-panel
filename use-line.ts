@@ -280,9 +280,14 @@ export function usePaceMs(store: PanelStore): number | null {
   return paceMs;
 }
 
+// Monotonic clock for pacing intervals so wall-clock adjustments or fixed-Date test harnesses never skew cadence.
+const monotonicNow = () => performance.now();
+
+export type FlushOptions = { force?: boolean };
+
 export type ResourceSync = {
   active: boolean;
-  register: (flush: (at: number) => void) => () => void;
+  register: (flush: (at: number, options?: FlushOptions) => void) => () => void;
 };
 
 /**
@@ -334,12 +339,12 @@ export function useComputerResources(
       }
       stopWait = scheduleAfter(() => {
         stopWait = undefined;
-        if (live) apply(gate.flush(Date.now()));
-      }, effect.delayMs);
+        if (live) apply(gate.flush(monotonicNow()));
+      }, Math.ceil(effect.delayMs));
     };
     controllerRef.current = { gate, apply };
     const stop = reads.subscribe("computers.resources", (value: PanelComputerResources) => {
-      if (live) apply(gate.receive(homeComputerResources(value), Date.now()));
+      if (live) apply(gate.receive(homeComputerResources(value), monotonicNow()));
     });
     return () => {
       live = false;
@@ -352,7 +357,7 @@ export function useComputerResources(
 
   useEffect(() => {
     const controller = controllerRef.current;
-    if (active && controller) controller.apply(controller.gate.setInterval(intervalMs, Date.now()));
+    if (active && controller) controller.apply(controller.gate.setInterval(intervalMs, monotonicNow()));
   }, [active, intervalMs]);
 
   const synced = !!sync?.active;
@@ -360,9 +365,9 @@ export function useComputerResources(
   useEffect(() => {
     const controller = controllerRef.current;
     if (!active || !controller) return;
-    controller.apply(controller.gate.setSynced(synced, Date.now()));
+    controller.apply(controller.gate.setSynced(synced, monotonicNow()));
     if (!synced || !register) return;
-    return register((at) => controller.apply(controller.gate.flush(at)));
+    return register((at, options) => controller.apply(controller.gate.flush(at, options)));
   }, [active, synced, register]);
 
   return active ? resources : null;
@@ -456,7 +461,7 @@ export function useLiveUsage(
   invoke: PanelProps["invoke"],
   active: boolean,
   intervalMs: number | null = DEFAULT_PACE_MS,
-  onTick?: (at: number) => void,
+  onTick?: (at: number, options?: FlushOptions) => void,
 ): LiveUsage | null {
   const [usage, setUsage] = useState<LiveUsage | null>(null);
   const intervalRef = useRef<number | null>(intervalMs);
@@ -475,7 +480,10 @@ export function useLiveUsage(
     let live = true;
     let shownAt = Number.NEGATIVE_INFINITY;
     let lastPollAt: number | null = null;
+    let lastCommitAt: number | null = null;
     let askedAt: number | null = null;
+    let requestSeq = 0;
+    let pendingUsage: LiveUsage | null = null;
     let stopPoll: (() => void) | undefined;
     let stopExpiry: (() => void) | undefined;
 
@@ -509,53 +517,99 @@ export function useLiveUsage(
     const scheduleNext = (delayMs: number) => {
       clearPoll();
       if (!live) return;
-      stopPoll = scheduleAfter(poll, Math.max(1, delayMs));
+      stopPoll = scheduleAfter(poll, Math.max(1, Math.ceil(delayMs)));
+    };
+
+    const canCommit = (nowMono: number, ms: number) =>
+      lastCommitAt === null || nowMono < lastCommitAt || nowMono - lastCommitAt >= ms;
+
+    const commitTick = (
+      nowMono: number,
+      nowWall: number,
+      next: LiveUsage | null,
+      ms: number,
+      options?: { force?: boolean; phaseAt?: number },
+    ): boolean => {
+      const force = !!options?.force;
+      if (!force && !canCommit(nowMono, ms)) {
+        // A skipped tick already refreshed within this interval; hold a newer delayed reply for the next boundary.
+        if (next && next.at > shownAt && (!pendingUsage || next.at > pendingUsage.at)) {
+          pendingUsage = next;
+        }
+        return false;
+      }
+      const candidate = next ?? (pendingUsage && isFreshAt(pendingUsage.at, nowWall, ms) ? pendingUsage : null);
+      pendingUsage = null;
+      if (candidate && candidate.at > shownAt) {
+        shownAt = candidate.at;
+        setUsage(candidate);
+        expire();
+      } else if (shownAt !== Number.NEGATIVE_INFINITY && !isFreshAt(shownAt, nowWall, ms)) {
+        expire();
+      }
+      const tickAt = options?.phaseAt ?? nowMono;
+      lastCommitAt = tickAt;
+      onTickRef.current?.(tickAt, force ? { force: true } : undefined);
+      return true;
     };
 
     const poll = () => {
       const ms = intervalRef.current;
       if (!live || ms === null) return;
-      const mine = Date.now();
-      // A call that has not answered within one interval plus scan deadline no longer holds back the next one.
-      if (askedAt !== null && mine - askedAt < sampleGapMs(ms)) {
-        scheduleNext(ms);
-        onTickRef.current?.(mine);
+      const mineMono = monotonicNow();
+      const mineWall = Date.now();
+      // Guard sub-millisecond timer quantization so a scheduled tick never fires just before the interval boundary.
+      if (lastCommitAt !== null && mineMono >= lastCommitAt && mineMono - lastCommitAt < ms) {
+        scheduleNext(ms - (mineMono - lastCommitAt));
         return;
       }
-      lastPollAt = mine;
-      askedAt = mine;
+      // A call that has not answered within one interval plus scan deadline no longer holds back the next one.
+      if (askedAt !== null && mineMono - askedAt < sampleGapMs(ms)) {
+        scheduleNext(ms);
+        lastPollAt = mineMono;
+        commitTick(mineMono, mineWall, null, ms);
+        return;
+      }
+      lastPollAt = mineMono;
+      askedAt = mineMono;
+      const seq = ++requestSeq;
       scheduleNext(ms);
       void invoke<unknown>("usage", null)
         .then((reply) => {
-          if (!live) return;
-          const now = Date.now();
+          if (!live || seq !== requestSeq) return;
+          const nowMono = monotonicNow();
+          const nowWall = Date.now();
           const currentMs = intervalRef.current ?? ms;
-          const next = parseLiveUsage(reply, now, currentMs);
-          if (next && next.at > shownAt) {
-            shownAt = next.at;
-            setUsage(next);
-            expire();
-            // When the server reused a scan taken earlier by another surface, phase-lock the next tick to that scan.
-            if (next.at < mine) {
-              lastPollAt = next.at;
-              const remaining = next.at + currentMs - now;
+          const next = parseLiveUsage(reply, nowWall, currentMs);
+          const initialSync = lastCommitAt === null;
+          const reused = next !== null && next.at < mineWall;
+          const phaseAt = reused ? nowMono - (nowWall - next.at) : nowMono;
+          const committed = commitTick(nowMono, nowWall, next, currentMs, { force: initialSync, phaseAt });
+          if (committed) {
+            if (reused) {
+              // When the server reused a scan taken earlier by another surface, phase-lock the next tick to that scan.
+              lastPollAt = phaseAt;
+              const remaining = next.at + currentMs - nowWall;
               if (remaining > 0 && remaining < currentMs) scheduleNext(remaining);
+            } else {
+              lastPollAt = nowMono;
+              scheduleNext(currentMs);
             }
-          } else if (shownAt !== Number.NEGATIVE_INFINITY && !isFreshAt(shownAt, now, currentMs)) {
-            expire();
           }
-          onTickRef.current?.(now);
         })
         .catch(() => {
-          if (!live) return;
-          const now = Date.now();
-          if (shownAt !== Number.NEGATIVE_INFINITY && intervalRef.current !== null && !isFreshAt(shownAt, now, intervalRef.current)) {
-            expire();
+          if (!live || seq !== requestSeq) return;
+          const nowMono = monotonicNow();
+          const nowWall = Date.now();
+          const currentMs = intervalRef.current ?? ms;
+          const committed = commitTick(nowMono, nowWall, null, currentMs, { force: lastCommitAt === null });
+          if (committed) {
+            lastPollAt = nowMono;
+            scheduleNext(currentMs);
           }
-          onTickRef.current?.(now);
         })
         .finally(() => {
-          if (askedAt === mine) askedAt = null;
+          if (askedAt === mineMono) askedAt = null;
         });
     };
 
@@ -566,8 +620,8 @@ export function useLiveUsage(
           poll();
           return;
         }
-        const now = Date.now();
-        const elapsed = now - lastPollAt;
+        const nowMono = monotonicNow();
+        const elapsed = nowMono - lastPollAt;
         if (elapsed < 0 || elapsed >= nextMs) {
           // Shortening the pace past the elapsed time refreshes at once, holding the current reading briefly while the call runs.
           expire(SCAN_DEADLINE_MS);
@@ -609,11 +663,11 @@ export function useSurfaceReadings({ reads, invoke, store, usageActive, computer
 }): { paceMs: number; liveUsage: LiveUsage | null; computer: ComputerResources | null; resourceSync: ResourceSync } {
   const loadedPaceMs = usePaceMs(store);
   const paceMs = loadedPaceMs ?? DEFAULT_PACE_MS;
-  const flushersRef = useRef(new Set<(at: number) => void>());
-  const onUsageTick = useCallback((at: number) => {
-    for (const flush of flushersRef.current) flush(at);
+  const flushersRef = useRef(new Set<(at: number, options?: FlushOptions) => void>());
+  const onUsageTick = useCallback((at: number, options?: FlushOptions) => {
+    for (const flush of flushersRef.current) flush(at, options);
   }, []);
-  const registerFlush = useCallback((fn: (at: number) => void) => {
+  const registerFlush = useCallback((fn: (at: number, options?: FlushOptions) => void) => {
     flushersRef.current.add(fn);
     return () => {
       flushersRef.current.delete(fn);

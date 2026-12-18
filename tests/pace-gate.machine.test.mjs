@@ -14,8 +14,9 @@ import { buildTrendShapes } from "../words.ts";
 
 // Formal verification rules (check-interval refresh):
 //   1. Bounded check on createPaceGate: once a fresh computer resource reading is shown, incoming fresh readings never
-//      redraw the surface before the chosen check interval has elapsed (or the interval is shortened past elapsed time,
-//      or a synced check tick runs), and when the interval elapses the newest reading is shown; an unavailable reading
+//      redraw the surface before the chosen check interval has elapsed (unless the interval is shortened past elapsed
+//      time), even if a synced flush or standalone timer arrives early; when the interval elapses (and a synced tick
+//      runs while synced, or the timer fires while standalone), the newest reading is shown; an unavailable reading
 //      clears at once and the first fresh reading after none shows at once.
 //   2. Property test on pace-derived timing bounds: for every positive check interval whose millisecond value fits in
 //      safe integer arithmetic (up to ~285,000 years), 0 <= minSampleGapMs < intervalMs < sampleGapMs < usageFreshMs
@@ -31,10 +32,10 @@ const same = (x, y) =>
  * Drives createPaceGate as a black box with a simulated screen and host timer, asserting only Rule 1's observable
  * user-facing guarantees (never duplicating the gate's internal scheduling or exact effect tags).
  */
-function runBlackBox(steps, initialInterval = 5_000) {
-  const gate = createPaceGate({ intervalMs: initialInterval, same, synced: false });
+function runBlackBox(steps, initialInterval = 5_000, initialSynced = false) {
+  const gate = createPaceGate({ intervalMs: initialInterval, same, synced: initialSynced });
   let interval = initialInterval;
-  let synced = false;
+  let synced = initialSynced;
   let screen = null;
   let windowStart = null;
   let latest = null;
@@ -44,6 +45,7 @@ function runBlackBox(steps, initialInterval = 5_000) {
     blocked: 0,
     timerFlushes: 0,
     syncedFlushes: 0,
+    earlySyncTicksBlocked: 0,
     staleClears: 0,
     recoveries: 0,
     bounceBacks: 0,
@@ -121,12 +123,19 @@ function runBlackBox(steps, initialInterval = 5_000) {
       }
     } else if (step === "syncTick") {
       if (synced) {
+        const early = prevWindowStart !== null && now - prevWindowStart < interval;
         const emitted = apply(gate.flush(now), label);
-        if (screen !== null) windowStart = now;
-        assert.deepEqual(screen, latest, `${label}: synced check tick displays newest reading`);
-        if (emitted) stats.syncedFlushes++;
-        if (prevScreen !== null && latest !== null && same(prevScreen, latest)) {
-          assert.equal(emitted, false, `${label}: synced tick with unchanged reading causes no redraw`);
+        if (early) {
+          assert.equal(emitted, false, `${label}: early synced tick never redraws before interval elapsed`);
+          assert.deepEqual(screen, prevScreen, `${label}: screen holds on early synced tick`);
+          if (prevScreen !== null && latest !== null && !same(prevScreen, latest)) stats.earlySyncTicksBlocked++;
+        } else {
+          if (screen !== null) windowStart = now;
+          assert.deepEqual(screen, latest, `${label}: on-pace synced check tick displays newest reading`);
+          if (emitted) stats.syncedFlushes++;
+          if (prevScreen !== null && latest !== null && same(prevScreen, latest)) {
+            assert.equal(emitted, false, `${label}: synced tick with unchanged reading causes no redraw`);
+          }
         }
       }
     } else if (step === "toggleSync") {
@@ -188,19 +197,22 @@ test("bounded check: createPaceGate upholds Rule 1 across every 5-step order of 
     blocked: 0,
     timerFlushes: 0,
     syncedFlushes: 0,
+    earlySyncTicksBlocked: 0,
     staleClears: 0,
     recoveries: 0,
     bounceBacks: 0,
     shortenedEmits: 0,
     lengthenedWaits: 0,
   };
-  for (let n = 0; n < total; n++) {
-    const seq = Array.from({ length }, (_, i) => actions[Math.floor(n / actions.length ** i) % actions.length]);
-    const stats = runBlackBox(seq);
-    for (const key of Object.keys(totals)) totals[key] += stats[key];
+  for (const initialSynced of [false, true]) {
+    for (let n = 0; n < total; n++) {
+      const seq = Array.from({ length }, (_, i) => actions[Math.floor(n / actions.length ** i) % actions.length]);
+      const stats = runBlackBox(seq, 5_000, initialSynced);
+      for (const key of Object.keys(totals)) totals[key] += stats[key];
+    }
   }
-  assert.equal(total, 59_049);
-  assert.ok(totals.blocked > 5000 && totals.timerFlushes > 200 && totals.syncedFlushes >= 100, `exercised pacing: ${JSON.stringify(totals)}`);
+  assert.equal(total * 2, 118_098);
+  assert.ok(totals.blocked > 10_000 && totals.timerFlushes > 200 && totals.syncedFlushes >= 100 && totals.earlySyncTicksBlocked > 500, `exercised pacing: ${JSON.stringify(totals)}`);
   assert.ok(totals.staleClears > 5000 && totals.recoveries > 5000 && totals.bounceBacks > 200, `exercised edge states: ${JSON.stringify(totals)}`);
   assert.ok(totals.shortenedEmits > 50 && totals.lengthenedWaits > 200, `exercised live pace changes: ${JSON.stringify(totals)}`);
 });

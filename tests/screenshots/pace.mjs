@@ -200,6 +200,19 @@ try {
     },
   });
 
+  let usageGate = null;
+  let usageGateWaiters = 0;
+  const holdNextUsage = () => {
+    let release;
+    const promise = new Promise((resolve) => { release = resolve; });
+    usageGate = { promise, release };
+  };
+  const releaseHeldUsage = () => {
+    const gate = usageGate;
+    usageGate = null;
+    gate?.release();
+  };
+
   await page.exposeFunction("hostPace", (input) => {
     const seconds = paceSeconds(input);
     if (seconds === undefined) throw new Error("Enter a number of seconds above 0.");
@@ -207,20 +220,27 @@ try {
     return seconds;
   });
   await page.exposeFunction("hostUsage", async (now, storedPace, runningIds) => {
-    serverClock = now;
+    let sampleNow = now;
+    if (usageGate) {
+      usageGateWaiters++;
+      await usageGate.promise;
+      sampleNow = await page.evaluate(() => Date.now());
+    }
+    serverClock = sampleNow;
     activeIds = runningIds;
     const ms = paceToMs(paceSeconds(storedPace) ?? DEFAULT_SECONDS);
     return sampler.sample(ms);
   });
 
   await page.clock.install({ time: new Date(startMs) });
+  await page.clock.pauseAt(new Date(startMs));
   await page.setContent('<main id="root"></main>');
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
 
   // Wait for any in-flight Node bridge usage call and flush React's MessageChannel commit queue without advancing fake time.
-  const settle = async () => {
+  const settle = async (allowInFlight = false) => {
     await page.clock.runFor(0);
-    await page.waitForFunction(() => window.inFlightUsage === 0);
+    if (!allowInFlight) await page.waitForFunction(() => window.inFlightUsage === 0);
     await page.evaluate(async () => {
       for (let i = 0; i < 3; i++) {
         await new Promise((resolve) => {
@@ -572,8 +592,96 @@ try {
   await settle();
   assert.deepEqual((await snapshot()).rail.totals, ["3.0", "8.5"], "synced tick updates at 5 s after transition");
 
+  // 6. Delayed usage reply and skipped tick respect the 1 s interval (never redrawing 200 ms apart):
+  await page.locator("#rail").getByRole("button", { name: "Choose how often to check" }).click();
+  await page.locator("#rail .hrq-pace input").fill("1");
+  await page.locator("#rail .hrq-pace").getByRole("button", { name: "Save" }).click();
+  await page.locator("#rail .hrq-pace").waitFor({ state: "detached" });
+  await settle();
+  // Establish clean 1 s boundary baseline: CPU=1.2 (idle 0.90), RAM=8.0 GB.
+  profile = { rateA: 1.5, gbA: 3.5, rateB: 1.0, gbB: 2.0 };
+  await page.evaluate(() => lab.pushResource(0.90, 8.0));
+  await page.clock.runFor(1000);
+  await settle();
+  const baseDelay = await snapshot();
+  assert.deepEqual(baseDelay.rail.totals, ["1.2", "8.0"], "1 s baseline rail");
+  assert.deepEqual(baseDelay.list.totals, ["1.2", "8.0"], "1 s baseline list");
+
+  // t=50 ms: push CPU=2.4 (idle 0.80, RAM 9.0); still held.
+  await page.clock.runFor(50);
+  await page.evaluate(() => lab.pushResource(0.80, 9.0));
+  await settle();
+  assert.deepEqual((await snapshot()).rail, baseDelay.rail, "CPU=2 held at 50 ms");
+
+  // Hold the 1,000 ms poll until 2,200 ms while changing run usage profile.
+  profile = { rateA: 3.8, gbA: 5.4, rateB: 2.2, gbB: 2.7 };
+  usageGateWaiters = 0;
+  holdNextUsage();
+  await page.clock.runFor(950); // t=1,000 ms: poll issued and held
+  await settle(true);
+  assert.ok(usageGateWaiters >= 1, "1,000 ms usage poll is held in flight");
+  assert.deepEqual((await snapshot()).rail, baseDelay.rail, "bars stay on CPU=1 while 1,000 ms poll is in flight");
+
+  // t=2,000 ms: skipped tick flushes CPU=2.4 once on both surfaces.
+  await page.clock.runFor(1000);
+  await settle(true);
+  const at2000 = await snapshot();
+  assert.deepEqual(at2000.rail.totals, ["2.4", "9.0"], "skipped tick at 2,000 ms flushes CPU=2 on rail");
+  assert.deepEqual(at2000.list.totals, ["2.4", "9.0"], "skipped tick at 2,000 ms flushes CPU=2 on list");
+
+  // t=2,050 ms: push CPU=3.6 (idle 0.70, RAM 10.0); must stay buffered.
+  await page.clock.runFor(50);
+  await page.evaluate(() => lab.pushResource(0.70, 10.0));
+  await settle(true);
+  assert.deepEqual((await snapshot()).rail, at2000.rail, "CPU=3 held at 2,050 ms");
+
+  // t=2,200 ms: release delayed 1,000 ms reply — neither computer nor delayed run usage may redraw 200 ms after 2,000 ms!
+  await page.clock.runFor(150);
+  releaseHeldUsage();
+  await settle();
+  const at2200 = await snapshot();
+  assert.deepEqual(at2200.rail, at2000.rail, "delayed reply at 2,200 ms must not redraw rail 200 ms after skipped tick");
+  assert.deepEqual(at2200.list, at2000.list, "delayed reply at 2,200 ms must not redraw list 200 ms after skipped tick");
+
+  // Still steady at t=2,950 ms, then refreshes cleanly together at t=3,000 ms (full 1 s after 2,000 ms).
+  await page.clock.runFor(750);
+  await settle();
+  assert.deepEqual((await snapshot()).rail, at2000.rail, "rail holds through 2,950 ms");
+  assert.deepEqual((await snapshot()).list, at2000.list, "list holds through 2,950 ms");
+  await page.clock.runFor(50); // t=3,000 ms
+  await settle();
+  const at3000 = await snapshot();
+  assert.deepEqual(at3000.rail.totals, ["3.6", "10.0"], "rail refreshes to CPU=3 at 3,000 ms");
+  assert.deepEqual(at3000.list.totals, ["3.6", "10.0"], "list refreshes to CPU=3 at 3,000 ms");
+  assert.deepEqual(at3000.rail.rows, [["3.8", "5.4"], ["2.2", "2.7"]], "rail run rows refresh together at 3,000 ms");
+  assert.deepEqual(at3000.list.rows, [["3.8", "5.4"], ["2.2", "2.7"]], "list run rows refresh together at 3,000 ms");
+
+  // Late reply within 1 interval (4,000 ms poll released at 4,600 ms) also holds the next refresh for a full 1 s (5,600 ms, not 5,000 ms).
+  await page.clock.runFor(50); // t=3,050 ms
+  await page.evaluate(() => lab.pushResource(0.60, 11.0));
+  await settle();
+  holdNextUsage();
+  await page.clock.runFor(950); // t=4,000 ms
+  await settle(true);
+  await page.clock.runFor(600); // t=4,600 ms
+  releaseHeldUsage();
+  await settle();
+  const at4600 = await snapshot();
+  assert.deepEqual(at4600.rail.totals, ["4.8", "11.0"], "late reply within interval commits at 4,600 ms");
+  assert.deepEqual(at4600.list.totals, ["4.8", "11.0"], "list commits late reply at 4,600 ms");
+  await page.clock.runFor(50); // t=4,650 ms
+  await page.evaluate(() => lab.pushResource(0.50, 12.0));
+  await page.clock.runFor(850); // t=5,500 ms (past old 5,000 ms schedule, only 900 ms after 4,600 ms)
+  await settle();
+  assert.deepEqual((await snapshot()).rail, at4600.rail, "no early redraw at 5,000-5,500 ms after 4,600 ms commit");
+  assert.deepEqual((await snapshot()).list, at4600.list, "list holds until 5,600 ms after 4,600 ms commit");
+  await page.clock.runFor(100); // t=5,600 ms
+  await settle();
+  assert.deepEqual((await snapshot()).rail.totals, ["6.0", "12.0"], "rail refreshes 1 full second after 4,600 ms commit");
+  assert.deepEqual((await snapshot()).list.totals, ["6.0", "12.0"], "list refreshes 1 full second after 4,600 ms commit");
+
   assert.deepEqual(errors, []);
-  console.log("pace journey passed: default 5 s, custom 10 s / 2 s / reset, all views, trends, CostBox, stale recovery and transitions.");
+  console.log("pace journey passed: default 5 s, custom 10 s / 2 s / reset, all views, trends, CostBox, stale recovery, transitions and delayed replies.");
 } finally {
   await browser.close();
 }

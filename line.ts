@@ -162,8 +162,21 @@ export function createPaceGate<T>({
       pending = next;
       return schedulePending(at);
     },
-    /** Commits any buffered reading when the wait timer fires or a synced usage poll finishes. */
-    flush(at: number): PaceGateEffect<T> {
+    /**
+     * Commits any buffered reading when the wait timer fires or a synced usage poll finishes.
+     * Enforces the active check interval so a delayed or skipped-tick flush never redraws early,
+     * unless `force` aligns a newly-activated synced check.
+     */
+    flush(at: number, options?: { force?: boolean }): PaceGateEffect<T> {
+      if (!options?.force && shownAt !== null) {
+        const elapsed = at - shownAt;
+        if (elapsed >= 0 && elapsed < interval) {
+          if (isSynced) return { kind: "none" };
+          return hasPending && pending !== null && (shown === null || !same(shown, pending))
+            ? { kind: "wait", delayMs: Math.max(1, interval - elapsed) }
+            : { kind: "none" };
+        }
+      }
       if (shown !== null) shownAt = at;
       if (!hasPending || pending === null) return { kind: "none" };
       if (shown !== null && same(shown, pending)) {
