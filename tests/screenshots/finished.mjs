@@ -22,11 +22,11 @@ const bundle = await build({
 const browser = await chromium.launch();
 const errors = [];
 const pictures = new Map();
-async function open(mode) {
+async function open(mode, at = "2025-01-01T17:15:00Z") {
   const page = await browser.newPage({ viewport: { width: 1200, height: 1500 }, deviceScaleFactor: 2, locale: "en-US", timezoneId: "UTC", offline: true });
   page.setDefaultTimeout(5000);
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.clock.setFixedTime(new Date("2025-01-01T17:15:00Z"));
+  await page.clock.setFixedTime(new Date(at));
   await page.setContent('<main id="root"></main>');
   await page.evaluate((mode) => { window.finishedRuns = mode; }, mode);
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
@@ -321,6 +321,7 @@ try {
 
   // Both surfaces on 24 h: a reading that moves only its time, and one that changes the queue, draw the rest of the panel
   // and leave the Finished sections' own nodes untouched. The last step shows the observer sees a change if there is one.
+  // What the browser paints is measured in paint.mjs.
   await reach.evaluate(async () => {
     for (const surface of ["rail", "list"]) await window.queueStore.set(`display.${surface}`, { showFinished: true, finishedWindow: "24h" });
   });
@@ -378,6 +379,24 @@ try {
   assert.ok(await many.evaluate(() => window.readsMost) <= 32, "within the host's subscriptions");
   assert.deepEqual(errors, []);
   await many.close();
+
+  // The clock has seconds on it and the saved list holds 24 hours: a rail on 1 hour is cut at the actual time, so the run
+  // that left an hour and 30 seconds ago is not listed there, while a surface on 24 hours lists both.
+  const edge = await open("edge", "2025-01-01T17:15:55Z");
+  await edge.evaluate(async () => {
+    await window.queueStore.set("display.rail", { showFinished: true, finishedWindow: "1h" });
+    await window.queueStore.set("display.list", { showFinished: true, finishedWindow: "24h" });
+  });
+  await edge.locator("#rail .hrq-fin").waitFor();
+  await edge.locator("#rail").getByRole("button", { name: "Show details" }).click();
+  await edge.locator("#list .hrq-fin").waitFor();
+  assert.equal(await edge.locator("#rail .hrq-fin-row").count(), 1, "the rail on 1 hour lists the run inside it only");
+  assert.equal(await edge.locator("#list .hrq-fin-grp").count(), 2, "the list on 24 hours lists both");
+  // A screen reader hears what the cells show: the end time of a run, and a task row's longest wait and typical peak.
+  assert.match(await edge.locator("#rail .hrq-fin-row").getAttribute("aria-label"), /Finished at 4:45 PM\. Ran 3m\./);
+  const groupName = await edge.locator("#list .hrq-fin-grp").first().getAttribute("aria-label");
+  assert.match(groupName, /1 finished run, the last ended at 4:45 PM\. Longest wait <1m\. Typical peak 0\.9 of 4\.0 GB asked\. Press to show its newest runs$/);
+  await edge.close();
 
   // A list the server had to trim, or has kept for less time than the setting asks, says since when instead of claiming a day.
   const trimmed = await open("trimmed");

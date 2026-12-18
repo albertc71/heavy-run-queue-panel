@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 import { finishedView } from "../finished.ts";
-import { FINISHED_BUDGET_BYTES, FINISHED_KEY, FINISHED_WINDOW_OPTIONS, finishedWindowMs } from "../line.ts";
+import { FINISHED_BUDGET_BYTES, FINISHED_KEY, FINISHED_WINDOW_OPTIONS, finishedWindowMs, pack } from "../line.ts";
 import { GB, MIN, admit, demand, exited, release, serverOn, text, wait } from "./journal-fixtures.mjs";
 
 // The rule, written before the check: every surface that shows Finished lists exactly the runs that left the queue
@@ -145,55 +145,23 @@ const compact = (run) => JSON.parse(JSON.stringify(run));
 const byteLength = (value) => Buffer.byteLength(JSON.stringify(value));
 
 /**
- * The saved list written out again from the format's own description, apart from line.ts: times as whole milliseconds
- * from the oldest run's end, ids cut to one shared length of at least 8 that tells them apart, tasks and sizes numbered by
- * first use. Only its length matters, the store counting the UTF-8 bytes of the whole value.
+ * What the server saved, judged without a copy of the format or the search: the saved runs are the newest ones in order
+ * (whole groups of runs that ended together), the record vouches from where the rule says, and the whole record of the
+ * next group up, sized by the real packing alone, would not have fit under the budget.
  */
-function encodedBytes(runs, from, windowMs) {
-  let length = 8;
-  const longest = Math.max(0, ...runs.map((run) => run.id.length));
-  while (length < longest && new Set(runs.map((run) => run.id.slice(0, length))).size < runs.length) length++;
-  const base = runs.length ? runs[runs.length - 1].left : 0;
-  const tasks = [];
-  const sizes = [];
-  const rows = runs.map((run) => {
-    const size = `${run.demand.cpu},${run.demand.memoryBytes}`;
-    if (!tasks.includes(run.taskId)) tasks.push(run.taskId);
-    if (!sizes.includes(size)) sizes.push(size);
-    return [run.id.slice(0, length), tasks.indexOf(run.taskId), sizes.indexOf(size), run.left - base, run.left - run.stopped, run.stopped - run.admitted,
-      run.joined === undefined ? -1 : run.admitted - run.joined, run.peakBytes ?? -1];
-  });
-  return byteLength({
-    v: 1, window: windowMs === Infinity ? "all" : windowMs, ...(from === undefined ? {} : { from }), base, tasks,
-    sizes: sizes.map((size) => size.split(",").map(Number)), runs: rows,
-  });
-}
-
-/**
- * What the server must have saved from these runs (newest first) of a journal that starts at `journalFrom`: all of them
- * when the list fits the budget, and otherwise the newest runs that fit, runs that ended together kept or dropped
- * together, vouching from just after the newest run dropped. The next group that would not be dropped must not fit.
- */
-function expectedSaved(wanted, journalFrom, windowMs) {
+function saveIsRight(stored, list, wanted, journalFrom, windowMs, what) {
   const count = wanted.length;
-  const candidate = (kept) => {
-    const from = kept === count ? journalFrom : Math.max(journalFrom, wanted[kept].left + 1);
-    return { kept, from, bytes: encodedBytes(wanted.slice(0, kept), from, windowMs) };
-  };
-  const whole = (kept) => kept === 0 || kept === count || wanted[kept - 1].left !== wanted[kept].left;
-  if (candidate(count).bytes <= FINISHED_BUDGET_BYTES) return candidate(count);
-  let low = 0;
-  let high = count - 1;
-  while (low < high) {
-    const middle = (low + high + 1) >> 1;
-    if (candidate(middle).bytes <= FINISHED_BUDGET_BYTES) low = middle;
-    else high = middle - 1;
-  }
-  while (!whole(low)) low--;
-  let next = low + 1;
-  while (!whole(next)) next++;
-  assert.ok(candidate(next).bytes > FINISHED_BUDGET_BYTES, "the oracle's own boundary: one more group would not fit");
-  return candidate(low);
+  const kept = list.runs.length;
+  assert.ok(kept <= count, `${what}: no more runs than the window holds`);
+  assert.ok(kept === 0 || kept === count || wanted[kept - 1].left !== wanted[kept].left, `${what}: runs that ended together are kept or dropped together`);
+  const cutoff = (n) => n === count ? journalFrom : Math.max(journalFrom ?? 0, wanted[n].left + 1);
+  assert.equal(list.from, cutoff(kept), `${what}: where the saved list starts vouching`);
+  assert.ok(byteLength(stored) <= FINISHED_BUDGET_BYTES && byteLength(stored) < 262_144, `${what}: the saved list is ${byteLength(stored)} bytes`);
+  if (kept === count) return;
+  let next = kept + 1;
+  while (next < count && wanted[next - 1].left === wanted[next].left) next++;
+  const sizeOfNext = byteLength(pack({ window: windowMs, runs: wanted }, wanted.slice(0, next), cutoff(next)));
+  assert.ok(sizeOfNext > FINISHED_BUDGET_BYTES, `${what}: dropped runs that would have fit (${sizeOfNext} bytes with ${next - kept} more)`);
 }
 
 async function check(t, random, shape, label) {
@@ -215,7 +183,7 @@ async function check(t, random, shape, label) {
     assert.equal(s.store.has(FINISHED_KEY), false, `${label}: nothing is kept while no surface shows Finished`);
     return { trimmed: false, empty: true };
   }
-  const journalFrom = lines.length ? Date.parse(lines[0].at) : now;
+  const journalFrom = lines.length ? Date.parse(lines[0].at) : undefined;
   const view = (list, at, id) => finishedView(list, at, id)?.runs ?? [];
   const listed = (runs, at, window) => runs.filter((run) => run.left >= at - window);
   // The same runs once each with their times, newest first; runs that left together may come in either order.
@@ -230,24 +198,21 @@ async function check(t, random, shape, label) {
       assert.deepEqual(compact({ ...run, id: 0 }), compact({ ...wantOrdered[i], id: 0 }), `${what}: the run's times, task, ask and peak`);
     });
   };
-  // What one read saved is exactly what the rule and the format give for the runs of the widest window.
+  // What one read saved follows the rule for the runs of the widest window.
   const saves = (at, what) => {
     const stored = s.store.get(FINISHED_KEY);
     const list = s.saved();
     assert.equal(list.window, widest, `${what}: the record's window is the widest shown`);
     const wanted = expected.filter((run) => run.left >= at - widest);
-    const want = expectedSaved(wanted, journalFrom, widest);
-    assert.equal(byteLength(stored), want.bytes, `${what}: the saved list is the size the format gives`);
-    assert.ok(byteLength(stored) <= FINISHED_BUDGET_BYTES && byteLength(stored) < 262_144, `${what}: the saved list is ${byteLength(stored)} bytes`);
-    assert.equal(list.from, want.from, `${what}: where the saved list starts vouching`);
-    agree(list.runs, wanted.slice(0, want.kept), `${what} saved`);
-    return { list, want, wanted };
+    saveIsRight(stored, list, wanted, journalFrom, widest, what);
+    agree(list.runs, wanted.slice(0, list.runs.length), `${what} saved`);
+    return { list, kept: list.runs.length, wanted };
   };
 
   const first = saves(wall, `${label} first read`);
   const { list: saved, wanted } = first;
-  const record = wanted.slice(0, first.want.kept);
-  const trimmed = first.want.kept < wanted.length;
+  const record = wanted.slice(0, first.kept);
+  const trimmed = first.kept < wanted.length;
   // Journals Infinitary keeps in its real lines hold far fewer runs than the budget; only minimal lines can pass it.
   if (!shape.tiny) assert.equal(trimmed, false, `${label}: a journal of ordinary lines fits whole`);
   for (const [key, setting] of Object.entries(settings)) {
@@ -275,7 +240,7 @@ async function check(t, random, shape, label) {
   now = later;
   await s.read();
   const second = saves(later, `${label} read at a later clock`);
-  if (!shape.tiny) assert.equal(second.want.kept, second.wanted.length, `${label}: a journal of ordinary lines fits whole when read again`);
+  if (!shape.tiny) assert.equal(second.kept, second.wanted.length, `${label}: a journal of ordinary lines fits whole when read again`);
   return { trimmed, empty: false };
 }
 

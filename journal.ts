@@ -223,9 +223,11 @@ export function withJournal(runs: Run[], text: string, readAt: number, window?: 
       else if (entry.event === "admit" || entry.event === "lapse") exited.delete(key);
     }
   }
+  const first = lines.find((entry) => entry.event !== "invalid")?.at;
   const kept: Finished | undefined = window === undefined ? undefined : {
     // Infinitary trims the journal itself, so its first record, not the file's size, says how far back the window reaches.
-    from: lines.find((entry) => entry.event !== "invalid")?.at ?? readAt,
+    // With no usable record there is no start to name, and the read's own time would change the saved list on every read.
+    ...(first !== undefined ? { from: first } : {}),
     window,
     runs: finishedRuns(lines, new Set(runs.flatMap((run) => run.id ? [run.id] : [])), readAt, window),
   };

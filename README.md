@@ -129,7 +129,8 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
   task opens its newest five runs and **Show all N runs of KEY** opens the rest. A run's details open like any other row's, with **Open
   task** and never **Ask to start sooner**. The heading says **last N hours**, or **since** a time (with the weekday
   when it is not today) when the saved list starts inside the window: **All kept** always says since, and a list the
-  server has only just begun keeping for a wider window, or had to trim, says since instead of claiming more.
+  server had to trim says since instead of claiming more. A list the server has only just begun keeping for a wider
+  window shows the shorter window it has collected (**last 6 hours** while it waits to hold 24) until it catches up.
   Infinitary trims its journal itself, so how far back it reaches depends on how busy the queue has been. The sentences
   under the heading cover the whole window, not only the rows drawn. A run that never started is not listed, and
   neither is one whose start was cut off. The server keeps the runs within the widest window any surface shows and each

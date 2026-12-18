@@ -37,8 +37,17 @@ export function shownFinished(view: FinishedView | null, wide: boolean): Ended[]
 export function finishedAriaLabel(run: Ended, task: TaskInfo | undefined): string {
   const { peak, ask } = peakPair(run);
   const peakText = run.peakBytes === undefined ? "No memory reading" : `Peak ${peak} of ${ask} GB asked`;
-  return [task?.key || CLOSED_TASK, task?.title, "Finished", `Ran ${ranLabel(run)}`, `Waited ${waitedLabel(run)}`, peakText]
+  return [task?.key || CLOSED_TASK, task?.title, `Finished at ${clock(run.left)}`, `Ran ${ranLabel(run)}`, `Waited ${waitedLabel(run)}`, peakText]
     .filter(Boolean).join(". ");
+}
+
+/** The group row's name: the facts its visible cells show, then what pressing it does. */
+function groupLabel(key: string, title: string | undefined, row: TaskRow, pair: { peak: string; ask: string }, open: boolean): string {
+  const peak = row.typicalPeakBytes === undefined ? "No memory reading" : `Typical peak ${pair.peak} of ${pair.ask} GB asked`;
+  return [
+    key, title, `${row.runs.length} finished ${row.runs.length === 1 ? "run" : "runs"}, the last ended at ${clock(row.lastEnded)}`, `Longest wait ${longestLabel(row.longestWaitMs)}`, peak,
+    open ? "Press to hide its runs" : "Press to show its newest runs",
+  ].filter(Boolean).join(". ");
 }
 
 type Opened = ReadonlyMap<string, "newest" | "all">;
@@ -96,7 +105,7 @@ function TaskRows({ runs, tasks, showNames, activeKey, blockHandlers, dismiss, f
               type="button"
               className={`hrq-fin-row hrq-fin-grp${mode ? " open" : ""} ${focusClass(focus, row.taskId)}`.trimEnd()}
               aria-expanded={!!mode}
-              aria-label={[key, task?.title, `${row.runs.length} finished runs, the last ended at ${clock(row.lastEnded)}`, mode ? "Press to hide its runs" : "Press to show its newest runs"].filter(Boolean).join(". ")}
+              aria-label={groupLabel(key, task?.title, row, pair, !!mode)}
               onClick={() => toggle(row.taskId)}
             >
               <span className="hrq-fin-task">

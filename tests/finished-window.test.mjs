@@ -3,7 +3,7 @@ import fs from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { finishedByTask, finishedView, longestLabel } from "../finished.ts";
-import { FINISHED_BUDGET_BYTES, FINISHED_KEY, FINISHED_WINDOW_OPTIONS, finishedWindowMs, packFinished } from "../line.ts";
+import { FINISHED_BUDGET_BYTES, FINISHED_KEY, FINISHED_WINDOW_OPTIONS, finishedWindowMs, pack, packFinished } from "../line.ts";
 import { GB, MIN, admit, demand, release, serverOn, text, wait } from "./journal-fixtures.mjs";
 
 // Finished runs reach back as far as the setting says, from 1 h to all the journal keeps, each surface with its own
@@ -200,8 +200,31 @@ test("a list a previous run left behind is removed once no surface shows Finishe
   assert.deepEqual(s.writes.filter((write) => write.key === FINISHED_KEY).map((write) => write.deleted), [true]);
 });
 
+test("a journal with no usable record saves one stable empty list, not one per read", async (t) => {
+  let now = wall;
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(performance, "now", () => now - wall);
+  const s = await serverOn(t, { "display.rail": show("all") });
+  s.holds([]);
+  for (const body of ["", "not a journal line\n"]) {
+    s.write(body);
+    const before = s.writesOf(FINISHED_KEY);
+    await s.read();
+    const written = s.writesOf(FINISHED_KEY);
+    assert.ok(written <= before + 1, "at most the first read writes");
+    now += 7 * MIN;
+    await s.read();
+    now += 90 * MIN;
+    await s.read();
+    assert.equal(s.writesOf(FINISHED_KEY), written, `a journal of ${JSON.stringify(body)} read at three times writes once`);
+    assert.deepEqual(s.saved().runs, []);
+  }
+});
+
 test("the journal is parsed again only when the widest window changes, once", async (t) => {
+  // Both clocks stand still together: reuse needs the wall and monotonic clocks to agree, and a pause must not change that.
   t.mock.method(Date, "now", () => wall);
+  t.mock.method(performance, "now", () => 0);
   const parsed = [];
   const parse = Date.parse;
   t.mock.method(Date, "parse", (value) => (parsed.push(value), parse(value)));
@@ -225,10 +248,18 @@ test("the journal is parsed again only when the widest window changes, once", as
   assert.deepEqual(s.saved().runs.map((run) => run.id), ["a", "b", "c"]);
   await s.read();
   assert.equal(parsed.length, 2 * once);
+  // Narrowing the widest window rebuilds too: the older run leaves the saved list.
+  s.store.set("display.rail", show("6h"));
+  await s.read();
+  assert.equal(parsed.length, 3 * once);
+  assert.deepEqual(s.saved().runs.map((run) => run.id), ["a", "b"]);
+  await s.read();
+  assert.equal(parsed.length, 3 * once);
 });
 
 test("no list is kept beside a queue read without its journal or holds file, and it returns when they do", async (t) => {
   t.mock.method(Date, "now", () => wall);
+  t.mock.method(performance, "now", () => 0);
   const s = await serverOn(t, { "display.rail": show("all") });
   s.holds([]);
   const body = text(...flow("a", "ta", wall - 30 * MIN), ...flow("b", "tb", wall - 5 * HOUR));
@@ -250,6 +281,53 @@ test("no list is kept beside a queue read without its journal or holds file, and
   s.holds([]);
   await s.read();
   assert.deepEqual(s.saved().runs.map((run) => run.id), ["a", "b"], "holds file back");
+});
+
+// The boundary is found by packing whole prefixes one run longer each time, never by the search the code under test uses.
+function budgetBoundary(runs, from) {
+  const cutoff = (count) => count === runs.length ? from : Math.max(from ?? 0, runs[count].left + 1);
+  for (let count = 1; count <= runs.length; count++) {
+    const prefix = runs.slice(0, count);
+    if (Buffer.byteLength(JSON.stringify(pack({ window: Infinity, runs }, prefix, cutoff(count)))) > FINISHED_BUDGET_BYTES) return count - 1;
+  }
+  assert.fail("the fixture fits the budget");
+}
+const bulky = (count, tie = []) => {
+  const runs = Array.from({ length: count }, (_, i) => {
+    const left = wall - i * 100_000_000 - (i % 7);
+    return ended(`${(i * 2654435761 % 4294967296).toString(16).padStart(8, "0")}-${i}`, `задача-${i % 50}`, {
+      left, stopped: left - 10, admitted: left - 4_000_000_000, joined: left - 8_000_000_000, peakBytes: 100 * GB + i,
+    });
+  });
+  // Runs that ended in the same millisecond as the first of the group.
+  for (const i of tie) runs[i] = { ...runs[i], left: runs[tie[0]].left, stopped: runs[tie[0]].left - 10 };
+  return runs;
+};
+
+test("a list one run past the budget drops exactly the runs that no longer fit, tied runs together", () => {
+  const from = wall - 7000 * 100_000_000;
+  const plain = bulky(6000);
+  const fits = budgetBoundary(plain, from);
+  assert.ok(fits > 1000 && fits < 5000, `the fixture straddles the budget at ${fits} runs`);
+  const trimmed = packFinished({ from, window: Infinity, runs: plain });
+  assert.equal(trimmed.finished.runs.length, fits);
+  assert.equal(trimmed.finished.from, plain[fits].left + 1);
+
+  // One run too many: exactly that run goes.
+  const oneOver = packFinished({ from, window: Infinity, runs: plain.slice(0, fits + 1) });
+  assert.equal(oneOver.finished.runs.length, fits);
+  assert.equal(oneOver.finished.from, plain[fits].left + 1);
+
+  // The same list with nine runs that ended together across that boundary, and another pair just after: all nine go.
+  const group = Array.from({ length: 9 }, (_, i) => fits - 4 + i);
+  const tied = bulky(6000, group);
+  for (const i of [fits + 6, fits + 7]) tied[i] = { ...tied[i], left: tied[fits + 6].left };
+  const fitsTied = budgetBoundary(tied, from);
+  assert.ok(fitsTied > group[0] && fitsTied < group[8], `the boundary falls inside the group, at ${fitsTied} against ${group[0]}-${group[8]}`);
+  const dropped = packFinished({ from, window: Infinity, runs: tied });
+  assert.equal(dropped.finished.runs.length, group[0]);
+  assert.equal(dropped.finished.from, tied[group[0]].left + 1);
+  assert.deepEqual(dropped.finished.runs.map((run) => run.id), tied.slice(0, group[0]).map((run) => run.id));
 });
 
 test("a list too big for the store drops its oldest runs and vouches only from after them", () => {

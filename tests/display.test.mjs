@@ -29,7 +29,7 @@ function allSurfaceConfigs() {
             for (const showFinished of [true, false]) {
               for (const showNames of [true, false]) {
                 for (const showGuide of [true, false]) {
-                  // Every window meets every other across the pairs below, without multiplying the pairs by five.
+                  // Each configuration takes one window; across the pairs below every window meets every other, without multiplying them by five.
                   const finishedWindow = windows[configs.length % windows.length];
                   configs.push({ runDisplay, totalScope, showNowAsk, showWaiting, showEnded, showFinished, finishedWindow, showNames, showGuide });
                 }
@@ -92,7 +92,8 @@ test("defaults use meters, whole-computer total, and every visibility toggle on 
 
 // Bounded check over every pair of the 576 configurations on the rail and the full list (331,776 pairs), each saved
 // through the write path both menus use, from two frames whose writes interleave on a store that answers late. Each
-// configuration carries one of the five reach windows, so the pairs meet every window pair only in part, not all 25.
+// configuration carries one of the five reach windows, so all 25 window pairs occur across the pairs, but any one
+// configuration is checked with its own window only.
 test("bounded check: saving one surface never changes the other, whatever both hold", async () => {
   const all = allSurfaceConfigs();
   assert.equal(all.length, 576);

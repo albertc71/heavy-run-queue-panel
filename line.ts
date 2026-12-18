@@ -269,7 +269,8 @@ function idLength(ids: string[]): number {
   return longest;
 }
 
-function pack(finished: Finished, runs: Ended[], from: number | undefined): Packed {
+/** Exported so tests can size a whole list without the trimming search. */
+export function pack(finished: Finished, runs: Ended[], from: number | undefined): Packed {
   const length = idLength(runs.map((run) => run.id));
   const tasks = new Map<string, number>();
   const sizes = new Map<string, number>();

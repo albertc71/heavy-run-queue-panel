@@ -101,6 +101,8 @@ const recorded = {
   few: { from: ago(90), window: 60 * 60_000, runs: fewRuns },
   reach: { from: ago(31 * 60), window: Infinity, runs: fullRecord },
   trimmed: { from: fullRecord[39].left, window: Infinity, runs: fullRecord.slice(0, 40) },
+  // A list kept for 24 hours whose second run left an hour and 30 seconds before the clock, which has seconds on it.
+  edge: { from: ago(31 * 60), window: 24 * 60 * 60_000, runs: [ended("e1", "WEB-3", 4, 0.9, 3, 0, 30), ended("e2", "APP-7", 4, 0.9, 3, 0, 60.5)] },
   closed: { from: ago(31 * 60), window: Infinity, runs: closedTasks.map((entry, index) => ended(`c${index}`, entry.id, 4, 1, 3, 0, 70 + index * 20)) },
 }[finishedMode];
 
