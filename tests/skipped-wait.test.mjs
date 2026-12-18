@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { withJournal } from "../journal.ts";
 import { skippedWait } from "../line.ts";
-import { keyList, skipNoteParts } from "../words.ts";
+import { skipNoteParts } from "../words.ts";
 
 // HERQ-94 part skipped-wait: a run that started by skipping the wait is marked, and a run started on capacity,
 // on an idle computer or on an unread basis is not. The basis is the journal admit line's own field.
@@ -57,14 +57,14 @@ test("only a running run that skipped the wait counts as skipped", () => {
 });
 
 test("the note names the sizes the asks pass and the runs that skipped, and is silent without both", () => {
-  assert.deepEqual(skipNoteParts({ cpu: false, memory: true }, ["REL-1"]), { sizes: "memory", keys: "REL-1" });
-  assert.deepEqual(skipNoteParts({ cpu: true, memory: false }, ["REL-1", "APP-7"]), { sizes: "processors", keys: "REL-1 and APP-7" });
-  assert.deepEqual(skipNoteParts({ cpu: true, memory: true }, ["A-1", "B-2", "C-3"]), { sizes: "processors and memory", keys: "A-1, B-2 and C-3" });
+  assert.deepEqual(skipNoteParts({ cpu: false, memory: true }, ["REL-1"]), { sizes: "memory", named: ["REL-1"], more: 0 });
+  assert.deepEqual(skipNoteParts({ cpu: true, memory: false }, ["REL-1", "APP-7"]), { sizes: "processors", named: ["REL-1", "APP-7"], more: 0 });
+  assert.deepEqual(skipNoteParts({ cpu: true, memory: true }, ["A-1", "B-2", "C-3"]), { sizes: "processors and memory", named: ["A-1", "B-2", "C-3"], more: 0 });
   assert.equal(skipNoteParts({ cpu: false, memory: false }, ["REL-1"]), null);
   assert.equal(skipNoteParts({ cpu: false, memory: true }, []), null);
 });
 
-test("five skipped runs are named as two keys and a count", () => {
-  assert.equal(keyList(["A-1", "B-2", "C-3", "D-4", "E-5"]), "A-1, B-2 and 3 more");
-  assert.equal(keyList(["A-1", "B-2", "C-3", "D-4"]), "A-1, B-2 and 2 more");
+test("four or more skipped runs are named as two keys and a count", () => {
+  assert.deepEqual(skipNoteParts({ cpu: false, memory: true }, ["A-1", "B-2", "C-3", "D-4", "E-5"]), { sizes: "memory", named: ["A-1", "B-2"], more: 3 });
+  assert.deepEqual(skipNoteParts({ cpu: false, memory: true }, ["A-1", "B-2", "C-3", "D-4"]), { sizes: "memory", named: ["A-1", "B-2"], more: 2 });
 });

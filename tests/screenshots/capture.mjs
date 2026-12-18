@@ -250,6 +250,9 @@ try {
     }
     assert.equal(await frame.locator(".hrq-skip-note").innerText(), "Asks pass this computer’s memory because REL-1 skipped the wait.");
     assert.equal(await frame.locator(".hrq-skip-note").evaluate((el) => getComputedStyle(el).color), muted, `${name}: the note is muted`);
+    // The named key reads as a key, brighter than the muted sentence around it.
+    assert.equal(await frame.locator(".hrq-skip-note .hrq-key").innerText(), "REL-1");
+    assert.notEqual(await frame.locator(".hrq-skip-note .hrq-key").evaluate((el) => getComputedStyle(el).color), muted, `${name}: the key is brighter than the note`);
     // Urgency stays the double arrow's; the mark adds nothing to the legend.
     assert.deepEqual(await frame.locator(".hrq-legend").allInnerTexts(), name === "list" ? ["Hover over a run for details; click to keep them open."] : []);
   }

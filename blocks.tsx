@@ -1,6 +1,6 @@
 import type { PanelProps } from "@infinitary/contracts";
 import { Button, Empty, MicroLabel, StatusDot } from "@infinitary/ui";
-import { type FocusEvent, type PointerEvent as ReactPointerEvent, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type FocusEvent, type PointerEvent as ReactPointerEvent, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAsk } from "./cards/ask.tsx";
 import type { Target } from "./cards/requests.ts";
 import { type LiveUsage, type Run, type RunUsage, type UsagePoint, openSince, sections, skippedWait, totalDemand } from "./line.ts";
@@ -769,7 +769,14 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
             {roomLanes}
             {skipNote && (
               <p className="hrq-note hrq-skip-note">
-                Asks pass this computer’s {skipNote.sizes} because {skipNote.keys} skipped the wait.
+                Asks pass this computer’s {skipNote.sizes} because{" "}
+                {skipNote.named.map((key, i) => (
+                  <Fragment key={key}>
+                    {i === 0 ? "" : i === skipNote.named.length - 1 && !skipNote.more ? " and " : ", "}
+                    <span className="hrq-key">{key}</span>
+                  </Fragment>
+                ))}
+                {skipNote.more ? ` and ${skipNote.more} more` : ""} skipped the wait.
               </p>
             )}
             {nowAsk}

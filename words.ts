@@ -475,23 +475,22 @@ export function waitReason(run: Run): string {
     : ahead > 1 ? `${ahead} runs were ahead when this run joined.` : "No wait reason is available.";
 }
 
-/** What is worth knowing about one run, in the order to read it. */
 /** The mark's hover title and the full list's words for a run that started by skipping the wait. */
 export const SKIPPED_WAIT_TITLE = "Started by skipping the wait";
 export const SKIPPED_WAIT_WORDS = "skipped the wait";
 
-/** Task keys as a sentence list: "A", "A and B", "A, B and C", then "A, B and 2 more". */
-export function keyList(keys: string[]): string {
-  if (keys.length <= 3) return keys.length < 2 ? keys.join("") : `${keys.slice(0, -1).join(", ")} and ${keys[keys.length - 1]}`;
-  return `${keys.slice(0, 2).join(", ")} and ${keys.length - 2} more`;
+/** The keys a sentence names: up to three, otherwise the first two and a count of the rest. */
+export function namedKeys(keys: string[]): { named: string[]; more: number } {
+  return keys.length <= 3 ? { named: keys, more: 0 } : { named: keys.slice(0, 2), more: keys.length - 2 };
 }
 
 /** Which of this computer's two sizes the running asks pass, and the runs that skipped the wait. Neither skipped: no note. */
-export function skipNoteParts(over: { cpu: boolean; memory: boolean }, keys: string[]): { sizes: string; keys: string } | null {
+export function skipNoteParts(over: { cpu: boolean; memory: boolean }, keys: string[]): { sizes: string; named: string[]; more: number } | null {
   if ((!over.cpu && !over.memory) || keys.length === 0) return null;
-  return { sizes: over.cpu && over.memory ? "processors and memory" : over.cpu ? "processors" : "memory", keys: keyList(keys) };
+  return { sizes: over.cpu && over.memory ? "processors and memory" : over.cpu ? "processors" : "memory", ...namedKeys(keys) };
 }
 
+/** What is worth knowing about one run, in the order to read it. */
 export function notes(run: Run): string[] {
   const out: string[] = [];
   if (run.exitedAt !== undefined) out.push("Its program ended, but others it started are still open and hold its place.");
