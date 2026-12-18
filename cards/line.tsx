@@ -25,6 +25,7 @@ import {
   NOTHING_RUNNING,
   NOTHING_WAITING,
   READING,
+  type MemoryRoom,
   type SurfaceDisplaySetting,
   type SurfaceName,
   UNREADABLE,
@@ -37,6 +38,7 @@ import {
   copySurfaceDisplay,
   gbValue,
   layersTotals,
+  memoryRoom,
   notes,
   round2,
   saveSurfaceDisplay,
@@ -48,15 +50,16 @@ import { type Target, taskRequests } from "./requests.ts";
 
 type Host = Pick<PanelProps, "invoke" | "reads" | "point">;
 
-function TaskBlock({ group, task, target, now, showName, host }: {
+function TaskBlock({ group, task, target, room, now, showName, host }: {
   group: Group;
   task?: TaskInfo;
   target?: Target;
+  room: MemoryRoom | null;
   now: number;
   showName: boolean;
   host: Host;
 }) {
-  const { button, review } = useAsk(target, host);
+  const { button, review } = useAsk(target, host, room);
   const closed = task?.status === "done" || task?.status === "dropped";
   return (
     <li className={group.runs[0].exitedAt === undefined ? "hrq-task" : "hrq-task hrq-ended"}>
@@ -126,6 +129,11 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
   const usageByRun = liveUsage?.runs ?? {};
   const historyByRun = liveUsage?.history ?? {};
   const nowAt = liveUsage?.at ?? readAt;
+  // The tables draw no memory bar, but a skip's cost counts what the running runs hold, as the block views do.
+  const room = useMemo(
+    () => memoryRoom(display.showEnded ? [...live, ...ended] : live, usageByRun, headerComputer),
+    [display.showEnded, live, ended, liveUsage, headerComputer],
+  );
   // Without per-run readings the rows hold requests alone, in the wide layout whatever the chosen style.
   const compact = supported && display.runDisplay === "compact";
 
@@ -218,13 +226,14 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
           group={group}
           task={tasks.get(group.taskId)}
           target={asks.get(group.taskId)}
+          room={room}
           now={now}
           showName={display.showNames}
           host={host}
         />
       ))}
     </ul>
-  ) : <Empty>{NOTHING_WAITING}</Empty>, [waiting, tasks, asks, now, display.showNames, display.showWaiting, host]);
+  ) : <Empty>{NOTHING_WAITING}</Empty>, [waiting, tasks, asks, room, now, display.showNames, display.showWaiting, host]);
 
   const displayRun = activeKey ? runsByKey.get(activeKey) : undefined;
   const columns = numberColumns(display.showEnded ? [...live, ...ended] : live, usageByRun);

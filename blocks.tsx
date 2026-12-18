@@ -83,13 +83,14 @@ function inLineText(run: Run): string {
     : `${age(wait)}, from ${clock(run.joined)}`;
 }
 
-function RunAsk({ target, host, canOpen, openTask }: {
+function RunAsk({ target, host, room, canOpen, openTask }: {
   target?: Target;
   host: Host;
+  room: MemoryRoom | null;
   canOpen: boolean;
   openTask: () => void;
 }) {
-  const { button, review } = useAsk(target, host);
+  const { button, review } = useAsk(target, host, room);
   return (
     <>
       {(canOpen || button) && (
@@ -283,6 +284,7 @@ export function RunDetails({ run, task, now, computer, room, usage, supported, p
           key={run.taskId}
           target={run.state === "waiting" && run.exitedAt === undefined ? target : undefined}
           host={askHost}
+          room={room ?? null}
           canOpen={canOpen}
           openTask={() => { if (canOpen && task) void point.openTask(task.id); }}
         />

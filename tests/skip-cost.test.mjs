@@ -85,3 +85,28 @@ test("the covered runs follow the picked choice: urgent covers none, both skips 
   const [single] = targets([task], [waits[0]]);
   assert.equal(skipCost(computer(4, 2), coveredWaits(single, "task"), "QA-12").rows[0].caption, "4 in use + 4 for QA-12");
 });
+
+// The captain's review choice: the box counts what the running runs hold plus other apps, as Memory now does, so a wait
+// that Memory now calls short is not called fitting by the box.
+const room = (heldGb, otherGb) => ({
+  totalBytes: 16 * GB, heldBytes: heldGb * GB, otherBytes: otherGb * GB, freeBytes: Math.max(0, 16 - heldGb - otherGb) * GB,
+});
+
+test("with the memory room the box counts what runs hold plus other apps, not what is in use", () => {
+  // 9.4 GB held by running runs whose use is only 7.6 GB, and 3.8 GB used by other apps.
+  const cost = skipCost(computer(11.4, 3), [run("d", 3, 4)], "QA-12", room(9.4, 3.8));
+  assert.equal(cost.verdict, "over");
+  assert.deepEqual(words(cost).slice(0, 1), [["Memory", "17.2 / 16 GB", "13.2 held or in use + 4 for QA-12", true]]);
+  const inUse = skipCost(computer(11.4, 3), [run("d", 3, 4)], "QA-12");
+  assert.equal(inUse.verdict, "fits", "memory in use alone leaves 4.6 GB, which is what the box said before");
+});
+
+test("with the memory room a covered ask that fits in what is free reads as fitting", () => {
+  const cost = skipCost(computer(11.4, 3), [run("e", 2, 2)], "QA-12", room(9.4, 3.8));
+  assert.equal(cost.verdict, "fits");
+  assert.deepEqual(words(cost).slice(0, 1), [["Memory", "15.2 / 16 GB", "13.2 held or in use + 2 for QA-12", false]]);
+});
+
+test("without the memory room the box keeps counting memory in use", () => {
+  assert.deepEqual(words(skipCost(computer(11.4, 7.8), waits, "QA-12", null)), words(skipCost(computer(11.4, 7.8), waits, "QA-12")));
+});

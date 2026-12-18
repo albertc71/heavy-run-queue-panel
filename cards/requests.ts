@@ -1,6 +1,6 @@
 import { type Run, byTask } from "../line.ts";
 import type { TaskInfo } from "../use-line.ts";
-import { type ComputerResources, gbValue, round2 } from "../words.ts";
+import { type ComputerResources, type MemoryRoom, gbValue, round2 } from "../words.ts";
 
 export type Choice = "urgent" | "version" | "task";
 export type Target = { task: TaskInfo; waits: Run[]; signature: string };
@@ -109,17 +109,24 @@ function costRow(
 /**
  * Memory and processors in use now plus the asks of the runs a choice covers, against this computer's size. Null when
  * no run is covered, as for Make this task urgent, where nothing is said, or the computer's size is unknown, where only the general warning can be said.
+ * With the memory room, memory counts what the running runs hold plus other apps, so the box and Memory now agree on
+ * what is free; without it (a reading is missing) it counts the computer's memory in use.
  */
-export function skipCost(computer: ComputerResources | null, covered: Run[], key: string): SkipCost | null {
+export function skipCost(
+  computer: ComputerResources | null,
+  covered: Run[],
+  key: string,
+  room: MemoryRoom | null = null,
+): SkipCost | null {
   if (!computer || !covered.length) return null;
   const memoryAsked = covered.reduce((sum, run) => sum + run.demand.memoryBytes, 0);
   const cpuAsked = covered.reduce((sum, run) => sum + run.demand.cpu, 0);
   const memory = costRow(
     "Memory",
-    computer.memoryUsedBytes === null ? null : gbValue(computer.memoryUsedBytes),
+    room ? gbValue(room.heldBytes + room.otherBytes) : computer.memoryUsedBytes === null ? null : gbValue(computer.memoryUsedBytes),
     gbValue(memoryAsked),
     gbValue(computer.memoryBytes),
-    { total: `${round2(gbValue(computer.memoryBytes))} GB`, use: "in use", key },
+    { total: `${round2(gbValue(computer.memoryBytes))} GB`, use: room ? "held or in use" : "in use", key },
   );
   const cpu = costRow("CPU", computer.cpuUsed, cpuAsked, computer.cpu, {
     total: String(round2(computer.cpu)), use: "busy", key,
