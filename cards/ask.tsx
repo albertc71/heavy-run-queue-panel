@@ -35,7 +35,7 @@ function CostBox({ cost }: { cost: SkipCost }) {
           <small className="hrq-cost-for">{row.caption}</small>
         </div>
       ))}
-      <div role="status" className={cost.verdict === "over" ? "hrq-risk" : "hrq-fits"}>
+      <div role="status" className={cost.verdict === "fits" ? "hrq-fits" : "hrq-risk"}>
         {cost.verdict === "over" ? OVER : cost.verdict === "fits" ? FITS : WARNING}
       </div>
     </div>

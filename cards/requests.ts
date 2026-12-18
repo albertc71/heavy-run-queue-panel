@@ -55,7 +55,7 @@ export function coveredWaits(target: Target, choice: Choice | null): Run[] {
   return choice === "version" || choice === "task" ? target.waits : [];
 }
 
-/** One bar of the cost box: shares of the bar's scale, which is the larger of the computer's size and the total. */
+/** One bar of the cost box: shares of the bar's scale, which is the larger of use plus asks and the computer's size. */
 export type CostRow = {
   label: "Memory" | "CPU";
   /** "17.4 / 16 GB": use plus asks, then the computer's size. */
@@ -108,7 +108,7 @@ function costRow(
 
 /**
  * Memory and processors in use now plus the asks of the runs a choice covers, against this computer's size. Null when
- * no run is covered or the computer's size is unknown, where only the general warning can be said.
+ * no run is covered, as for Make this task urgent, where nothing is said, or the computer's size is unknown, where only the general warning can be said.
  */
 export function skipCost(computer: ComputerResources | null, covered: Run[], key: string): SkipCost | null {
   if (!computer || !covered.length) return null;

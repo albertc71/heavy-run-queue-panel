@@ -105,6 +105,7 @@ try {
       where("unread memory in use is neither over nor fits"),
     );
     assert.equal(await frame.getByText("Fits in what is free now.").count(), 0, where("unread use never fits"));
+    assert.equal(await frame.locator(".hrq-cost .hrq-risk").innerText(), WARNING, where("the warning keeps its warning colour"));
     if (pictures) await frame.locator(".hrq-ask").screenshot({ path: join(pictures, `${id}-unread.png`) });
     // A computer reading that is not fresh leaves the old warning alone.
     await page.evaluate(() => window.setResources(11.4, 0.35, "stale"));
