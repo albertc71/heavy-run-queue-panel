@@ -179,8 +179,8 @@ try {
           const element = this.closest ? this : this.parentElement;
           const panel = element?.closest("article");
           if (!panel) return "page";
-          // The processors and memory bars draw the same blocks, so a bar's label tells them apart.
-          const bar = element.closest(".hrq-lane")?.querySelector(".hrq-lane-l")?.textContent;
+          // The processors and memory bars draw the same blocks, so a bar's label tells them apart (ignoring conditional " · cap").
+          const bar = element.closest(".hrq-lane")?.querySelector(".hrq-lane-l")?.textContent?.split(" · ")[0];
           return panel.id + " " + (element.matches(".hrq-tot-pair b") ? element.previousElementSibling.textContent
             : (bar ? bar + " " : "") + element.localName + "." + [...element.classList].join("."));
         }` });
@@ -263,10 +263,16 @@ try {
   }
 
   // The rail alone, then the full list opened beside it, closed and opened again.
+  // The Held unused key line is plain text (not layered) and its unused OS RAM figure changes with every reading, so it
+  // repaints "page" like Reserved does; hide .hrq-room-keys while verifying that only the layered bars/totals repaint.
   for (const waits of [50, 500]) {
     await page.evaluate((n) => lab.waits(n), waits);
     await page.evaluate(() => lab.draw("rail"));
     await page.waitForFunction((n) => document.querySelectorAll("#rail .hrq-wait-row").length === n, waits);
+    await settle();
+    const keyed = await repaintedBy(readings[sent++ % 2]);
+    assert.ok(keyed.names.includes("page"), `${waits} waiting: Held unused key line repaints page: ${keyed.names}`);
+    const hideKeys = await page.addStyleTag({ content: ".hrq-room-keys { display: none !important; }" });
     await settle();
     await expectTotalsOnly(rail, `${waits} waiting, rail only`);
     await expectWidthChange(rail, `${waits} waiting, rail only`);
@@ -281,6 +287,7 @@ try {
       await expectTotalsOnly(rail, `${waits} waiting, full list closed`);
       await expectWidthChange(rail, `${waits} waiting, full list closed`);
     }
+    await hideKeys.evaluate((style) => style.remove());
   }
 
   // Reserved room on: each bar's reserved block is one more layer that follows the reading like the free block. The key

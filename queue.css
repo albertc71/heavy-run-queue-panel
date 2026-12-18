@@ -234,15 +234,17 @@
 .hrq-sec-head { display: flex; align-items: baseline; gap: 6px; }
 .hrq-sec-order { font-size: var(--text-xs); color: var(--fg-3); }
 
-/* The third column holds the longest memory heading a computer prints. A Linux total is rarely a whole number of GB,
-   so a heading such as "100.52 GB free of 125.75 GB" runs to 27 mono characters, about 178px at 11px. */
+/* The third column holds the longest memory heading a computer prints (e.g. "100.52 GB free for runs" or fallback
+   "100.52 GB of 125.75 GB"). has-cap widens the label column only when the header hides computer capacity. */
 .hrq-lane { display: grid; grid-template-columns: 78px minmax(0, 1fr) 180px; align-items: center; gap: 8px; margin: 2px 0; }
+.hrq-lane.has-cap { grid-template-columns: 112px minmax(0, 1fr) 180px; }
 .hrq-lane-l, .hrq-lane-s { font-size: var(--text-xs); color: var(--fg-3); }
 .hrq-lane-s { font-family: var(--font-mono); text-align: end; white-space: nowrap; }
-.is-rail .hrq-lane { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 6px; }
+.is-rail .hrq-lane, .is-rail .hrq-lane.has-cap { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 6px; }
 .is-rail .hrq-lane .hrq-bar { grid-column: 1 / -1; grid-row: 2; }
 
 .hrq-bar {
+  position: relative;
   display: flex;
   gap: 2px;
   height: 24px;
@@ -252,8 +254,20 @@
   border: 1px solid var(--line-1);
   overflow: hidden;
 }
-.hrq-bar[data-wrap="true"] { flex-wrap: wrap; height: auto; min-height: 24px; }
-.hrq-bar[data-wrap="true"] .hrq-seg { height: 18px; flex-shrink: 0; }
+.hrq-bar[data-one-line="true"] { flex-wrap: nowrap; }
+.hrq-bar[data-one-line="true"] .hrq-seg,
+.hrq-bar[data-one-line="true"] .hrq-room { min-width: 3px; }
+.hrq-cap-mark {
+  position: absolute;
+  width: 2px;
+  height: 4px;
+  background: var(--fg-1);
+  transform: translateX(-50%);
+  pointer-events: none;
+  z-index: 2;
+}
+.hrq-cap-mark.top { top: 0; }
+.hrq-cap-mark.bottom { bottom: 0; }
 .hrq-seg {
   position: relative;
   flex: none;
@@ -678,7 +692,6 @@
 
 /* Room: the Room map's other-apps stripes and free gap on the processors and memory bars, and the waiting details' Memory now bar. */
 .hrq-room { display: flex; gap: 2px; height: 100%; min-width: 4px; }
-.hrq-bar[data-wrap="true"] .hrq-room { height: 18px; flex-shrink: 0; }
 .hrq-seg.other .hrq-seg-txt { padding: 0 2px; }
 /* "other" stands in for "other apps" in a block too narrow for it; blocks.tsx sets data-short after measuring. */
 .hrq-seg.other .hrq-seg-short, .hrq-seg.other[data-short="true"] .hrq-seg-txt:not(.hrq-seg-short) { display: none; }
@@ -706,11 +719,17 @@
 .hrq-seg-idle { position: absolute; top: 0; bottom: 0; right: 0; background: var(--bg-2); border-left: 1px dashed color-mix(in srgb, var(--accent) 55%, transparent); pointer-events: none; }
 /* Use past the ask: the block grows by an orange end that starts where the ask ended. */
 .hrq-seg-over { position: absolute; top: 0; bottom: 0; right: 0; background: color-mix(in srgb, var(--warn) 45%, var(--bg-2)); border-left: 1px solid var(--warn); pointer-events: none; }
-/* The key lines under the bars: why the hollow ends are free, and what is reserved. */
+/* The key lines under the bars: why the hollow ends are free, held memory unused, what is reserved, and capacity ticks. */
 .hrq-room-keys { display: flex; flex-direction: column; gap: 3px; margin: 4px 0 2px; color: var(--fg-2); }
-.hrq-idle-key, .hrq-reserved-key { display: flex; align-items: center; gap: 6px; }
-.hrq-idle-key i, .hrq-reserved-key i { flex: none; width: 14px; height: 10px; border-radius: 2px; }
+.hrq-idle-key, .hrq-held-key, .hrq-reserved-key, .hrq-cap-key { display: flex; align-items: center; gap: 6px; }
+.hrq-idle-key i, .hrq-held-key i, .hrq-reserved-key i, .hrq-cap-key i { flex: none; width: 14px; height: 10px; border-radius: 2px; }
 .hrq-idle-key i { background: var(--bg-2); border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); border-left-style: dashed; }
+.hrq-held-key i { background: var(--accent-dim); border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); }
+.hrq-cap-key i {
+  background:
+    linear-gradient(var(--fg-1), var(--fg-1)) center top / 2px 3px no-repeat,
+    linear-gradient(var(--fg-1), var(--fg-1)) center bottom / 2px 3px no-repeat;
+}
 .hrq-reserved-key i, .hrq-mem-bar i.reserved, .hrq-mem-key i.reserved { box-sizing: border-box; border: 1px dashed var(--fg-3); background: repeating-linear-gradient(45deg, transparent 0 2px, var(--line-2) 2px 3px); }
 .hrq-mem { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line-1); }
 .hrq-mem-h { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; color: var(--fg-3); font-size: var(--text-xs); }

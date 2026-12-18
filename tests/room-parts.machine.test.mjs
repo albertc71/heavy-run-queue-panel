@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { homeComputerResources, memoryRoom, processorRoom } from "../words.ts";
+import { homeComputerResources, memoryRoom, processorBlock, processorRoom, trimProcessorBlocks } from "../words.ts";
 
 // The rules, written before the check (HERQ-130, processors blocks as asks):
 //   1. No part of the processors bar or the memory bar is ever below zero.
@@ -12,6 +12,12 @@ import { homeComputerResources, memoryRoom, processorRoom } from "../words.ts";
 //      use less the runs' use. It is also the gap plus the part of the hollow ends that is free.
 //   4. The hollow ends are what the running runs asked for and do not use, whether or not any of it is free.
 //   5. Reserved room off draws and takes out nothing.
+//   6. (HERQ-149) ramUnusedBytes and heldUnusedBytes are never below zero; ramUnusedBytes is total minus memory in use,
+//      and heldUnusedBytes is held memory minus running runs' resident memory (clamped at zero).
+//   7. (HERQ-149) Trimming hollow idle ends on an overflowing processors bar never shrinks any run below its live use
+//      or grows it past its raw ask/use block. When live use plus other apps fit within capacity, trimmed blocks plus
+//      other apps sum to capacity without scaling ticks; when live use plus other apps exceed capacity, every hollow
+//      end trims to zero so the bar scales to live use plus other apps.
 //
 // Method: a property test with a fixed seed, not a proof or an exhaustive or bounded check. The inputs are real-number
 // readings (a computer's CPU and memory in use, each run's use and resident memory) that no finite bound lists, and the
@@ -136,19 +142,67 @@ test("the processors bar's parts never go below zero, add to the computer when t
   assert.ok(cappedReserve > 20, `${cappedReserve} readings with a reserve too big for the gap`);
 });
 
+test("trimmed processor blocks stay between live use and raw block, and fit capacity whenever live use plus other apps do", () => {
+  const random = mulberry32(SEED + 2);
+  let trimmedFit = 0;
+  let trimmedOver = 0;
+  let untouched = 0;
+  for (let index = 0; index < CASES; index++) {
+    const { runs, usage, computer } = generate(random);
+    const room = processorRoom(runs, usage, computer, true);
+    assert.ok(room, `case ${index}: every reading is here`);
+    const result = trimProcessorBlocks(runs, usage, room);
+    const label = `case ${index}`;
+    const rawSizes = runs.map((run) => processorBlock(run, usage[run.id]));
+    const uses = runs.map((run) => usage[run.id].cpu);
+    assert.equal(result.sizes.length, runs.length, `${label}: one size per run`);
+    for (let i = 0; i < runs.length; i++) {
+      assert.ok(result.sizes[i] >= uses[i] - 1e-9, `${label} run ${i}: ${result.sizes[i]} < use ${uses[i]}`);
+      assert.ok(result.sizes[i] <= rawSizes[i] + 1e-9, `${label} run ${i}: ${result.sizes[i]} > raw ${rawSizes[i]}`);
+    }
+    const rawSum = rawSizes.reduce((sum, value) => sum + value, 0);
+    const usedSum = uses.reduce((sum, value) => sum + value, 0);
+    if (rawSum + room.other <= room.total + 1e-9) {
+      untouched++;
+      assert.equal(result.trimmed, false, `${label}: fitting bar is not trimmed`);
+      assert.equal(result.overScale, false, `${label}: fitting bar does not scale past capacity`);
+      assert.equal(result.scale, room.total, `${label}: fitting bar keeps capacity scale`);
+    } else if (usedSum + room.other <= room.total + 1e-9) {
+      trimmedFit++;
+      assert.equal(result.trimmed, true, `${label}: hollow overflow trims`);
+      assert.equal(result.overScale, false, `${label}: hollow overflow fits capacity`);
+      assert.equal(result.scale, room.total, `${label}: hollow overflow keeps capacity scale`);
+      assert.ok(Math.abs(result.drawnSum + room.other - room.total) <= 1e-6, `${label}: trimmed sum + other != total`);
+    } else {
+      trimmedOver++;
+      assert.equal(result.overScale, true, `${label}: live overflow scales past capacity`);
+      assert.ok(Math.abs(result.drawnSum + room.other - result.scale) <= 1e-6, `${label}: scaled sum + other != scale`);
+      for (let i = 0; i < runs.length; i++) {
+        assert.ok(Math.abs(result.sizes[i] - uses[i]) <= 1e-6, `${label} run ${i}: live overflow trims hollow to zero`);
+      }
+    }
+  }
+  assert.ok(untouched > 1000 && trimmedFit > 200 && trimmedOver > 200, `${untouched} untouched, ${trimmedFit} trimmed-fit, ${trimmedOver} trimmed-over`);
+});
+
 test("the memory bar's parts never go below zero and add to the computer when the blocks fit", () => {
   const random = mulberry32(SEED + 1);
   let fitted = 0;
   let crowded = 0;
+  let heldUnusedCases = 0;
   for (let index = 0; index < CASES; index++) {
     const { runs, usage, computer } = generate(random);
+    const resident = runs.reduce((sum, run) => sum + usage[run.id].memoryBytes, 0);
     for (const reserveOn of [false, true]) {
       const room = memoryRoom(runs, usage, computer, reserveOn);
       assert.ok(room, `case ${index}: every reading is here`);
       const label = `case ${index} reserve ${reserveOn ? "on" : "off"}`;
-      for (const part of ["heldBytes", "otherBytes", "reserveBytes", "reservedBytes", "freeBytes"]) {
+      for (const part of ["heldBytes", "otherBytes", "reserveBytes", "reservedBytes", "freeBytes", "ramUnusedBytes", "heldUnusedBytes"]) {
         assert.ok(room[part] >= 0 && Number.isFinite(room[part]), `${label}: ${part} is ${room[part]}`);
       }
+      assert.ok(Math.abs(room.ramUnusedBytes - Math.max(0, computer.memoryBytes - computer.memoryUsedBytes)) < 1, `${label}: ramUnusedBytes`);
+      assert.ok(Math.abs(room.heldUnusedBytes - Math.max(0, room.heldBytes - resident)) < 1, `${label}: heldUnusedBytes`);
+      if (room.heldUnusedBytes > 0) heldUnusedCases++;
       assert.ok(room.reservedBytes <= room.reserveBytes, label);
       if (!reserveOn) assert.deepEqual([room.reserveBytes, room.reservedBytes], [0, 0], `${label}: off draws nothing`);
       if (room.heldBytes + room.otherBytes <= room.totalBytes) {
@@ -163,5 +217,5 @@ test("the memory bar's parts never go below zero and add to the computer when th
       }
     }
   }
-  assert.ok(fitted > CASES / 2 && crowded > 20, `${fitted} fitting and ${crowded} crowded readings`);
+  assert.ok(fitted > CASES / 2 && crowded > 20 && heldUnusedCases > CASES / 4, `${fitted} fitting, ${crowded} crowded, ${heldUnusedCases} held unused readings`);
 });

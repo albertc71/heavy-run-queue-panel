@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { blockParts, homeComputerResources, processorBlock, processorHeading, processorRoom } from "../words.ts";
+import { blockParts, homeComputerResources, processorBlock, processorHeading, processorRoom, trimProcessorBlocks } from "../words.ts";
 
 // HERQ-114 processor-room: the Room map's processors bar splits what no run uses into other apps and free, and free is the
 // idle processors because Infinitary's line counts idle processors rather than asks.
@@ -41,7 +41,7 @@ test("with the sample readings 4.2 of 12 processors are free: a 3.3 gap after th
   assert.deepEqual(room, {
     total: 12, runsUsed: 5.7, runsHeld: 6.6, other: 2.1, hollow: 0.9, hollowFree: 0.9, reserve: 0, reserved: 0, gap: 3.3, free: 4.2,
   });
-  assert.equal(processorHeading(room), "4.2 free of 12");
+  assert.equal(processorHeading(room), "4.2 free for runs");
 });
 
 test("a block is the run's ask, or its use when larger, and an ended run's block is its use", () => {
@@ -109,7 +109,7 @@ test("with Reserved room on, a fifth of the 4.2 idle processors, 0.84, is kept b
   assert.deepEqual(room, {
     total: 12, runsUsed: 5.7, runsHeld: 6.6, other: 2.1, hollow: 0.9, hollowFree: 0.9, reserve: 0.84, reserved: 0.84, gap: 2.46, free: 3.36,
   });
-  assert.equal(processorHeading(room), "3.36 free of 12");
+  assert.equal(processorHeading(room), "3.36 free for runs");
 });
 
 test("the reserve drawn is never more than the gap, but free still takes the whole reserve out", () => {
@@ -158,4 +158,40 @@ test("DOC-2's 2.5 in use past its ask of 2 is an orange end from 80% and no holl
 test("a memory block keeps its unused part solid, and still grows an orange end past its ask", () => {
   assert.deepEqual(blockParts(6, 4.5, 6, false), { usePct: 75, hollowFrom: null, overFrom: null });
   assert.deepEqual(blockParts(3, 3.6, 3.6, false), { usePct: 100, hollowFrom: null, overFrom: (3 / 3.6) * 100 });
+});
+
+// HERQ-149 cpu_bar=trim: excess hollow ends trim proportionally to stay at capacity; live overflow scales past it.
+test("trimProcessorBlocks trims only hollow idle ends on overflow and keeps exact 20 scale when live use fits", () => {
+  const five = [run("a", 2), run("b", 5), run("c", 2.2), run("d", 1.8), run("e", 3.4)];
+  const fiveUse = { a: reading(0.24), b: reading(0.2), c: reading(3.2), d: reading(0.4), e: reading(1.9) };
+  // 11.55 / 20 used (idle 8.45 = 0.4225)
+  const computer = { cpu: 20, memoryBytes: 31 * 2 ** 30, cpuUsed: 11.55, memoryUsedBytes: 23.9 * 2 ** 30 };
+  const room = processorRoom(five, fiveUse, computer, true);
+  const trimmed = trimProcessorBlocks(five, fiveUse, room);
+  assert.equal(trimmed.overScale, false);
+  assert.equal(trimmed.scale, 20);
+  assert.equal(trimmed.trimmed, true);
+  assert.ok(Math.abs(trimmed.drawnSum + room.other - 20) < 1e-9);
+  // Run c is over its ask (hollow 0), so its block stays at exact live use 3.2.
+  assert.equal(trimmed.sizes[2], 3.2);
+  // Every trimmed block stays at or above live use and at or below raw ask/use.
+  const uses = [0.24, 0.2, 3.2, 0.4, 1.9];
+  const raws = [2, 5, 3.2, 1.8, 3.4];
+  for (let i = 0; i < five.length; i++) {
+    assert.ok(trimmed.sizes[i] >= uses[i] - 1e-9 && trimmed.sizes[i] <= raws[i] + 1e-9);
+  }
+});
+
+test("trimProcessorBlocks trims hollow ends to zero and scales past capacity when live use plus other exceed it", () => {
+  const five = [run("a", 2), run("b", 5), run("c", 2.2), run("d", 1.8), run("e", 3.4)];
+  const fiveUse = { a: reading(3.0), b: reading(4.0), c: reading(5.5), d: reading(3.5), e: reading(5.5) };
+  const computer = { cpu: 20, memoryBytes: 31 * 2 ** 30, cpuUsed: 20, memoryUsedBytes: 23.9 * 2 ** 30 };
+  const room = processorRoom(five, fiveUse, computer, true);
+  const trimmed = trimProcessorBlocks(five, fiveUse, room);
+  assert.equal(trimmed.overScale, true);
+  assert.equal(trimmed.trimmed, true);
+  assert.equal(trimmed.scale, 21.5);
+  assert.deepEqual(trimmed.sizes, [3.0, 4.0, 5.5, 3.5, 5.5]);
+  // A block trimmed all the way down to live use draws no zero-width hollow end.
+  assert.deepEqual(blockParts(5, 4.0, trimmed.sizes[1], true), { usePct: 100, hollowFrom: null, overFrom: null });
 });

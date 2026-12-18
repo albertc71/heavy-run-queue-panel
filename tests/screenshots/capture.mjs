@@ -112,7 +112,7 @@ try {
   // of it and asked for 6, 3 and 1 GB. The third run's program ended, so it holds only the 0.4 GB it still uses:
   // other apps are 3.8 GB, 9.4 GB are held and 2.8 GB are free. A waiting run that asks for 4 GB is 1.2 GB short;
   // one that asks for 2 GB fits.
-  async function memoryBar(frame, name, { heading, other, free, wrapped = false }) {
+  async function memoryBar(frame, name, { heading, other, free, ticks = false }) {
     const lanes = frame.locator(".hrq-lane");
     assert.equal(await lanes.nth(1).locator(".hrq-lane-s").innerText(), heading, `${name} memory heading`);
     const bar = lanes.nth(1).locator(".hrq-bar");
@@ -136,8 +136,10 @@ try {
       }));
       assert.ok(Math.abs(fill - inner) <= 1, `${name} ended use line ${fill}px of a ${inner}px block`);
     }
-    assert.equal(await bar.evaluate((el) => el.dataset.wrap ?? "none"), wrapped ? "true" : "none", `${name} bar wrap`);
-    assert.equal(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth + 1 || el.dataset.wrap === "true"), true);
+    assert.equal(await bar.evaluate((el) => el.dataset.oneLine ?? "none"), "true", `${name} bar one line`);
+    assert.equal(await bar.evaluate((el) => el.dataset.wrap ?? "none"), "none", `${name} bar never wraps`);
+    assert.equal(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), true, `${name} bar fits without scrolling`);
+    assert.equal(await bar.locator(".hrq-cap-mark").count(), ticks ? 2 : 0, `${name} bar capacity ticks`);
   }
 
   // HERQ-114 processor-room, HERQ-130 processor-asks. The same computer has 12 processors with 7.8 in use; the runs use 3.1,
@@ -243,10 +245,12 @@ try {
       const box = await frame.locator(".hrq-room-keys").boundingBox();
       const area = await frame.boundingBox();
       assert.ok(box.x >= area.x - 0.5 && box.x + box.width <= area.x + area.width + 0.5, `${name} key lines inside the surface`);
-      // The rail's short line fits one line of its own, and the lines are evenly spaced.
+      // Each line stays on one line of its own, and the lines are spaced evenly.
       const rows = await keys.evaluateAll((els) => els.map((el) => { const r = el.getBoundingClientRect(); return [r.top, r.height]; }));
       for (const [, height] of rows) assert.ok(height < 36, `${name} a key line wraps to ${height}px`);
-      if (rows.length === 2) assert.ok(Math.abs((rows[1][0] - rows[0][0] - rows[0][1]) - 3) <= 1, `${name} key lines are spaced evenly`);
+      for (let i = 1; i < rows.length; i++) {
+        assert.ok(Math.abs((rows[i][0] - rows[i - 1][0] - rows[i - 1][1]) - 3) <= 1, `${name} key lines are spaced evenly`);
+      }
     }
   }
 
@@ -298,13 +302,20 @@ try {
       await capture(frame, `${id}-${view}`);
       if (view === "room") {
         // The rail has no room for "other apps" in the processors bar's 2.1-processor block, and the list has.
-        await processorBar(frame, `${id}-room`, { heading: "4.2 free of 12", other: "2.1", free: "4.2", gap: "3.3", hollow: "0.9", label: id === "rail" ? "other" : "other apps" });
-        await memoryBar(frame, `${id}-room`, { heading: "2.8 GB free of 16 GB", other: "3.8", free: "2.8" });
+        await processorBar(frame, `${id}-room`, { heading: "4.2 free for runs", other: "2.1", free: "4.2", gap: "3.3", hollow: "0.9", label: id === "rail" ? "other" : "other apps" });
+        await memoryBar(frame, `${id}-room`, { heading: "2.8 GB free for runs", other: "3.8", free: "2.8" });
+        assert.deepEqual(await frame.locator(".hrq-lane-l").allInnerTexts(), ["processors", "memory"], `${id}-room plain lane labels under This computer`);
         await processorDetails(frame, `${id}-room`, { other: "2.1", free: "4.2", hollow: "0.9" });
         await idleHover(frame, `${id}-room`);
-        await keyLines(frame, `${id}-room`, [id === "rail"
-          ? "Hollow: 0.9 asked but idle, free to Infinitary"
-          : "Hollow ends: 0.9 processors asked for but idle. Infinitary counts processors from use, so it counts these as free."]);
+        await keyLines(frame, `${id}-room`, id === "rail"
+          ? [
+            "Hollow: 0.9 asked but idle, free to Infinitary",
+            "Held unused: 1.8 GB · 4.6 GB RAM unused",
+          ]
+          : [
+            "Hollow ends: 0.9 processors asked for but idle. Infinitary counts processors from use, so it counts these as free.",
+            "Held memory: 1.8 GB asked but unused (4.6 GB unused on this computer). Runs hold their whole ask, so it is not free.",
+          ]);
       }
       // Only the block views open details of a waiting run; the tables list it with its request beside it.
       if (view !== "table") await memoryNowBoth(frame, `${id}-${view}`);
@@ -417,7 +428,9 @@ try {
   const crowded = await variant({ memoryUsedGb: 15.75 });
   for (const [id, frame] of [["rail", crowded.locator("#rail")], ["list", crowded.locator("#list")]]) {
     await frame.locator(".hrq-seg.other").first().waitFor();
-    await memoryBar(frame, `crowded ${id}`, { heading: "0 GB free of 16 GB", other: "8.15", free: null, wrapped: true });
+    await memoryBar(frame, `crowded ${id}`, { heading: "0 GB free for runs", other: "8.15", free: null, ticks: true });
+    await frame.locator(".hrq-lane").nth(1).locator(".hrq-seg.other").hover();
+    await frame.page().mouse.move(0, 0);
     await frame.getByRole("button", { name: /^QA-12\..*Waiting for/ }).first().click();
     const mem = frame.getByRole("dialog").locator(".hrq-mem");
     await mem.waitFor();
@@ -426,21 +439,20 @@ try {
     await crowded.keyboard.press("Escape");
   }
 
-  // A total that is not a whole number of GB prints two decimals on both sides of "free of", the longest heading; it
-  // must stay inside the lane's last column whatever the free figure's width.
+  // A total that is not a whole number of GB prints two decimals on "free for runs"; it must stay inside the lane's last column.
   const odd = await variant({ totalGb: 15.38 });
   for (const [id, frame] of [["rail", odd.locator("#rail")], ["list", odd.locator("#list")]]) {
     await frame.locator(".hrq-seg.other").first().waitFor();
     const lane = frame.locator(".hrq-lane").nth(1);
     const summary = lane.locator(".hrq-lane-s");
-    assert.equal(await summary.innerText(), "2.18 GB free of 15.38 GB", `odd ${id} heading`);
+    assert.equal(await summary.innerText(), "2.18 GB free for runs", `odd ${id} heading`);
     const fits = () => summary.evaluate((el) => {
       const own = el.getBoundingClientRect();
       const box = el.parentElement.getBoundingClientRect();
       return el.scrollWidth <= el.clientWidth && own.right <= box.right + 0.5 && own.left >= box.left - 0.5;
     });
     assert.ok(await fits(), `odd ${id} heading fits its column`);
-    await summary.evaluate((el) => { el.textContent = "10.52 GB free of 15.38 GB"; });
+    await summary.evaluate((el) => { el.textContent = "100.52 GB free for runs"; });
     assert.ok(await fits(), `odd ${id} longest heading fits its column`);
   }
 
@@ -453,8 +465,8 @@ try {
   for (const [id, frame] of [["rail", hiding.locator("#rail")], ["list", hiding.locator("#list")]]) {
     await frame.getByRole("button", { name: /^UI-5\./ }).first().waitFor({ state: "detached" });
     // The 0.1 processors the ended run still uses move into other apps; free is the same.
-    await processorBar(frame, `ended hidden ${id}`, { heading: "4.2 free of 12", other: "2.2", free: "4.2", gap: "3.3", hollow: "0.9", label: id === "rail" ? "other" : "other apps", widths: false });
-    await memoryBar(frame, `ended hidden ${id}`, { heading: "2.8 GB free of 16 GB", other: "4.2", free: "2.8" });
+    await processorBar(frame, `ended hidden ${id}`, { heading: "4.2 free for runs", other: "2.2", free: "4.2", gap: "3.3", hollow: "0.9", label: id === "rail" ? "other" : "other apps", widths: false });
+    await memoryBar(frame, `ended hidden ${id}`, { heading: "2.8 GB free for runs", other: "4.2", free: "2.8" });
     assert.equal(await frame.getByRole("button", { name: /^UI-5\./ }).count(), 0, `${id} hides the ended run`);
     await frame.getByRole("button", { name: /^QA-12\..*Waiting for/ }).first().click();
     const mem = frame.getByRole("dialog").locator(".hrq-mem");
@@ -468,7 +480,7 @@ try {
   const roomy = await variant({ skippedWait: true, skippedAsk: 4, memoryUsedGb: 15.75 });
   for (const [id, frame] of [["rail", roomy.locator("#rail")], ["list", roomy.locator("#list")]]) {
     await frame.locator(".hrq-seg.other").first().waitFor();
-    assert.equal(await frame.locator(".hrq-lane").nth(1).locator(".hrq-lane-s").innerText(), "0 GB free of 16 GB", `${id} nothing is free`);
+    assert.equal(await frame.locator(".hrq-lane").nth(1).locator(".hrq-lane-s").innerText(), "0 GB free for runs", `${id} nothing is free`);
     assert.equal(await frame.locator(".hrq-skip-note").count(), 0, `${id} skip note stays out when only other apps fill memory`);
   }
 
@@ -510,7 +522,7 @@ try {
     for (const [id, frame] of [["rail", partial.locator("#rail")], ["list", partial.locator("#list")]]) {
       await frame.locator(".hrq-seg.other").first().waitFor();
       await processorFallback(frame, `no ${what} ${id}`);
-      await memoryBar(frame, `no ${what} ${id}`, { heading: "2.8 GB free of 16 GB", other: "3.8", free: "2.8" });
+      await memoryBar(frame, `no ${what} ${id}`, { heading: "2.8 GB free for runs", other: "3.8", free: "2.8" });
     }
     assert.equal(
       await guideOf(partial.locator("#list")),
@@ -529,7 +541,7 @@ try {
   for (const [id, frame] of [["rail", sliver.locator("#rail")], ["list", sliver.locator("#list")]]) {
     await frame.locator(".hrq-seg.other").first().waitFor();
     const other = frame.locator(".hrq-lane").nth(0).locator(".hrq-seg.other");
-    assert.equal(await frame.locator(".hrq-lane").nth(0).locator(".hrq-lane-s").innerText(), "6 free of 12", id);
+    assert.equal(await frame.locator(".hrq-lane").nth(0).locator(".hrq-lane-s").innerText(), "6 free for runs", id);
     assert.equal(await other.evaluate((el) => el.dataset.mute ?? "none"), "true", `${id} no label fits a 0.3 block`);
     assert.equal(await other.evaluate((el) => getComputedStyle(el).color === "rgba(0, 0, 0, 0)"), true, `${id} the label is not drawn`);
     // The block still names itself to a screen reader and on hover.

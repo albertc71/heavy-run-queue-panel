@@ -43,6 +43,7 @@ import {
   size,
   skipNoteParts,
   SKIPPED_WAIT_TITLE,
+  trimProcessorBlocks,
   waitReason,
   wholePercent,
 } from "./words.ts";
@@ -73,6 +74,8 @@ type DrawnRoom = {
   reservedAria: string;
   /** What a run's block measures, which also sets how much of the block the use line fills. */
   sizeOf: (run: Run, usage: RunUsage | undefined) => number;
+  /** Capacity shown beside the lane label when the header hides computer totals. */
+  capLabel: string;
 };
 
 /** How the Room map's blocks read, on the guide above the bars. */
@@ -516,7 +519,7 @@ function RoomDetails({ kind, memory, processors, pinned }: {
             ? `${cpu ? "Processors" : "Memory"} in use on this computer beyond what the running heavy runs use.`
             : cpu
               ? `Idle processors: the gap after the blocks${hollowInFree(processors)}. Infinitary counts processors from use, so it counts ${processors && processors.hollow > processors.hollowFree ? "the idle ones" : "these"} as free.${processors && processors.reserve > 0 ? " The reserve is already taken out." : ""} It starts runs from these, keeping a share back, and also checks memory and the line’s order, so a waiting run may still wait.`
-              : `What is left after what the running runs hold and other apps${memory && memory.reserveBytes > 0 ? " and the reserved block" : ""}. A run holds its request, or its use when larger, or only its use once its program ended. Infinitary also ${memory && memory.reserveBytes > 0 ? "" : "keeps a safety margin, "}checks processors and starts runs in line order, so a waiting run may still wait.`}
+              : `What is left after what the running runs hold and other apps${memory && memory.reserveBytes > 0 ? " and the reserved block" : ""}. A run holds its request, or its use when larger, or only its use once its program ended.${memory && memory.heldUnusedBytes > 0 ? ` Running runs hold ${memoryLabel(memory.heldUnusedBytes)} more than they use right now, so ${memoryLabel(memory.ramUnusedBytes)} is unused on this computer even when less is free for new runs.` : ""} Infinitary also ${memory && memory.reserveBytes > 0 ? "" : "keeps a safety margin, "}checks processors and starts runs in line order, so a waiting run may still wait.`}
       </p>
       {!pinned && <p className="hrq-tip-nt">Click to keep this open.</p>}
     </>
@@ -825,36 +828,68 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   const cpuAsks = useMemo(() => barSegments(running, "cpu", cpu), [running, cpu]);
   const withReserved = display.showReserved;
   // As the memory bar, the processors bar draws each run's ask, or its use when larger, once every reading is here, and
-  // counts the idle part of an ask as free only as far as the computer is idle. Otherwise it keeps the asks and the block of processors nobody asked for.
+  // counts the idle part of an ask as free only as far as the computer is idle. When asks plus other apps exceed capacity,
+  // trim only excess hollow idle ends so the bar stays at capacity on one line; scale past capacity with edge ticks only
+  // if live use plus other apps exceed capacity.
   const cpuRoom = useMemo(() => processorRoom(running, usageByRun, computer, withReserved), [running, liveUsage, computer, withReserved]);
+  const cpuTrim = useMemo(
+    () => (cpuRoom ? trimProcessorBlocks(running, usageByRun, cpuRoom) : null),
+    [running, liveUsage, cpuRoom],
+  );
   const cpuRunning = useMemo(() => {
-    if (!cpuRoom) return cpuAsks;
-    const layout = barSegments(running, "cpu", cpu, (run) => processorBlock(run, run.id ? usageByRun[run.id] : undefined));
-    return { ...layout, overflows: layout.totalAsked + cpuRoom.other > layout.scale };
-  }, [running, cpu, cpuRoom, cpuAsks, liveUsage]);
+    if (!cpuRoom || !cpuTrim) {
+      if (!cpuAsks.overflows) return { ...cpuAsks, capFraction: null as number | null };
+      const capFraction = cpuAsks.totalAsked > 0 && cpu ? cpu / cpuAsks.totalAsked : null;
+      return {
+        ...cpuAsks,
+        scale: cpuAsks.totalAsked,
+        segments: cpuAsks.segments.map((seg) => ({ ...seg, fraction: cpuAsks.totalAsked > 0 ? seg.asked / cpuAsks.totalAsked : 0 })),
+        capFraction,
+      };
+    }
+    const sizeByRun = new Map(running.map((run, index) => [run, cpuTrim.sizes[index]]));
+    const layout = barSegments(running, "cpu", cpuTrim.scale, (run) => sizeByRun.get(run) ?? processorBlock(run, run.id ? usageByRun[run.id] : undefined));
+    return {
+      ...layout,
+      overflows: cpuTrim.overScale,
+      capFraction: cpuTrim.overScale && cpuTrim.scale > 0 ? cpuRoom.total / cpuTrim.scale : null,
+    };
+  }, [running, cpu, cpuRoom, cpuTrim, cpuAsks, liveUsage]);
   // What the bar and the waiting details draw is the runs this surface shows as running: a hidden ended run's memory
   // then counts among other apps, as the bar has no block to show it as.
   const room = useMemo(() => memoryRoom(running, usageByRun, computer, withReserved), [running, liveUsage, computer, withReserved]);
   const memRunning = useMemo(() => {
-    if (!room) return barSegments(running, "memoryBytes", memory);
+    if (!room) {
+      const layout = barSegments(running, "memoryBytes", memory);
+      if (!layout.overflows) return { ...layout, capFraction: null as number | null };
+      return {
+        ...layout,
+        scale: layout.totalAsked,
+        segments: layout.segments.map((seg) => ({ ...seg, fraction: layout.totalAsked > 0 ? seg.asked / layout.totalAsked : 0 })),
+        capFraction: memory && layout.totalAsked > 0 ? memory / layout.totalAsked : null,
+      };
+    }
     // A run that resides in more than it asked for takes that much room, so its block grows and the bar still adds up.
     const layout = barSegments(running, "memoryBytes", memory, (run) => footprintBytes(run, run.id ? usageByRun[run.id] : undefined));
-    return { ...layout, overflows: layout.totalAsked + room.otherBytes > layout.scale };
+    const overScale = layout.totalAsked + room.otherBytes > room.totalBytes;
+    const scale = overScale ? layout.totalAsked + room.otherBytes : room.totalBytes;
+    return {
+      ...layout,
+      scale,
+      overflows: overScale,
+      segments: layout.segments.map((seg) => ({ ...seg, fraction: scale > 0 ? seg.asked / scale : 0 })),
+      capFraction: overScale && scale > 0 ? room.totalBytes / scale : null,
+    };
   }, [running, memory, room, liveUsage]);
   const hasCpuRest = mode === "room" && running.length > 0 && !cpuRoom && cpuRunning.scaledToCapacity && cpuRunning.totalAsked < cpuRunning.scale;
   const hasMemRest = mode === "room" && running.length > 0 && !room && memRunning.scaledToCapacity && memRunning.totalAsked < memRunning.scale;
 
-  // Wrap overflowing Room map bars (including padding/gaps at narrow rail widths) and mute labels that don't fit.
+  // Both Room map bars always stay on one line; mute segment labels that don't fit (and shorten "other apps" to "other").
   useLayoutEffect(() => {
     const area = areaRef.current;
     if (!area || mode !== "room") return;
     const fitBars = () => {
       area.querySelectorAll<HTMLElement>(".hrq-bar").forEach((bar) => {
-        const overflows = bar.dataset.overflows === "true";
-        delete bar.dataset.wrap;
-        if (overflows || bar.scrollWidth > bar.clientWidth + 1) {
-          bar.dataset.wrap = "true";
-        }
         bar.querySelectorAll<HTMLElement>(".hrq-seg[data-block-key]").forEach((seg) => {
           // The other-apps block holds a short label too, "other", for when "other apps" is the wider one.
           delete seg.dataset.short;
@@ -1009,11 +1044,18 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
 
   const roomLanes = useMemo(() => {
     if (mode !== "room" || !running.length) return null;
-    const lane = (label: string, layout: ReturnType<typeof barSegments>, field: RestKind, hasRemainder: boolean, roomShown?: DrawnRoom | null) => {
+    const showCap = display.totalScope !== "computer";
+    const lane = (
+      label: string,
+      layout: ReturnType<typeof barSegments> & { capFraction: number | null },
+      field: RestKind,
+      hasRemainder: boolean,
+      roomShown?: DrawnRoom | null,
+    ) => {
       const summary = roomShown ? roomShown.heading : layout.scaledToCapacity
         ? field === "cpu"
-          ? `${round2(layout.totalAsked)} of ${round2(layout.scale)}`
-          : `${memoryLabel(layout.totalAsked)} of ${memoryLabel(layout.scale)}`
+          ? `${round2(layout.totalAsked)} of ${round2(cpu ?? layout.scale)}`
+          : `${memoryLabel(layout.totalAsked)} of ${memoryLabel(memory ?? layout.scale)}`
         : field === "cpu"
           ? `${round2(layout.totalAsked)} asked`
           : `${memoryLabel(layout.totalAsked)} asked`;
@@ -1024,21 +1066,23 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       // The three parts share the room box by weights that add to one. Flex grows a row only by the share its weights
       // add up to, so weights that sum to less (a fraction of a processor) would leave part of the box blank.
       const roomSum = roomShown ? roomShown.other + roomShown.free + roomShown.reserved : 0;
+      const hasCap = showCap && !!roomShown;
+      const capLeft = layout.capFraction !== null ? `calc(2px + (100% - 4px) * ${layout.capFraction})` : null;
       return (
-        <div className="hrq-lane" key={`${label}-${field}`}>
-          <span className="hrq-lane-l">{label}</span>
-          <div className="hrq-bar" data-overflows={layout.overflows ? "true" : undefined}>
+        <div className={`hrq-lane${hasCap ? " has-cap" : ""}`} key={`${label}-${field}`}>
+          <span className="hrq-lane-l">{hasCap ? `${label} · ${roomShown!.capLabel}` : label}</span>
+          <div className="hrq-bar" data-one-line="true" data-overflows={layout.overflows ? "true" : undefined}>
             {layout.segments.map(({ run, fraction }) => {
               const blockKey = keysByRun.get(run)!;
               const task = tasks.get(run.taskId);
               const endedRun = run.exitedAt !== undefined;
               const lit = activeKey === blockKey;
-              const pct = Math.min(100, Math.max(0, fraction * 100));
+              const weight = Math.max(0, fraction);
               const usage = usageFor(run);
               const used = field === "cpu" ? usage?.cpu ?? null : usage?.memoryBytes ?? null;
               const asked = field === "cpu" ? run.demand.cpu : run.demand.memoryBytes;
-              // A block drawn from room is sized by what its run takes, so the line fills an ended run's block, which
-              // is all use, instead of covering its share of the ask.
+              // A block drawn from room is sized by what its run takes (trimmed on CPU hollow overflow), so the line fills
+              // an ended run's block, which is all use, instead of covering its share of the ask.
               const size = roomShown ? roomShown.sizeOf(run, usage) : asked;
               const fillPct = used !== null && size > 0 ? Math.min(100, Math.max(0, (used / size) * 100)) : 0;
               const fillCls = used === null ? "hrq-seg-fill gap" : used > asked ? "hrq-seg-fill excess" : "hrq-seg-fill";
@@ -1060,7 +1104,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
                   key={blockKey}
                   type="button"
                   className={cls}
-                  style={{ width: `${Math.round(pct * 10) / 10}%`, flexShrink: layout.overflows ? 0 : 1 }}
+                  style={{ flex: `${weight} 1 0` }}
                   aria-label={runAriaLabel(run, task, now, usage, supported)}
                   {...blockHandlers(blockKey)}
                 >
@@ -1075,10 +1119,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
               <button
                 type="button"
                 className={`hrq-seg rest${activeKey === restKey ? " lit" : ""}`}
-                style={{
-                  width: `${Math.round(Math.max(0, ((layout.scale - layout.totalAsked) / layout.scale) * 100) * 10) / 10}%`,
-                  flexShrink: layout.overflows ? 0 : 1,
-                }}
+                style={{ flex: `${Math.max(0, (layout.scale - layout.totalAsked) / layout.scale)} 1 0` }}
                 aria-label={`Not asked for by running ${field === "cpu" ? "processors" : "memory"}`}
                 {...blockHandlers(restKey)}
               >
@@ -1091,10 +1132,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
               // its overflow, and every run block would paint again at each reading.
               <div
                 className="hrq-room"
-                style={{
-                  width: `${(roomSum / layout.scale) * 100}%`,
-                  flexShrink: layout.overflows ? 0 : 1,
-                }}
+                style={{ flex: `${Math.max(0, roomSum / layout.scale)} 1 0` }}
               >
                 {roomShown.other > 0 && (
                   <button
@@ -1136,12 +1174,19 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
                 )}
               </div>
             )}
+            {capLeft !== null && (
+              <>
+                <i className="hrq-cap-mark top" style={{ left: capLeft }} aria-hidden="true" />
+                <i className="hrq-cap-mark bottom" style={{ left: capLeft }} aria-hidden="true" />
+              </>
+            )}
           </div>
           <span className={`hrq-lane-s${layered ? " is-layered" : ""}`}>{summary}</span>
         </div>
       );
     };
 
+    const cpuSizeByRun = cpuTrim ? new Map(running.map((run, index) => [run, cpuTrim.sizes[index]])) : null;
     const cpuDrawn: DrawnRoom | null = cpuRoom && {
       other: cpuRoom.other,
       free: cpuRoom.gap,
@@ -1153,7 +1198,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       otherAria: `Other apps: ${processorsLabel(cpuRoom.other)} in use outside the running heavy runs`,
       freeAria: `Free processors: ${round2(cpuRoom.free)}${cpuRoom.hollowFree > 0 ? `, ${round2(cpuRoom.hollowFree)} of them asked for by running runs but idle` : ""}${cpuRoom.hollow > cpuRoom.hollowFree ? `; ${round2(cpuRoom.hollow - cpuRoom.hollowFree)} asked for but idle are not free now` : ""}`,
       reservedAria: `Reserved by Infinitary: ${processorsLabel(cpuRoom.reserve)}`,
-      sizeOf: processorBlock,
+      sizeOf: (run, usage) => cpuSizeByRun?.get(run) ?? processorBlock(run, usage),
+      capLabel: `${round2(cpuRoom.total)}`,
     };
     const memoryDrawn: DrawnRoom | null = room && {
       other: room.otherBytes,
@@ -1167,26 +1213,64 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       freeAria: `Free memory: ${memoryLabel(room.freeBytes)}`,
       reservedAria: `Reserved by Infinitary: ${memoryLabel(room.reserveBytes)}`,
       sizeOf: footprintBytes,
+      capLabel: memoryLabel(room.totalBytes),
     };
 
     return <>
       {lane("processors", cpuRunning, "cpu", hasCpuRest, cpuDrawn)}
       {lane("memory", memRunning, "memoryBytes", hasMemRest, memoryDrawn)}
     </>;
-  }, [mode, running, cpuRunning, memRunning, cpuRoom, room, layeredTotals, hasCpuRest, hasMemRest, keysByRun, tasks, now, liveUsage,
-    supported, activeKey, display.showGuide, blockHandlers, focus]);
+  }, [mode, running, cpu, memory, cpuRunning, memRunning, cpuRoom, cpuTrim, room, layeredTotals, hasCpuRest, hasMemRest, keysByRun, tasks, now, liveUsage,
+    supported, activeKey, display.showGuide, display.totalScope, blockHandlers, focus]);
 
-  // Says on the panel why free counts part of the asks, the question a reader asks first, and what is reserved. Drawn
-  // after the lanes, so a new reading changes its text, or removes a line, and never the bars above it.
+  // Says on the panel why free counts part of the asks, why held memory is not free for new runs, what is reserved,
+  // and what edge ticks mark when a bar scales past capacity. Drawn after the lanes, so a new reading changes its text,
+  // or removes a line, and never the bars above it.
   const hollowNow = cpuRoom?.hollow ?? 0;
   const hollowFreeNow = cpuRoom?.hollowFree ?? 0;
+  const heldUnusedNow = room?.heldUnusedBytes ?? 0;
+  const cpuReserveClipped = Boolean(cpuRoom && cpuRoom.reserve > 0 && cpuRoom.reserved < cpuRoom.reserve - 1e-9);
+  const memReserveClipped = Boolean(room && room.reserveBytes > 0 && room.reservedBytes < room.reserveBytes - 1);
+  const reserveClipped = cpuReserveClipped || memReserveClipped;
   const reservedKey = withReserved
     ? [
-      cpuRoom && cpuRoom.reserve > 0 ? processorsLabel(cpuRoom.reserve) : null,
-      room && room.reserveBytes > 0 ? memoryLabel(room.reserveBytes) : null,
+      cpuRoom && cpuRoom.reserve > 0
+        ? rail
+          ? reserveClipped
+            ? `${round2(cpuRoom.reserve)}${cpuReserveClipped ? ` (${round2(cpuRoom.reserved)} fits)` : " CPU"}`
+            : processorsLabel(cpuRoom.reserve)
+          : `${processorsLabel(cpuRoom.reserve)}${cpuReserveClipped ? ` (${round2(cpuRoom.reserved)} drawn)` : ""}`
+        : null,
+      room && room.reserveBytes > 0
+        ? rail
+          ? `${memoryLabel(room.reserveBytes)}${memReserveClipped ? ` (${gbValue(room.reservedBytes)} fits)` : ""}`
+          : `${memoryLabel(room.reserveBytes)}${memReserveClipped ? ` (${memoryLabel(room.reservedBytes)} drawn)` : ""}`
+        : null,
     ].filter(Boolean).join(", ")
     : "";
-  const roomKeys = mode === "room" && display.showGuide && (hollowNow > 0 || reservedKey) ? (
+  const cpuCapNote = cpuRunning.capFraction !== null
+    ? cpuRoom
+      ? rail
+        ? `Asks + other: ${round2(cpuRunning.scale)} · ticks mark ${round2(cpuRoom.total)}`
+        : `Running asks plus other apps reach ${round2(cpuRunning.scale)} (${round2(cpuRoom.runsUsed + cpuRoom.other)} used); the ticks mark ${round2(cpuRoom.total)}.`
+      : cpu
+        ? rail
+          ? `Asks: ${round2(cpuRunning.scale)} · ticks mark ${round2(cpu)}`
+          : `Running asks reach ${round2(cpuRunning.scale)}; the ticks mark ${round2(cpu)}.`
+        : ""
+    : "";
+  const memCapNote = memRunning.capFraction !== null
+    ? room
+      ? rail
+        ? `Asks + other: ${memoryLabel(memRunning.scale)} · ticks mark ${memoryLabel(room.totalBytes)}`
+        : `Promised asks plus other apps reach ${memoryLabel(memRunning.scale)} (${memoryLabel(room.totalBytes - room.ramUnusedBytes)} used); the ticks mark ${memoryLabel(room.totalBytes)}.`
+      : memory
+        ? rail
+          ? `Asks: ${memoryLabel(memRunning.scale)} · ticks mark ${memoryLabel(memory)}`
+          : `Running asks reach ${memoryLabel(memRunning.scale)}; the ticks mark ${memoryLabel(memory)}.`
+        : ""
+    : "";
+  const roomKeys = mode === "room" && display.showGuide && (hollowNow > 0 || heldUnusedNow > 0 || reservedKey || cpuCapNote || memCapNote) ? (
     <div className="hrq-note hrq-room-keys">
       {hollowNow > 0 && cpuRoom && (
         <span className="hrq-idle-key">
@@ -1200,10 +1284,30 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
               : `Hollow ends: ${processorsLabel(hollowNow)} asked for but idle. Infinitary counts processors from use, and ${hollowFreeNow > 0 ? `${round2(hollowFreeNow)} of these are` : "none of these is"} free now.`}
         </span>
       )}
+      {heldUnusedNow > 0 && room && (
+        <span className="hrq-held-key">
+          <i />
+          {rail
+            ? `Held unused: ${memoryLabel(heldUnusedNow)} · ${memoryLabel(room.ramUnusedBytes)} RAM unused`
+            : `Held memory: ${memoryLabel(heldUnusedNow)} asked but unused (${memoryLabel(room.ramUnusedBytes)} unused on this computer). Runs hold their whole ask, so it is not free.`}
+        </span>
+      )}
       {reservedKey && (
         <span className="hrq-reserved-key">
           <i />
-          Reserved by Infinitary: {reservedKey}
+          {rail && reserveClipped ? `Reserved: ${reservedKey}` : `Reserved by Infinitary: ${reservedKey}`}
+        </span>
+      )}
+      {cpuCapNote && (
+        <span className="hrq-cap-key">
+          <i />
+          {cpuCapNote}
+        </span>
+      )}
+      {memCapNote && (
+        <span className="hrq-cap-key">
+          <i />
+          {memCapNote}
         </span>
       )}
     </div>
