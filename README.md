@@ -147,9 +147,11 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
   says **More than this computer has** when either passes it, and says **Fits in what is free now** when both
   fit. Without a fresh reading of what is in use, it keeps the general warning. **Write the message**
   puts an editable request in the message box; nothing is sent until you send it. The panel checks the queue and task again before writing.
-- **Folded rail.** While the panel is folded on the rail, its header reads **M waiting · longest Xm · N running**,
-  as many whole parts as fit; hover it to read them all. **M waiting** turns strong once the longest wait passes
-  10 minutes, and **longest Xm** shows while any run waits. For two minutes after a run starts having waited at
+- **Folded rail.** While the panel is folded on the rail, its header reads **N run · M wait · longest Xm**,
+  as many whole parts as fit; hover it to read them all. The counts use short words so both fit beside the header's
+  buttons once the rail is 330 px wide, or 340 px with two-digit counts. The rail is a fifth of the window and at
+  least 300 px, so on a narrower rail the waiting count is left to hover. **M wait**
+  turns strong once the longest wait passes 10 minutes, and **longest Xm** shows while any run waits. For two minutes after a run starts having waited at
   least a minute, a line led by its task key, such as **started after waiting 13m**, comes first, and the running
   count (and a waiting count of zero) is left to hover so the line has room; a newer start replaces it. An
   unreadable queue says **Can't read runs**. Nothing changes while the panel is open.

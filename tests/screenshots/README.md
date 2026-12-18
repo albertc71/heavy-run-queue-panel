@@ -87,8 +87,11 @@ reading the computer. Pass a new folder name to keep a picture of each state.
 Run `node folded.mjs` from this directory to check what the panel says on its folded rail. It drives the real
 panel with a recording `rail.summarize` on a paused clock, and checks the counts, the longest wait, the strong
 waiting part after 10 minutes, the start line for two minutes, a newer start replacing it and the unreadable
-words. Pass a new directory to keep a picture of each state, drawn from the recorded parts by a stand-in for the
-host's header at a 300 px and a 335 px rail, with the host's whole-parts rule and estimated sizes. Set
+words. It draws the recorded parts in a stand-in for the host's collapsed header, laid out as the host lays it out
+beside the title and the list and collapse buttons, with the host's whole-parts rule, and fails when a 349 px rail
+does not draw the running and waiting counts whole side by side, two-digit counts included, or when the narrowest
+300 px rail does not lead with the running count. The stand-in's title face is a little wider than the host's, so
+its room errs small. Pass a new directory to keep a picture of each state. Set
 `BASELINE` to a copy of the panel from before a change to also check that the open panel draws the same HTML.
 
 Run `node finished.mjs` from this directory to check the **Finished runs** option in the same offline Chromium: it is off until
