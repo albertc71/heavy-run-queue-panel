@@ -33,9 +33,13 @@ async function bundle(panelRoot) {
         async set(key, value) { saved.set(key, value); for (const notify of listeners) notify(key); },
         subscribe(notify) { listeners.add(notify); return () => listeners.delete(notify); },
       };
+      const resources = new Set();
+      let used = 8 * GB;
+      const current = () => ({ computers: [{ computerId: null, reading: { status: "fresh", memoryUsedBytes: used,
+        observation: { cpu: { logicalCpus: 12, idleFraction: 0.5 }, memory: { totalBytes: 16 * GB } } } }] });
       const reads = {
         subscribe(name, args, receive) {
-          if (name === "computers.resources") args({ computers: [] });
+          if (name === "computers.resources") { resources.add(args); args(current()); return () => resources.delete(args); }
           if (name === "tasks.board") receive({ tasks });
           return () => {};
         },
@@ -55,6 +59,8 @@ async function bundle(panelRoot) {
         draw: (collapsed) => mount.render(<Panel {...props} rail={rail(collapsed)} />),
         line: (runs) => store.set(LINE_KEY, { at: Date.now(), runs }),
         unreadable: () => store.set(LINE_KEY, { at: Date.now(), unreadable: true }),
+        // A new computer reading redraws the panel, as it does every few seconds while runs exist.
+        read: () => { used += GB / 8; for (const receive of resources) receive(current()); },
         calls: () => calls.at(-1) ?? null,
         count: () => calls.length,
         html: () => body.innerHTML,
@@ -171,9 +177,24 @@ try {
   await runs(page, [["r1", "APP-7", "running", 90_000, 13 * MIN], ["r2", "DOC-2", "running", 10_000, 3 * MIN]]);
   await settle(page);
   assert.deepEqual((await said(page))[0], { line: "started after waiting 3m", lead: "DOC-2", tone: "ok" }, "a newer start replaces the older one");
+  await settle(page, 2 * MIN);
   await runs(page, [["r3", "WEB-3", "running", 5_000, 59_000]]);
   await settle(page);
   assert.deepEqual(await said(page), [{ text: "1 running" }, { text: "0 waiting" }], "a wait under a minute is no news");
+
+  // Folded: a run that starts after a wait and leaves the line within seconds keeps its line for the two minutes.
+  await page.evaluate(() => lab.line([]));
+  await settle(page);
+  await runs(page, [["r4", "DOC-2", "running", 5_000, 13 * MIN]]);
+  await settle(page);
+  assert.equal((await said(page))[0].line, "started after waiting 13m");
+  await page.evaluate(() => lab.line([]));
+  await settle(page, 20_000);
+  assert.deepEqual(await said(page), [{ line: "started after waiting 13m", lead: "DOC-2", tone: "ok" }, { text: "0 running" }, { text: "0 waiting" }],
+    "the line stays after its run left the line, with the task already off the board");
+  await strip(page, "folded-start-run-gone");
+  await settle(page, 95_000);
+  assert.equal(await said(page), null, "the summary clears when the line ends and nothing is left to say");
 
   // Folded: an unreadable reading and an empty line.
   await page.evaluate(() => lab.unreadable());
@@ -182,6 +203,19 @@ try {
   await strip(page, "folded-unreadable");
   assert.deepEqual(folded.errors, []);
   await page.close();
+
+  // Folded: a redraw after a change moment but before its timer fires must still read the change.
+  const race = await open(root, true);
+  await runs(race.page, [["w1", "QA-12", "waiting", 9 * MIN + 30_000]]);
+  await settle(race.page);
+  assert.equal((await said(race.page))[1].strong, undefined);
+  await race.page.clock.setFixedTime(new Date("2026-12-18T09:30:30.500Z"));
+  await race.page.evaluate(() => lab.read());
+  await settle(race.page);
+  assert.deepEqual(await said(race.page), [{ text: "0 running" }, { text: "1 waiting", strong: true }, { text: "longest 10m" }],
+    "a redraw at 10m00.5s says so before any timer fires");
+  assert.deepEqual(race.errors, []);
+  await race.page.close();
 
   // Open: the panel is the same as before the change, however the clock and the news move.
   if (process.env.BASELINE) {

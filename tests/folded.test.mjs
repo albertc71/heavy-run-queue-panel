@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { foldedSummary, nextChangeIn } from "../folded.ts";
+import { foldedSummary, keepStart, nextChangeIn } from "../folded.ts";
 
 const MIN = 60_000;
 const now = Date.parse("2026-12-18T09:30:00.000Z");
@@ -10,7 +10,7 @@ const started = (id, taskId, waited, ago) =>
   ({ id, taskId, state: "running", joined: now - ago - waited, admitted: now - ago, demand });
 const keys = { a: "APP-7", b: "QA-12", c: "DOC-2" };
 const keyOf = (id) => keys[id];
-const say = (runs, at = now) => foldedSummary(runs, at, keyOf);
+const say = (runs, at = now, kept) => foldedSummary(runs, at, keepStart(kept, runs, at), keyOf);
 
 // Ask: the folded rail says "N running", "M waiting" and "longest Xm" while any run waits.
 test("the folded rail counts running and waiting runs and the longest wait", () => {
@@ -44,7 +44,7 @@ test("a wait under a minute reads as under a minute", () => {
 
 // Ask: "Can't read runs" stays as it is.
 test("an unreadable reading says only that it cannot be read", () => {
-  assert.deepEqual(foldedSummary(null, now, keyOf), [{ text: "Can't read runs" }]);
+  assert.deepEqual(foldedSummary(null, now, undefined, keyOf), [{ text: "Can't read runs" }]);
 });
 
 // Ask: for two minutes after a run starts having waited at least a minute, a line first: task key as lead,
@@ -89,26 +89,46 @@ test("a task that cannot be named leads with the placeholder the rail rows use",
 // Ask: every part stays within 32 characters.
 test("every part stays within 32 characters and at most four parts are sent", () => {
   const long = "T".repeat(60) + "-1";
-  const runs = [started("r1", "long", 700 * 60 * MIN, 1_000), waiting("w", "a", 1234 * 60 * MIN),
+  const runs = [started("r1", "long", 700 * 60 * MIN + 59 * MIN, 1_000), waiting("w", "a", 1234 * 60 * MIN),
     ...Array.from({ length: 5000 }, (_, i) => waiting("x" + i, "a", 5 * MIN))];
-  const parts = foldedSummary(runs, now, (id) => id === "long" ? long : keys[id]);
+  const parts = foldedSummary(runs, now, keepStart(undefined, runs, now), (id) => id === "long" ? long : keys[id]);
   assert.ok(parts.length <= 4);
   for (const part of parts) {
     for (const words of "text" in part ? [part.text] : [part.line, part.lead]) assert.ok(words.length <= 32, words);
   }
-  assert.equal(parts[0].line, "started after waiting 700h");
+  assert.equal(parts[0].line, "started after waiting 700h 59m");
   assert.equal(parts[0].lead.length, 32);
 });
 
 test("the summary can next change when a minute of the longest wait passes", () => {
-  assert.equal(nextChangeIn([waiting("w", "a", 3 * MIN + 15_000)], now), 45_000);
-  assert.equal(nextChangeIn([started("r", "a", 0, 20 * MIN)], now), null);
+  assert.equal(nextChangeIn([waiting("w", "a", 3 * MIN + 15_000)], now, undefined), 45_000);
+  assert.equal(nextChangeIn([started("r", "a", 0, 20 * MIN)], now, undefined), null);
 });
 
 test("the summary can next change at ten minutes and when the start line leaves", () => {
-  assert.equal(nextChangeIn([waiting("w", "a", 10 * MIN)], now), 1);
-  assert.equal(nextChangeIn([waiting("w", "a", 9 * MIN + 20_000)], now), 40_000);
-  assert.equal(nextChangeIn([started("r", "a", 5 * MIN, 30_000)], now), 90_000);
+  assert.equal(nextChangeIn([waiting("w", "a", 10 * MIN)], now, undefined), 1);
+  assert.equal(nextChangeIn([waiting("w", "a", 9 * MIN + 20_000)], now, undefined), 40_000);
+  const lone = [started("r", "a", 5 * MIN, 30_000)];
+  assert.equal(nextChangeIn(lone, now, keepStart(undefined, lone, now)), 90_000);
   const runs = [started("r", "a", 5 * MIN, 30_000), waiting("w", "b", 3 * MIN + 55_000)];
-  assert.equal(nextChangeIn(runs, now), 5_000);
+  assert.equal(nextChangeIn(runs, now, keepStart(undefined, runs, now)), 5_000);
+});
+
+// Ask: for two minutes after a run starts having waited a minute, however soon that run ends and leaves the line.
+test("a start line outlives its run leaving the line, until two minutes after the start", () => {
+  const first = [started("r1", "b", 13 * MIN, 5_000)];
+  const kept = keepStart(undefined, first, now);
+  const later = now + 20_000;
+  const parts = foldedSummary([], later, keepStart(kept, [], later), keyOf);
+  assert.deepEqual(parts, [{ line: "started after waiting 13m", lead: "QA-12", tone: "ok" }, { text: "0 running" }, { text: "0 waiting" }]);
+  const over = now - 5_000 + 2 * MIN;
+  assert.deepEqual(foldedSummary([], over, keepStart(kept, [], over), keyOf), [{ text: "0 running" }, { text: "0 waiting" }]);
+  assert.equal(nextChangeIn([], later, kept), 2 * MIN - 5_000 - 20_000);
+});
+
+test("a kept start is replaced by a newer one and not by an older one", () => {
+  const kept = keepStart(undefined, [started("r1", "a", 13 * MIN, 30_000)], now);
+  assert.equal(keepStart(kept, [started("r2", "b", 3 * MIN, 10_000)], now).taskId, "b");
+  assert.equal(keepStart(kept, [started("r3", "c", 3 * MIN, 60_000)], now).taskId, "a");
+  assert.equal(keepStart(kept, [], now + 2 * MIN), undefined);
 });
