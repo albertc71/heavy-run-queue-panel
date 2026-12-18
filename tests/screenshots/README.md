@@ -118,3 +118,9 @@ included), **Show all** and **Dim others** on each surface and their reset when 
 board does not list, no box while only a task is shown with no project focused, nothing saved or edged once a task leaves the screen at All projects (and a legacy `focus: null` record ignored and cleared), a phone with no shown task, the last viewed task saved, edged, replaced and cleared, a phone and a computer window (or two windows) on one store that must write the saved task once each and then stay quiet, and a host that sends no
 view. It then draws 60 generated queues in every view, on both surfaces, with no focus, a focus and **Show all**, and fails when
 the focus changes any total, bar length, count or row place. Pass a new directory name to keep pictures.
+
+Run `node pace.mjs` from this directory to check that every reading and redraw path on the rail and the full list
+(processors bar, memory bar, other apps, free, reserved, totals, run rows across all four views, Recent trends,
+run/room details, Ask-to-start-sooner CostBox, stale clears and waiting-to-running transitions) follows the check
+interval chosen in the clock dropdown (default 5 s, custom intervals and reset to Default) rather than refreshing every
+1–2 seconds.

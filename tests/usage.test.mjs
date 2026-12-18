@@ -300,65 +300,64 @@ test("CPU is each process's counter change over the time between its own two rea
 });
 
 /*
- * Property check of trends. The rule: a trend keeps the last 20 seconds of samples, and its line joins two samples
- * only when both have the reading and they are at most one sample apart (3.5 s: the two-second interval plus a scan
- * that used its whole 1.5 s); a missing reading or a missed sample breaks it. Each case builds a series step by
- * step and counts, as it goes, the segments and joins the rule expects for CPU and for RAM.
+ * Property check of trends. The rule: a trend keeps at least 20 s and at least 10 check intervals of samples, and its
+ * line joins two samples only when both have the reading and they are at most one sample apart (one interval plus a
+ * scan that used its whole 1.5 s); a missing reading or a missed sample breaks it. Checked across multiple intervals.
  */
-test("property check: trends keep 20 s and break at missing readings and missed samples, for CPU and RAM", () => {
+test("property check: trends keep their pace window and break at missing readings and missed samples, for CPU and RAM", () => {
   let seed = 424242;
   const rand = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32;
-  // 2 s is the poll; 3 s and 3.5 s are slow scans; 4 s is one missed poll; 6 s is two.
-  const STEPS = [2000, 2000, 2000, 3000, 3500, 4000, 6000];
-  const nowAt = 100_000;
+  const INTERVALS = [2_000, 5_000, 15_000];
+  const nowAt = 300_000;
   let joinsSeen = 0;
   let breaksAtMissedSamples = 0;
 
-  for (let c = 0; c < 1000; c++) {
-    const count = 1 + Math.floor(rand() * 24);
-    const points = [];
-    const expected = { cpu: { segments: 0, joins: 0 }, ram: { segments: 0, joins: 0 } };
-    const previous = { cpu: null, ram: null };
-    let t = nowAt - 30_000 - Math.floor(rand() * 4000);
-    let step = 0;
-    for (let i = 0; i < count; i++) {
-      if (i > 0) {
-        step = STEPS[Math.floor(rand() * STEPS.length)];
-        t += step;
+  for (const intervalMs of INTERVALS) {
+    const windowMs = Math.max(20_000, 10 * intervalMs);
+    const maxGapMs = intervalMs + 1_500;
+    const STEPS = [intervalMs, intervalMs, intervalMs, intervalMs + 1_000, maxGapMs, intervalMs * 2, intervalMs * 3];
+    for (let c = 0; c < 400; c++) {
+      const count = 1 + Math.floor(rand() * 24);
+      const points = [];
+      const expected = { cpu: { segments: 0, joins: 0 }, ram: { segments: 0, joins: 0 } };
+      const previous = { cpu: null, ram: null };
+      let t = nowAt - windowMs - Math.floor(rand() * intervalMs * 2);
+      for (let i = 0; i < count; i++) {
+        if (i > 0) t += STEPS[Math.floor(rand() * STEPS.length)];
+        if (t > nowAt + intervalMs * 2) break;
+        const point = {
+          at: t,
+          cpu: rand() < 0.2 ? null : Math.round(rand() * 80) / 10,
+          memoryBytes: rand() < 0.2 ? null : Math.round(rand() * 8 * GB),
+        };
+        points.push(point);
+        const inWindow = t <= nowAt && nowAt - t <= windowMs;
+        for (const metric of ["cpu", "ram"]) {
+          const has = (metric === "cpu" ? point.cpu : point.memoryBytes) !== null;
+          if (!inWindow || !has) {
+            previous[metric] = null;
+            continue;
+          }
+          if (previous[metric] !== null && t - previous[metric] <= maxGapMs) {
+            expected[metric].joins++;
+            joinsSeen++;
+          } else {
+            expected[metric].segments++;
+            if (previous[metric] !== null) breaksAtMissedSamples++;
+          }
+          previous[metric] = t;
+        }
       }
-      if (t > nowAt + 4000) break;
-      const point = {
-        at: t,
-        cpu: rand() < 0.2 ? null : Math.round(rand() * 80) / 10,
-        memoryBytes: rand() < 0.2 ? null : Math.round(rand() * 8 * GB),
-      };
-      points.push(point);
-      const inWindow = t <= nowAt && nowAt - t <= 20_000;
+
+      const trimmed = trimTrendHistory(points, nowAt, windowMs);
+      const kept = points.filter((p) => p.at <= nowAt && p.at >= nowAt - windowMs);
+      assert.deepEqual(trimmed, kept, `interval ${intervalMs} case ${c}: kept points`);
+
       for (const metric of ["cpu", "ram"]) {
-        const has = (metric === "cpu" ? point.cpu : point.memoryBytes) !== null;
-        if (!inWindow || !has) {
-          previous[metric] = null;
-          continue;
-        }
-        if (previous[metric] !== null && t - previous[metric] <= 3500) {
-          expected[metric].joins++;
-          joinsSeen++;
-        } else {
-          expected[metric].segments++;
-          if (previous[metric] !== null) breaksAtMissedSamples++;
-        }
-        previous[metric] = t;
+        const { path } = buildTrendShapes(trimmed, metric, 4, nowAt, intervalMs);
+        assert.equal((path.match(/M/g) ?? []).length, expected[metric].segments, `interval ${intervalMs} case ${c}: ${metric} segments`);
+        assert.equal((path.match(/L/g) ?? []).length, expected[metric].joins, `interval ${intervalMs} case ${c}: ${metric} joins`);
       }
-    }
-
-    const trimmed = trimTrendHistory(points, nowAt);
-    const kept = points.filter((p) => p.at <= nowAt && p.at >= nowAt - 20_000);
-    assert.deepEqual(trimmed, kept, `case ${c}: kept points`);
-
-    for (const metric of ["cpu", "ram"]) {
-      const { path } = buildTrendShapes(trimmed, metric, 4, nowAt);
-      assert.equal((path.match(/M/g) ?? []).length, expected[metric].segments, `case ${c}: ${metric} segments`);
-      assert.equal((path.match(/L/g) ?? []).length, expected[metric].joins, `case ${c}: ${metric} joins`);
     }
   }
   // The generated cases did exercise both sides of the rule.
@@ -378,6 +377,7 @@ test("sampler shares one scan between surfaces, skips idle and unsupported hosts
   const sampler = createUsageSampler({
     platform: () => "linux",
     now: () => clock,
+    intervalMs: 2_000,
     readHolds: async () => holds,
     readProcPass: async () => {
       procCalls++;
@@ -443,16 +443,17 @@ test("sampler shares one scan between surfaces, skips idle and unsupported hosts
   assert.deepEqual(macRes.runs, {});
 });
 
-test("sampler forgets its groups, history and last pass 20 s after the last request", async (t) => {
+test("sampler forgets its groups, history and last pass after its pace window with no request", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const holds = [{ id: "h1", pid: 100, started: "linux:10" }];
   const leader = { pid: 100, group: 100, started: "linux:10", cpuMs: 10, residentBytes: 100 };
   const child = { pid: 101, group: 100, started: "linux:20", cpuMs: 10, residentBytes: 300 };
-  const make = (passes) => {
+  const make = (passes, intervalMs = 2_000) => {
     let clock = 10_000;
     const sampler = createUsageSampler({
       platform: () => "linux",
       now: () => clock,
+      intervalMs,
       readHolds: async () => holds,
       readProcPass: async () => procPass(clock, passes.shift()),
     });
@@ -468,7 +469,7 @@ test("sampler forgets its groups, history and last pass 20 s after the last requ
   t.mock.timers.tick(19_000);
   assert.equal((await kept.sampler.sample()).runs.h1.memoryBytes, 300);
 
-  // After 20 s with no request, nothing is kept, so the leaderless group can no longer be vouched for.
+  // After 20 s with no request (2 s pace), nothing is kept, so the leaderless group can no longer be vouched for.
   const forgotten = make([[leader, child], [child], [child]]);
   await forgotten.sampler.sample();
   forgotten.advance(2000);
@@ -478,6 +479,14 @@ test("sampler forgets its groups, history and last pass 20 s after the last requ
   const after = await forgotten.sampler.sample();
   assert.deepEqual(after.runs.h1, { cpu: null, windowMs: null, memoryBytes: null, at: 32_000 });
   assert.deepEqual(after.history.h1, [{ at: 32_000, cpu: null, memoryBytes: null }]);
+
+  // Lengthening pace from 2 s to 30 s re-arms the forget timer so prevPass survives until the 30 s poll.
+  const lengthened = make([[leader, child], [child]], 2_000);
+  await lengthened.sampler.sample();
+  lengthened.sampler.setInterval(30_000);
+  lengthened.advance(30_000);
+  t.mock.timers.tick(30_000);
+  assert.equal((await lengthened.sampler.sample()).runs.h1.memoryBytes, 300);
 });
 
 test("sampler polled every 2 s starts a scan at each poll when scans take 1 s, so every reading after the first has CPU", async () => {
@@ -487,6 +496,7 @@ test("sampler polled every 2 s starts a scan at each poll when scans take 1 s, s
   const sampler = createUsageSampler({
     platform: () => "linux",
     now: () => clock,
+    intervalMs: 2_000,
     readHolds: async () => holds,
     readProcPass: async () => {
       scans++;
@@ -523,6 +533,7 @@ test("sampler withholds CPU from a process born during the last pass in another 
   const sampler = createUsageSampler({
     platform: () => "linux",
     now: () => clock,
+    intervalMs: 2_000,
     readHolds: async () => holds,
     readProcPass: async () => passes.shift(),
   });
@@ -557,6 +568,7 @@ test("sampler withholds CPU from a process born in another group before a slow s
   const sampler = createUsageSampler({
     platform: () => "linux",
     now: () => clock,
+    intervalMs: 2_000,
     readHolds: async () => holds,
     readProcPass: () => readLinuxProcPass(scans.shift().source),
   });
@@ -588,6 +600,7 @@ test("sampler gives up on a scan or a holds read at 1.5 s, starts none beside a 
   const sampler = createUsageSampler({
     platform: () => "linux",
     now: () => clock,
+    intervalMs: 2_000,
     readHolds: () => {
       holdsReads++;
       return holdsStall ? new Promise((resolve) => (answerHolds = resolve)) : Promise.resolve(holds);
@@ -656,6 +669,7 @@ test("a holds read that times out is a missed sample: neither CPU nor a trend jo
   const sampler = createUsageSampler({
     platform: () => "linux",
     now: () => clock,
+    intervalMs: 2_000,
     readHolds: () => (stall ? new Promise((resolve) => (answerHolds = resolve)) : Promise.resolve(holds)),
     readProcPass: async () => {
       scans++;
@@ -687,8 +701,8 @@ test("a holds read that times out is a missed sample: neither CPU nor a trend jo
   clock = 14_000;
   const after = await sampler.sample();
   assert.equal(after.runs.h1.cpu, null);
-  // One gap for the moment both surfaces missed, in a trend a panel accepts.
-  assert.deepEqual(parseLiveUsage(after, after.at).history.h1, [reading(11_400, null), gap(13_500), reading(14_100, null)]);
+  // One gap for the moment both surfaces missed, in a trend a panel accepts at its 2 s interval.
+  assert.deepEqual(parseLiveUsage(after, after.at, 2_000).history.h1, [reading(11_400, null), gap(13_500), reading(14_100, null)]);
   // The next poll measures again: 500 ms of CPU over 2 s.
   clock = 16_000;
   assert.equal((await sampler.sample()).runs.h1.cpu, 0.25);
@@ -831,17 +845,40 @@ test("isolated real Linux child workload produces live resident memory and CPU v
     else process.env.INFINITARY_DATA = prevData;
   }
 
-  const first = await server.actions.usage();
+  const values = new Map();
+  const context = {
+    db: {
+      get: async (key) => values.get(key),
+      set: async (key, value) => values.set(key, structuredClone(value)),
+    },
+    log() {},
+  };
+
+  // Default 5 s pace: first sample measures RSS, a call at 1.65 s shares it, and a call past 3.75 s measures real CPU.
+  const first = await server.actions.usage(null, context);
   assert.equal(first.supported, true);
   assert.ok(first.runs[runId], "running hold must appear");
   assert.equal(first.runs[runId].cpu, null, "first sample has no CPU delta yet");
   assert.ok((first.runs[runId].memoryBytes ?? 0) >= 16 * 1024 * 1024, `expected >= 16 MiB RSS, got ${first.runs[runId].memoryBytes}`);
   assert.equal(first.runs["22222222-2222-4222-8222-222222222222"], undefined, "waiting run must not be measured");
 
-  // Past the 1.5 s shared-reading gap, the second sample measures a real CPU delta over its window.
   await new Promise((r) => setTimeout(r, 1650));
-  const second = await server.actions.usage();
-  assert.ok(second.runs[runId].cpu !== null && second.runs[runId].cpu > 0, `expected positive CPU delta, got ${second.runs[runId].cpu}`);
-  assert.ok(second.runs[runId].windowMs >= 1500 && second.runs[runId].windowMs <= 3500, `window ${second.runs[runId].windowMs}`);
+  const shared = await server.actions.usage(null, context);
+  assert.equal(shared.at, first.at, "at default 5 s pace, a call at 1.65 s shares the scan instead of rescanning /proc");
+
+  // Wait across the 5 s check interval (past the 3.75 s shared-reading gap and the old 3.5 s cap) for a ~5 s real CPU delta.
+  await new Promise((r) => setTimeout(r, 3350));
+  const second = await server.actions.usage(null, context);
+  assert.ok(second.runs[runId].cpu !== null && second.runs[runId].cpu > 0, `expected positive CPU delta at 5 s pace, got ${second.runs[runId].cpu}`);
+  assert.ok(second.runs[runId].windowMs >= 4500 && second.runs[runId].windowMs <= 6500, `window ${second.runs[runId].windowMs}`);
   assert.equal(second.history[runId]?.length, 2);
+
+  // Switching pace to 2 s via actions.pace shortens the shared-reading gap so a 1.65 s call measures a real CPU delta.
+  t.after(() => server.actions.pace({ seconds: 3600 }, context).catch(() => undefined));
+  await server.actions.pace({ seconds: 2 }, context);
+  await new Promise((r) => setTimeout(r, 1650));
+  const third = await server.actions.usage(null, context);
+  assert.ok(third.runs[runId].cpu !== null && third.runs[runId].cpu > 0, `expected positive CPU delta at 2 s pace, got ${third.runs[runId].cpu}`);
+  assert.ok(third.runs[runId].windowMs >= 1500 && third.runs[runId].windowMs <= 3500, `window ${third.runs[runId].windowMs}`);
+  assert.equal(third.history[runId]?.length, 3);
 });

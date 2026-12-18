@@ -1,8 +1,8 @@
 import type { PanelProps } from "@infinitary/contracts";
 import { Button } from "@infinitary/ui";
 import { useEffect, useId, useRef, useState } from "react";
-import { shownReading } from "../line.ts";
-import { type ComputerResources, useComputerResources } from "../use-line.ts";
+import { DEFAULT_PACE_MS, shownReading } from "../line.ts";
+import { type ComputerResources, type ResourceSync, useComputerResources } from "../use-line.ts";
 import type { MemoryRoom } from "../words.ts";
 import { type Choice, type SkipCost, type Target, coveredWaits, requestText, skipCost, targets } from "./requests.ts";
 
@@ -43,12 +43,24 @@ function CostBox({ cost }: { cost: SkipCost }) {
   );
 }
 
+/**
+ * Shared paced computer reading from the enclosing surface. When `active` is true, Ask reuses `value` directly
+ * so CostBox stays on the same timestamp as MemoryNow and the bars instead of opening a second unsynced reading.
+ */
+export type SharedComputer = {
+  active: boolean;
+  value: ComputerResources | null;
+  sync?: ResourceSync;
+};
+
 /** One task's Ask to start sooner button, and the choice that opens under its runs. */
 export function useAsk(
   target: Target | undefined,
   { invoke, reads, point }: Host,
   /** The memory room to count against, from the computer reading the box takes once its choices are open. */
   roomFor?: (computer: ComputerResources | null) => MemoryRoom | null,
+  paceMs: number = DEFAULT_PACE_MS,
+  shared?: SharedComputer,
 ) {
   const signature = target?.signature ?? "";
   // A task's table row and a popup can both be open; a shared radio name would let one clear the other's mark.
@@ -125,8 +137,9 @@ export function useAsk(
       Ask to start sooner
     </Button>
   );
-  // Subscribed from the moment the choices open, so a reading is already here when a skip is picked.
-  const computer = useComputerResources(reads, !!target && step.open);
+  // Reuse the surface's paced reading when already subscribed; otherwise subscribe on open, synced to the surface's checks.
+  const ownComputer = useComputerResources(reads, !!target && step.open && !shared?.active, paceMs, shared?.sync);
+  const computer = shared?.active ? shared.value : ownComputer;
   const cost = target && skipCost(computer, coveredWaits(target, step.choice), target.task.key, roomFor?.(computer) ?? null);
   const runs = target?.waits.length === 1 ? "its waiting run" : `all ${target?.waits.length} of its waiting runs`;
   const review = (

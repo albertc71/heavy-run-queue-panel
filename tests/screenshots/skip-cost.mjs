@@ -35,6 +35,8 @@ try {
     await page.setContent('<main id="root"></main>');
     await page.addScriptTag({ content: bundle.outputFiles[0].text });
     await page.locator("#rail").getByRole("button", { name: "Show details" }).click();
+    // Use a fast pace so rapid resource changes below settle without waiting 5 s each.
+    await page.evaluate(() => window.queueStore.set("pace", { seconds: 0.02 }));
     const frame = page.locator(`#${id}`);
     const box = frame.locator(".hrq-cost");
     const text = async () => (await box.innerText()).replace(/\s+/g, " ").trim();
@@ -98,7 +100,7 @@ try {
 
     // Without a reading of what is in use, nothing says the runs fit; the asks alone can still pass the size.
     await page.evaluate(() => window.setResources(null, 0.35));
-    await frame.getByText(OVER).waitFor();
+    await frame.getByText(/In use unavailable/).waitFor();
     assert.equal(
       await text(),
       `Memory 6+ / 16 GB In use unavailable + 6 for QA-12 CPU 12.8 / 12 7.8 busy + 5 for QA-12 ${OVER}`,
@@ -123,13 +125,13 @@ try {
     await box.waitFor();
     if (pictures) await frame.locator(".hrq-ask").screenshot({ path: join(pictures, `${id}-over.png`) });
 
-    // The drafted message is the same as before, and closing stops the extra reading.
+    // The drafted message is the same as before, and Room map reuses the surface's paced computer reading without adding another.
     await frame.getByRole("button", { name: "Write the message" }).click();
     assert.deepEqual(await page.evaluate(() => window.drafted), [
       "If QA-12 is still waiting with no exception, let all its heavy runs skip the queue for this version only. " +
       "I accept that my computer may slow down or run out of memory. ",
     ], where("the draft"));
-    assert.equal(await page.evaluate(() => window.resourceReaders()), readersBefore, where("closing stops the reading"));
+    assert.equal(await page.evaluate(() => window.resourceReaders()), readersBefore, where("no extra reading left open"));
 
     // The other two choices draft their own text, and Cancel closes the choices with no draft.
     const ask = async (choice) => {
@@ -148,30 +150,35 @@ try {
     ], where("the urgent and until-the-task-ends drafts"));
     await ask(/Skip the wait for this version only/);
     await box.waitFor();
-    assert.equal(await page.evaluate(() => window.resourceReaders()) > readersBefore, true, where("the choices read the computer while open"));
+    assert.equal(await page.evaluate(() => window.resourceReaders()), readersBefore, where("Room map reuses the surface's computer reading"));
     await frame.getByRole("button", { name: "Cancel" }).click();
     await box.waitFor({ state: "detached" });
-    assert.equal(await frame.getByRole("radio").count(), 0, where("Cancel closes the choices"));
+    assert.equal(await page.getByRole("radio").count(), 0, where("Cancel closes the choices"));
     assert.equal((await page.evaluate(() => window.drafted)).length, 3, where("Cancel drafts nothing"));
-    assert.equal(await page.evaluate(() => window.resourceReaders()), readersBefore, where("Cancel stops the reading"));
+    assert.equal(await page.evaluate(() => window.resourceReaders()), readersBefore, where("Cancel keeps the same readers"));
 
     // The full list's Table view draws no memory bar and, with Totals on Running only, takes no computer reading of its
-    // own; its box still counts what the running runs hold plus other apps, from the reading it takes when opened.
+    // own; its box still counts what the running runs hold plus other apps, from the reading it takes when opened, and
+    // stops reading the computer once closed.
     if (id === "list") {
       await page.evaluate(async () => {
         await window.queueStore.set("view", { view: "table", where: "both" });
         await window.queueStore.set("display.list", { totalScope: "running" });
       });
       await frame.locator(".hrq-tbl-wrap").waitFor();
+      const readersInTable = await page.evaluate(() => window.resourceReaders());
       await frame.getByRole("button", { name: "Ask to start QA-12 sooner" }).click();
       await frame.getByRole("radio", { name: /Skip the wait for this version only/ }).check();
       await box.waitFor();
+      assert.equal(await page.evaluate(() => window.resourceReaders()), readersInTable + 1, where("table view choices read the computer while open"));
       assert.equal(
         await text(),
         `Memory 19.2 / 16 GB 13.2 held or in use + 6 for QA-12 CPU 12.8 / 12 7.8 busy + 5 for QA-12 ${OVER}`,
         where("table view with Totals on Running only counts what runs hold"),
       );
       await frame.getByRole("button", { name: "Cancel" }).click();
+      await box.waitFor({ state: "detached" });
+      assert.equal(await page.evaluate(() => window.resourceReaders()), readersInTable, where("closing table view choices stops the reading"));
     }
     await page.close();
   }

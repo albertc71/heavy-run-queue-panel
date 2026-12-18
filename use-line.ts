@@ -3,34 +3,44 @@ import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } fro
 import { type FinishedView, finishedView } from "./finished.ts";
 import { type Focus, LAST_VIEWED_KEY, type LastViewed, focusOf, lastViewedUnder, parseLastViewed } from "./focus.ts";
 import {
+  DEFAULT_PACE_MS,
   type Ended,
   FINISHED_KEY,
   type Finished,
   type FinishedWindowId,
   LINE_KEY,
   type LiveUsage,
-  SAMPLE_INTERVAL_MS,
+  type PaceGateEffect,
+  SCAN_DEADLINE_MS,
   type Shown,
-  USAGE_FRESH_MS,
+  createPaceClock,
+  createPaceGate,
   isFreshAt,
+  paceToMs,
   parseLiveUsage,
   type Run,
+  sampleGapMs,
+  scheduleAfter,
   sections,
   shownReading,
   unpackFinished,
+  usageFreshMs,
 } from "./line.ts";
 import {
   type ComputerResources,
   type ComputerSize,
   DEFAULT_DISPLAY_SETTINGS,
+  DEFAULT_SECONDS,
   DEFAULT_VIEW,
   DEFAULT_WHERE,
   DISPLAY_KEYS,
   type DisplaySettings,
+  PACE_KEY,
   VIEW_KEY,
   type ViewSetting,
   homeComputerResources,
   loadDisplaySettings,
+  paceSeconds,
   parseViewSetting,
 } from "./words.ts";
 
@@ -237,33 +247,129 @@ export function priorityOf(task?: TaskInfo): string | undefined {
 
 export type { ComputerResources, ComputerSize };
 
+const sameResources = (a: ComputerResources, b: ComputerResources) =>
+  a.cpu === b.cpu
+  && a.memoryBytes === b.memoryBytes
+  && a.cpuUsed === b.cpuUsed
+  && a.memoryUsedBytes === b.memoryUsedBytes;
+
+/**
+ * The user's chosen check interval in milliseconds, loaded from the panel store and kept current as PaceMenu
+ * saves new choices. Returns null until the first store read settles so per-run polling uses the saved interval
+ * from its first call instead of briefly assuming the default.
+ */
+export function usePaceMs(store: PanelStore): number | null {
+  const [paceMs, setPaceMs] = useState<number | null>(null);
+  useEffect(() => {
+    let live = true;
+    let latest = 0;
+    const load = () => {
+      const mine = ++latest;
+      void store.get(PACE_KEY).then((value) => {
+        if (live && mine === latest) setPaceMs(paceToMs(paceSeconds(value) ?? DEFAULT_SECONDS));
+      }).catch(() => {
+        if (live && mine === latest) setPaceMs(DEFAULT_PACE_MS);
+      });
+    };
+    load();
+    const stop = store.subscribe((key) => key === PACE_KEY && load());
+    return () => {
+      live = false;
+      stop();
+    };
+  }, [store]);
+  return paceMs;
+}
+
+// Monotonic clock for pacing intervals: follows performance.now(), reflects wake-from-sleep / forward wall-clock jumps,
+// and ignores backward clock steps and fixed-Date test harnesses.
+const monotonicNow = createPaceClock();
+
+export type ResourceSync = {
+  active: boolean;
+  register: (flush: (at: number) => void) => () => void;
+};
+
 /**
  * Subscribe to this computer's resources while Room map, totals, or block details need them;
- * clear stale readings as soon as the subscription stops.
+ * clear stale readings as soon as the subscription stops or the host reports them unavailable.
+ * Fresh updates after the first reading are paced to `intervalMs` (or flushed on each synced
+ * per-run usage check when paired with one) so the host's faster feed never redraws the bars early.
  */
-export function useComputerResources(reads: PanelProps["reads"], active: boolean): ComputerResources | null {
+export function useComputerResources(
+  reads: PanelProps["reads"],
+  active: boolean,
+  intervalMs: number = DEFAULT_PACE_MS,
+  sync?: ResourceSync,
+): ComputerResources | null {
   const [resources, setResources] = useState<ComputerResources | null>(null);
+  const intervalRef = useRef(intervalMs);
+  intervalRef.current = intervalMs;
+  const syncActiveRef = useRef(!!sync?.active);
+  syncActiveRef.current = !!sync?.active;
+  const controllerRef = useRef<{
+    gate: ReturnType<typeof createPaceGate<ComputerResources>>;
+    apply: (effect: PaceGateEffect<ComputerResources>) => void;
+  } | null>(null);
+
   useEffect(() => {
     if (!active) {
       setResources(null);
       return;
     }
+    let live = true;
+    let stopWait: (() => void) | undefined;
+    const gate = createPaceGate<ComputerResources>({
+      intervalMs: intervalRef.current,
+      same: sameResources,
+      synced: syncActiveRef.current,
+    });
+    const clearWait = () => {
+      stopWait?.();
+      stopWait = undefined;
+    };
+    const apply = (effect: PaceGateEffect<ComputerResources>) => {
+      if (!live) return;
+      if (effect.kind === "none") return;
+      clearWait();
+      if (effect.kind === "cancel") return;
+      if (effect.kind === "emit") {
+        setResources(effect.value);
+        return;
+      }
+      stopWait = scheduleAfter(() => {
+        stopWait = undefined;
+        if (live) apply(gate.flush(monotonicNow()));
+      }, Math.ceil(effect.delayMs));
+    };
+    controllerRef.current = { gate, apply };
     const stop = reads.subscribe("computers.resources", (value: PanelComputerResources) => {
-      const next = homeComputerResources(value);
-      setResources((prev) => (
-        prev && next
-        && prev.cpu === next.cpu
-        && prev.memoryBytes === next.memoryBytes
-        && prev.cpuUsed === next.cpuUsed
-        && prev.memoryUsedBytes === next.memoryUsedBytes
-          ? prev : next
-      ));
+      if (live) apply(gate.receive(homeComputerResources(value), monotonicNow()));
     });
     return () => {
+      live = false;
+      clearWait();
+      controllerRef.current = null;
       stop();
       setResources(null);
     };
   }, [reads, active]);
+
+  useEffect(() => {
+    const controller = controllerRef.current;
+    if (active && controller) controller.apply(controller.gate.setInterval(intervalMs, monotonicNow()));
+  }, [active, intervalMs]);
+
+  const synced = !!sync?.active;
+  const register = sync?.register;
+  useEffect(() => {
+    const controller = controllerRef.current;
+    if (!active || !controller) return;
+    controller.apply(controller.gate.setSynced(synced, monotonicNow()));
+    if (!synced || !register) return;
+    return register((at) => controller.apply(controller.gate.flush(at)));
+  }, [active, synced, register]);
+
   return active ? resources : null;
 }
 
@@ -346,13 +452,26 @@ export function useSurfaceVisible(root: RefObject<HTMLElement | null>): { pageSh
 }
 
 /**
- * Asks server.ts for a reading every two seconds only while active. A reading is shown only while it is
- * fresh: one older than USAGE_FRESH_MS, or older than the one shown, is dropped, so a failing or stalled
- * call shows gaps rather than old numbers. Each run's reading and trend is checked before either surface draws it.
- * Never persists readings.
+ * Asks server.ts for a reading at the user's chosen check interval while active. A reading is shown only while
+ * it is fresh for that interval: one older than usageFreshMs(intervalMs), or older than the one shown, is dropped,
+ * so a failing or stalled call shows gaps rather than old numbers. Each run's reading and trend is checked before
+ * either surface draws it. Never persists readings.
  */
-export function useLiveUsage(invoke: PanelProps["invoke"], active: boolean): LiveUsage | null {
+export function useLiveUsage(
+  invoke: PanelProps["invoke"],
+  active: boolean,
+  intervalMs: number | null = DEFAULT_PACE_MS,
+  onTick?: (at: number) => void,
+): LiveUsage | null {
   const [usage, setUsage] = useState<LiveUsage | null>(null);
+  const intervalRef = useRef<number | null>(intervalMs);
+  intervalRef.current = intervalMs;
+  const onTickRef = useRef(onTick);
+  onTickRef.current = onTick;
+  const controlsRef = useRef<{
+    onPaceChange: (nextMs: number) => void;
+  } | null>(null);
+
   useEffect(() => {
     if (!active) {
       setUsage(null);
@@ -360,46 +479,204 @@ export function useLiveUsage(invoke: PanelProps["invoke"], active: boolean): Liv
     }
     let live = true;
     let shownAt = Number.NEGATIVE_INFINITY;
+    let lastPollAt: number | null = null;
+    let lastCommitAt: number | null = null;
     let askedAt: number | null = null;
-    let expiry: ReturnType<typeof setTimeout> | undefined;
+    let requestSeq = 0;
+    let pendingUsage: LiveUsage | null = null;
+    let stopPoll: (() => void) | undefined;
+    let stopExpiry: (() => void) | undefined;
+
+    const clearPoll = () => {
+      stopPoll?.();
+      stopPoll = undefined;
+    };
+    const clearExpiry = () => {
+      stopExpiry?.();
+      stopExpiry = undefined;
+    };
+
     // Runs on its own timer, so a stalled call cannot keep a reading up; it reads the clock rather than trusting the timer.
-    const expire = () => {
-      clearTimeout(expiry);
-      if (!live || shownAt === Number.NEGATIVE_INFINITY) return;
-      if (!isFreshAt(shownAt, Date.now())) {
+    const expire = (graceMs = 0) => {
+      clearExpiry();
+      const ms = intervalRef.current;
+      if (!live || ms === null || shownAt === Number.NEGATIVE_INFINITY) return;
+      const now = Date.now();
+      if (!isFreshAt(shownAt, now, ms)) {
+        if (graceMs > 0) {
+          stopExpiry = scheduleAfter(() => expire(0), graceMs);
+          return;
+        }
         shownAt = Number.NEGATIVE_INFINITY;
         setUsage(null);
         return;
       }
-      expiry = setTimeout(expire, shownAt + USAGE_FRESH_MS - Date.now() + 1);
+      stopExpiry = scheduleAfter(() => expire(0), shownAt + usageFreshMs(ms) - now + 1);
     };
+
+    const scheduleNext = (delayMs: number) => {
+      clearPoll();
+      if (!live) return;
+      stopPoll = scheduleAfter(poll, Math.max(1, Math.ceil(delayMs)));
+    };
+
+    const canCommit = (nowMono: number, ms: number) =>
+      lastCommitAt === null || nowMono < lastCommitAt || nowMono - lastCommitAt >= ms;
+
+    const commitTick = (
+      nowMono: number,
+      nowWall: number,
+      next: LiveUsage | null,
+      ms: number,
+      phaseAt: number = nowMono,
+    ): boolean => {
+      if (!canCommit(nowMono, ms)) {
+        // A skipped tick already refreshed within this interval; hold a newer delayed reply for the next boundary.
+        if (next && next.at > shownAt && (!pendingUsage || next.at > pendingUsage.at)) {
+          pendingUsage = next;
+        }
+        return false;
+      }
+      const candidate = next ?? (pendingUsage && isFreshAt(pendingUsage.at, nowWall, ms) ? pendingUsage : null);
+      pendingUsage = null;
+      if (candidate && candidate.at > shownAt) {
+        shownAt = candidate.at;
+        setUsage(candidate);
+        expire();
+      } else if (shownAt !== Number.NEGATIVE_INFINITY && !isFreshAt(shownAt, nowWall, ms)) {
+        expire();
+      }
+      lastCommitAt = phaseAt;
+      onTickRef.current?.(phaseAt);
+      return true;
+    };
+
     const poll = () => {
-      // A call that has not answered within the freshness window no longer holds back the next one.
-      if (!live || (askedAt !== null && Date.now() - askedAt < USAGE_FRESH_MS)) return;
-      const mine = Date.now();
-      askedAt = mine;
+      const ms = intervalRef.current;
+      if (!live || ms === null) return;
+      const mineMono = monotonicNow();
+      const mineWall = Date.now();
+      // Guard sub-millisecond timer quantization so a scheduled tick never fires just before the interval boundary.
+      if (lastCommitAt !== null && mineMono >= lastCommitAt && mineMono - lastCommitAt < ms) {
+        scheduleNext(ms - (mineMono - lastCommitAt));
+        return;
+      }
+      // A call that has not answered within one interval plus scan deadline no longer holds back the next one.
+      if (askedAt !== null && mineMono - askedAt < sampleGapMs(ms)) {
+        scheduleNext(ms);
+        lastPollAt = mineMono;
+        commitTick(mineMono, mineWall, null, ms);
+        return;
+      }
+      lastPollAt = mineMono;
+      askedAt = mineMono;
+      const seq = ++requestSeq;
+      scheduleNext(ms);
       void invoke<unknown>("usage", null)
         .then((reply) => {
-          const next = parseLiveUsage(reply, Date.now());
-          if (!live || !next || next.at <= shownAt) return;
-          shownAt = next.at;
-          setUsage(next);
-          expire();
+          if (!live || seq !== requestSeq) return;
+          const nowMono = monotonicNow();
+          const nowWall = Date.now();
+          const currentMs = intervalRef.current ?? ms;
+          const next = parseLiveUsage(reply, nowWall, currentMs);
+          const initialSync = lastCommitAt === null;
+          const reused = next !== null && next.at < mineWall;
+          const remaining = reused ? next.at + currentMs - nowWall : 0;
+          // Phase-lock only on initial mount when reusing another surface's recent scan; steady-state ticks keep full intervals from nowMono.
+          const phaseLock = initialSync && reused && remaining > 0 && remaining < currentMs;
+          const phaseAt = phaseLock ? nowMono - (nowWall - next.at) : nowMono;
+          const committed = commitTick(nowMono, nowWall, next, currentMs, phaseAt);
+          if (committed) {
+            if (phaseLock) {
+              lastPollAt = phaseAt;
+              scheduleNext(remaining);
+            } else {
+              lastPollAt = nowMono;
+              scheduleNext(currentMs);
+            }
+          }
         })
-        .catch(() => undefined)
+        .catch(() => {
+          if (!live || seq !== requestSeq) return;
+          const nowMono = monotonicNow();
+          const nowWall = Date.now();
+          const currentMs = intervalRef.current ?? ms;
+          const committed = commitTick(nowMono, nowWall, null, currentMs);
+          if (committed) {
+            lastPollAt = nowMono;
+            scheduleNext(currentMs);
+          }
+        })
         .finally(() => {
-          if (askedAt === mine) askedAt = null;
+          if (askedAt === mineMono) askedAt = null;
         });
     };
-    poll();
-    const timer = setInterval(poll, SAMPLE_INTERVAL_MS);
+
+    controlsRef.current = {
+      onPaceChange(nextMs: number) {
+        if (!live) return;
+        const anchor = lastCommitAt ?? lastPollAt;
+        if (anchor === null) {
+          poll();
+          return;
+        }
+        const nowMono = monotonicNow();
+        const elapsed = nowMono - anchor;
+        if (elapsed < 0 || elapsed >= nextMs) {
+          // Shortening the pace past the elapsed time refreshes at once, holding the current reading briefly while the call runs.
+          expire(SCAN_DEADLINE_MS);
+          poll();
+          return;
+        }
+        expire();
+        scheduleNext(nextMs - elapsed);
+      },
+    };
+
+    if (intervalRef.current !== null) poll();
+
     return () => {
       live = false;
-      clearInterval(timer);
-      clearTimeout(expiry);
+      controlsRef.current = null;
+      clearPoll();
+      clearExpiry();
     };
   }, [invoke, active]);
+
+  useEffect(() => {
+    if (active && intervalMs !== null) controlsRef.current?.onPaceChange(intervalMs);
+  }, [active, intervalMs]);
+
   return active ? usage : null;
+}
+
+/**
+ * Coordinates the chosen check interval, per-run usage polling and computer-resource readings for one surface
+ * so processors, memory, other apps, totals and run rows refresh together on the same schedule.
+ */
+export function useSurfaceReadings({ reads, invoke, store, usageActive, computerActive }: {
+  reads: PanelProps["reads"];
+  invoke: PanelProps["invoke"];
+  store: PanelStore;
+  usageActive: boolean;
+  computerActive: boolean;
+}): { paceMs: number; liveUsage: LiveUsage | null; computer: ComputerResources | null; resourceSync: ResourceSync } {
+  const loadedPaceMs = usePaceMs(store);
+  const paceMs = loadedPaceMs ?? DEFAULT_PACE_MS;
+  const flushersRef = useRef(new Set<(at: number) => void>());
+  const onUsageTick = useCallback((at: number) => {
+    for (const flush of flushersRef.current) flush(at);
+  }, []);
+  const registerFlush = useCallback((fn: (at: number) => void) => {
+    flushersRef.current.add(fn);
+    return () => {
+      flushersRef.current.delete(fn);
+    };
+  }, []);
+  const liveUsage = useLiveUsage(invoke, usageActive, loadedPaceMs, onUsageTick);
+  const resourceSync = useMemo<ResourceSync>(() => ({ active: usageActive, register: registerFlush }), [usageActive, registerFlush]);
+  const computer = useComputerResources(reads, computerActive, paceMs, resourceSync);
+  return { paceMs, liveUsage, computer, resourceSync };
 }
 
 /**

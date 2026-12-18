@@ -1,5 +1,5 @@
 import { type CSSProperties, Fragment } from "react";
-import { FINISHED_WINDOW_OPTIONS, type Run, type RunUsage, type UsagePoint } from "./line.ts";
+import { DEFAULT_PACE_MS, FINISHED_WINDOW_OPTIONS, type Run, type RunUsage, type UsagePoint } from "./line.ts";
 import {
   DEFAULT_SURFACE_DISPLAY,
   RUN_DISPLAY_OPTIONS,
@@ -99,7 +99,7 @@ export function TotalHeader({ scope, computer, runs, usageByRunId, layered }: {
   );
 }
 
-function RunMath({ mode, value, asked, now, ask, points, metric, nowAt }: {
+function RunMath({ mode, value, asked, now, ask, points, metric, nowAt, paceMs }: {
   mode: RunDisplayMode;
   value: number | null;
   asked: number;
@@ -108,6 +108,7 @@ function RunMath({ mode, value, asked, now, ask, points, metric, nowAt }: {
   points?: UsagePoint[];
   metric: "cpu" | "ram";
   nowAt: number;
+  paceMs: number;
 }) {
   const gap = value === null || !Number.isFinite(value);
   const excess = !gap && value > asked;
@@ -121,7 +122,7 @@ function RunMath({ mode, value, asked, now, ask, points, metric, nowAt }: {
   );
 
   if (mode === "trends") {
-    const { path, dots } = buildTrendShapes(points ?? [], metric, asked, nowAt);
+    const { path, dots } = buildTrendShapes(points ?? [], metric, asked, nowAt, paceMs);
     return (
       <span className="hrq-math">
         <span className={`hrq-trend${cls ? ` ${cls}` : ""}`} aria-hidden="true">
@@ -187,19 +188,20 @@ export function pairColumns(run: Run, usage: RunUsage | undefined): CSSPropertie
  * A run's CPU and RAM, each against what it asked for, in the surface's display style.
  * Each cell carries its CPU or RAM label; a table whose headings name the columns hides them by style.
  */
-export function RunPair({ run, usage, points, nowAt, mode }: {
+export function RunPair({ run, usage, points, nowAt, mode, paceMs = DEFAULT_PACE_MS }: {
   run: Run;
   usage: RunUsage | undefined;
   points: UsagePoint[] | undefined;
   nowAt: number;
   mode: RunDisplayMode;
+  paceMs?: number;
 }) {
   return (
     <>
       {runNumbers(run, usage).map(({ metric, label, ...numbers }) => (
         <span key={metric} className="hrq-cell" data-metric={metric}>
           <span className="hrq-cell-l">{label}</span>
-          <RunMath mode={mode} {...numbers} points={points} metric={metric} nowAt={nowAt} />
+          <RunMath mode={mode} {...numbers} points={points} metric={metric} nowAt={nowAt} paceMs={paceMs} />
         </span>
       ))}
     </>

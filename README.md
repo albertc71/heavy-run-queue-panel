@@ -59,7 +59,7 @@ folder and `LICENSE` into a folder named `heavy-run-queue` in your personal pane
 
 Read `server.ts` and `proc-usage.ts` before installing or asking Infinitary to build it. A personal panel runs as
 your own code without Infinitary checking it. This panel reads `load/holds.json` and, while a run is saved or Finished runs is on, up to the last 1 MiB of
-`load/journal.jsonl` from Infinitary's data folder. On Linux, while a visible surface has active runs, it reads local `/proc` process status and memory counters every two seconds for matched running process groups (never command arguments or environments, and never written to disk; what it keeps in memory is dropped 20 seconds after no surface asks). It also reads this computer's resources and
+`load/journal.jsonl` from Infinitary's data folder. On Linux, while a visible surface has active runs, it reads local `/proc` process status and memory counters at the chosen check interval (default five seconds) for matched running process groups (never command arguments or environments, and never written to disk; what it keeps in memory is dropped after ten intervals, at least 20 seconds, once no surface asks). It also reads this computer's resources and
 open or closed task details from the app, and, only while a project is focused, the board's project keys. It keeps its latest line reading, check interval, view, placement, per-surface display options, the finished list while a surface shows Finished runs, and the last task you viewed, with the project that was focused then. It does not send a message by itself.
 
 The panel stays hidden if its first reading is empty. Once it has shown runs, it shows the
@@ -89,9 +89,9 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
   list, or both.
 - **Live CPU, memory and totals.** On Linux, running runs show live processor equivalents and
   resident memory against their requests in three styles (**Meters**, **Recent trends** over the last
-  20 seconds, or **On hover**), and a header total (**This computer**, **Running only**, or **No total**).
-  A number shows a dash instead of a guess when its reading is over five seconds old or the scan could
-  not read every process, and CPU does after a missed sample. Other systems keep requests and available computer totals.
+  ten check intervals, at least 20 seconds, or **On hover**), and a header total (**This computer**, **Running only**, or **No total**).
+  Readings refresh at the chosen check interval on both the rail and the full list. A number shows a dash instead of a guess when two check intervals plus the 1.5-second scan deadline pass without a fresh reading or the scan could
+  not read every process, and CPU does after a missed sample. Other systems keep requests and available computer totals at the same interval.
 - **Flexible per-surface options.** The **Rail** and **Full list** tabs in **How runs are shown**
   and **Customize** in the full list configure display style, total scope, the **Now / ask table**,
   **Waiting runs**, **Ended runs**, **Finished runs**, **Task names**, **Labels and legend** and **Reserved room** separately for each surface.
@@ -182,9 +182,10 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
 - **Check interval.** The panel groups queue file notifications for 25 milliseconds before
   checking. If the queue is saved again while the panel reads it, that reading is dropped and the
   panel reads once more straight away, unless it accepted a reading in the last 100 milliseconds.
-  The clock button opens **How often to check**, which controls the periodic check
-  even when a file notification is missed. The default is five seconds; enter any number above
-  zero and save to choose another interval.
+  The clock button opens **How often to check**, which controls the periodic queue check
+  (even when a file notification is missed) as well as live processor, memory, other-apps,
+  total and per-run refreshes on both the rail and the full list. The default is five seconds;
+  enter any number above zero and save to choose another interval.
 - **How processor room is counted.** Other apps are the computer's CPU in use less the running runs' live CPU, never
   below zero. A running run's block is the larger of its ask and its use, and an ended run's is its use. The heading's
   free is the computer's processors less the runs' use less other apps, never below zero, which is the idle

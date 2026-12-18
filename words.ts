@@ -1,15 +1,17 @@
 import type { PanelComputerResources, PanelStore } from "@infinitary/contracts";
 import {
   DEFAULT_FINISHED_WINDOW,
+  DEFAULT_PACE_MS,
+  DEFAULT_PACE_SECONDS,
   type Demand,
   FINISHED_WINDOW_OPTIONS,
   type FinishedWindowId,
   type Run,
   type RunUsage,
-  SAMPLE_GAP_MS,
-  TREND_WINDOW_MS,
   type UsagePoint,
   longestMs,
+  sampleGapMs,
+  trendWindowMs,
 } from "./line.ts";
 
 /** Every word the rail and the card share, in one place. */
@@ -26,7 +28,7 @@ export const PACE_KEY = "pace";
 /** The header button's id in manifest.json, heard as an ask. */
 export const PACE_ASK = "pace";
 export const PACE_MENU = "How often to check";
-export const DEFAULT_SECONDS = 5;
+export const DEFAULT_SECONDS = DEFAULT_PACE_SECONDS;
 export const VIEW_KEY = "view";
 /** The header chart button's id in manifest.json, heard as an ask. */
 export const VIEW_ASK = "view";
@@ -350,9 +352,12 @@ export function buildTrendShapes(
   metric: "cpu" | "ram",
   asked: number,
   nowAt: number,
+  intervalMs: number = DEFAULT_PACE_MS,
 ): { path: string; dots: { cx: number; cy: number }[] } {
   if (asked <= 0 || points.length === 0) return { path: "", dots: [] };
-  const startAt = nowAt - TREND_WINDOW_MS;
+  const windowMs = trendWindowMs(intervalMs);
+  const maxGapMs = sampleGapMs(intervalMs);
+  const startAt = nowAt - windowMs;
   let path = "";
   const dots: { cx: number; cy: number }[] = [];
   let prevAt: number | null = null;
@@ -370,9 +375,9 @@ export function buildTrendShapes(
       prevAt = null;
       continue;
     }
-    const cx = Math.max(0, Math.min(60, ((point.at - startAt) / TREND_WINDOW_MS) * 60));
+    const cx = Math.max(0, Math.min(60, ((point.at - startAt) / windowMs) * 60));
     const cy = Math.max(2, Math.min(20, 20 - 13 * (raw / asked)));
-    const broken = prevAt === null || point.at - prevAt > SAMPLE_GAP_MS;
+    const broken = prevAt === null || point.at - prevAt > maxGapMs;
     if (broken) {
       if (segmentLength === 1 && lastPoint) dots.push(lastPoint);
       path += `M${cx.toFixed(1)} ${cy.toFixed(1)} `;
