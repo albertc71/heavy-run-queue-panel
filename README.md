@@ -24,7 +24,7 @@ details to prepare a request to start its task sooner, or open the full list for
 </p>
 
 <p align="center">
-  <img src="docs/rail-ask.webp" alt="A running run's details pinned on the side rail, with the choices to start its task's later runs sooner open" width="320">
+  <img src="docs/rail-ask.webp" alt="A waiting run's details pinned on the side rail, with the choices to start its task sooner open" width="320">
 </p>
 
 The pictures use fictional tasks in an offline renderer. The surrounding frame and shared
@@ -82,8 +82,8 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
   **Waiting runs**, **Ended runs**, **Task names**, and **Labels and legend** separately for each surface.
 - **Run details.** Hover or focus a block or waiting row to see its task, priority, live use versus request, timing
   and recorded wait notes. Click or press Enter to pin its details. Open tasks can be opened from
-  there, and pinned details of a waiting or running run offer **Ask to start sooner** for eligible
-  tasks, on the rail and in the full list. On the rail, the panel grows to fit the choices. In the
+  there, and pinned details of a waiting run offer **Ask to start sooner** for eligible
+  tasks, on the rail and in the full list. A running run's details offer **Open task** alone. On the rail, the panel grows to fit the choices. In the
   full list, details open over the chart inside the card, so the card keeps its size and the
   blocks stay still. Only pinned details taller than the card make it taller, from where they sat:
   in a short card, such as one running row with the other sections hidden, or with **Ask to start
@@ -96,9 +96,9 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
   **Show all N waiting tasks** opens it too. In the card, Table view shows each task's runs and
   their requested resources and elapsed times.
 - **Ask to start sooner.** For an eligible task, choose to make it urgent, skip the wait for
-  the current version, or skip the wait until the task ends. A task with a waiting run asks about
-  its waiting runs. A task whose runs are all running can ask too, and the request then covers only
-  its later runs. Skipping the wait can slow the computer or exhaust memory. **Write the message**
+  the current version, or skip the wait until the task ends. The request
+  covers the task's waiting runs; a run that is already running cannot start sooner, so a task whose
+  runs are all running has none. Skipping the wait can slow the computer or exhaust memory. **Write the message**
   puts an editable request in the message box; nothing is sent until you send it. The panel checks the queue and task again before writing.
 - **Check interval.** The panel groups queue file notifications for 25 milliseconds before
   checking. If the queue is saved again while the panel reads it, that reading is dropped and the

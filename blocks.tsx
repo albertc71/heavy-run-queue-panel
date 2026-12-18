@@ -199,8 +199,8 @@ export function RunDetails({ run, task, now, computer, usage, supported, pinned,
         <p className="hrq-tip-nt">This task is closed, but its run still has a place here.</p>
       )}
       {pinned ? (
-        // An ended run is neither waiting nor running, so its details ask for nothing.
-        run.exitedAt === undefined ? (
+        // Only a waiting run can start sooner; a running or ended run's details offer Open task alone.
+        run.state === "waiting" && run.exitedAt === undefined ? (
           <RunAsk
             key={run.taskId}
             target={target}

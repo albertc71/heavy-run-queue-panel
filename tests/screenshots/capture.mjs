@@ -132,8 +132,13 @@ try {
     assert.match(await rows.nth(1).innerText(), /QA-12.*One run was ahead/s);
     assert.equal(await waiting.getByRole("group", { name: "Total requested: 11 processors, 15 GB" }).count(), 1);
   }
+  // A running run's details offer Open task alone, even when its task has a waiting run.
   await rail.getByRole("button", { name: /^DOC-2\..*Running/ }).last().click();
-  await rail.getByRole("button", { name: "Ask to start DOC-2 sooner" }).click();
+  await rail.getByRole("dialog").getByRole("button", { name: "Open task" }).waitFor();
+  assert.equal(await rail.getByRole("button", { name: /^Ask to start/ }).count(), 0);
+  await page.keyboard.press("Escape");
+  await rail.getByRole("region", { name: "Waiting requests" }).getByRole("button").first().click();
+  await rail.getByRole("button", { name: "Ask to start QA-12 sooner" }).click();
   await rail.getByRole("radio", { name: /Skip the wait for this version only/ }).check();
   await rail.locator(".hrq-risk").waitFor();
   await capture(rail, "rail-ask");
@@ -197,6 +202,22 @@ try {
       }
     }
   }
+  // QA-12 asks from its waiting runs, never from a run of it that is already going.
+  const beside = await browser.newPage({ viewport: { width: 1200, height: 1200 }, locale: "en-US", timezoneId: "UTC", offline: true });
+  beside.setDefaultTimeout(5000);
+  beside.on("pageerror", (error) => errors.push(error.message));
+  await beside.clock.setFixedTime(new Date("2025-01-01T17:15:00Z"));
+  await beside.setContent('<main id="root"></main>');
+  await beside.evaluate(() => { window.runningBesideWait = true; });
+  await beside.addScriptTag({ content: bundle.outputFiles[0].text });
+  const side = beside.locator("#rail");
+  await side.getByRole("button", { name: "Show details" }).click();
+  await side.getByRole("button", { name: /^QA-12\..*Running/ }).last().click();
+  await side.getByRole("dialog").getByRole("button", { name: "Open task" }).waitFor();
+  assert.equal(await side.getByRole("button", { name: /^Ask to start/ }).count(), 0);
+  await beside.keyboard.press("Escape");
+  await side.getByRole("region", { name: "Waiting requests" }).getByRole("button").first().click();
+  await side.getByRole("button", { name: "Ask to start QA-12 sooner" }).waitFor();
   assert.deepEqual(errors, []);
   assert.deepEqual(uneven, [], "Meters in one column differ in length");
   assert.deepEqual(unaligned, [], "Numbers in one column print other than one decimal or do not line up");

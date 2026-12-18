@@ -25,6 +25,8 @@ const tasks = [
 const closed = task("UI-5", "Compare the layouts", "Layout check", 2, "done");
 // capture.mjs sets this to check meter lengths beside running asks that print to different lengths.
 const uneven = window.unevenAsks;
+// capture.mjs sets this to check that a running run of a task that also waits still offers no request.
+const mixed = window.runningBesideWait;
 const line = {
   at: Date.now(),
   runs: uneven ? [
@@ -42,6 +44,7 @@ const line = {
     { id: "f", taskId: "WEB-3", state: "waiting", joined: ago(6), demand: demand(3, 4) },
     { id: "g", taskId: "API-8", state: "waiting", joined: ago(4), demand: demand(1, 2), aheadAtJoin: 3 },
     { id: "h", taskId: "OPS-4", state: "waiting", joined: ago(2), demand: demand(2, 3) },
+    ...(mixed ? [{ id: "i", taskId: "QA-12", state: "running", joined: ago(20), admitted: ago(18), demand: demand(2, 2) }] : []),
   ],
 };
 const observation = uneven

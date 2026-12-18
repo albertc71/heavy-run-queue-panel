@@ -7,14 +7,10 @@ import { type Choice, type Target, requestText, targets } from "./requests.ts";
 type Host = Pick<PanelProps, "invoke" | "reads" | "point">;
 type Step = { for: string; open: boolean; confirmed: boolean; choice: Choice | null; notice: string };
 const CHANGED = "This task's runs changed. Open it again to check.";
-/** Each choice's label, then what it does for waiting runs and for a task whose runs are all running. */
-const CHOICES: [Choice, string, string, string][] = [
-  ["urgent", "Make this task urgent", "Its runs move ahead of less urgent ones but still wait for room.",
-    "Its later runs move ahead of less urgent ones but still wait for room."],
-  ["version", "Skip the wait for this version only", "All runs for this version can start even if the computer is full. Later versions wait as usual.",
-    "Its later runs for this version can start even if the computer is full."],
-  ["task", "Skip the wait until the task ends", "All runs for this task can start even if the computer is full, including runs for later versions.",
-    "All its later runs can start even if the computer is full."],
+const CHOICES: [Choice, string, string][] = [
+  ["urgent", "Make this task urgent", "Its runs move ahead of less urgent ones but still wait for room."],
+  ["version", "Skip the wait for this version only", "All runs for this version can start even if the computer is full. Later versions wait as usual."],
+  ["task", "Skip the wait until the task ends", "All runs for this task can start even if the computer is full, including runs for later versions."],
 ];
 
 /** One task's Ask to start sooner button, and the choice that opens under its runs. */
@@ -94,7 +90,6 @@ export function useAsk(target: Target | undefined, { invoke, reads, point }: Hos
       Ask to start sooner
     </Button>
   );
-  const later = target?.waits.length === 0;
   const runs = target?.waits.length === 1 ? "its waiting run" : `all ${target?.waits.length} of its waiting runs`;
   const review = (
     <>
@@ -102,13 +97,11 @@ export function useAsk(target: Target | undefined, { invoke, reads, point }: Hos
         <fieldset className="hrq-ask">
           <legend tabIndex={-1} ref={heading} role="status">
             <strong>
-              {!step.confirmed ? `Checking ${target.task.key}`
-                : later ? `How should ${target.task.key}'s later runs start sooner?`
-                : `How should ${target.task.key} start sooner?`}
+              {step.confirmed ? `How should ${target.task.key} start sooner?` : `Checking ${target.task.key}`}
             </strong>
-            {" "}{later ? "This run is already running, so this covers only its later runs." : `This covers ${runs}.`}
+            {" "}This covers {runs}.
           </legend>
-          {CHOICES.map(([choice, label, waiting, running]) => {
+          {CHOICES.map(([choice, label, effect]) => {
             const off = choice === "urgent" && target.task.priority === 0;
             return (
               <label key={choice}>
@@ -120,7 +113,7 @@ export function useAsk(target: Target | undefined, { invoke, reads, point }: Hos
                   onChange={() => update({ choice })}
                 />
                 {label}
-                <small>{off ? "Already urgent." : later ? running : waiting}</small>
+                <small>{off ? "Already urgent." : effect}</small>
               </label>
             );
           })}
