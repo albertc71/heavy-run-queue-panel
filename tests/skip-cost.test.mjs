@@ -108,5 +108,10 @@ test("with the memory room a covered ask that fits in what is free reads as fitt
 });
 
 test("without the memory room the box keeps counting memory in use", () => {
-  assert.deepEqual(words(skipCost(computer(11.4, 7.8), waits, "QA-12", null)), words(skipCost(computer(11.4, 7.8), waits, "QA-12")));
+  const cost = skipCost(computer(11.4, 7.8), waits, "QA-12", null);
+  assert.equal(cost.verdict, "over");
+  assert.deepEqual(words(cost), [
+    ["Memory", "17.4 / 16 GB", "11.4 in use + 6 for QA-12", true],
+    ["CPU", "12.8 / 12", "7.8 busy + 5 for QA-12", true],
+  ]);
 });

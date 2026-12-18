@@ -90,7 +90,7 @@ function RunAsk({ target, host, room, canOpen, openTask }: {
   canOpen: boolean;
   openTask: () => void;
 }) {
-  const { button, review } = useAsk(target, host, room);
+  const { button, review } = useAsk(target, host, () => room);
   return (
     <>
       {(canOpen || button) && (

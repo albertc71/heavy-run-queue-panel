@@ -72,7 +72,7 @@ run's own button does not name its priority.
 
 Run `node skip-cost.mjs` from this directory to check the cost box in Ask to start sooner on the rail and in the full
 list: no box before a choice or for **Make this task urgent**, the figures and words (memory counted as what runs hold plus other apps) when both totals are passed, when
-only the computer's reading changes to leave room, and when what is in use cannot be read, that a changing reading
+only the computer's reading changes to leave room, and when what is in use cannot be read, that the full list's Table view with Totals on Running only counts what runs hold too, that a changing reading
 leaves keyboard focus alone, that **Write the message** drafts the same text, and that closing the choices stops
 reading the computer. Pass a new folder name to keep a picture of each state.
 

@@ -154,6 +154,25 @@ try {
     assert.equal(await frame.getByRole("radio").count(), 0, where("Cancel closes the choices"));
     assert.equal((await page.evaluate(() => window.drafted)).length, 3, where("Cancel drafts nothing"));
     assert.equal(await page.evaluate(() => window.resourceReaders()), readersBefore, where("Cancel stops the reading"));
+
+    // The full list's Table view draws no memory bar and, with Totals on Running only, takes no computer reading of its
+    // own; its box still counts what the running runs hold plus other apps, from the reading it takes when opened.
+    if (id === "list") {
+      await page.evaluate(async () => {
+        await window.queueStore.set("view", { view: "table", where: "both" });
+        await window.queueStore.set("display.list", { totalScope: "running" });
+      });
+      await frame.locator(".hrq-tbl-wrap").waitFor();
+      await frame.getByRole("button", { name: "Ask to start QA-12 sooner" }).click();
+      await frame.getByRole("radio", { name: /Skip the wait for this version only/ }).check();
+      await box.waitFor();
+      assert.equal(
+        await text(),
+        `Memory 19.2 / 16 GB 13.2 held or in use + 6 for QA-12 CPU 12.8 / 12 7.8 busy + 5 for QA-12 ${OVER}`,
+        where("table view with Totals on Running only counts what runs hold"),
+      );
+      await frame.getByRole("button", { name: "Cancel" }).click();
+    }
     await page.close();
   }
   assert.deepEqual(errors, []);
