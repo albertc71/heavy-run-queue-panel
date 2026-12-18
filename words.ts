@@ -479,15 +479,27 @@ export function waitReason(run: Run): string {
 export const SKIPPED_WAIT_TITLE = "Started by skipping the wait";
 export const SKIPPED_WAIT_WORDS = "skipped the wait";
 
-/** The keys a sentence names: up to three, otherwise the first two and a count of the rest. */
-export function namedKeys(keys: string[]): { named: string[]; more: number } {
-  return keys.length <= 3 ? { named: keys, more: 0 } : { named: keys.slice(0, 2), more: keys.length - 2 };
-}
-
-/** Which of this computer's two sizes the running asks pass, and the runs that skipped the wait. Neither skipped: no note. */
-export function skipNoteParts(over: { cpu: boolean; memory: boolean }, keys: string[]): { sizes: string; named: string[]; more: number } | null {
+/**
+ * Which of this computer's two sizes the running asks pass, and the runs that skipped the wait, as the note's words:
+ * each named key with the text before it, then the closing count. Up to three keys are named, otherwise the first two
+ * and "and N more". Neither skipped: no note.
+ */
+export function skipNoteParts(over: { cpu: boolean; memory: boolean }, keys: string[]): {
+  sizes: string;
+  named: { before: string; key: string }[];
+  more: string;
+} | null {
   if ((!over.cpu && !over.memory) || keys.length === 0) return null;
-  return { sizes: over.cpu && over.memory ? "processors and memory" : over.cpu ? "processors" : "memory", ...namedKeys(keys) };
+  const many = keys.length > 3;
+  const shown = many ? keys.slice(0, 2) : keys;
+  return {
+    sizes: over.cpu && over.memory ? "processors and memory" : over.cpu ? "processors" : "memory",
+    named: shown.map((key, i) => ({
+      key,
+      before: i === 0 ? "" : i === shown.length - 1 && !many ? " and " : ", ",
+    })),
+    more: many ? ` and ${keys.length - 2} more` : "",
+  };
 }
 
 /** What is worth knowing about one run, in the order to read it. */

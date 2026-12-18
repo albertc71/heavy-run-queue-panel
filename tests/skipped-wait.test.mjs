@@ -56,15 +56,26 @@ test("only a running run that skipped the wait counts as skipped", () => {
   assert.equal(skippedWait(run("a", "t", { state: "waiting", basis: "override" })), false);
 });
 
+// The words the note prints between "because" and "skipped the wait", as blocks.tsx joins the parts.
+const named = (note) => note.named.map(({ before, key }) => before + key).join("") + note.more;
+
 test("the note names the sizes the asks pass and the runs that skipped, and is silent without both", () => {
-  assert.deepEqual(skipNoteParts({ cpu: false, memory: true }, ["REL-1"]), { sizes: "memory", named: ["REL-1"], more: 0 });
-  assert.deepEqual(skipNoteParts({ cpu: true, memory: false }, ["REL-1", "APP-7"]), { sizes: "processors", named: ["REL-1", "APP-7"], more: 0 });
-  assert.deepEqual(skipNoteParts({ cpu: true, memory: true }, ["A-1", "B-2", "C-3"]), { sizes: "processors and memory", named: ["A-1", "B-2", "C-3"], more: 0 });
+  assert.equal(skipNoteParts({ cpu: false, memory: true }, ["REL-1"]).sizes, "memory");
+  assert.equal(skipNoteParts({ cpu: true, memory: false }, ["REL-1"]).sizes, "processors");
+  assert.equal(skipNoteParts({ cpu: true, memory: true }, ["REL-1"]).sizes, "processors and memory");
   assert.equal(skipNoteParts({ cpu: false, memory: false }, ["REL-1"]), null);
   assert.equal(skipNoteParts({ cpu: false, memory: true }, []), null);
 });
 
+test("one to three skipped runs are named in full, as a sentence list", () => {
+  const over = { cpu: false, memory: true };
+  assert.equal(named(skipNoteParts(over, ["REL-1"])), "REL-1");
+  assert.equal(named(skipNoteParts(over, ["REL-1", "APP-7"])), "REL-1 and APP-7");
+  assert.equal(named(skipNoteParts(over, ["A-1", "B-2", "C-3"])), "A-1, B-2 and C-3");
+});
+
 test("four or more skipped runs are named as two keys and a count", () => {
-  assert.deepEqual(skipNoteParts({ cpu: false, memory: true }, ["A-1", "B-2", "C-3", "D-4", "E-5"]), { sizes: "memory", named: ["A-1", "B-2"], more: 3 });
-  assert.deepEqual(skipNoteParts({ cpu: false, memory: true }, ["A-1", "B-2", "C-3", "D-4"]), { sizes: "memory", named: ["A-1", "B-2"], more: 2 });
+  const over = { cpu: false, memory: true };
+  assert.equal(named(skipNoteParts(over, ["A-1", "B-2", "C-3", "D-4"])), "A-1, B-2 and 2 more");
+  assert.equal(named(skipNoteParts(over, ["A-1", "B-2", "C-3", "D-4", "E-5"])), "A-1, B-2 and 3 more");
 });

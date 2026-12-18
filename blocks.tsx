@@ -770,13 +770,13 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
             {skipNote && (
               <p className="hrq-note hrq-skip-note">
                 Asks pass this computer’s {skipNote.sizes} because{" "}
-                {skipNote.named.map((key, i) => (
+                {skipNote.named.map(({ before, key }) => (
                   <Fragment key={key}>
-                    {i === 0 ? "" : i === skipNote.named.length - 1 && !skipNote.more ? " and " : ", "}
+                    {before}
                     <span className="hrq-key">{key}</span>
                   </Fragment>
                 ))}
-                {skipNote.more ? ` and ${skipNote.more} more` : ""} skipped the wait.
+                {skipNote.more} skipped the wait.
               </p>
             )}
             {nowAsk}
