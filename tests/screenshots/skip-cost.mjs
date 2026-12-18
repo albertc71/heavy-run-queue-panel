@@ -65,7 +65,7 @@ try {
     await box.waitFor();
     assert.equal(
       await text(),
-      `Memory 17.4 / 16 GB 11.4 in use + 6 for QA-12 CPU 12.8 / 12 7.8 busy + 5 for QA-12 ${OVER}`,
+      `Memory 19.2 / 16 GB 13.2 held or in use + 6 for QA-12 CPU 12.8 / 12 7.8 busy + 5 for QA-12 ${OVER}`,
       where("both totals passed"),
     );
     assert.match(await box.getAttribute("class"), /\bover\b/);
@@ -73,7 +73,7 @@ try {
     assert.equal(await frame.getByText("Fits in what is free now.").count(), 0);
 
     await frame.getByRole("radio", { name: /Skip the wait until the task ends/ }).check();
-    assert.equal(await text(), `Memory 17.4 / 16 GB 11.4 in use + 6 for QA-12 CPU 12.8 / 12 7.8 busy + 5 for QA-12 ${OVER}`, where("same covered runs"));
+    assert.equal(await text(), `Memory 19.2 / 16 GB 13.2 held or in use + 6 for QA-12 CPU 12.8 / 12 7.8 busy + 5 for QA-12 ${OVER}`, where("same covered runs"));
 
     await frame.getByRole("radio", { name: /Make this task urgent/ }).check();
     assert.equal(await box.count(), 0, where("back to urgent drops the box"));
@@ -85,7 +85,7 @@ try {
     await frame.getByText("Fits in what is free now.").waitFor();
     assert.equal(
       await text(),
-      "Memory 9.2 / 16 GB 3.2 in use + 6 for QA-12 CPU 7.4 / 12 2.4 busy + 5 for QA-12 Fits in what is free now.",
+      "Memory 15.4 / 16 GB 9.4 held or in use + 6 for QA-12 CPU 7.4 / 12 2.4 busy + 5 for QA-12 Fits in what is free now.",
       where("room for both"),
     );
     assert.doesNotMatch(await box.getAttribute("class"), /\bover\b/);
@@ -154,6 +154,25 @@ try {
     assert.equal(await frame.getByRole("radio").count(), 0, where("Cancel closes the choices"));
     assert.equal((await page.evaluate(() => window.drafted)).length, 3, where("Cancel drafts nothing"));
     assert.equal(await page.evaluate(() => window.resourceReaders()), readersBefore, where("Cancel stops the reading"));
+
+    // The full list's Table view draws no memory bar and, with Totals on Running only, takes no computer reading of its
+    // own; its box still counts what the running runs hold plus other apps, from the reading it takes when opened.
+    if (id === "list") {
+      await page.evaluate(async () => {
+        await window.queueStore.set("view", { view: "table", where: "both" });
+        await window.queueStore.set("display.list", { totalScope: "running" });
+      });
+      await frame.locator(".hrq-tbl-wrap").waitFor();
+      await frame.getByRole("button", { name: "Ask to start QA-12 sooner" }).click();
+      await frame.getByRole("radio", { name: /Skip the wait for this version only/ }).check();
+      await box.waitFor();
+      assert.equal(
+        await text(),
+        `Memory 19.2 / 16 GB 13.2 held or in use + 6 for QA-12 CPU 12.8 / 12 7.8 busy + 5 for QA-12 ${OVER}`,
+        where("table view with Totals on Running only counts what runs hold"),
+      );
+      await frame.getByRole("button", { name: "Cancel" }).click();
+    }
     await page.close();
   }
   assert.deepEqual(errors, []);

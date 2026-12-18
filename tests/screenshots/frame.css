@@ -24,6 +24,7 @@
   --accent-dim: #1d3042;
   --warn: #ffa54b;
   --danger: #ff6b52;
+  --danger-dim: rgba(255, 107, 82, 0.12);
   --shadow-2: 0 12px 32px #0004;
   color: var(--fg-1);
   font: var(--text-sm)/1.4 var(--font-ui);

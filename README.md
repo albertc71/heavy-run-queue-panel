@@ -66,7 +66,9 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
 
 - **Four views.** The chart button opens **How runs are shown**. Room map, the default, shows
   running requests against this computer's capacity, with live usage inside each block and an
-  optional **Now / ask** table below. **Waiting** lists each run's processor and memory request,
+  optional **Now / ask** table below. The memory bar also splits what no run asked for into a striped
+  **other apps** block and a **free** gap, and heads the bar "X GB free of Y GB". The processors bar
+  stays as asks. **Waiting** lists each run's processor and memory request,
   time in line and recorded reason, if available. The totals below can exceed the computer's
   capacity because the runs don't all need to start at once. Tiles sizes each run by its
   requested memory. Timeline shows waiting and running intervals over the last 15 minutes.
@@ -81,7 +83,10 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
   and **Customize** in the full list configure display style, total scope, the **Now / ask table**,
   **Waiting runs**, **Ended runs**, **Task names**, and **Labels and legend** separately for each surface.
 - **Run details.** Hover or focus a block or waiting row to see its task, priority, live use versus request, timing
-  and recorded wait notes. Click or press Enter to pin its details. Open tasks can be opened from
+  and recorded wait notes. A waiting run's details in Room map, Tiles and Timeline add **Memory now**: a bar of the
+  memory the running runs hold, other apps and a dashed box the size of this run's ask. Its heading reads
+  "N GB short", in the danger colour, with a red hatched end past the bar, or "fits now". It looks at memory
+  alone: Infinitary also keeps a safety margin, checks processors and starts runs in line order, so a run that fits can still wait and it never promises a start. Click or press Enter to pin its details. Open tasks can be opened from
   there, and pinned details of a waiting run offer **Ask to start sooner** for eligible
   tasks, on the rail and in the full list. A running run's details offer **Open task** alone. On the rail, the panel grows to fit the choices. In the
   full list, details open over the chart inside the card, so the card keeps its size and the
@@ -110,7 +115,10 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
   covers the task's waiting runs; a run that is already running cannot start sooner, so a task whose
   runs are all running has none. Skipping the wait can slow the computer or exhaust memory, so
   either skip choice shows a box with a bar for memory and one for processors: what this computer is using now
-  plus what those waiting runs ask for, against its size, with a tick at the size. The box turns red and
+  plus what those waiting runs ask for, against its size, with a tick at the size. Memory counts what the running
+  runs hold plus other apps, as **Memory now** does, in every view, taking the computer's reading when the choices
+  open; the box covers all of the task's waiting runs, so it can read over where one run's **Memory now** reads
+  **fits now**. With no fresh reading of every shown run it counts what is in use. The box turns red and
   says **More than this computer has** when either passes it, and says **Fits in what is free now** when both
   fit. Without a fresh reading of what is in use, it keeps the general warning. **Write the message**
   puts an editable request in the message box; nothing is sent until you send it. The panel checks the queue and task again before writing.
@@ -126,6 +134,12 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
   The clock button opens **How often to check**, which controls the periodic check
   even when a file notification is missed. The default is five seconds; enter any number above
   zero and save to choose another interval.
+- **How memory room is counted.** Other apps are the computer's memory in use less the summed resident memory
+  of the running runs, never below zero. Free is the computer's memory less each running run's larger of ask and
+  resident memory, less other apps, never below zero. A run whose program ended counts only its resident memory, as
+  Infinitary's line drops its reservation to that, so free reads the same with Ended runs shown or hidden. Without a reading for the computer's memory in use or for every
+  running run, such as on systems other than Linux, the bar keeps its **not asked for** block and the details leave
+  out **Memory now**. It uses only the readings the panel already takes.
 - **Unavailable readings.** If the saved queue cannot be read, the panel says so. If the
   computer's capacity is unavailable, Room map scales the Running bars to the requests and explains the
   fallback. A changed journal format can remove historical notes without stopping the queue.

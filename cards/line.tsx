@@ -1,6 +1,6 @@
 import type { PanelProps } from "@infinitary/contracts";
 import { Button, Empty, PanelTaskKeyText, useMinute } from "@infinitary/ui";
-import { Fragment, type RefObject, useMemo, useRef, useState } from "react";
+import { Fragment, type RefObject, useCallback, useMemo, useRef, useState } from "react";
 import { BlockView, RunDetails, mapRunKeys, runAriaLabel, useRunPopover } from "../blocks.tsx";
 import { type Group, type LiveUsage, type Run, byTask, openSince, sections } from "../line.ts";
 import { PriorityMark } from "../priority-mark.tsx";
@@ -25,6 +25,7 @@ import {
   NOTHING_RUNNING,
   NOTHING_WAITING,
   READING,
+  type MemoryRoom,
   type SurfaceDisplaySetting,
   type SurfaceName,
   UNREADABLE,
@@ -37,6 +38,7 @@ import {
   copySurfaceDisplay,
   gbValue,
   layersTotals,
+  memoryRoom,
   notes,
   round2,
   saveSurfaceDisplay,
@@ -48,15 +50,16 @@ import { type Target, taskRequests } from "./requests.ts";
 
 type Host = Pick<PanelProps, "invoke" | "reads" | "point">;
 
-function TaskBlock({ group, task, target, now, showName, host }: {
+function TaskBlock({ group, task, target, roomFor, now, showName, host }: {
   group: Group;
   task?: TaskInfo;
   target?: Target;
+  roomFor: (computer: ComputerResources | null) => MemoryRoom | null;
   now: number;
   showName: boolean;
   host: Host;
 }) {
-  const { button, review } = useAsk(target, host);
+  const { button, review } = useAsk(target, host, roomFor);
   const closed = task?.status === "done" || task?.status === "dropped";
   return (
     <li className={group.runs[0].exitedAt === undefined ? "hrq-task" : "hrq-task hrq-ended"}>
@@ -126,6 +129,12 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
   const usageByRun = liveUsage?.runs ?? {};
   const historyByRun = liveUsage?.history ?? {};
   const nowAt = liveUsage?.at ?? readAt;
+  // The tables draw no memory bar and take no computer reading for some totals, so a skip's cost counts what the
+  // running runs hold from the reading its own box takes once its choices open.
+  const roomFor = useCallback(
+    (resources: ComputerResources | null) => memoryRoom(display.showEnded ? [...live, ...ended] : live, usageByRun, resources),
+    [display.showEnded, live, ended, liveUsage],
+  );
   // Without per-run readings the rows hold requests alone, in the wide layout whatever the chosen style.
   const compact = supported && display.runDisplay === "compact";
 
@@ -218,13 +227,14 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
           group={group}
           task={tasks.get(group.taskId)}
           target={asks.get(group.taskId)}
+          roomFor={roomFor}
           now={now}
           showName={display.showNames}
           host={host}
         />
       ))}
     </ul>
-  ) : <Empty>{NOTHING_WAITING}</Empty>, [waiting, tasks, asks, now, display.showNames, display.showWaiting, host]);
+  ) : <Empty>{NOTHING_WAITING}</Empty>, [waiting, tasks, asks, roomFor, now, display.showNames, display.showWaiting, host]);
 
   const displayRun = activeKey ? runsByKey.get(activeKey) : undefined;
   const columns = numberColumns(display.showEnded ? [...live, ...ended] : live, usageByRun);
@@ -467,6 +477,7 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
           asks={asks}
           askHost={host}
           rootRef={cardRoot}
+          layeredTotals={layersTotals(mode, display, waiting.length, pageShown)}
         />
       )}
       {stale && <p className="hrq-note">{stale}</p>}

@@ -2,7 +2,8 @@ import type { PanelProps } from "@infinitary/contracts";
 import { Button } from "@infinitary/ui";
 import { useEffect, useId, useRef, useState } from "react";
 import { shownReading } from "../line.ts";
-import { useComputerResources } from "../use-line.ts";
+import { type ComputerResources, useComputerResources } from "../use-line.ts";
+import type { MemoryRoom } from "../words.ts";
 import { type Choice, type SkipCost, type Target, coveredWaits, requestText, skipCost, targets } from "./requests.ts";
 
 type Host = Pick<PanelProps, "invoke" | "reads" | "point">;
@@ -43,7 +44,12 @@ function CostBox({ cost }: { cost: SkipCost }) {
 }
 
 /** One task's Ask to start sooner button, and the choice that opens under its runs. */
-export function useAsk(target: Target | undefined, { invoke, reads, point }: Host) {
+export function useAsk(
+  target: Target | undefined,
+  { invoke, reads, point }: Host,
+  /** The memory room to count against, from the computer reading the box takes once its choices are open. */
+  roomFor?: (computer: ComputerResources | null) => MemoryRoom | null,
+) {
   const signature = target?.signature ?? "";
   // A task's table row and a popup can both be open; a shared radio name would let one clear the other's mark.
   const group = useId();
@@ -121,7 +127,7 @@ export function useAsk(target: Target | undefined, { invoke, reads, point }: Hos
   );
   // Subscribed from the moment the choices open, so a reading is already here when a skip is picked.
   const computer = useComputerResources(reads, !!target && step.open);
-  const cost = target && skipCost(computer, coveredWaits(target, step.choice), target.task.key);
+  const cost = target && skipCost(computer, coveredWaits(target, step.choice), target.task.key, roomFor?.(computer) ?? null);
   const runs = target?.waits.length === 1 ? "its waiting run" : `all ${target?.waits.length} of its waiting runs`;
   const review = (
     <>

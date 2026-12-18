@@ -368,8 +368,14 @@ export type BarLayout = {
   segments: BarSegment[];
 };
 
-export function barSegments(runs: Run[], field: CapacityField, capacity: number | null): BarLayout {
-  const askOf = (run: Run) => (field === "cpu" ? run.demand.cpu : run.demand.memoryBytes);
+/** `sizeOf` replaces what a block measures, which is its run's ask unless the Room map draws memory room. */
+export function barSegments(
+  runs: Run[],
+  field: CapacityField,
+  capacity: number | null,
+  sizeOf?: (run: Run) => number,
+): BarLayout {
+  const askOf = sizeOf ?? ((run: Run) => (field === "cpu" ? run.demand.cpu : run.demand.memoryBytes));
   const totalAsked = runs.reduce((sum, run) => sum + askOf(run), 0);
   const scaledToCapacity = capacity !== null && Number.isFinite(capacity) && capacity > 0;
   const scale = scaledToCapacity ? capacity : totalAsked;
@@ -383,6 +389,76 @@ export function barSegments(runs: Run[], field: CapacityField, capacity: number 
       return { run, asked, fraction: scale > 0 ? asked / scale : 0 };
     }),
   };
+}
+
+/**
+ * How much of this computer's memory is taken and how much is left, from readings the panel already has.
+ * Memory only: Infinitary also keeps a safety margin and checks processors before it starts a run, so room here is
+ * never a promise that a waiting run starts.
+ */
+export type MemoryRoom = {
+  totalBytes: number;
+  /** Each running run's larger of its ask and its resident memory, summed; an ended run counts its resident memory. */
+  heldBytes: number;
+  /** Memory in use on this computer beyond the running runs' resident memory. */
+  otherBytes: number;
+  freeBytes: number;
+};
+
+/**
+ * What a running run takes from the computer: its ask, or more when it resides in more than it asked for. A run whose
+ * program ended takes only what its processes still use, as Infinitary's line drops its reservation to that, so free
+ * memory reads the same whether the surface shows ended runs or not.
+ */
+export const footprintBytes = (run: Run, usage: RunUsage | undefined): number =>
+  run.exitedAt !== undefined
+    ? usage?.memoryBytes ?? run.demand.memoryBytes
+    : Math.max(run.demand.memoryBytes, usage?.memoryBytes ?? 0);
+
+/**
+ * Other apps are the computer's memory in use less the running runs' resident memory, never below zero (a resident
+ * set counts shared pages, so the runs can add up to more than the whole). Free is the total less each run's footprint
+ * less other apps, never below zero. Null when any of those readings is missing, so a missing one is never read as
+ * zero and never makes other apps look larger.
+ */
+export function memoryRoom(
+  running: Run[],
+  usageByRunId: Record<string, RunUsage | undefined>,
+  computer: ComputerResources | null,
+): MemoryRoom | null {
+  if (!computer || computer.memoryUsedBytes === null) return null;
+  let resident = 0;
+  let held = 0;
+  for (const run of running) {
+    const usage = run.id ? usageByRunId[run.id] : undefined;
+    if (usage?.memoryBytes == null || !Number.isFinite(usage.memoryBytes)) return null;
+    resident += usage.memoryBytes;
+    held += footprintBytes(run, usage);
+  }
+  const otherBytes = Math.max(0, computer.memoryUsedBytes - resident);
+  return {
+    totalBytes: computer.memoryBytes,
+    heldBytes: held,
+    otherBytes,
+    freeBytes: Math.max(0, computer.memoryBytes - held - otherBytes),
+  };
+}
+
+/** 2.2 GB free of 16 GB */
+export const roomHeading = (room: MemoryRoom) => `${memoryLabel(room.freeBytes)} free of ${memoryLabel(room.totalBytes)}`;
+
+export type MemoryFit = { fits: boolean; shortBytes: number };
+
+/** Whether a waiting run's memory ask is within what is free now, and by how much it is not. */
+export function memoryFit(room: MemoryRoom, askBytes: number): MemoryFit {
+  const shortBytes = Math.max(0, askBytes - room.freeBytes);
+  return { fits: shortBytes === 0, shortBytes };
+}
+
+/** 1.8 GB short; a shortfall under 0.005 GB still says so instead of rounding to zero. */
+export function shortLabel(shortBytes: number): string {
+  const value = gbValue(shortBytes);
+  return `${value > 0 ? value : "under 0.01"} GB short`;
 }
 
 export function wholePercent(part: number, total: number): string {

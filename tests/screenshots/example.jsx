@@ -43,6 +43,10 @@ const closed = task("UI-5", "Compare the layouts", "Layout check", 2, "done");
 const uneven = window.unevenAsks;
 // capture.mjs sets this to check that a running run of a task that also waits still offers no request.
 const mixed = window.runningBesideWait;
+// capture.mjs sets these to draw memory room beside a computer that is nearly full, without a run's memory reading,
+// and with a total that is not a whole number of GB, which prints the longest headings.
+const memoryUsedGb = window.memoryUsedGb ?? 11.4;
+const missingReading = window.missingReading;
 const line = {
   at: Date.now(),
   runs: uneven ? [
@@ -60,7 +64,7 @@ const line = {
     { id: "f", taskId: "WEB-3", state: "waiting", joined: ago(6), demand: demand(3, 4) },
     { id: "g", taskId: "API-8", state: "waiting", joined: ago(4), demand: demand(1, 2), aheadAtJoin: 3 },
     { id: "h", taskId: "OPS-4", state: "waiting", joined: ago(2), demand: demand(2, 3) },
-    ...(skipped ? [{ id: "r", taskId: "REL-1", state: "running", joined: ago(5), admitted: ago(4), demand: demand(4, 8), basis: "override" }] : []),
+    ...(skipped ? [{ id: "r", taskId: "REL-1", state: "running", joined: ago(5), admitted: ago(4), demand: demand(4, window.skippedAsk ?? 8), basis: "override" }] : []),
     ...(mixed ? [{ id: "i", taskId: "QA-12", state: "running", joined: ago(20), admitted: ago(18), demand: demand(2, 2) }] : []),
   ],
 };
@@ -76,7 +80,7 @@ if (longKeys) {
 }
 const observation = uneven
   ? { cpu: { logicalCpus: 20, idleFraction: 0.9 }, memory: { totalBytes: 31 * GB } }
-  : { cpu: { logicalCpus: 12, idleFraction: 0.35 }, memory: { totalBytes: 16 * GB } };
+  : { cpu: { logicalCpus: 12, idleFraction: 0.35 }, memory: { totalBytes: (window.totalGb ?? 16) * GB } };
 const resourceReading = (memoryUsedGb, idleFraction, status = "fresh") => ({
   computers: [{
     computerId: null,
@@ -87,7 +91,7 @@ const resourceReading = (memoryUsedGb, idleFraction, status = "fresh") => ({
     },
   }],
 });
-let resources = resourceReading(11.4, observation.cpu.idleFraction);
+let resources = resourceReading(memoryUsedGb, observation.cpu.idleFraction);
 // skip-cost.mjs moves what the computer is doing and counts who is still reading it.
 const watchers = new Set();
 window.resourceReaders = () => watchers.size;
@@ -129,6 +133,8 @@ const liveUsage = longKeys ? {
     c: trend([0.7, 0.5, 0.4, 0.3, 0.2, null, null, null, null, null, null], [0.9, 0.8, 0.7, 0.6, 0.5, 0.5, 0.4, 0.4, 0.4, 0.4, 0.4]),
   },
 };
+
+if (missingReading) delete liveUsage.runs.b;
 
 const saved = new Map([[LINE_KEY, line]]);
 const listeners = new Set();
