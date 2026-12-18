@@ -6,8 +6,8 @@ import { chromium } from "playwright";
 
 // Asked for: while the panel is folded on the rail it calls rail.summarize with the running count, then the waiting
 // count (strong once the longest wait passes 10 minutes), in words short enough that both fit beside the header's
-// buttons ("2 run · 0 wait"), then "longest Xm" while any run waits; for two minutes after a run starts having
-// waited a minute, a line led by its task key comes first; "Can't read runs" stays; nothing changes while it is open.
+// buttons ("2 run · 0 wait"), and no longest wait; for two minutes after a run starts having waited a minute, a line
+// led by its task key comes first; "Can't read runs" stays; nothing changes while it is open.
 // Drives the real Panel with a recording rail on a fake clock. The host's folded header is not run: the strip drawn
 // from the recorded parts is a stand-in laid out as the host lays it out, so it shows which parts fit, not how the
 // host animates them.
@@ -205,29 +205,28 @@ try {
     return drawn;
   }
 
-  // Folded: counts, longest wait and the strong rule.
+  // Folded: counts and the strong rule.
   const folded = await open(root, true);
   const { page } = folded;
   await runs(page, [["r1", "APP-7", "running", 20 * MIN, 0], ["r2", "DOC-2", "running", 5 * MIN, 0],
     ["w1", "QA-12", "waiting", 9 * MIN + 30_000], ["w2", "QA-12", "waiting", 4 * MIN], ["w3", "WEB-3", "waiting", 1 * MIN]]);
   await settle(page);
-  assert.deepEqual(await said(page), [{ text: "2 run" }, { text: "3 wait" }, { text: "longest 9m" }]);
-  assert.deepEqual(await strip(page, "folded-waiting"), ["2 run", "3 wait"],
-    "both counts are drawn whole beside the buttons, and the longest wait is left to hover");
+  assert.deepEqual(await said(page), [{ text: "2 run" }, { text: "3 wait" }]);
+  assert.deepEqual(await strip(page, "folded-waiting"), ["2 run", "3 wait"], "both counts are drawn whole beside the buttons");
   assert.equal((await strip(page, "folded-waiting-300", NARROWEST))[0], "2 run", "on the narrowest rail the running count leads");
   await settle(page, 29_000);
-  assert.deepEqual(await said(page), [{ text: "2 run" }, { text: "3 wait" }, { text: "longest 9m" }], "9m59s is still 9m");
+  assert.deepEqual(await said(page), [{ text: "2 run" }, { text: "3 wait" }], "9m59s is not strong");
   await settle(page, 1_000);
-  assert.deepEqual(await said(page), [{ text: "2 run" }, { text: "3 wait" }, { text: "longest 10m" }], "exactly 10m is not strong");
+  assert.deepEqual(await said(page), [{ text: "2 run" }, { text: "3 wait" }], "exactly 10m is not strong");
   await settle(page, 1_000);
-  assert.deepEqual(await said(page), [{ text: "2 run" }, { text: "3 wait", strong: true }, { text: "longest 10m" }], "past 10m is strong, with no new reading");
+  assert.deepEqual(await said(page), [{ text: "2 run" }, { text: "3 wait", strong: true }], "past 10m is strong, with no new reading");
   assert.deepEqual(await strip(page, "folded-strong"), ["2 run", "3 wait"], "the strong waiting count is drawn");
 
   // Folded: two-digit counts still fit side by side.
   await runs(page, [...Array.from({ length: 12 }, (_, i) => ["r" + i, "APP-7", "running", (i + 1) * MIN, 0]),
     ...Array.from({ length: 10 }, (_, i) => ["w" + i, "QA-12", "waiting", (i + 1) * 30_000])]);
   await settle(page);
-  assert.deepEqual(await said(page), [{ text: "12 run" }, { text: "10 wait" }, { text: "longest 5m" }]);
+  assert.deepEqual(await said(page), [{ text: "12 run" }, { text: "10 wait" }]);
   assert.deepEqual(await strip(page, "folded-two-digits"), ["12 run", "10 wait"], "two-digit counts are drawn whole side by side");
 
   // Folded: a start after a wait leads for two minutes, a newer one replaces it, short waits give none.
@@ -235,12 +234,12 @@ try {
     ["w2", "QA-12", "waiting", 9 * MIN]]);
   await settle(page);
   assert.deepEqual(await said(page), [{ line: "started after waiting 13m", lead: "QA-12", tone: "ok" },
-    { text: "2 run", onRest: true }, { text: "1 wait" }, { text: "longest 9m" }]);
-  assert.deepEqual(await strip(page, "folded-start"), ["1 wait", "longest 9m"], "the running count is not drawn beside a start line");
+    { text: "2 run", onRest: true }, { text: "1 wait" }]);
+  assert.deepEqual(await strip(page, "folded-start"), ["1 wait"], "the running count is not drawn beside a start line");
   await settle(page, 89_000);
   assert.equal((await said(page))[0].line, "started after waiting 13m", "still there 1m59s after the start");
   await settle(page, 1_000);
-  assert.deepEqual((await said(page)).map((part) => part.text ?? part.line), ["2 run", "1 wait", "longest 10m"], "gone two minutes after the start, with no new reading");
+  assert.deepEqual((await said(page)).map((part) => part.text ?? part.line), ["2 run", "1 wait"], "gone two minutes after the start, with no new reading");
   await runs(page, [["r1", "APP-7", "running", 90_000, 13 * MIN], ["r2", "DOC-2", "running", 10_000, 3 * MIN]]);
   await settle(page);
   assert.deepEqual((await said(page))[0], { line: "started after waiting 3m", lead: "DOC-2", tone: "ok" }, "a newer start replaces the older one");
@@ -281,7 +280,7 @@ try {
   await race.page.clock.setFixedTime(new Date("2026-12-18T09:30:30.500Z"));
   await race.page.evaluate(() => lab.read());
   await settle(race.page);
-  assert.deepEqual(await said(race.page), [{ text: "0 run" }, { text: "1 wait", strong: true }, { text: "longest 10m" }],
+  assert.deepEqual(await said(race.page), [{ text: "0 run" }, { text: "1 wait", strong: true }],
     "a redraw at 10m00.5s says so before any timer fires");
   assert.deepEqual(race.errors, []);
   await race.page.close();
@@ -305,7 +304,7 @@ try {
     assert.deepEqual(shots[1], shots[0], "the open panel draws the same HTML as before the change");
     console.log("The open panel's HTML matches the baseline at the start and three minutes later.");
   }
-  console.log("Folded summary: both counts fit at a 349 px rail, longest wait, strong past 10m, start line for two minutes, replacement and unreadable all held.");
+  console.log("Folded summary: both counts fit at a 349 px rail, strong past 10m, start line for two minutes, replacement and unreadable all held.");
 } finally {
   await browser.close();
 }

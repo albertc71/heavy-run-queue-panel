@@ -13,20 +13,19 @@ const keyOf = (id) => keys[id];
 const say = (runs, at = now, kept) => foldedSummary(runs, at, keepStart(kept, runs, at), keyOf);
 
 // Ask: the folded rail's header reads both running and waiting, running first ("2 running · 0 waiting"), and in short
-// words ("2 run · 0 wait") where both do not fit beside its buttons; "longest Xm" follows while any run waits.
-// The host draws whole parts in order, so the longest wait comes last and is the first part left to hover.
+// words ("2 run · 0 wait") where both do not fit beside its buttons.
+// Chosen (the captain, on the narrow-rail review): no longest-wait part, the counts alone.
 // Chosen (the captain, on the rail-width review): while a start line shows the running count, and a waiting count of
 // zero, are said on rest only.
-test("the folded rail counts running then waiting runs, then the longest wait", () => {
+test("the folded rail counts running then waiting runs and says no longest wait", () => {
   const runs = [started("r1", "a", 0, 20 * MIN), started("r2", "c", 0, 5 * MIN),
     waiting("w1", "b", 13 * MIN), waiting("w2", "b", 4 * MIN), waiting("w3", "a", 1 * MIN),
     waiting("w4", "c", 90_000), waiting("w5", "c", 2 * MIN)];
-  assert.deepEqual(say(runs), [{ text: "2 run" }, { text: "5 wait", strong: true }, { text: "longest 13m" }]);
-  assert.deepEqual(say(runs.slice(0, 5).filter((run) => run.id !== "w1")),
-    [{ text: "2 run" }, { text: "2 wait" }, { text: "longest 4m" }]);
+  assert.deepEqual(say(runs), [{ text: "2 run" }, { text: "5 wait", strong: true }]);
+  assert.deepEqual(say(runs.slice(0, 5).filter((run) => run.id !== "w1")), [{ text: "2 run" }, { text: "2 wait" }]);
 });
 
-test("without waiting runs the longest part is left out", () => {
+test("with nothing waiting the waiting count says zero", () => {
   assert.deepEqual(say([started("r1", "a", 0, 20 * MIN)]), [{ text: "1 run" }, { text: "0 wait" }]);
   assert.deepEqual(say([]), [{ text: "0 run" }, { text: "0 wait" }]);
 });
@@ -39,11 +38,6 @@ test("waiting is strong only once the longest wait passes ten minutes", () => {
   assert.equal(strong(10 * MIN + 1), true);
   // A younger run in the same line does not undo it.
   assert.deepEqual(say([waiting("old", "a", 11 * MIN), waiting("new", "b", 2 * MIN)])[1], { text: "2 wait", strong: true });
-  assert.deepEqual(say([waiting("w", "a", 75 * MIN)]).at(-1), { text: "longest 1h 15m" });
-});
-
-test("a wait under a minute reads as under a minute", () => {
-  assert.deepEqual(say([waiting("w", "a", 20_000)]).at(-1), { text: "longest <1m" });
 });
 
 // Ask: "Can't read runs" stays as it is.
@@ -57,7 +51,7 @@ test("a start after a long wait leads the summary as a line for two minutes", ()
   const runs = [started("r1", "b", 13 * MIN, 30_000), waiting("w1", "a", 9 * MIN)];
   assert.deepEqual(say(runs), [
     { line: "started after waiting 13m", lead: "QA-12", tone: "ok" },
-    { text: "1 run", onRest: true }, { text: "1 wait" }, { text: "longest 9m" },
+    { text: "1 run", onRest: true }, { text: "1 wait" },
   ]);
 });
 
@@ -111,18 +105,18 @@ test("every part stays within 32 characters and at most four parts are sent", ()
   assert.equal(parts[0].lead.length, 32);
 });
 
-test("the summary can next change when a minute of the longest wait passes", () => {
-  assert.equal(nextChangeIn([waiting("w", "a", 3 * MIN + 15_000)], now, undefined), 45_000);
-  assert.equal(nextChangeIn([started("r", "a", 0, 20 * MIN)], now, undefined), null);
-});
-
-test("the summary can next change at ten minutes and when the start line leaves", () => {
+// Ask: with no longest-wait part the summary needs no redraw each minute; the strong mark and the start line still
+// change with no new reading.
+test("the summary can next change only at ten minutes and when the start line leaves", () => {
+  assert.equal(nextChangeIn([waiting("w", "a", 3 * MIN + 15_000)], now, undefined), 6 * MIN + 45_000 + 1);
   assert.equal(nextChangeIn([waiting("w", "a", 10 * MIN)], now, undefined), 1);
-  assert.equal(nextChangeIn([waiting("w", "a", 9 * MIN + 20_000)], now, undefined), 40_000);
+  assert.equal(nextChangeIn([waiting("w", "a", 9 * MIN + 20_000)], now, undefined), 40_001);
+  assert.equal(nextChangeIn([waiting("w", "a", 11 * MIN)], now, undefined), null);
+  assert.equal(nextChangeIn([started("r", "a", 0, 20 * MIN)], now, undefined), null);
   const lone = [started("r", "a", 5 * MIN, 30_000)];
   assert.equal(nextChangeIn(lone, now, keepStart(undefined, lone, now)), 90_000);
   const runs = [started("r", "a", 5 * MIN, 30_000), waiting("w", "b", 3 * MIN + 55_000)];
-  assert.equal(nextChangeIn(runs, now, keepStart(undefined, runs, now)), 5_000);
+  assert.equal(nextChangeIn(runs, now, keepStart(undefined, runs, now)), 90_000);
 });
 
 // Ask: for two minutes after a run starts having waited a minute, however soon that run ends and leaves the line.

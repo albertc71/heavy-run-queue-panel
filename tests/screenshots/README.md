@@ -85,7 +85,7 @@ leaves keyboard focus alone, that **Write the message** drafts the same text, an
 reading the computer. Pass a new folder name to keep a picture of each state.
 
 Run `node folded.mjs` from this directory to check what the panel says on its folded rail. It drives the real
-panel with a recording `rail.summarize` on a paused clock, and checks the counts, the longest wait, the strong
+panel with a recording `rail.summarize` on a paused clock, and checks the counts, the strong
 waiting part after 10 minutes, the start line for two minutes, a newer start replacing it and the unreadable
 words. It draws the recorded parts in a stand-in for the host's collapsed header, laid out as the host lays it out
 beside the title and the list and collapse buttons, with the host's whole-parts rule, and fails when a 349 px rail
