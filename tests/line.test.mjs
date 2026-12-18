@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { byTask, keptReading, longestMs, parseLiveUsage, sections, shownReading } from "../line.ts";
+import { byTask, createPaceClock, keptReading, longestMs, parseLiveUsage, sections, shownReading } from "../line.ts";
 import { rowAge, staleLabel } from "../words.ts";
 
 const joined = Date.parse("2026-01-15T11:48:00.000Z");
@@ -126,4 +126,41 @@ test("a usage reply keeps each well-formed run of its own time and each trend, a
   assert.equal(parseLiveUsage({ ...reply, supported: "yes" }, now), null);
   assert.equal(parseLiveUsage({ ...reply, history: null }, now), null);
   assert.equal(parseLiveUsage(null, now), null);
+});
+
+test("createPaceClock stays monotonic across rounding, frozen Date.now, backward steps, and wake-from-sleep jumps", () => {
+  let perf = 100.2;
+  let wall = 1_700_000_000_000;
+  const now = createPaceClock(() => perf, () => wall);
+  const t0 = now();
+  assert.equal(t0, 100.2);
+
+  // Rapid sub-millisecond reads with 1 ms wall-clock quantization never double-count elapsed time.
+  for (let i = 1; i <= 1000; i++) {
+    perf = 100.2 + i * 0.3;
+    wall = 1_700_000_000_000 + Math.floor(i * 0.3 + 0.8);
+    assert.ok(Math.abs(now() - perf) < 1e-9, `step ${i}: follows performance.now() without drift`);
+  }
+  const afterRounding = now();
+
+  // Frozen wall clock (as in fixed-Date tests) still advances cleanly with performance.now().
+  perf += 5_000;
+  assert.equal(now() - afterRounding, 5_000);
+  const afterFrozen = now();
+
+  // Backward wall-clock jump (NTP step) never rewinds or stalls the clock.
+  wall -= 60_000;
+  perf += 1_500;
+  assert.equal(now() - afterFrozen, 1_500);
+  const afterBackward = now();
+
+  // Forward wall-clock jump while performance.now() is paused (system sleep or paused-clock setFixedTime) advances immediately.
+  wall += 30_500;
+  const afterWake = now();
+  assert.ok(Math.abs((afterWake - afterBackward) - 30_500) < 1e-6);
+
+  // Normal progression resumes seamlessly after a wake jump.
+  perf += 2_000;
+  wall += 2_000;
+  assert.ok(Math.abs((now() - afterWake) - 2_000) < 1e-6);
 });

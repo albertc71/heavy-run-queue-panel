@@ -13,6 +13,7 @@ import {
   type PaceGateEffect,
   SCAN_DEADLINE_MS,
   type Shown,
+  createPaceClock,
   createPaceGate,
   isFreshAt,
   paceToMs,
@@ -280,8 +281,9 @@ export function usePaceMs(store: PanelStore): number | null {
   return paceMs;
 }
 
-// Monotonic clock for pacing intervals so wall-clock adjustments or fixed-Date test harnesses never skew cadence.
-const monotonicNow = () => performance.now();
+// Monotonic clock for pacing intervals: follows performance.now(), reflects wake-from-sleep / forward wall-clock jumps,
+// and ignores backward clock steps and fixed-Date test harnesses.
+const monotonicNow = createPaceClock();
 
 export type ResourceSync = {
   active: boolean;

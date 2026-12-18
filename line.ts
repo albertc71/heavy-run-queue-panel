@@ -197,6 +197,43 @@ export function createPaceGate<T>({
   };
 }
 
+/**
+ * Monotonic pacing clock that advances with performance.now() and also reflects large forward wall-clock jumps
+ * (such as wake from system sleep or fixed-clock test jumps) while ignoring 1 ms wall-clock rounding and backward steps.
+ */
+export function createPaceClock(
+  readPerf: () => number = () => performance.now(),
+  readWall: () => number = () => Date.now(),
+  jumpThresholdMs = 50,
+): () => number {
+  let prevPerf: number | null = null;
+  let baseWall = 0;
+  let wallOffset = 0;
+  let clockMs = 0;
+  return () => {
+    const perf = readPerf();
+    const wall = readWall();
+    if (prevPerf === null) {
+      prevPerf = perf;
+      baseWall = wall;
+      clockMs = perf;
+      wallOffset = -perf;
+      return clockMs;
+    }
+    const dPerf = perf - prevPerf;
+    prevPerf = perf;
+    if (dPerf > 0) clockMs += dPerf;
+    const wallElapsed = wall - baseWall;
+    const wallAhead = wallElapsed - (clockMs + wallOffset);
+    if (wallAhead > jumpThresholdMs) {
+      clockMs += wallAhead;
+    } else if (wallAhead < 0) {
+      wallOffset = wallElapsed - clockMs;
+    }
+    return clockMs;
+  };
+}
+
 export type RunUsage = {
   /**
    * Processor equivalents in use: the sum, over the group's living processes, of each one's CPU time between its last
