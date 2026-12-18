@@ -1,6 +1,7 @@
 import type { PanelComputerResources, PanelProps, PanelStore, PanelTaskBoard, PanelTaskDetail } from "@infinitary/contracts";
-import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type FinishedView, finishedView } from "./finished.ts";
+import { type Focus, LAST_VIEWED_KEY, type LastViewed, focusOf, lastViewedUnder, parseLastViewed } from "./focus.ts";
 import { type Ended, LINE_KEY, type LiveUsage, SAMPLE_INTERVAL_MS, type Shown, USAGE_FRESH_MS, isFreshAt, parseLiveUsage, type Run, sections, shownReading } from "./line.ts";
 import {
   type ComputerResources,
@@ -93,10 +94,10 @@ export function useRunSections(line: Shown | null) {
 }
 
 type BoardTask = PanelTaskBoard["tasks"][number];
-export type TaskInfo = Pick<BoardTask, "id" | "key" | "title" | "shortTitle" | "status" | "priority" | "place">;
+export type TaskInfo = Pick<BoardTask, "id" | "key" | "projectId" | "title" | "shortTitle" | "status" | "priority" | "place">;
 
-const pick = ({ id, key, title, shortTitle, status, priority, place }: BoardTask | PanelTaskDetail): TaskInfo =>
-  ({ id, key, title, shortTitle, status, priority, place });
+const pick = ({ id, key, projectId, title, shortTitle, status, priority, place }: BoardTask | PanelTaskDetail): TaskInfo =>
+  ({ id, key, projectId, title, shortTitle, status, priority, place });
 
 const NO_TASKS = new Map<string, TaskInfo>();
 const NO_ENDED: Ended[] = [];
@@ -362,4 +363,124 @@ export function useReadingsSupported(invoke: PanelProps["invoke"], usage: LiveUs
   }, [reported]);
   // Until either says, readings are expected, so a computer that gives them never flashes the requests-only layout.
   return usage?.supported ?? known ?? true;
+}
+
+const NO_PROJECTS: ReadonlyMap<string, string> = new Map();
+
+/**
+ * Project keys by id from the board, read only while a project is focused. Closed tasks never need it: a project's key
+ * comes from the board's project list, which is there whatever its tasks are.
+ */
+export function useProjectKeys(reads: PanelProps["reads"], active: boolean): ReadonlyMap<string, string> {
+  const [keys, setKeys] = useState(NO_PROJECTS);
+  useEffect(() => {
+    if (!active) {
+      setKeys(NO_PROJECTS);
+      return;
+    }
+    let live = true;
+    let shown = "";
+    const stop = reads.subscribe("tasks.board", { closed: false }, (board: PanelTaskBoard) => {
+      if (!live) return;
+      const next = JSON.stringify(board.projects.map((project) => [project.id, project.key]));
+      if (next === shown) return;
+      shown = next;
+      setKeys(new Map(board.projects.map((project) => [project.id, project.key])));
+    });
+    return () => {
+      live = false;
+      stop();
+    };
+  }, [reads, active]);
+  return active ? keys : NO_PROJECTS;
+}
+
+/**
+ * The last task shown, as the rail saved it, while it still holds under the current focus. Only the rail saves
+ * (`save`): the full list's card exists only while open, in the place of the task it was opened from.
+ *
+ * The saved record is one store key shared by every window and phone drawing the panel, while the focus and the task
+ * on screen belong to each of them. So a surface writes only when its own task or focus changes, never because the
+ * record differs from what it would write: two surfaces that disagree would otherwise rewrite each other forever.
+ * A task shown saves itself. A change of this surface's own focus with none shown removes a record saved under
+ * another focus, so coming back to that focus does not edge it again.
+ */
+export function useLastViewed(store: PanelStore, focusedProjectId: string | null, shownTaskId: string | null, save: boolean): string | null {
+  const [saved, setSaved] = useState<LastViewed | null>(null);
+  useEffect(() => {
+    let live = true;
+    let latest = 0;
+    const load = () => {
+      const mine = ++latest;
+      void store.get(LAST_VIEWED_KEY).then((value) => {
+        if (live && mine === latest) setSaved((prior) => {
+          const next = parseLastViewed(value);
+          return prior && next && prior.taskId === next.taskId && prior.focus === next.focus ? prior : next;
+        });
+      }).catch(() => undefined);
+    };
+    load();
+    const stop = store.subscribe((key) => key === LAST_VIEWED_KEY && load());
+    return () => {
+      live = false;
+      stop();
+    };
+  }, [store]);
+  const savedNow = useRef(saved);
+  savedNow.current = saved;
+  const before = useRef<{ shown: string | null; focus: string | null } | null>(null);
+  useEffect(() => {
+    if (!save) {
+      before.current = null;
+      return;
+    }
+    const prior = before.current;
+    before.current = { shown: shownTaskId, focus: focusedProjectId };
+    const record = savedNow.current;
+    if (shownTaskId !== null) {
+      if (record?.taskId !== shownTaskId || record.focus !== focusedProjectId) {
+        void store.set(LAST_VIEWED_KEY, { taskId: shownTaskId, focus: focusedProjectId }).catch(() => undefined);
+      }
+    } else if (prior && prior.focus !== focusedProjectId && record && record.focus !== focusedProjectId) {
+      void store.delete(LAST_VIEWED_KEY).catch(() => undefined);
+    }
+  }, [store, save, shownTaskId, focusedProjectId]);
+  return lastViewedUnder(saved, focusedProjectId);
+}
+
+/**
+ * What one surface dims and edges, following the app's focused project and the task on screen. Show all is this
+ * surface's own and lasts until the focus changes. `view` is absent from older hosts and from panels that do not read
+ * the board, which then see no focus at all.
+ */
+export function useFocus({ reads, store, view, runs, tasks, finishedRows, saveLastViewed }: {
+  reads: PanelProps["reads"];
+  store: PanelStore;
+  view: PanelProps["view"] | undefined;
+  runs: Run[];
+  tasks: Map<string, TaskInfo>;
+  finishedRows: readonly Ended[];
+  saveLastViewed: boolean;
+}): { focus: Focus; toggleShowAll: () => void } {
+  const focusedProjectId = view?.focusedProjectId ?? null;
+  const shownTaskId = view?.shownTaskId ?? null;
+  const projectKeys = useProjectKeys(reads, focusedProjectId !== null);
+  const lastViewedTaskId = useLastViewed(store, focusedProjectId, shownTaskId, saveLastViewed);
+  const [showAllFor, setShowAllFor] = useState<string | null>(null);
+  useEffect(() => {
+    if (showAllFor !== null && showAllFor !== focusedProjectId) setShowAllFor(null);
+  }, [showAllFor, focusedProjectId]);
+  const showAll = focusedProjectId !== null && showAllFor === focusedProjectId;
+  const rowTaskIds = useMemo(
+    () => new Set([...runs, ...finishedRows].map((run) => run.taskId)),
+    [runs, finishedRows],
+  );
+  const focus = useMemo(() => focusOf({
+    focusedProjectId, projectKeys, tasks, runs, rowTaskIds, shownTaskId, lastViewedTaskId, showAll,
+  }), [focusedProjectId, projectKeys, tasks, runs, rowTaskIds, shownTaskId, lastViewedTaskId, showAll]);
+  const toggleShowAll = useCallback(
+    () => setShowAllFor((current) => (current === focusedProjectId ? null : focusedProjectId)),
+    [focusedProjectId],
+  );
+  return { focus, toggleShowAll };
 }

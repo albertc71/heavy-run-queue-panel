@@ -27,6 +27,11 @@ details to prepare a request to start its task sooner, or open the full list for
   <img src="docs/rail-ask.webp" alt="A waiting run's details pinned on the side rail, with the choices to start its task sooner open" width="320">
 </p>
 
+<p align="center">
+  <img src="docs/rail-focus.webp" alt="The rail while a project is focused: a box above Running reads Focused on QA, 4 of 8 runs, other projects' runs are faint and grey, and the task on screen has an accent bar" width="320">
+  <img src="docs/list-focus.webp" alt="The full list with the same focus: the box, faint grey runs of other projects, and the accent bar on the shown task's waiting and finished rows" width="800">
+</p>
+
 The pictures use fictional tasks in an offline renderer. The surrounding frame and shared
 controls stand in for the Infinitary host.
 
@@ -50,7 +55,7 @@ folder and `LICENSE` into a folder named `heavy-run-queue` in your personal pane
 Read `server.ts` and `proc-usage.ts` before installing or asking Infinitary to build it. A personal panel runs as
 your own code without Infinitary checking it. This panel reads `load/holds.json` and, while a run is saved or Finished runs is on, up to the last 1 MiB of
 `load/journal.jsonl` from Infinitary's data folder. On Linux, while a visible surface has active runs, it reads local `/proc` process status and memory counters every two seconds for matched running process groups (never command arguments or environments, and never written to disk; what it keeps in memory is dropped 20 seconds after no surface asks). It also reads this computer's resources and
-open or closed task details from the app. It keeps its latest line reading, check interval, view, placement and per-surface display options. It does not send a message by itself.
+open or closed task details from the app, and, only while a project is focused, the board's project keys. It keeps its latest line reading, check interval, view, placement, per-surface display options and the last task you viewed, with the project that was focused then. It does not send a message by itself.
 
 The panel stays hidden if its first reading is empty. Once it has shown runs, it shows the
 empty state for two minutes before hiding. If work is active or waiting and the panel does not
@@ -115,6 +120,17 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
   task** and never **Ask to start sooner**. The history comes from the same 1 MiB read of the journal; when the journal
   covers less than an hour the heading says **since** a time instead of **last hour**, and runs whose start was cut off are left out. A run that never
   started is not listed. With the option off, the panel does not read the journal for this, so nothing extra is parsed.
+- **Follows the focused project and the task on screen.** While a project is focused in the app, a box above
+  **Running** reads **Focused on KEY · N of M runs**, counting runs of that project against every run in the line.
+  Runs of other projects turn faint and grey in every view (the Room map bars, Now / ask, Waiting, Tiles, Timeline,
+  Table and Finished rows); a run whose task or project is not known on the board stays as it is. Totals, bar lengths
+  and counts still count every run. **Show all** in the box returns every run to full colour on that surface until the
+  focus changes, and then offers **Dim others**. With no run of the project in the line nothing is dimmed and the box reads
+  **No KEY runs**. The task on screen gets a 3 px accent bar and a faint accent fill on its rows (hover, pinned and ended
+  rows look different), and the box adds **KEY is the task on screen**; Room map's bars only dim. When no task is on screen, the rail
+  keeps the last one you viewed for as long as the same project stays focused, and both surfaces edge it as **the last task you
+  viewed** until another task is shown or the focus changes. A phone has no task on screen, so it follows the project and edges the last task viewed on a computer when its focus is the same as the one that task was viewed under; each window or phone saves only when its own task or focus changes. The folded rail's header is unchanged.
+  This is not keyboard focus.
 - **Full list.** The list button in the panel header or the **Show heavy-run details** command
   opens the queue in a larger card. When Table view on the rail has more than three waiting tasks,
   **Show all N waiting tasks** opens it too. In the card, Table view shows each task's runs and
@@ -173,7 +189,7 @@ The **Show heavy-run details** command opens the full list.
 
 The panel is TypeScript and CSS. `panel.tsx` draws the rail, `blocks.tsx` draws the block views,
 `usage-views.tsx` draws totals, meters, sparklines and display editors, `cards/` holds the full list and request choices, `finished.ts` and `finished-view.tsx` work out and draw the Finished section, and `server.ts` with `proc-usage.ts` reads the saved queue and Linux process counters.
-`folded.ts` and `folded-news.tsx` say what the folded rail holds. `manifest.json` declares the panel and its permissions. The [screenshot renderer](tests/screenshots/README.md)
+`focus.ts` and `focus-box.tsx` work out and draw the focus box, the dimming and the edge. `folded.ts` and `folded-news.tsx` say what the folded rail holds. `manifest.json` declares the panel and its permissions. The [screenshot renderer](tests/screenshots/README.md)
 uses fictional data and an offline browser.
 
 Run the checks with `node --test tests/*.test.mjs` on Node 24 or later.
