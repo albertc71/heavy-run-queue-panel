@@ -688,6 +688,26 @@
   box-shadow: inset 0 0 0 1px var(--line-2);
   background: repeating-linear-gradient(135deg, var(--bg-3) 0 4px, var(--bg-2) 4px 8px);
 }
+/* Infinitary's reserve, behind the Reserved room switch: dashed and hatched, so it reads as kept back, not as a run or other apps. */
+.hrq-seg.reserved {
+  color: var(--fg-2);
+  font-family: var(--font-ui);
+  justify-content: center;
+  border: 1px dashed var(--fg-3);
+  background: repeating-linear-gradient(45deg, transparent 0 5px, var(--line-2) 5px 6px);
+}
+.hrq-seg.reserved .hrq-seg-txt { padding: 0 2px; }
+.hrq-seg.run .hrq-seg-txt { position: relative; z-index: 1; }
+/* The idle part of a processors ask: hollow, in the bar's own colour, so it reads as free inside the block's outline. */
+.hrq-seg-idle { position: absolute; top: 0; bottom: 0; right: 0; background: var(--bg-2); border-left: 1px dashed color-mix(in srgb, var(--accent) 55%, transparent); pointer-events: none; }
+/* Use past the ask: the block grows by an orange end that starts where the ask ended. */
+.hrq-seg-over { position: absolute; top: 0; bottom: 0; right: 0; background: color-mix(in srgb, var(--warn) 45%, var(--bg-2)); border-left: 1px solid var(--warn); pointer-events: none; }
+/* The key lines under the bars: why the hollow ends are free, and what is reserved. */
+.hrq-room-keys { display: flex; flex-direction: column; gap: 3px; margin: 4px 0 2px; color: var(--fg-2); }
+.hrq-idle-key, .hrq-reserved-key { display: flex; align-items: center; gap: 6px; }
+.hrq-idle-key i, .hrq-reserved-key i { flex: none; width: 14px; height: 10px; border-radius: 2px; }
+.hrq-idle-key i { background: var(--bg-2); border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); border-left-style: dashed; }
+.hrq-reserved-key i, .hrq-mem-bar i.reserved, .hrq-mem-key i.reserved { box-sizing: border-box; border: 1px dashed var(--fg-3); background: repeating-linear-gradient(45deg, transparent 0 2px, var(--line-2) 2px 3px); }
 .hrq-mem { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line-1); }
 .hrq-mem-h { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; color: var(--fg-3); font-size: var(--text-xs); }
 .hrq-mem-h b { font: 500 var(--text-sm)/1.3 var(--font-mono); }

@@ -186,7 +186,8 @@ const liveUsage = longKeys ? {
   supported: true,
   runs: {
     a: { cpu: 3.1, windowMs: 2000, memoryBytes: Math.round(4.8 * GB), at: nowAt },
-    b: { cpu: 2.5, windowMs: 2000, memoryBytes: Math.round(2.4 * GB), at: nowAt },
+    // room.mjs sets docMemoryGb to 3.6 to draw DOC-2 using more memory than its 3 GB ask, as it already does for CPU.
+    b: { cpu: 2.5, windowMs: 2000, memoryBytes: Math.round((window.docMemoryGb ?? 2.4) * GB), at: nowAt },
     // UI-5's program ended but its processes still use a little, so the processors bar can split.
     c: { cpu: 0.1, windowMs: 2000, memoryBytes: Math.round(0.4 * GB), at: nowAt },
     ...(skipped ? { r: { cpu: 3.4, windowMs: 2000, memoryBytes: Math.round(3.8 * GB), at: nowAt } } : {}),

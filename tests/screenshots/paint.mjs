@@ -281,6 +281,28 @@ try {
     }
   }
 
+  // Reserved room on: each bar's reserved block is one more layer that follows the reading like the free block. The key
+  // line under the bars is not a total, so it takes no layer and the page repaints for it alone.
+  await page.evaluate(() => lab.waits(50));
+  await page.evaluate(() => lab.draw("list"));
+  await page.waitForFunction(() => ["rail", "list"].every((id) => document.querySelectorAll(`#${id} .hrq-wait-row`).length === 50));
+  await page.evaluate(() => Promise.all(["rail", "list"].map((id) => lab.display(id, { showReserved: true }))));
+  await settle();
+  const reserved = (id) => ["memory", "processors"].map((bar) => `${id} ${bar} button.hrq-seg.reserved.is-layered`);
+  const withReserved = [...both, ...reserved("rail"), ...reserved("list")];
+  await expectLayers(withReserved, "50 waiting, Reserved room on");
+  const painted = [];
+  await page.mouse.move(0, 0);
+  for (let i = 0; i < 4; i++) painted.push((await repaintedBy(readings[sent++ % 2])).names.filter((name) => name !== "page"));
+  // The memory reserve is a share of the computer's memory, which no reading changes, so only the processors one repaints.
+  const repainted = withReserved.filter((name) => !name.includes("memory button.hrq-seg.reserved"));
+  assert.deepEqual(painted, painted.map(() => [...repainted].sort()), "Reserved room on: each reading repaints the layers and no other panel layer");
+  await page.evaluate(() => Promise.all(["rail", "list"].map((id) => lab.display(id, {}))));
+  await page.evaluate(() => lab.close("list"));
+  await settle();
+  await expectLayers(rail, "Reserved room off again, list closed");
+  console.log(`Reserved room on added ${withReserved.length - both.length} layers (${reserved("rail").length} per surface), repainted with each reading except the memory reserve, and went away when off.`);
+
   // Short lists keep the page's own painting and take no layer.
   await page.evaluate(() => lab.draw("list"));
   for (const waits of [5, 49]) {
