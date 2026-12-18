@@ -35,6 +35,8 @@ export type SurfaceDisplaySetting = {
   showNowAsk: boolean;
   showWaiting: boolean;
   showEnded: boolean;
+  /** Off by default: the last hour's finished runs, which also makes server.ts read them from the journal. */
+  showFinished: boolean;
   showNames: boolean;
   showGuide: boolean;
 };
@@ -55,6 +57,7 @@ export const DEFAULT_SURFACE_DISPLAY: SurfaceDisplaySetting = {
   showNowAsk: true,
   showWaiting: true,
   showEnded: true,
+  showFinished: false,
   showNames: true,
   showGuide: true,
 };
@@ -89,12 +92,13 @@ export const TOTAL_SCOPE_OPTIONS: { id: TotalScope; label: string; note?: string
   { id: "off", label: "No total" },
 ];
 
-export type SurfaceToggleKey = "showNowAsk" | "showWaiting" | "showEnded" | "showNames" | "showGuide";
+export type SurfaceToggleKey = "showNowAsk" | "showWaiting" | "showEnded" | "showFinished" | "showNames" | "showGuide";
 
 export const SURFACE_TOGGLES: { key: SurfaceToggleKey; label: string; hint: string }[] = [
   { key: "showNowAsk", label: "Now / ask table", hint: "Per-run use under Room map" },
   { key: "showWaiting", label: "Waiting runs", hint: "Tasks waiting in line" },
   { key: "showEnded", label: "Ended runs", hint: "Exited programs holding a place" },
+  { key: "showFinished", label: "Finished runs", hint: "Runs that ended in the last hour, with peak memory" },
   { key: "showNames", label: "Task names", hint: "Titles beside task keys" },
   { key: "showGuide", label: "Labels and legend", hint: "Descriptions, capacities and key" },
 ];
@@ -129,6 +133,7 @@ export function parseSurfaceDisplay(value: unknown): SurfaceDisplaySetting {
     showNowAsk: typeof record.showNowAsk === "boolean" ? record.showNowAsk : DEFAULT_SURFACE_DISPLAY.showNowAsk,
     showWaiting: typeof record.showWaiting === "boolean" ? record.showWaiting : DEFAULT_SURFACE_DISPLAY.showWaiting,
     showEnded: typeof record.showEnded === "boolean" ? record.showEnded : DEFAULT_SURFACE_DISPLAY.showEnded,
+    showFinished: typeof record.showFinished === "boolean" ? record.showFinished : DEFAULT_SURFACE_DISPLAY.showFinished,
     showNames: typeof record.showNames === "boolean" ? record.showNames : DEFAULT_SURFACE_DISPLAY.showNames,
     showGuide: typeof record.showGuide === "boolean" ? record.showGuide : DEFAULT_SURFACE_DISPLAY.showGuide,
   };
@@ -176,6 +181,7 @@ export function isDefaultSurfaceDisplay(setting: SurfaceDisplaySetting): boolean
     && setting.showNowAsk === DEFAULT_SURFACE_DISPLAY.showNowAsk
     && setting.showWaiting === DEFAULT_SURFACE_DISPLAY.showWaiting
     && setting.showEnded === DEFAULT_SURFACE_DISPLAY.showEnded
+    && setting.showFinished === DEFAULT_SURFACE_DISPLAY.showFinished
     && setting.showNames === DEFAULT_SURFACE_DISPLAY.showNames
     && setting.showGuide === DEFAULT_SURFACE_DISPLAY.showGuide
   );

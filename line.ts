@@ -69,7 +69,33 @@ export type LiveUsage = {
   history: Record<string, UsagePoint[]>;
 };
 
-export type Reading = { at: number; runs: Run[] } | { at: number; unreadable: true };
+/** A run that was admitted and has since left the line, as the journal recorded it. */
+export type Ended = {
+  id: string;
+  taskId: string;
+  demand: Demand;
+  /** When its task joined the line; absent when the journal tail no longer holds that record. */
+  joined?: number;
+  admitted: number;
+  /** When its program ended: the exited record, otherwise when it left the line. */
+  stopped: number;
+  /** When it left the line. The hour the Finished section keeps counts from this time. */
+  left: number;
+  /** The most memory it held: the release record's reading, otherwise the exited record's. Absent without a reading. */
+  peakBytes?: number;
+};
+
+/** How long a run stays in the Finished section after it leaves the line. */
+export const FINISHED_WINDOW_MS = 60 * 60_000;
+
+/** Runs that ended in the last hour before the read, newest first, and where the journal the panel read starts. */
+export type Finished = {
+  /** The first time the journal holds. A start inside the hour means the hour is only partly covered. */
+  from?: number;
+  runs: Ended[];
+};
+
+export type Reading = { at: number; runs: Run[]; finished?: Finished } | { at: number; unreadable: true };
 
 /** A new key, so a reading saved by the previous panel is not drawn as this shape. */
 export const LINE_KEY = "line:2";
@@ -181,11 +207,42 @@ export function keptReading(stored: unknown, reading: Reading): Reading | undefi
   if (!isObject(stored) || !isTime(stored.at) || reading.at - stored.at >= 60_000) return;
   if ("unreadable" in reading) return stored.unreadable === true ? stored as Reading : undefined;
   if (stored.unreadable === true || !Array.isArray(stored.runs)) return;
-  return JSON.stringify(stored.runs) === JSON.stringify(reading.runs) ? stored as Reading : undefined;
+  return JSON.stringify(stored.runs) === JSON.stringify(reading.runs)
+    && JSON.stringify(stored.finished) === JSON.stringify(reading.finished) ? stored as Reading : undefined;
 }
 
 /** A saved reading as the panel draws it. A value that is not a reading was never read, so it has no time. */
 export type Shown = Reading | { at?: undefined; unreadable: true };
+
+const isPeak = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+
+/**
+ * The finished runs of a saved reading, or undefined when there are none to draw. One record that is not the shape
+ * this panel writes drops that record alone, so a damaged entry never hides the rest or makes the line unreadable.
+ */
+export function asFinished(value: unknown): Finished | undefined {
+  if (!isObject(value) || !Array.isArray(value.runs)) return undefined;
+  const runs: Ended[] = [];
+  for (const entry of value.runs) {
+    const demand = isObject(entry) ? asDemand(entry.demand) : null;
+    if (!isObject(entry) || !demand || demand.memoryBytes <= 0) continue;
+    if (typeof entry.id !== "string" || typeof entry.taskId !== "string" || !entry.taskId.trim()) continue;
+    if (!isTime(entry.admitted) || !isTime(entry.stopped) || !isTime(entry.left)) continue;
+    if (entry.joined !== undefined && !isTime(entry.joined)) continue;
+    if (entry.peakBytes !== undefined && !isPeak(entry.peakBytes)) continue;
+    runs.push({
+      id: entry.id,
+      taskId: entry.taskId,
+      demand,
+      ...(isTime(entry.joined) ? { joined: entry.joined } : {}),
+      admitted: entry.admitted,
+      stopped: entry.stopped,
+      left: entry.left,
+      ...(isPeak(entry.peakBytes) ? { peakBytes: entry.peakBytes } : {}),
+    });
+  }
+  return { ...(isTime(value.from) ? { from: value.from } : {}), runs };
+}
 
 /**
  * A saved reading to draw. A time ahead of this window still counts: the
@@ -196,7 +253,8 @@ export function shownReading(value: unknown): Shown | null {
   if (!isObject(value) || !isTime(value.at)) return { unreadable: true };
   if (value.unreadable === true) return { at: value.at, unreadable: true };
   if (!Array.isArray(value.runs)) return { at: value.at, unreadable: true };
-  return { at: value.at, runs: value.runs as Run[] };
+  const finished = asFinished(value.finished);
+  return { at: value.at, runs: value.runs as Run[], ...(finished ? { finished } : {}) };
 }
 
 export type Group = { taskId: string; runs: Run[] };

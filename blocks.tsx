@@ -3,7 +3,9 @@ import { Button, Empty, MicroLabel, StatusDot } from "@infinitary/ui";
 import { Fragment, type FocusEvent, type PointerEvent as ReactPointerEvent, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAsk } from "./cards/ask.tsx";
 import type { Target } from "./cards/requests.ts";
-import { type LiveUsage, type Run, type RunUsage, type UsagePoint, openSince, sections, skippedWait, totalDemand } from "./line.ts";
+import { type FinishedView, peakShare, ranLabel } from "./finished.ts";
+import { FinishedSection, finishedKey, shownFinished } from "./finished-view.tsx";
+import { type Ended, type LiveUsage, type Run, type RunUsage, type UsagePoint, openSince, sections, skippedWait, totalDemand } from "./line.ts";
 import { PriorityMark } from "./priority-mark.tsx";
 import { SkipMark } from "./skip-mark.tsx";
 import { RunPair, TotalHeader, numberColumns, pairColumns } from "./usage-views.tsx";
@@ -16,6 +18,7 @@ import {
   NOTHING_WAITING,
   type SurfaceDisplaySetting,
   age,
+  ask1,
   barSegments,
   clock,
   detailsSpot,
@@ -295,6 +298,91 @@ export function RunDetails({ run, task, now, computer, room, usage, supported, p
   );
 }
 
+/** Just now, or how long ago; age() alone says "now", which reads wrongly before "ago". */
+const agoText = (ms: number) => (ms < MINUTE ? "just now" : `${age(ms)} ago`);
+
+function finishedWaitText(run: Ended): string {
+  if (run.joined === undefined) return "Not in the journal any more";
+  const wait = run.admitted - run.joined;
+  return wait < 30_000 ? `Started as soon as it asked, at ${clock(run.joined)}` : `${age(wait)}, from ${clock(run.joined)}`;
+}
+
+/** A finished run's details. It has left the line, so it never offers a request to start sooner. */
+function FinishedDetails({ run, task, now, pinned, point, askHost }: {
+  run: Ended;
+  task?: TaskInfo;
+  now: number;
+  pinned: boolean;
+  point: PanelProps["point"];
+  askHost: Host;
+}) {
+  const closed = task?.status === "done" || task?.status === "dropped";
+  const canOpen = !!task && !closed;
+  const share = peakShare(run);
+  return (
+    <>
+      <div className="hrq-tip-h">
+        <StatusDot tone="idle" label="finished" />
+        <span className="hrq-key">{task?.key || CLOSED_TASK}</span>
+        {task && <PriorityMark task={task} focusable={false} quiet />}
+        <span className="hrq-tip-st">finished</span>
+      </div>
+      <p className="hrq-tip-tt">{task?.title ?? CLOSED_TASK}</p>
+      <dl className="hrq-tip-dl">
+        <dt>Asked for</dt>
+        <dd>{size(run.demand)}</dd>
+        <dt>Peak memory</dt>
+        <dd className="hrq-tip-use">
+          {share === undefined ? "No memory reading" : (
+            <>
+              <b className={share > 1 ? "excess" : undefined}>{ask1(run.peakBytes! / 2 ** 30)}</b>
+              <span> / {ask1(run.demand.memoryBytes / 2 ** 30)} GB · {Math.round(share * 100)}% of the ask</span>
+            </>
+          )}
+        </dd>
+        <dt>Ran</dt>
+        <dd>{ranLabel(run)}, from {clock(run.admitted)} to {clock(run.stopped)}</dd>
+        <dt>Waited</dt>
+        <dd>{finishedWaitText(run)}</dd>
+        <dt>Left the line</dt>
+        <dd>{agoText(now - run.left)}, at {clock(run.left)}</dd>
+        <dt>Priority</dt>
+        <dd>{priorityOf(task) ?? "Unknown"}</dd>
+      </dl>
+      {closed && <p className="hrq-tip-nt">This task is closed.</p>}
+      {pinned ? (
+        <RunAsk
+          target={undefined}
+          host={askHost}
+          room={null}
+          canOpen={canOpen}
+          openTask={() => { if (canOpen && task) void point.openTask(task.id); }}
+        />
+      ) : (
+        <p className="hrq-tip-nt">Click to keep this open.</p>
+      )}
+    </>
+  );
+}
+
+/** The floating box for a finished row, placed by useRunPopover like the box of any other run. */
+export function FinishedTip({ tipRef, run, task, now, pinned, wide, point, askHost }: {
+  tipRef: RefObject<HTMLDivElement | null>;
+  run: Ended;
+  task?: TaskInfo;
+  now: number;
+  pinned: boolean;
+  wide: boolean;
+  point: PanelProps["point"];
+  askHost: Host;
+}) {
+  return (
+    <div ref={tipRef} className={`hrq-tip${pinned ? " pin" : ""}${wide ? " wide" : ""}`} role={pinned ? "dialog" : "status"}>
+      <FinishedDetails run={run} task={task} now={now} pinned={pinned} point={point} askHost={askHost} />
+    </div>
+  );
+}
+
 function RestDetails({ kind, layout, computer, pinned }: {
   kind: RestKind;
   layout: ReturnType<typeof barSegments>;
@@ -552,7 +640,7 @@ export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validK
   return { activeKey, pinned, tipRef, blockHandlers };
 }
 
-export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, display, liveUsage, supported, computer: parentComputer, asks, askHost, menuOpen = false, rootRef, layeredTotals }: {
+export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, display, liveUsage, supported, computer: parentComputer, asks, askHost, menuOpen = false, rootRef, layeredTotals, finished = null, onShowAllFinished }: {
   mode: BlockMode;
   rail: boolean;
   runs: Run[];
@@ -570,8 +658,15 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   menuOpen?: boolean;
   rootRef: RefObject<HTMLDivElement | null>;
   layeredTotals?: boolean;
+  /** The Finished section this surface draws; null while its option is off or nothing ended in the hour. */
+  finished?: FinishedView | null;
+  onShowAllFinished?: () => void;
 }) {
   const { live, ended, waiting } = useMemo(() => sections(runs), [runs]);
+  const finishedByKey = useMemo(
+    () => new Map(shownFinished(finished, !rail).map((run) => [finishedKey(run), run])),
+    [finished, rail],
+  );
   const running = useMemo(() => display.showEnded ? [...live, ...ended] : live, [display.showEnded, live, ended]);
   const { keysByRun, runsByKey } = useMemo(() => mapRunKeys(runs), [runs]);
   const areaRef = useRef<HTMLDivElement>(null);
@@ -586,6 +681,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     if (key === "rest:cpu" || key === "rest:memoryBytes" || key === "rest:memoryOther" || key === "rest:memoryFree") {
       return mode === "room" ? key : null;
     }
+    if (key.startsWith("done:")) return finishedByKey.has(key) ? key : null;
     return runsByKey.has(key) ? key : null;
   };
 
@@ -595,7 +691,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     rootRef,
     areaRef,
     validKey,
-    deps: [mode, runs, tasks, display, supported, now, readAt, parentComputer?.cpu, parentComputer?.memoryBytes],
+    deps: [mode, runs, tasks, display, supported, now, readAt, parentComputer?.cpu, parentComputer?.memoryBytes, finished],
   });
 
   // The surface already reads capacity for Room map or the computer total, even before a reading arrives.
@@ -603,6 +699,20 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   const computer = parentComputer ?? ownComputer;
 
   const displayRun = activeKey && !activeKey.startsWith("rest:") ? runsByKey.get(activeKey) : undefined;
+  const displayFinished = activeKey ? finishedByKey.get(activeKey) : undefined;
+
+  // After Waiting in every view, so a new reading redraws it only when the finished runs, tasks or highlight change.
+  const finishedSection = useMemo(() => finished && (
+    <FinishedSection
+      view={finished}
+      tasks={tasks}
+      wide={!rail}
+      showNames={display.showNames}
+      activeKey={activeKey}
+      blockHandlers={blockHandlers}
+      onShowAll={onShowAllFinished}
+    />
+  ), [finished, tasks, rail, display.showNames, activeKey, blockHandlers, onShowAllFinished]);
   const waitingKey = displayRun?.state === "waiting" ? activeKey : null;
   const cpu = computer?.cpu ?? null;
   const memory = computer?.memoryBytes ?? null;
@@ -933,6 +1043,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
         ) : running.length === 0 && waiting.length > 0 ? (
           <Empty>Waiting runs hidden ({waiting.length})</Empty>
         ) : null}
+        {pinnedTips}
+        {finishedSection}
         {!rail && display.showGuide && (running.length > 0 || (display.showWaiting && waiting.length > 0)) && (
           <div className="hrq-legend">
             <span>
@@ -1025,6 +1137,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
         ) : running.length === 0 && waiting.length > 0 ? (
           <Empty>Waiting runs hidden ({waiting.length})</Empty>
         ) : null}
+        {pinnedTips}
+        {finishedSection}
         {!rail && display.showGuide && (
           <div className="hrq-legend">
             <span><i className="run" />running</span>
@@ -1168,6 +1282,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
             <span className="hrq-ax-end" style={{ left: "100%" }}>now</span>
           </div>
         </div>
+        {pinnedTips}
+        {finishedSection}
         {!rail && display.showGuide && (
           <div className="hrq-legend">
             <span><i className="run" />running</span>
@@ -1182,20 +1298,9 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   const activeRest: RestKind | null = activeKey === "rest:cpu" ? "cpu" : activeKey === "rest:memoryBytes" ? "memoryBytes" : null;
   const activeRoom: RoomKind | null = activeKey === "rest:memoryOther" ? "memoryOther" : activeKey === "rest:memoryFree" ? "memoryFree" : null;
 
-  return (
-    <div ref={areaRef} className={`hrq-blocks${rail ? " is-rail" : ""}`}>
-      {rail && (
-        <TotalHeader
-          scope={display.totalScope}
-          computer={computer}
-          runs={live}
-          usageByRunId={usageByRun}
-          layered={layeredTotals}
-        />
-      )}
-      {mode === "room" && renderRoom()}
-      {mode === "tiles" && renderTiles()}
-      {mode === "timeline" && renderTimeline()}
+  // Drawn before the Finished section in the page, so Tab from a pinned run reaches its buttons first.
+  const pinnedTips = (
+    <>
       {displayRun && (
         <div ref={tipRef} className={`hrq-tip${pinned ? " pin" : ""}${rail ? "" : " wide"}`} role={pinned ? "dialog" : "status"}>
           <RunDetails
@@ -1222,6 +1327,35 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
         <div ref={tipRef} className={`hrq-tip${pinned ? " pin" : ""}${rail ? "" : " wide"}`} role={pinned ? "dialog" : "status"}>
           <RestDetails kind={activeRest} layout={activeRest === "cpu" ? cpuRunning : memRunning} computer={computer} pinned={pinned} />
         </div>
+      )}
+    </>
+  );
+
+  return (
+    <div ref={areaRef} className={`hrq-blocks${rail ? " is-rail" : ""}`}>
+      {rail && (
+        <TotalHeader
+          scope={display.totalScope}
+          computer={computer}
+          runs={live}
+          usageByRunId={usageByRun}
+          layered={layeredTotals}
+        />
+      )}
+      {mode === "room" && renderRoom()}
+      {mode === "tiles" && renderTiles()}
+      {mode === "timeline" && renderTimeline()}
+      {displayFinished && (
+        <FinishedTip
+          tipRef={tipRef}
+          run={displayFinished}
+          task={tasks.get(displayFinished.taskId)}
+          now={now}
+          pinned={pinned}
+          wide={!rail}
+          point={point}
+          askHost={askHost}
+        />
       )}
     </div>
   );

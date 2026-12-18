@@ -61,7 +61,7 @@ offline Chromium, with a task-read bridge that can deliver an obsolete reply aft
 Run `node keyboard.mjs` from this directory to check keyboard focus in the same offline Chromium. On the rail and in
 the full list, it focuses the last waiting row of the Room map, presses Enter, then Tab to **Open task**, and lets that
 run start with the same ID. **Open task** must stay the same focused button, press Enter must open the task, and the
-started run must offer no request.
+started run must offer no request. It runs this twice more with **Finished runs** on, where the pinned details must still come before the finished rows in Tab order.
 
 Run `node long-keys.mjs` from this directory to check long task keys in the same offline Chromium. On the rail at 300, 320 and
 440 px, in Timeline and in Tiles, it draws urgent waiting runs, a Normal one and a running urgent one, with keys from
@@ -82,3 +82,8 @@ waiting part after 10 minutes, the start line for two minutes, a newer start rep
 words. Pass a new directory to keep a picture of each state, drawn from the recorded parts by a stand-in for the
 host's header at a 300 px and a 335 px rail, with the host's whole-parts rule and estimated sizes. Set
 `BASELINE` to a copy of the panel from before a change to also check that the open panel draws the same HTML.
+
+Run `node finished.mjs` from this directory to check the **Finished runs** option in the same offline Chromium: it is off until
+switched on in the rail's menu or the full list's **Customize**, then shows the section after Waiting in each view with the
+newest three runs on the rail, the full list's rows and longest wait, run details with **Open task** and no request, and a
+**since** time when the journal starts inside the hour. Pass a new directory name to keep a picture of each state.

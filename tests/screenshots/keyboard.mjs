@@ -19,15 +19,23 @@ const bundle = await build({
 const browser = await chromium.launch();
 try {
   const errors = [];
-  for (const id of ["rail", "list"]) {
+  for (const [id, withFinished] of [["rail", false], ["list", false], ["rail", true], ["list", true]]) {
     const page = await browser.newPage({ viewport: { width: 1200, height: 1200 }, locale: "en-US", timezoneId: "UTC", offline: true });
     page.setDefaultTimeout(5000);
     page.on("pageerror", (error) => errors.push(error.message));
     await page.clock.setFixedTime(new Date("2025-01-01T17:15:00Z"));
     await page.setContent('<main id="root"></main>');
+    // With Finished runs on, its rows come after the waiting rows but the pinned details still come first in Tab order.
+    if (withFinished) await page.evaluate(() => { window.finishedRuns = "all"; });
     await page.addScriptTag({ content: bundle.outputFiles[0].text });
     // Room map is the first view, and the rail's Show details opens the full list beside it.
     await page.locator("#rail").getByRole("button", { name: "Show details" }).click();
+    if (withFinished) {
+      await page.evaluate(async () => {
+        for (const surface of ["rail", "list"]) await window.queueStore.set(`display.${surface}`, { showFinished: true });
+      });
+      await page.locator(`#${id} .hrq-fin`).waitFor();
+    }
     const frame = page.locator(`#${id}`);
     const dialog = frame.getByRole("dialog");
     const active = () => page.evaluate(() => {
@@ -40,7 +48,7 @@ try {
     await page.keyboard.press("Enter");
     await dialog.getByRole("button", { name: "Ask to start OPS-4 sooner" }).waitFor();
     await page.keyboard.press("Tab");
-    assert.deepEqual(await active(), { tag: "BUTTON", text: "Open task", marked: false }, `${id}: Tab reaches Open task`);
+    assert.deepEqual(await active(), { tag: "BUTTON", text: "Open task", marked: false }, `${id}${withFinished ? " with finished runs" : ""}: Tab reaches Open task`);
     await page.evaluate(() => { document.activeElement.dataset.marker = "kept"; });
 
     // Run h starts with the same ID, as when the queue admits it.

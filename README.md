@@ -48,7 +48,7 @@ folder and `LICENSE` into a folder named `heavy-run-queue` in your personal pane
 | Linux | `~/.config/infinitary/fleet/personal/heavy-run-queue` |
 
 Read `server.ts` and `proc-usage.ts` before installing or asking Infinitary to build it. A personal panel runs as
-your own code without Infinitary checking it. This panel reads `load/holds.json` and, while a run is saved, up to the last 1 MiB of
+your own code without Infinitary checking it. This panel reads `load/holds.json` and, while a run is saved or Finished runs is on, up to the last 1 MiB of
 `load/journal.jsonl` from Infinitary's data folder. On Linux, while a visible surface has active runs, it reads local `/proc` process status and memory counters every two seconds for matched running process groups (never command arguments or environments, and never written to disk; what it keeps in memory is dropped 20 seconds after no surface asks). It also reads this computer's resources and
 open or closed task details from the app. It keeps its latest line reading, check interval, view, placement and per-surface display options. It does not send a message by itself.
 
@@ -81,7 +81,7 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
   not read every process, and CPU does after a missed sample. Other systems keep requests and available computer totals.
 - **Flexible per-surface options.** The **Rail** and **Full list** tabs in **How runs are shown**
   and **Customize** in the full list configure display style, total scope, the **Now / ask table**,
-  **Waiting runs**, **Ended runs**, **Task names**, and **Labels and legend** separately for each surface.
+  **Waiting runs**, **Ended runs**, **Finished runs**, **Task names**, and **Labels and legend** separately for each surface.
 - **Run details.** Hover or focus a block or waiting row to see its task, priority, live use versus request, timing
   and recorded wait notes. A waiting run's details in Room map, Tiles and Timeline add **Memory now**: a bar of the
   memory the running runs hold, other apps and a dashed box the size of this run's ask. Its heading reads
@@ -106,6 +106,14 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
   and its details say "Started: by skipping the wait, at" the time. When the running asks pass this computer's
   processors or memory, a note under the Room map bars names the runs that skipped. Runs started on capacity or
   on an idle computer show nothing, and the legend is unchanged.
+- **Finished runs.** Off by default; turn on **Finished runs** in **How runs are shown** or **Customize**
+  for a surface. A **Finished** section then follows Waiting in every view, listing runs that ended in the last hour
+  with their run time, wait time and peak memory against what they asked for, and the median peak
+  as a share of the ask. The rail shows the newest three and **Show all N finished runs** opens the full list, which
+  shows every run, task names, waits and the longest wait. A run's details open like any other row's, with **Open
+  task** and never **Ask to start sooner**. The history comes from the same 1 MiB read of the journal; when the journal
+  covers less than an hour the heading says **since** a time instead of **last hour**, and runs whose start was cut off are left out. A run that never
+  started is not listed. With the option off, the panel does not read the journal for this, so nothing extra is parsed.
 - **Full list.** The list button in the panel header or the **Show heavy-run details** command
   opens the queue in a larger card. When Table view on the rail has more than three waiting tasks,
   **Show all N waiting tasks** opens it too. In the card, Table view shows each task's runs and
@@ -156,7 +164,7 @@ The **Show heavy-run details** command opens the full list.
 ## Files
 
 The panel is TypeScript and CSS. `panel.tsx` draws the rail, `blocks.tsx` draws the block views,
-`usage-views.tsx` draws totals, meters, sparklines and display editors, `cards/` holds the full list and request choices, and `server.ts` with `proc-usage.ts` reads the saved queue and Linux process counters.
+`usage-views.tsx` draws totals, meters, sparklines and display editors, `cards/` holds the full list and request choices, `finished.ts` and `finished-view.tsx` work out and draw the Finished section, and `server.ts` with `proc-usage.ts` reads the saved queue and Linux process counters.
 `folded.ts` and `folded.tsx` say what the folded rail holds. `manifest.json` declares the panel and its permissions. The [screenshot renderer](tests/screenshots/README.md)
 uses fictional data and an offline browser.
 
