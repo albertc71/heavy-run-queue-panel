@@ -112,9 +112,9 @@ try {
   // of it and asked for 6, 3 and 1 GB. The third run's program ended, so it holds only the 0.4 GB it still uses:
   // other apps are 3.8 GB, 9.4 GB are held and 2.8 GB are free. A waiting run that asks for 4 GB is 1.2 GB short;
   // one that asks for 2 GB fits.
-  async function memoryBar(frame, name, { heading, other, free, wrapped = false }) {
+  async function memoryBar(frame, name, { heading, other, free, wrapped = false, processors = "7 of 12" }) {
     const lanes = frame.locator(".hrq-lane");
-    assert.equal(await lanes.nth(0).locator(".hrq-lane-s").innerText(), "7 of 12", `${name} processors stay asks`);
+    assert.equal(await lanes.nth(0).locator(".hrq-lane-s").innerText(), processors, `${name} processors stay asks`);
     assert.equal(await lanes.nth(0).locator(".hrq-seg.other").count(), 0);
     assert.equal(await lanes.nth(1).locator(".hrq-lane-s").innerText(), heading, `${name} memory heading`);
     const bar = lanes.nth(1).locator(".hrq-bar");
@@ -129,8 +129,8 @@ try {
     }
     // The ended run's block is sized by the memory it still uses, so its use line fills the block instead of
     // covering the 40% that its use is of its ask.
-    if (free !== null) {
-      const ended = bar.locator(".hrq-seg.run.hrq-ended");
+    const ended = bar.locator(".hrq-seg.run.hrq-ended");
+    if (await ended.count()) {
       // The fill is placed inside the block's border, so it is measured against the block's padding box.
       const { fill, inner } = await ended.evaluate((el) => ({
         fill: el.querySelector(".hrq-seg-fill").getBoundingClientRect().width,
@@ -318,6 +318,23 @@ try {
     assert.ok(await fits(), `odd ${id} heading fits its column`);
     await summary.evaluate((el) => { el.textContent = "10.52 GB free of 15.38 GB"; });
     assert.ok(await fits(), `odd ${id} longest heading fits its column`);
+  }
+
+  // Free memory must not depend on the Ended runs setting: with the ended run hidden, the 0.4 GB it still uses moves
+  // into other apps and free and the shortfall read as before.
+  const hiding = await variant({});
+  await hiding.evaluate(async () => {
+    for (const surface of ["rail", "list"]) await window.queueStore.set(`display.${surface}`, { showEnded: false });
+  });
+  for (const [id, frame] of [["rail", hiding.locator("#rail")], ["list", hiding.locator("#list")]]) {
+    await frame.getByRole("button", { name: /^UI-5\./ }).first().waitFor({ state: "detached" });
+    await memoryBar(frame, `ended hidden ${id}`, { heading: "2.8 GB free of 16 GB", other: "4.2", free: "2.8", processors: "6 of 12" });
+    assert.equal(await frame.getByRole("button", { name: /^UI-5\./ }).count(), 0, `${id} hides the ended run`);
+    await frame.getByRole("button", { name: /^QA-12\..*Waiting for/ }).first().click();
+    const mem = frame.getByRole("dialog").locator(".hrq-mem");
+    await mem.waitFor();
+    assert.match(await mem.locator(".hrq-mem-h").innerText(), /^Memory now\s+1\.2 GB short$/, `${id} shortfall with the ended run hidden`);
+    await hiding.keyboard.press("Escape");
   }
 
   // A run without a resident reading leaves other apps unknown, so the bar and the details draw no memory room.

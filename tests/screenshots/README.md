@@ -40,7 +40,7 @@ blocks drawn in proportion, when a waiting run's pinned details in Room map, Til
 in the danger colour (4 GB asked) or "fits now" (2 GB asked) with their boxes inside the details, or when they promise a
 start. It then draws a nearly full computer, where nothing is free and the bar wraps, and a run without a memory
 reading, where the bar and details leave memory room out, and a total that is not a whole number of GB, where the
-heading, even at "10.52 GB free of 15.38 GB", must stay inside the lane's last column.
+heading, even at "10.52 GB free of 15.38 GB", must stay inside the lane's last column. It also hides the ended run in the Ended runs setting and fails when free memory or the shortfall change.
 
 It also fails when the rail shows a link under its runs anywhere but Table view with more than
 three waiting tasks, where the link reads **Show all N waiting tasks**.
