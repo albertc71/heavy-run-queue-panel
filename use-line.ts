@@ -1,6 +1,7 @@
 import type { PanelComputerResources, PanelProps, PanelStore, PanelTaskBoard, PanelTaskDetail } from "@infinitary/contracts";
-import { type RefObject, useEffect, useMemo, useState } from "react";
-import { LINE_KEY, type LiveUsage, SAMPLE_INTERVAL_MS, type Shown, USAGE_FRESH_MS, isFreshAt, parseLiveUsage, type Run, sections, shownReading } from "./line.ts";
+import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
+import { type FinishedView, finishedView } from "./finished.ts";
+import { type Ended, LINE_KEY, type LiveUsage, SAMPLE_INTERVAL_MS, type Shown, USAGE_FRESH_MS, isFreshAt, parseLiveUsage, type Run, sections, shownReading } from "./line.ts";
 import {
   type ComputerResources,
   type ComputerSize,
@@ -23,6 +24,7 @@ export function useLine({ store, invoke }: Pick<PanelProps, "store" | "invoke">)
     let live = true;
     let prior: Shown | null = null;
     let savedRuns: string | undefined;
+    let savedFinished: string | undefined;
     const load = () => {
       void store.get(LINE_KEY).then((value) => {
         if (!live) return;
@@ -30,13 +32,22 @@ export function useLine({ store, invoke }: Pick<PanelProps, "store" | "invoke">)
         // A saved heartbeat can advance the reading time without changing any of the JSON run records.
         if (next && "runs" in next) {
           const serialized = JSON.stringify(next.runs);
+          const finished = JSON.stringify(next.finished);
           if (prior && "runs" in prior && serialized === savedRuns) {
-            if (next.at === prior.at) return;
-            next.runs = prior.runs;
+            // Keeping the old objects keeps every memoized drawing of them.
+            if (finished === savedFinished) {
+              if (next.at === prior.at) return;
+              next.runs = prior.runs;
+              next.finished = prior.finished;
+            } else {
+              next.runs = prior.runs;
+            }
           }
           savedRuns = serialized;
+          savedFinished = finished;
         } else {
           savedRuns = undefined;
+          savedFinished = undefined;
         }
         prior = next;
         setLine(next);
@@ -56,6 +67,30 @@ export function useLine({ store, invoke }: Pick<PanelProps, "store" | "invoke">)
 
 const NO_RUNS: Run[] = [];
 
+/**
+ * The Finished section one surface draws, or null while its option is off or no run ended in the last hour. It follows
+ * the minute clock, so a run leaves the section an hour after it left the line without another reading.
+ */
+export function useFinishedView(line: Shown | null, on: boolean, now: number): FinishedView | null {
+  const finished = line && "runs" in line ? line.finished : undefined;
+  // The minute clock is the only thing that moves the hour, so the view is drawn again once a minute at most.
+  const minute = Math.floor(now / 60_000);
+  return useMemo(() => on ? finishedView(finished, minute * 60_000) : null, [on, finished, minute]);
+}
+
+/**
+ * Asks the server for a reading when a surface turns the Finished option on, because server.ts reads the journal for it
+ * only while an option is on and would otherwise wait out its check interval. It asks nothing at mount: the line's own
+ * first read already does.
+ */
+export function useReadOnEnable(invoke: PanelProps["invoke"], on: boolean) {
+  const before = useRef(on);
+  useEffect(() => {
+    if (on && !before.current) void invoke("read", null).catch(() => undefined);
+    before.current = on;
+  }, [invoke, on]);
+}
+
 export function useRunSections(line: Shown | null) {
   const runs = line && "runs" in line ? line.runs : NO_RUNS;
   return useMemo(() => ({ runs, ...sections(runs) }), [runs]);
@@ -68,11 +103,15 @@ const pick = ({ id, key, title, shortTitle, status, priority, place }: BoardTask
   ({ id, key, title, shortTitle, status, priority, place });
 
 const NO_TASKS = new Map<string, TaskInfo>();
+const NO_ENDED: Ended[] = [];
 
-/** Tasks wanted by the current runs, including closed ones. */
-export function useTasks(reads: PanelProps["reads"], runs: Run[]): Map<string, TaskInfo> {
+/** Tasks wanted by the current runs and the finished runs shown, including closed ones. */
+export function useTasks(reads: PanelProps["reads"], runs: Run[], finished: Ended[] = NO_ENDED): Map<string, TaskInfo> {
   const [tasks, setTasks] = useState(NO_TASKS);
-  const wanted = useMemo(() => [...new Set(runs.map((run) => run.taskId))].sort().join("\n"), [runs]);
+  const wanted = useMemo(
+    () => [...new Set([...runs, ...finished].map((run) => run.taskId))].sort().join("\n"),
+    [runs, finished],
+  );
   const ids = useMemo(() => wanted ? wanted.split("\n") : [], [wanted]);
   useEffect(() => {
     if (!ids.length) {

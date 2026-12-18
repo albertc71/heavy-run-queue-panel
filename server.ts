@@ -5,10 +5,10 @@ import { isUtf8 } from "node:buffer";
 import { open, readFile, stat } from "node:fs/promises";
 import { homedir, platform } from "node:os";
 import { join } from "node:path";
-import { withJournal } from "./journal.ts";
-import { LINE_KEY, type Reading, type Run, asRuns, keptReading } from "./line.ts";
+import { withJournal, withinHour } from "./journal.ts";
+import { type Finished, LINE_KEY, type Reading, type Run, asRuns, keptReading } from "./line.ts";
 import { type HeldIdentity, asHeldIdentities, createUsageSampler, readingsSupported } from "./proc-usage.ts";
-import { DEFAULT_SECONDS, PACE_KEY, paceSeconds } from "./words.ts";
+import { DEFAULT_SECONDS, DISPLAY_KEYS, PACE_KEY, paceSeconds, parseSurfaceDisplay } from "./words.ts";
 
 /** Infinitary's data folder: INFINITARY_DATA when set, else this system's own place for it. */
 function dataFolder(): string {
@@ -31,10 +31,11 @@ type Clock = { wall: number; monotonic: number };
 type History = {
   journal: BigIntStats;
   runs: Run[];
+  finished?: Finished;
   reused?: { clock: Clock; revision: number };
 };
 type Read = { reading: Reading; holds: Stamp; lineWords: string; history?: History; journalWords?: string };
-type Enrichment = { journal: BigIntStats; digest: string; clock: Clock; runs: Run[] };
+type Enrichment = { journal: BigIntStats; digest: string; clock: Clock; runs: Run[]; finished?: Finished; wantedFinished: boolean };
 
 let enrichment: Enrichment | undefined;
 let changed = 0;
@@ -101,7 +102,17 @@ async function tail(): Promise<{ journal: BigIntStats; bytes: Buffer; uncut: boo
   }
 }
 
-async function readLine(mine: number): Promise<Read> {
+/** Whether any surface shows the Finished section. While none does, the journal is read and parsed exactly as without it. */
+async function finishedWanted(context: ServerContext): Promise<boolean> {
+  try {
+    const [rail, list] = await Promise.all([context.db.get(DISPLAY_KEYS.rail), context.db.get(DISPLAY_KEYS.list)]);
+    return parseSurfaceDisplay(rail).showFinished || parseSurfaceDisplay(list).showFinished;
+  } catch {
+    return false;
+  }
+}
+
+async function readLine(mine: number, context: ServerContext): Promise<Read> {
   const time = clock();
   const at = time.wall;
   const revision = changed;
@@ -137,7 +148,10 @@ async function readLine(mine: number): Promise<Read> {
     return { reading: { at, unreadable: true }, holds, lineWords: "heavy-run line file is not the expected shape" };
   }
   const base: Read = { reading: { at, runs }, holds, lineWords: "heavy-run line read" };
-  if (!runs.length) {
+  // Asked after the line is read, so the line's own read still starts at once.
+  const wantFinished = await finishedWanted(context);
+  // Runs that ended are in the journal, not in the line, so the Finished section reads it even while the line is empty.
+  if (!runs.length && !wantFinished) {
     invalidate();
     return base;
   }
@@ -152,19 +166,27 @@ async function readLine(mine: number): Promise<Read> {
     // Even nanosecond stamps may be identical across two writes in the same filesystem tick.
     const digest = eligible ? hash("sha256", bytes) : undefined;
     const kept = enrichment;
-    if (kept && digest === kept.digest && sameStamp(kept.journal, journal) && sameHolds(runs, kept.runs)
-      && continuous(kept.clock, time)) {
+    if (kept && digest === kept.digest && kept.wantedFinished === wantFinished && sameStamp(kept.journal, journal)
+      && sameHolds(runs, kept.runs) && continuous(kept.clock, time)) {
       if (mine === ticket) enrichment = { ...kept, clock: time };
-      return { ...base, journalWords: "heavy-run journal read", history: { journal, runs: kept.runs, reused: { clock: time, revision } } };
+      // Nothing was written, but an hour has gone on: runs that left more than an hour ago drop out of the saved list.
+      const finished = kept.finished && withinHour(kept.finished, at);
+      return {
+        ...base, journalWords: "heavy-run journal read",
+        history: { journal, runs: kept.runs, ...(finished ? { finished } : {}), reused: { clock: time, revision } },
+      };
     }
     invalidate();
-    const detailed = withJournal(runs, bytes.toString("utf8"), at);
+    const detailed = withJournal(runs, bytes.toString("utf8"), at, wantFinished ? { cut: !sample.uncut } : undefined);
     if (mine === ticket && digest && isUtf8(bytes) && detailed.lines
       && detailed.stableFrom !== undefined && detailed.stableFrom <= at && continuous(time, clock())) {
-      enrichment = { journal, digest, clock: time, runs: detailed.runs };
+      enrichment = {
+        journal, digest, clock: time, runs: detailed.runs, wantedFinished: wantFinished,
+        ...(detailed.finished ? { finished: detailed.finished } : {}),
+      };
     }
     return {
-      ...base, history: { journal, runs: detailed.runs },
+      ...base, history: { journal, runs: detailed.runs, ...(detailed.finished ? { finished: detailed.finished } : {}) },
       journalWords: detailed.lines ? "heavy-run journal read" : "heavy-run journal has no lines of the expected shape",
     };
   } catch (error) {
@@ -202,7 +224,7 @@ function publish(context: ServerContext, mine: number, outcome: Read, moved?: ()
     if (history) {
       const { reused } = history;
       if (sameStamp(history.journal, journal) && (!reused || (reused.revision === changed && continuous(reused.clock, clock())))) {
-        reading = { at: reading.at, runs: history.runs };
+        reading = { at: reading.at, runs: history.runs, ...(history.finished ? { finished: history.finished } : {}) };
       } else {
         // A journal append must not prevent a new holds snapshot or the saved-reading heartbeat.
         if (mine === ticket) enrichment = undefined;
@@ -225,7 +247,7 @@ function publish(context: ServerContext, mine: number, outcome: Read, moved?: ()
 async function readExplicit(context: ServerContext): Promise<Reading> {
   for (let attempt = 0; attempt < 3; attempt++) {
     const mine = ++ticket;
-    const outcome = await readLine(mine);
+    const outcome = await readLine(mine, context);
     const published = await publish(context, mine, outcome);
     if (sameStamp(outcome.holds, await stamp(HOLDS))) return published ?? outcome.reading;
     if (mine === ticket) enrichment = undefined;
@@ -247,7 +269,7 @@ function refresh(context: ServerContext, startup?: Startup): Promise<void> {
         pending = undefined;
         try {
           const mine = ++ticket;
-          const outcome = await readLine(mine);
+          const outcome = await readLine(mine, next.context);
           await publish(next.context, mine, outcome, () => {
             // Saves at a steady rate can land inside every read that waits out WATCH_DELAY first; one begun at once
             // has more of the gap before the next. A re-read never earns another; a pending refresh serves instead.

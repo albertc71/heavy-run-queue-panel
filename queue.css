@@ -709,3 +709,44 @@
 .hrq-mem-key { display: flex; flex-wrap: wrap; gap: 2px 10px; margin: 6px 0 0; font-size: var(--text-xs); color: var(--fg-2); }
 .hrq-mem-key span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .hrq-mem-key i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+/* Finished runs: the last hour's ended runs after Waiting, one grid so every row's columns line up. */
+.hrq-fin { display: grid; gap: 2px; margin-top: 4px; min-width: 0; font-size: var(--text-xs); color: var(--fg-2); }
+.hrq-fin * { box-sizing: border-box; }
+.hrq-fin-sum { margin: 0 0 2px; color: var(--fg-2); font-size: var(--text-sm); }
+.hrq-fin-sum b { color: var(--fg-1); font-weight: 500; }
+.hrq-fin-rows {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content minmax(36px, 84px) max-content;
+  column-gap: 8px;
+  min-width: 0;
+}
+.hrq-fin.is-wide .hrq-fin-rows { grid-template-columns: minmax(0, 1fr) max-content max-content minmax(80px, 1.4fr) max-content; column-gap: 12px; }
+.hrq-fin-head, .hrq-fin-row {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: center;
+  padding: 4px 5px;
+}
+.hrq-fin-head { padding-block: 1px 3px; color: var(--fg-3); text-align: end; }
+.hrq-fin-head .hrq-fin-task { text-align: start; }
+.hrq-fin-head .hrq-fin-peak { grid-column: -3 / -1; }
+.hrq-fin-row {
+  width: 100%;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: none;
+  color: var(--fg-1);
+  font: var(--text-xs)/1.4 var(--font-mono);
+  text-align: end;
+  cursor: pointer;
+}
+.hrq-fin-row:hover, .hrq-fin-row.lit { background: var(--bg-3); }
+.hrq-fin-task { display: flex; align-items: center; gap: 6px; min-width: 0; text-align: start; }
+.hrq-fin-task .hrq-title { flex: 1; color: var(--fg-2); font-family: var(--font-ui); }
+.hrq-fin-time { color: var(--fg-3); white-space: nowrap; }
+.hrq-fin-use { display: contents; }
+.hrq-fin-bar { height: 6px; border-radius: 3px; background: var(--bg-3); overflow: hidden; }
+.hrq-fin-bar i { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
+.hrq-fin-bar i.excess { background: var(--warn); }
+.hrq-fin-num { white-space: nowrap; font-variant-numeric: tabular-nums; }

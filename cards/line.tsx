@@ -1,7 +1,9 @@
 import type { PanelProps } from "@infinitary/contracts";
 import { Button, Empty, PanelTaskKeyText, useMinute } from "@infinitary/ui";
 import { Fragment, type RefObject, useCallback, useMemo, useRef, useState } from "react";
-import { BlockView, RunDetails, mapRunKeys, runAriaLabel, useRunPopover } from "../blocks.tsx";
+import { BlockView, FinishedTip, RunDetails, mapRunKeys, runAriaLabel, useRunPopover } from "../blocks.tsx";
+import type { FinishedView } from "../finished.ts";
+import { FinishedSection, finishedKey, shownFinished } from "../finished-view.tsx";
 import { type Group, type LiveUsage, type Run, byTask, openSince, sections } from "../line.ts";
 import { PriorityMark } from "../priority-mark.tsx";
 import styles from "../queue.css";
@@ -11,8 +13,10 @@ import {
   type TaskInfo,
   useComputerResources,
   useDisplaySettings,
+  useFinishedView,
   useLine,
   useLiveUsage,
+  useReadOnEnable,
   useReadingsSupported,
   useRunSections,
   useSurfaceVisible,
@@ -106,7 +110,7 @@ function Heading({ name, count, order, time }: { name: string; count: number; or
   );
 }
 
-function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, display, liveUsage, supported, host, rootRef }: {
+function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, display, liveUsage, supported, host, rootRef, finished }: {
   runs: Run[];
   tasks: Map<string, TaskInfo>;
   asks: Map<string, Target>;
@@ -118,8 +122,10 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
   supported: boolean;
   host: Host;
   rootRef: RefObject<HTMLDivElement | null>;
+  finished: FinishedView | null;
 }) {
   const { live, ended, waiting } = useMemo(() => sections(runs), [runs]);
+  const finishedByKey = useMemo(() => new Map(shownFinished(finished, true).map((run) => [finishedKey(run), run])), [finished]);
   const liveGroups = useMemo(() => byTask(live), [live]);
   const endedGroups = useMemo(() => byTask(ended), [ended]);
   const hasRunning = live.length > 0 || (display.showEnded && ended.length > 0);
@@ -142,8 +148,8 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
     rail: false,
     rootRef,
     areaRef,
-    validKey: (key) => (key && runsByKey.has(key) ? key : null),
-    deps: [runs, tasks, headerComputer?.cpu, headerComputer?.memoryBytes, display, now],
+    validKey: (key) => (key && (runsByKey.has(key) || finishedByKey.has(key)) ? key : null),
+    deps: [runs, tasks, headerComputer?.cpu, headerComputer?.memoryBytes, display, now, finished],
   });
   // Details give each run's share of this computer, read while they are open if the header total does not.
   const detailsComputer = useComputerResources(host.reads, display.totalScope !== "computer" && activeKey !== null);
@@ -237,6 +243,7 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
   ) : <Empty>{NOTHING_WAITING}</Empty>, [waiting, tasks, asks, roomFor, now, display.showNames, display.showWaiting, host]);
 
   const displayRun = activeKey ? runsByKey.get(activeKey) : undefined;
+  const displayFinished = activeKey ? finishedByKey.get(activeKey) : undefined;
   const columns = numberColumns(display.showEnded ? [...live, ...ended] : live, usageByRun);
   return (
     <div ref={areaRef} className="hrq-tbl-wrap" style={columns}>
@@ -267,6 +274,28 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
       ) : !hasRunning && waiting.length > 0 ? (
         <Empty>Waiting runs hidden ({waiting.length})</Empty>
       ) : null}
+      {finished && (
+        <FinishedSection
+          view={finished}
+          tasks={tasks}
+          wide
+          showNames={display.showNames}
+          activeKey={activeKey}
+          blockHandlers={blockHandlers}
+        />
+      )}
+      {displayFinished && (
+        <FinishedTip
+          tipRef={tipRef}
+          run={displayFinished}
+          task={tasks.get(displayFinished.taskId)}
+          now={now}
+          pinned={pinned}
+          wide
+          point={host.point}
+          askHost={host}
+        />
+      )}
       {displayRun && (
         <div ref={tipRef} className={`hrq-tip wide${pinned ? " pin" : ""}`} role={pinned ? "dialog" : "status"}>
           <RunDetails
@@ -290,11 +319,13 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
 export default function LineCard({ store, invoke, reads, point }: PanelProps) {
   const line = useLine({ store, invoke });
   const { runs, live, waiting } = useRunSections(line);
-  const tasks = useTasks(reads, runs);
   const now = useMinute();
   const viewSetting = useViewSetting(store);
   const displaySettings = useDisplaySettings(store);
   const display = displaySettings.list;
+  const finished = useFinishedView(line, display.showFinished, now);
+  const tasks = useTasks(reads, runs, finished?.runs);
+  useReadOnEnable(invoke, display.showFinished);
   const mode = activeViewFor(viewSetting, "list");
   const unreadable = !!line && "unreadable" in line;
 
@@ -446,7 +477,7 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
         </section>
       )}
 
-      {!line ? <Empty>{READING}</Empty> : unreadable ? <Empty>{UNREADABLE}</Empty> : !runs.length ? <Empty>No heavy runs right now</Empty> : mode === "table" ? (
+      {!line ? <Empty>{READING}</Empty> : unreadable ? <Empty>{UNREADABLE}</Empty> : !runs.length && !finished ? <Empty>No heavy runs right now</Empty> : mode === "table" ? (
         <ListTable
           runs={runs}
           tasks={tasks}
@@ -459,6 +490,7 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
           supported={supported}
           host={host}
           rootRef={cardRoot}
+          finished={finished}
         />
       ) : (
         <BlockView
@@ -478,6 +510,7 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
           askHost={host}
           rootRef={cardRoot}
           layeredTotals={layersTotals(mode, display, waiting.length, pageShown)}
+          finished={finished}
         />
       )}
       {stale && <p className="hrq-note">{stale}</p>}

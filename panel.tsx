@@ -1,8 +1,10 @@
 import type { PanelProps } from "@infinitary/contracts";
 import { Empty, MicroLabel, StatusDot, useMinute, useRestLabel } from "@infinitary/ui";
 import { type RefObject, useEffect, useMemo, useRef } from "react";
-import { BlockView, RunDetails, mapRunKeys, runAriaLabel, useRunPopover } from "./blocks.tsx";
+import { BlockView, FinishedTip, RunDetails, mapRunKeys, runAriaLabel, useRunPopover } from "./blocks.tsx";
 import { type Target, taskRequests } from "./cards/requests.ts";
+import { type FinishedView } from "./finished.ts";
+import { FinishedSection, finishedKey, shownFinished } from "./finished-view.tsx";
 import { type Group, type LiveUsage, type Run, byTask, openSince, sections } from "./line.ts";
 import { FoldedNews } from "./folded.tsx";
 import { useHeaderMenus } from "./menu-popover.tsx";
@@ -16,8 +18,10 @@ import {
   priorityOf,
   useComputerResources,
   useDisplaySettings,
+  useFinishedView,
   useLine,
   useLiveUsage,
+  useReadOnEnable,
   useReadingsSupported,
   useRunSections,
   useSurfaceVisible,
@@ -92,7 +96,7 @@ function TaskRow({ group, task, tone, now, showName, open }: {
   );
 }
 
-function RailTable({ runs, tasks, asks, now, readAt, computer: headerComputer, display, liveUsage, supported, host, menuOpen, rootRef }: {
+function RailTable({ runs, tasks, asks, now, readAt, computer: headerComputer, display, liveUsage, supported, host, menuOpen, rootRef, finished, openLine }: {
   runs: Run[];
   tasks: Map<string, TaskInfo>;
   asks: Map<string, Target>;
@@ -105,8 +109,11 @@ function RailTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
   host: Pick<PanelProps, "invoke" | "reads" | "point">;
   menuOpen: boolean;
   rootRef: RefObject<HTMLDivElement | null>;
+  finished: FinishedView | null;
+  openLine: () => void;
 }) {
   const { reads, point } = host;
+  const finishedByKey = useMemo(() => new Map(shownFinished(finished, false).map((run) => [finishedKey(run), run])), [finished]);
   const { live, ended, waiting } = useMemo(() => sections(runs), [runs]);
   const liveGroups = useMemo(() => byTask(live), [live]);
   const endedGroups = useMemo(() => byTask(ended), [ended]);
@@ -123,8 +130,8 @@ function RailTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
     menuOpen,
     rootRef,
     areaRef,
-    validKey: (key) => (key && runsByKey.has(key) ? key : null),
-    deps: [runs, tasks, headerComputer?.cpu, headerComputer?.memoryBytes, display, now],
+    validKey: (key) => (key && (runsByKey.has(key) || finishedByKey.has(key)) ? key : null),
+    deps: [runs, tasks, headerComputer?.cpu, headerComputer?.memoryBytes, display, now, finished],
   });
   // Details give each run's share of this computer, read while they are open if the header total does not.
   const detailsComputer = useComputerResources(reads, display.totalScope !== "computer" && activeKey !== null);
@@ -204,6 +211,8 @@ function RailTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
     display.showNames, display.showEnded, display.runDisplay, point, blockHandlers]);
 
   const displayRun = activeKey ? runsByKey.get(activeKey) : undefined;
+  const displayFinished = activeKey ? finishedByKey.get(activeKey) : undefined;
+  const waitingTasks = queue.length;
   return (
     <div ref={areaRef} className="hrq-tbl-wrap" style={columns}>
       <TotalHeader
@@ -219,10 +228,36 @@ function RailTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
           <MicroLabel count={waiting.length}>Waiting</MicroLabel>
           {waiting.length === 0 && <Empty>{NOTHING_WAITING}</Empty>}
           {waitingRows}
+          {waitingTasks > ROWS && (
+            <button type="button" className="hrq-more" onClick={openLine}>{`Show all ${waitingTasks} waiting tasks`}</button>
+          )}
         </>
       ) : !hasRunning && waiting.length > 0 ? (
         <Empty>Waiting runs hidden ({waiting.length})</Empty>
       ) : null}
+      {finished && (
+        <FinishedSection
+          view={finished}
+          tasks={tasks}
+          wide={false}
+          showNames={display.showNames}
+          activeKey={activeKey}
+          blockHandlers={blockHandlers}
+          onShowAll={openLine}
+        />
+      )}
+      {displayFinished && (
+        <FinishedTip
+          tipRef={tipRef}
+          run={displayFinished}
+          task={tasks.get(displayFinished.taskId)}
+          now={now}
+          pinned={pinned}
+          wide={false}
+          point={point}
+          askHost={host}
+        />
+      )}
       {displayRun && (
         <div ref={tipRef} className={`hrq-tip${pinned ? " pin" : ""}`} role={pinned ? "dialog" : "status"}>
           <RunDetails
@@ -246,11 +281,13 @@ function RailTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
 export default function Panel({ store, invoke, reads, asks, rail, cards, point }: PanelProps) {
   const line = useLine({ store, invoke });
   const { runs, live, waiting } = useRunSections(line);
-  const tasks = useTasks(reads, runs);
   const now = useMinute();
   const viewSetting = useViewSetting(store);
   const displaySettings = useDisplaySettings(store);
   const display = displaySettings.rail;
+  const finished = useFinishedView(line, display.showFinished, now);
+  const tasks = useTasks(reads, runs, finished?.runs);
+  useReadOnEnable(invoke, display.showFinished);
   const mode = activeViewFor(viewSetting, "rail");
   const unreadable = !!line && "unreadable" in line;
 
@@ -290,7 +327,6 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point }
 
   const openLine = () => void cards.emit({ id: CARD_ID, view: "line", title: CARD_TITLE, width: "wide" });
   const layeredTotals = layersTotals(mode, display, waiting.length, surface.pageShown && !rail?.collapsed);
-  const waitingTasks = useMemo(() => mode === "table" ? byTask(waiting).length : 0, [mode, waiting]);
   const stale = line && !unreadable ? staleLabel(line.at, now) : undefined;
   const menus = useHeaderMenus(asks, root);
 
@@ -338,6 +374,8 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point }
             host={host}
             menuOpen={menus.menuOpen}
             rootRef={root}
+            finished={finished}
+            openLine={openLine}
           />
           {stale && <div className="hrq-note">{stale}</div>}
         </>
@@ -361,12 +399,11 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point }
             menuOpen={menus.menuOpen}
             rootRef={root}
             layeredTotals={layeredTotals}
+            finished={finished}
+            onShowAllFinished={openLine}
           />
           {stale && <div className="hrq-note">{stale}</div>}
         </>
-      )}
-      {mode === "table" && display.showWaiting && waitingTasks > ROWS && (
-        <button type="button" className="hrq-more" onClick={openLine}>{`Show all ${waitingTasks} waiting tasks`}</button>
       )}
     </div>
   );

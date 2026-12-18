@@ -23,9 +23,11 @@ function allSurfaceConfigs() {
       for (const showNowAsk of [true, false]) {
         for (const showWaiting of [true, false]) {
           for (const showEnded of [true, false]) {
-            for (const showNames of [true, false]) {
-              for (const showGuide of [true, false]) {
-                configs.push({ runDisplay, totalScope, showNowAsk, showWaiting, showEnded, showNames, showGuide });
+            for (const showFinished of [true, false]) {
+              for (const showNames of [true, false]) {
+                for (const showGuide of [true, false]) {
+                  configs.push({ runDisplay, totalScope, showNowAsk, showWaiting, showEnded, showFinished, showNames, showGuide });
+                }
               }
             }
           }
@@ -62,26 +64,29 @@ function lateStore() {
   };
 }
 
-test("defaults use meters, whole-computer total, and all visibility toggles enabled", async () => {
+// Showing finished runs is optional and off by default (the captain's words); every other toggle stays on.
+test("defaults use meters, whole-computer total, and every visibility toggle on except finished runs", async () => {
   assert.deepEqual(DEFAULT_SURFACE_DISPLAY, {
     runDisplay: "meters",
     totalScope: "computer",
     showNowAsk: true,
     showWaiting: true,
     showEnded: true,
+    showFinished: false,
     showNames: true,
     showGuide: true,
   });
   assert.deepEqual(await loadDisplaySettings(lateStore()), { rail: DEFAULT_SURFACE_DISPLAY, list: DEFAULT_SURFACE_DISPLAY });
   assert.equal(isDefaultSurfaceDisplay(DEFAULT_SURFACE_DISPLAY), true);
   assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, showNowAsk: false }), false);
+  assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, showFinished: true }), false);
 });
 
-// Bounded check over every pair of rail and full-list settings (288 x 288 = 82,944 pairs), each saved through the
+// Bounded check over every pair of rail and full-list settings (576 x 576 = 331,776 pairs), each saved through the
 // write path both menus use, from two frames whose writes interleave on a store that answers late.
 test("bounded check: saving one surface never changes the other, whatever both hold", async () => {
   const all = allSurfaceConfigs();
-  assert.equal(all.length, 288);
+  assert.equal(all.length, 576);
   // The rail's menu and the full list's Customize run in frames of their own, each with its own copy of words.ts.
   const otherFrame = await import("../words.ts?frame=other");
   let checked = 0;
@@ -96,7 +101,7 @@ test("bounded check: saving one surface never changes the other, whatever both h
       checked++;
     }
   }
-  assert.equal(checked, 82_944);
+  assert.equal(checked, 331_776);
 });
 
 test("quick presses on one surface all land, even before the first save's notification redraws the menu", async () => {
@@ -137,6 +142,7 @@ test("invalid or partial display settings fall back per field to defaults", asyn
       showNowAsk: false,
       showWaiting: "yes",
       showEnded: 0,
+      showFinished: "on",
       showNames: false,
       showGuide: null,
     }),
@@ -146,8 +152,10 @@ test("invalid or partial display settings fall back per field to defaults", asyn
       showNowAsk: false,
       showWaiting: true,
       showEnded: true,
+      showFinished: false,
       showNames: false,
       showGuide: true,
     },
   );
+  assert.equal(parseSurfaceDisplay({ showFinished: true }).showFinished, true);
 });
