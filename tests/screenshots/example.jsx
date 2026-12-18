@@ -48,7 +48,7 @@ const mixed = window.runningBesideWait;
 const memoryUsedGb = window.memoryUsedGb ?? 11.4;
 const missingReading = window.missingReading;
 // finished.mjs sets this to show the last hour's ended runs while the option is on: "all" (a journal that reaches back past
-// the hour, so no start time is given), "cut" (a journal whose first record is 25 minutes ago), "old" (none within the hour).
+// the hour), "cut" (a journal whose first record is 25 minutes ago), "old" (none within the hour).
 const finishedMode = window.finishedRuns;
 const ended = (id, taskId, gb, peak, ran, waited, left) => ({
   id, taskId, demand: demand(2, gb), joined: ago(left + ran + waited), admitted: ago(left + ran), stopped: ago(left),
@@ -65,9 +65,9 @@ const endedRuns = [
   ...[0.05, 0.12, 0.18, 0.22, 0.28, 0.31, 0.33, 0.37, 0.42, 0.5, 0.55, 0.61, 0.68, 0.74, 0.8, 0.9, 1.02].map((share, index) =>
     ended(`g${index}`, tasks[index % tasks.length].id, 4, 4 * share, 2 + (index % 5), index % 4, 20 + index * 2)),
 ];
-const finished = finishedMode === "all" ? { runs: endedRuns }
+const finished = finishedMode === "all" ? { from: ago(90), runs: endedRuns }
   : finishedMode === "cut" ? { from: ago(25), runs: endedRuns.filter((run) => run.left > ago(25)) }
-    : finishedMode === "old" ? { runs: endedRuns.map((run) => ({ ...run, left: ago(75) })) } : undefined;
+    : finishedMode === "old" ? { from: ago(90), runs: endedRuns.map((run) => ({ ...run, left: ago(75) })) } : undefined;
 const line = {
   at: Date.now(),
   ...(finished ? { finished } : {}),
