@@ -97,6 +97,12 @@ try {
   const dialog = rail.getByRole("dialog");
   await dialog.getByRole("button", { name: "Open task" }).waitFor();
   assert.equal(await dialog.getByRole("button", { name: /^Ask to start/ }).count(), 0);
+  assert.equal(await dialog.getByRole("button", { name: "Open task" }).evaluate((button) => button.matches(":focus")), false);
+  // From the last of the three rows, the link to the full list comes first, then the pinned details.
+  await page.keyboard.press("Tab");
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Show all 23 finished runs");
+  await page.keyboard.press("Tab");
+  assert.equal(await dialog.getByRole("button", { name: "Open task" }).evaluate((button) => button.matches(":focus")), true, "Tab reaches Open task");
   await keep(page, rail, "rail-details");
   await dialog.getByRole("button", { name: "Open task" }).click();
   assert.deepEqual(await page.evaluate(() => window.opened), ["OPS-4"]);
@@ -147,6 +153,47 @@ try {
   await rail.locator(".hrq-fin").waitFor({ state: "detached" });
   await list.locator(".hrq-fin").waitFor({ state: "detached" });
   await page.close();
+
+  // Apply to both copies the list's settings to the rail; two quick changes both land.
+  const second = await open("all");
+  await second.locator("#rail").getByRole("button", { name: "Show details" }).click();
+  const card = second.locator("#list");
+  await card.locator(".hrq-seg.rest").first().waitFor();
+  await card.getByRole("button", { name: "Customize" }).click();
+  await card.getByRole("tab", { name: "Full list" }).click();
+  await card.getByRole("checkbox", { name: /Finished runs/ }).check();
+  await card.getByRole("checkbox", { name: /Ended runs/ }).uncheck();
+  await second.waitForFunction(async () => {
+    const saved = await window.queueStore.get("display.list");
+    return saved?.showFinished === true && saved?.showEnded === false;
+  });
+  assert.equal(await second.locator("#rail .hrq-fin").count(), 0);
+  await card.getByRole("button", { name: "Apply to both" }).click();
+  await second.locator("#rail .hrq-fin").waitFor();
+  assert.deepEqual(await second.evaluate(async () => {
+    const saved = await window.queueStore.get("display.rail");
+    return [saved.showFinished, saved.showEnded];
+  }), [true, false]);
+  await second.close();
+
+  // Runs without a peak reading or a wait: no sentence about peaks, a dash, no link; the task is closed.
+  const few = await open("few");
+  await few.evaluate(async () => { await window.queueStore.set("display.rail", { showFinished: true }); await window.queueStore.set("display.list", { showFinished: true }); });
+  const fewRail = few.locator("#rail");
+  await fewRail.locator(".hrq-fin").waitFor();
+  assert.equal(await fewRail.locator(".hrq-fin .hrq-fin-sum").count(), 0);
+  assert.equal(await fewRail.locator(".hrq-fin .hrq-more").count(), 0);
+  assert.deepEqual(await fewRail.locator(".hrq-fin-row").evaluateAll((rows) => rows.map((row) => row.querySelector(".hrq-fin-num").textContent)), ["— / 3.0", "— / 4.0"]);
+  assert.equal(await fewRail.locator(".hrq-fin-bar i").evaluateAll((bars) => bars.every((bar) => bar.getBoundingClientRect().width === 0)), true);
+  await fewRail.getByRole("button", { name: "Show details" }).click();
+  const fewList = few.locator("#list");
+  await fewList.locator(".hrq-fin").waitFor();
+  assert.equal(await fewList.locator(".hrq-fin-sum").innerText(), "The longest wait was under a minute.");
+  await fewList.locator(".hrq-fin-row").first().click();
+  const closedDetails = fewList.getByRole("dialog");
+  await closedDetails.getByText("This task is closed.").waitFor();
+  assert.equal(await closedDetails.getByRole("button", { name: "Open task" }).count(), 0);
+  await few.close();
 
   // A journal cut inside the hour says since when.
   const cut = await open("cut");
