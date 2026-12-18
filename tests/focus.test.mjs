@@ -4,7 +4,8 @@ import { LAST_VIEWED_KEY, focusClass, focusOf, lastViewedUnder, parseLastViewed 
 
 // Asked for (HERQ-108 part follow-focus): while a project is focused, other projects' runs dim and a box says
 // "Focused on KEY · N of M runs"; with none of its runs in the line nothing dims; the shown task, or the last one viewed,
-// is edged; totals and counts always count every run.
+// is edged; totals and counts always count every run. Asked for later: the box names only the project, never the task on
+// screen or the last one viewed, so with no project focused there is no box at all.
 
 const project = (key) => `project-${key}`;
 const task = (key) => ({ key, projectId: project(key.split("-")[0]) });
@@ -54,20 +55,22 @@ test("a run whose task is unknown is never dimmed but still counts among all the
   assert.deepEqual(focus.box.project, { key: "QA", own: 4, all: 9, showingAll: false });
 });
 
-test("the task on screen is edged with a second line, whether or not a project is focused", () => {
+test("the task on screen is edged whether or not a project is focused, and the box names only the project", () => {
   for (const focusedProjectId of [project("QA"), null]) {
     const focus = focusOf({ ...base, focusedProjectId, shownTaskId: "QA-12" });
     assert.equal(focus.edge("QA-12"), true);
     assert.equal(focus.edge("QA-9"), false);
-    assert.deepEqual(focus.box.edge, { key: "QA-12", onScreen: true });
-    assert.equal("project" in focus.box, focusedProjectId !== null);
+    assert.deepEqual(focus.box, focusedProjectId === null ? null : { project: { key: "QA", own: 4, all: 8, showingAll: false } });
   }
 });
 
-test("the last task viewed is edged and named as such while no task is on screen", () => {
-  const focus = focusOf({ ...base, lastViewedTaskId: "QA-12" });
-  assert.equal(focus.edge("QA-12"), true);
-  assert.deepEqual(focus.box.edge, { key: "QA-12", onScreen: false });
+test("the last task viewed is edged while no task is on screen, and the box names only the project", () => {
+  for (const focusedProjectId of [project("QA"), null]) {
+    const focus = focusOf({ ...base, focusedProjectId, lastViewedTaskId: "QA-12" });
+    assert.equal(focus.edge("QA-12"), true);
+    assert.equal(focus.edge("QA-9"), false);
+    assert.deepEqual(focus.box, focusedProjectId === null ? null : { project: { key: "QA", own: 4, all: 8, showingAll: false } });
+  }
 });
 
 test("a task on screen replaces the last one viewed", () => {
@@ -75,7 +78,7 @@ test("a task on screen replaces the last one viewed", () => {
   assert.deepEqual([focus.edge("QA-9"), focus.edge("QA-12")], [true, false]);
 });
 
-test("a task with no row on this surface edges nothing and adds no line", () => {
+test("a task with no row on this surface edges nothing", () => {
   const focus = focusOf({ ...base, focusedProjectId: null, shownTaskId: "DOC-2" });
   assert.equal(focus.edge("DOC-2"), false);
   assert.equal(focus.box, null);
@@ -110,7 +113,7 @@ test("what the rail saved reads back, and anything else is no saved task", () =>
 // A seeded loop over queues of every shape the line takes: one project or several, runs of unknown tasks, a focus
 // on a project with no run, any task shown or last viewed. The expected answers are counted here by project id, not by
 // calling the model's own counting.
-test("over 2000 generated queues, exactly the runs of other known projects dim, and the counts are the line's own", () => {
+test("over 2000 generated queues, exactly the runs of other known projects dim, the counts are the line's own, and the box is the project's alone", () => {
   let seed = 20261218;
   const next = (n) => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -127,6 +130,7 @@ test("over 2000 generated queues, exactly the runs of other known projects dim, 
     const queue = Array.from({ length: next(10) }, () => ({ taskId: `t${next(8)}` }));
     const focused = next(6) === 0 ? null : projectIds[next(projectIds.length)];
     const shown = next(3) === 0 ? `t${next(8)}` : null;
+    const last = next(3) === 0 ? `t${next(8)}` : null;
     const showAll = next(4) === 0;
     const focus = focusOf({
       focusedProjectId: focused,
@@ -135,17 +139,19 @@ test("over 2000 generated queues, exactly the runs of other known projects dim, 
       runs: queue,
       rowTaskIds: new Set(queue.map((run) => run.taskId)),
       shownTaskId: shown,
-      lastViewedTaskId: null,
+      lastViewedTaskId: last,
       showAll,
     });
     const own = queue.filter((run) => known.get(run.taskId)?.projectId === focused).length;
-    const edged = shown !== null && known.has(shown) && queue.some((run) => run.taskId === shown) ? shown : null;
+    // A task on screen takes the edge from the last one viewed; when it has no row here, nothing is edged.
+    const marked = shown ?? last;
+    const edged = marked !== null && known.has(marked) && queue.some((run) => run.taskId === marked) ? marked : null;
     for (let index = 0; index < 8; index++) {
       const id = `t${index}`;
       const other = known.has(id) && known.get(id).projectId !== focused;
       assert.equal(focus.dim(id), focused !== null && !showAll && own > 0 && other && id !== edged, `${round} ${id}`);
       assert.equal(focus.edge(id), id === edged, `${round} edge ${id}`);
     }
-    if (focused !== null) assert.deepEqual(focus.box.project, { key: focused.toUpperCase(), own, all: queue.length, showingAll: showAll }, String(round));
+    assert.deepEqual(focus.box, focused === null ? null : { project: { key: focused.toUpperCase(), own, all: queue.length, showingAll: showAll } }, String(round));
   }
 });

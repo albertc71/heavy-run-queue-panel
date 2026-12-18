@@ -771,7 +771,6 @@
 .hrq-tl-lab { padding-inline-start: 5px; }
 .hrq-focus {
   display: grid;
-  gap: 3px;
   margin: 2px 0 4px;
   padding: 6px 8px;
   border: 1px solid var(--line-2);
@@ -782,7 +781,6 @@
 .hrq-focus-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
 .hrq-focus-line > span { min-width: 0; overflow-wrap: anywhere; }
 .hrq-focus-line .hrq-key { color: var(--fg-1); }
-.hrq-focus-line:not(:first-child) { font-size: var(--text-xs); }
 .hrq-focus-btn {
   flex: none;
   padding: 2px 4px;
@@ -794,4 +792,3 @@
   cursor: pointer;
 }
 .hrq-focus-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
-.hrq-focus-mark { display: inline-block; width: 3px; height: 1em; margin-inline-end: 6px; vertical-align: -2px; border-radius: 1px; background: var(--accent); }

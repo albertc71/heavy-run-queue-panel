@@ -582,12 +582,19 @@ try {
   });
   await followRail.locator(".hrq-focus").waitFor();
   await followList.locator(".hrq-focus").waitFor();
-  assert.equal((await followRail.locator(".hrq-focus").innerText()).replace(/\s+/g, " "), "Focused on QA · 4 of 8 runs Show all QA-12 is the task on screen");
+  assert.equal((await followRail.locator(".hrq-focus").innerText()).replace(/\s+/g, " "), "Focused on QA · 4 of 8 runs Show all");
   await capture(followRail, "rail-focus", following);
-  // The full list's Finished section holds 23 rows, so its picture ends after the first eight.
+  // The full list's Finished section holds 23 rows, so its picture ends under the last row that fits in 1000 px.
   const card = await followList.boundingBox();
+  const rows = await followList.locator(".hrq-fin-row").evaluateAll((rows) => rows.map((row) => {
+    const rect = row.getBoundingClientRect();
+    return { top: rect.top, bottom: rect.bottom };
+  }));
+  const last = rows.findLastIndex((row) => row.bottom <= card.y + 1000);
+  // Half the gap to the next row, so the last row keeps the room under it that it has between rows.
+  const height = card.height <= 1000 ? card.height : (rows[last].bottom + (rows[last + 1]?.top ?? rows[last].bottom)) / 2 - card.y;
   await following.mouse.move(0, 0);
-  const top = await following.screenshot({ animations: "disabled", omitBackground: true, clip: { ...card, height: Math.min(card.height, 1000) } });
+  const top = await following.screenshot({ animations: "disabled", omitBackground: true, clip: { ...card, height } });
   pictures.set("list-focus.webp", execFileSync("magick", ["png:-", "-strip", "-define", "webp:lossless=true", "webp:-"], { input: top }));
 
   assert.deepEqual(errors, []);
