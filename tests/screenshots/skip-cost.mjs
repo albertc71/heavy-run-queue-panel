@@ -46,6 +46,13 @@ try {
     const readersBefore = await page.evaluate(() => window.resourceReaders());
     await frame.getByRole("region", { name: "Waiting requests" }).getByRole("button").first().click();
     await frame.getByRole("button", { name: "Ask to start QA-12 sooner" }).click();
+    // Opening the choices puts keyboard focus on their heading, before any radio is picked.
+    await frame.getByText("How should QA-12 start sooner?").waitFor();
+    assert.deepEqual(
+      await page.evaluate(() => ({ tag: document.activeElement.tagName, text: document.activeElement.textContent })),
+      { tag: "LEGEND", text: "How should QA-12 start sooner? This covers all 2 of its waiting runs." },
+      where("the heading takes focus when the choices open"),
+    );
     assert.equal(await box.count(), 0, where("no box before a choice"));
     assert.equal(await frame.locator(".hrq-risk").count(), 0, where("no warning before a choice"));
     assert.equal(await frame.getByRole("radio").count(), 3, where("three choices"));
@@ -123,6 +130,30 @@ try {
       "I accept that my computer may slow down or run out of memory. ",
     ], where("the draft"));
     assert.equal(await page.evaluate(() => window.resourceReaders()), readersBefore, where("closing stops the reading"));
+
+    // The other two choices draft their own text, and Cancel closes the choices with no draft.
+    const ask = async (choice) => {
+      await frame.getByRole("button", { name: "Ask to start QA-12 sooner" }).click();
+      await frame.getByRole("radio", { name: choice }).check();
+    };
+    await ask(/Make this task urgent/);
+    await frame.getByRole("button", { name: "Write the message" }).click();
+    await ask(/Skip the wait until the task ends/);
+    await box.waitFor();
+    await frame.getByRole("button", { name: "Write the message" }).click();
+    assert.deepEqual((await page.evaluate(() => window.drafted)).slice(1), [
+      "If QA-12 is still waiting, make it urgent. Its heavy runs must still wait for room. ",
+      "If QA-12 is still waiting with no exception, let all its heavy runs skip the queue until the task ends. " +
+      "I accept that my computer may slow down or run out of memory. ",
+    ], where("the urgent and until-the-task-ends drafts"));
+    await ask(/Skip the wait for this version only/);
+    await box.waitFor();
+    assert.equal(await page.evaluate(() => window.resourceReaders()) > readersBefore, true, where("the choices read the computer while open"));
+    await frame.getByRole("button", { name: "Cancel" }).click();
+    await box.waitFor({ state: "detached" });
+    assert.equal(await frame.getByRole("radio").count(), 0, where("Cancel closes the choices"));
+    assert.equal((await page.evaluate(() => window.drafted)).length, 3, where("Cancel drafts nothing"));
+    assert.equal(await page.evaluate(() => window.resourceReaders()), readersBefore, where("Cancel stops the reading"));
     await page.close();
   }
   assert.deepEqual(errors, []);
