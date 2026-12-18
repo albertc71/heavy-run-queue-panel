@@ -3,7 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { build } from "esbuild-wasm";
 import { chromium } from "playwright";
-import { LINE_KEY } from "../../line.ts";
+import { FINISHED_KEY, LINE_KEY } from "../../line.ts";
 
 // Asked for (HERQ-108 part follow-focus): the rail and the full list follow the app's focused project and the task on
 // screen. Other projects' runs dim in every view, a box above Running says how many runs are the project's, the task on
@@ -219,6 +219,25 @@ try {
   await page.waitForFunction(() => !document.querySelector("#rail .hrq-focus"));
   await page.close();
 
+  // The full list's task rows, and the runs under one, dim with their task like every other row, and QA-12 is edged.
+  const reach = await open({ focusDemo: true, finishedRuns: "reach" });
+  await reach.evaluate(async () => { await window.queueStore.set("display.list", { showFinished: true, finishedWindow: "24h" }); });
+  await setApp(reach, { focusedProjectId: QA, shownTaskId: "QA-12" });
+  const reachList = reach.locator("#list");
+  await reachList.locator(".hrq-fin-grp").first().waitFor();
+  const dimOf = (frame) => frame.locator(".hrq-fin-grp").evaluateAll((rows) => rows.map((row) => [row.querySelector(".hrq-key").textContent, row.classList.contains("hrq-other"), row.classList.contains("hrq-edge")]));
+  const groupDims = await dimOf(reachList);
+  assert.ok(groupDims.length >= 6);
+  for (const [key, dim, edge] of groupDims) {
+    assert.equal(dim, !key.startsWith("QA-"), `${key} task row dims with its project`);
+    assert.equal(edge, key === "QA-12", `${key} task row edge`);
+  }
+  await reachList.locator(".hrq-fin-grp").filter({ hasText: "APP-7" }).click();
+  const subs = await reachList.locator(".hrq-fin-sub").evaluateAll((rows) => rows.map((row) => row.classList.contains("hrq-other")));
+  assert.ok(subs.length > 0 && subs.every(Boolean), "the runs under another project's task dim too");
+  await keep(reach, reachList, "list-reach-focus");
+  await reach.close();
+
   // A host that sends no view at all, as an older one, draws no focus and nothing breaks.
   const bare = await open({ focusDemo: true, finishedRuns: "all", noView: true });
   assert.equal(await bare.locator("#rail .hrq-focus, #rail .hrq-other, #rail .hrq-edge, #list .hrq-focus").count(), 0);
@@ -329,11 +348,13 @@ async function checkGeneratedQueues(page) {
         left: ago(20 + index), peakBytes: Math.round(demand.memoryBytes * (next(12) / 10)),
       };
     });
-    const line = { at: now, runs, ...(ended.length ? { finished: { from: ago(90), runs: ended } } : {}) };
-    await page.evaluate(async ({ tasks, line, key }) => {
+    const line = { at: now, runs };
+    await page.evaluate(async ({ tasks, line, key, ended, finishedKey }) => {
       window.setBoard(tasks);
       await window.queueStore.set(key, line);
-    }, { tasks, line, key: LINE_KEY });
+      if (ended.length) await window.queueStore.set(finishedKey, window.packFinished({ from: line.at - 90 * 60_000, window: 60 * 60_000, runs: ended }));
+      else await window.queueStore.delete(finishedKey);
+    }, { tasks, line, key: LINE_KEY, ended, finishedKey: FINISHED_KEY });
 
     // The focus a case takes: a project of the line, a project with no run, or none; a task shown or not.
     const focusId = next(5) === 0 ? null : `project-${projects[next(projects.length)]}`;

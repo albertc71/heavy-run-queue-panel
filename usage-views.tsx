@@ -1,5 +1,5 @@
-import type { CSSProperties } from "react";
-import type { Run, RunUsage, UsagePoint } from "./line.ts";
+import { type CSSProperties, Fragment } from "react";
+import { FINISHED_WINDOW_OPTIONS, type Run, type RunUsage, type UsagePoint } from "./line.ts";
 import {
   DEFAULT_SURFACE_DISPLAY,
   RUN_DISPLAY_OPTIONS,
@@ -259,18 +259,38 @@ export function SurfaceDisplayEditor({ surface, setting, saving, onChange }: {
         <div className="hrq-menu-label">Show</div>
         <div className="hrq-toggles">
           {SURFACE_TOGGLES.map((item) => (
-            <label key={item.key} className="hrq-toggle-row">
-              <input
-                type="checkbox"
-                checked={setting[item.key]}
-                disabled={saving}
-                onChange={() => toggle(item.key)}
-              />
-              <span>
-                <strong>{item.label}</strong>
-                <small>{item.hint}</small>
-              </span>
-            </label>
+            <Fragment key={item.key}>
+              <label className="hrq-toggle-row">
+                <input
+                  type="checkbox"
+                  checked={setting[item.key]}
+                  disabled={saving}
+                  onChange={() => toggle(item.key)}
+                />
+                <span>
+                  <strong>{item.label}</strong>
+                  <small>{item.hint}</small>
+                </span>
+              </label>
+              {item.key === "showFinished" && setting.showFinished && (
+                <div className="hrq-fin-reach">
+                  <div className="hrq-menu-label">How far back</div>
+                  <div className="hrq-seg-pills" role="group" aria-label={`${label} how far back finished runs reach`}>
+                    {FINISHED_WINDOW_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        aria-pressed={setting.finishedWindow === opt.id}
+                        disabled={saving}
+                        onClick={() => onChange({ finishedWindow: opt.id })}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </Fragment>
           ))}
         </div>
       </div>

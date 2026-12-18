@@ -590,6 +590,37 @@ try {
   const top = await following.screenshot({ animations: "disabled", omitBackground: true, clip: { ...card, height: Math.min(card.height, 1000) } });
   pictures.set("list-focus.webp", execFileSync("magick", ["png:-", "-strip", "-define", "webp:lossless=true", "webp:-"], { input: top }));
 
+  // HERQ-118 how far back. A 24 h window on both surfaces: the rail still draws its newest three, the full list draws one
+  // row per task with the newest runs of one task open under it, and the rail's menu has the setting under the switch.
+  const reaching = await browser.newPage({ viewport: { width: 1200, height: 1500 }, deviceScaleFactor: 2, locale: "en-US", timezoneId: "UTC", offline: true });
+  reaching.setDefaultTimeout(5000);
+  reaching.on("pageerror", (error) => errors.push(error.message));
+  await reaching.clock.setFixedTime(new Date("2025-01-01T17:15:00Z"));
+  await reaching.setContent('<main id="root"></main>');
+  await reaching.evaluate(() => Object.assign(window, { finishedRuns: "reach" }));
+  await reaching.addScriptTag({ content: bundle.outputFiles[0].text });
+  const reachRail = reaching.locator("#rail");
+  const reachList = reaching.locator("#list");
+  await reachRail.getByRole("button", { name: "Show details" }).click();
+  await reaching.evaluate(async () => {
+    for (const surface of ["rail", "list"]) await window.queueStore.set(`display.${surface}`, { showFinished: true, finishedWindow: "24h" });
+  });
+  await reachList.locator(".hrq-fin-grp").first().waitFor();
+  assert.equal((await reachRail.locator(".hrq-fin .hrq-sec-head").innerText()).replace(/\s+/g, " "), "FINISHED 53 · last 24 hours");
+  assert.equal((await reachList.locator(".hrq-fin .hrq-sec-head").innerText()).replace(/\s+/g, " "), "FINISHED 53 · last 24 hours");
+  await reachRail.getByRole("button", { name: "Choose how runs are shown" }).click();
+  await reachRail.getByRole("tab", { name: "Rail" }).click();
+  await reachRail.getByText("How far back").waitFor();
+  await reaching.mouse.move(0, 0);
+  pictures.set("rail-reach-menu.webp", execFileSync("magick", ["png:-", "-strip", "-define", "webp:lossless=true", "webp:-"], { input: await reachRail.screenshot({ animations: "disabled", omitBackground: true }) }));
+  await reaching.keyboard.press("Escape");
+  await reachList.locator(".hrq-fin-grp").nth(1).click();
+  await reaching.mouse.move(0, 0);
+  const reachCard = await reachList.boundingBox();
+  const reachFrom = (await reachList.locator(".hrq-fin").boundingBox()).y - 8;
+  const reachTop = await reaching.screenshot({ animations: "disabled", omitBackground: true, clip: { ...reachCard, y: reachFrom, height: reachCard.y + reachCard.height - reachFrom } });
+  pictures.set("list-reach.webp", execFileSync("magick", ["png:-", "-strip", "-define", "webp:lossless=true", "webp:-"], { input: reachTop }));
+
   assert.deepEqual(errors, []);
   assert.deepEqual(uneven, [], "Meters in one column differ in length");
   assert.deepEqual(unaligned, [], "Numbers in one column print other than one decimal or do not line up");

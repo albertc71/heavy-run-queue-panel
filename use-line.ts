@@ -2,7 +2,23 @@ import type { PanelComputerResources, PanelProps, PanelStore, PanelTaskBoard, Pa
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type FinishedView, finishedView } from "./finished.ts";
 import { type Focus, LAST_VIEWED_KEY, type LastViewed, focusOf, lastViewedUnder, parseLastViewed } from "./focus.ts";
-import { type Ended, LINE_KEY, type LiveUsage, SAMPLE_INTERVAL_MS, type Shown, USAGE_FRESH_MS, isFreshAt, parseLiveUsage, type Run, sections, shownReading } from "./line.ts";
+import {
+  type Ended,
+  FINISHED_KEY,
+  type Finished,
+  type FinishedWindowId,
+  LINE_KEY,
+  type LiveUsage,
+  SAMPLE_INTERVAL_MS,
+  type Shown,
+  USAGE_FRESH_MS,
+  isFreshAt,
+  parseLiveUsage,
+  type Run,
+  sections,
+  shownReading,
+  unpackFinished,
+} from "./line.ts";
 import {
   type ComputerResources,
   type ComputerSize,
@@ -25,7 +41,6 @@ export function useLine({ store, invoke }: Pick<PanelProps, "store" | "invoke">)
     let live = true;
     let prior: Shown | null = null;
     let savedRuns: string | undefined;
-    let savedFinished: string | undefined;
     const load = () => {
       void store.get(LINE_KEY).then((value) => {
         if (!live) return;
@@ -33,18 +48,14 @@ export function useLine({ store, invoke }: Pick<PanelProps, "store" | "invoke">)
         // A saved heartbeat can advance the reading time without changing any of the JSON run records.
         if (next && "runs" in next) {
           const serialized = JSON.stringify(next.runs);
-          const finished = JSON.stringify(next.finished);
           if (prior && "runs" in prior) {
-            if (serialized === savedRuns && finished === savedFinished && next.at === prior.at) return;
-            // Keeping the old objects keeps every memoized drawing of them, whichever of the two changed.
+            if (serialized === savedRuns && next.at === prior.at) return;
+            // Keeping the old objects keeps every memoized drawing of them.
             if (serialized === savedRuns) next.runs = prior.runs;
-            if (finished === savedFinished) next.finished = prior.finished;
           }
           savedRuns = serialized;
-          savedFinished = finished;
         } else {
           savedRuns = undefined;
-          savedFinished = undefined;
         }
         prior = next;
         setLine(next);
@@ -65,27 +76,62 @@ export function useLine({ store, invoke }: Pick<PanelProps, "store" | "invoke">)
 const NO_RUNS: Run[] = [];
 
 /**
- * The Finished section one surface draws, or null while its option is off or no run ended in the last hour. It follows
- * the minute clock, so a run leaves the section an hour after it left the line without another reading.
+ * The finished list the server saved under its own key, read only while a surface shows it. It is saved only when it
+ * changes, so a reading of the queue never reaches it, and a saved list equal to the one drawn keeps its object.
  */
-export function useFinishedView(line: Shown | null, on: boolean, now: number): FinishedView | null {
-  const finished = line && "runs" in line ? line.finished : undefined;
-  // The minute clock is the only thing that moves the hour, so the view is drawn again once a minute at most.
-  const minute = Math.floor(now / 60_000);
-  return useMemo(() => on ? finishedView(finished, minute * 60_000) : null, [on, finished, minute]);
+export function useFinishedList(store: PanelProps["store"], on: boolean): Finished | undefined {
+  const [list, setList] = useState<Finished | undefined>(undefined);
+  useEffect(() => {
+    if (!on) {
+      setList(undefined);
+      return;
+    }
+    let live = true;
+    let latest = 0;
+    let saved: string | undefined;
+    const load = () => {
+      const mine = ++latest;
+      void store.get(FINISHED_KEY).then((value) => {
+        if (!live || mine !== latest) return;
+        const next = unpackFinished(value);
+        const serialized = next && JSON.stringify(value);
+        if (serialized === saved) return;
+        saved = serialized;
+        setList(next);
+      }).catch(() => undefined);
+    };
+    load();
+    const stop = store.subscribe((key) => key === FINISHED_KEY && load());
+    return () => {
+      live = false;
+      stop();
+    };
+  }, [store, on]);
+  return on ? list : undefined;
 }
 
 /**
- * Asks the server for a reading when a surface turns the Finished option on, because server.ts reads the journal for it
- * only while an option is on and would otherwise wait out its check interval. Settings load after mount from their
- * defaults (off), so a surface mounted with the option saved on also asks once beside the line's own first read.
+ * The Finished section one surface draws, or null while its option is off or no run ended in its window. It follows
+ * the minute clock, so a run leaves the section when its window has passed without another reading.
  */
-export function useReadOnEnable(invoke: PanelProps["invoke"], on: boolean) {
-  const before = useRef(on);
+export function useFinishedView(finished: Finished | undefined, reach: FinishedWindowId, now: number): FinishedView | null {
+  // The minute clock is the only thing that moves the window, so the view is drawn again once a minute at most.
+  const minute = Math.floor(now / 60_000);
+  return useMemo(() => finishedView(finished, minute * 60_000, reach), [finished, reach, minute]);
+}
+
+/**
+ * Asks the server for a reading when a surface turns the Finished option on or changes how far back it reaches,
+ * because server.ts collects the runs only for the windows surfaces show and would otherwise wait out its check
+ * interval. Settings load after mount from their defaults (off), so a surface mounted with the option saved on also
+ * asks once beside the line's own first read.
+ */
+export function useReadOnEnable(invoke: PanelProps["invoke"], reach: FinishedWindowId | null) {
+  const before = useRef(reach);
   useEffect(() => {
-    if (on && !before.current) void invoke("read", null).catch(() => undefined);
-    before.current = on;
-  }, [invoke, on]);
+    if (reach !== null && reach !== before.current) void invoke("read", null).catch(() => undefined);
+    before.current = reach;
+  }, [invoke, reach]);
 }
 
 export function useRunSections(line: Shown | null) {

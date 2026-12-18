@@ -124,7 +124,8 @@ async function setup(t, { watching = false, exists = true, pace = 5 } = {}) {
   const context = {
     db: {
       async get(key) {
-        if (key !== LINE_KEY) return { seconds: pace };
+        if (key === PACE_KEY) return { seconds: pace };
+        if (key !== LINE_KEY) return undefined;
         if (interceptGet) await interceptGet();
         onGet?.();
         return structuredClone(latest);

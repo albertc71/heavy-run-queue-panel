@@ -71,6 +71,7 @@ export type LiveUsage = {
 
 /** A run that was admitted and has since left the line, as the journal recorded it. */
 export type Ended = {
+  /** The hold's id; in a saved record, its shortest prefix of at least 8 characters that no other run in the record shares. */
   id: string;
   taskId: string;
   demand: Demand;
@@ -79,23 +80,50 @@ export type Ended = {
   admitted: number;
   /** When its program ended: the exited record, otherwise when it left the line. */
   stopped: number;
-  /** When it left the line. The hour the Finished section keeps counts from this time. */
+  /** When it left the line. The window the Finished section keeps counts from this time. */
   left: number;
   /** The most memory it held: the release record's reading, otherwise the exited record's. Absent without a reading. */
   peakBytes?: number;
 };
 
-/** How long a run stays in the Finished section after it leaves the line. */
-export const FINISHED_WINDOW_MS = 60 * 60_000;
+const HOUR_MS = 60 * 60_000;
 
-/** Runs that ended in the last hour before the read, newest first, and where the journal the panel read starts. */
+/** How far back a surface's Finished section reaches. All kept is everything the journal still holds. */
+export type FinishedWindowId = "1h" | "6h" | "12h" | "24h" | "all";
+
+export const FINISHED_WINDOW_OPTIONS: { id: FinishedWindowId; label: string; ms: number; note?: string }[] = [
+  { id: "1h", label: "1 h", ms: HOUR_MS, note: "Default" },
+  { id: "6h", label: "6 h", ms: 6 * HOUR_MS },
+  { id: "12h", label: "12 h", ms: 12 * HOUR_MS },
+  { id: "24h", label: "24 h", ms: 24 * HOUR_MS },
+  { id: "all", label: "All kept", ms: Infinity },
+];
+
+export const DEFAULT_FINISHED_WINDOW: FinishedWindowId = "1h";
+
+/** The window in milliseconds; Infinity for All kept. */
+export const finishedWindowMs = (id: FinishedWindowId): number =>
+  FINISHED_WINDOW_OPTIONS.find((option) => option.id === id)?.ms ?? HOUR_MS;
+
+/**
+ * Runs that left the line within `window` before the read, newest first, and what the list vouches for. The server
+ * keeps the widest window any surface shows; each surface keeps the part of it that falls inside its own.
+ */
 export type Finished = {
-  /** The first time the journal holds. A start inside the hour means the hour is only partly covered. */
+  /** The earliest time the list vouches for: where the journal starts, or after the oldest run dropped to fit the store. */
   from?: number;
+  /** The window these runs were collected for, in milliseconds; Infinity for all the journal holds. */
+  window: number;
   runs: Ended[];
 };
 
-export type Reading = { at: number; runs: Run[]; finished?: Finished } | { at: number; unreadable: true };
+export type Reading = { at: number; runs: Run[] } | { at: number; unreadable: true };
+
+/** The finished runs live under a key of their own, so a queue change never rewrites them. */
+export const FINISHED_KEY = "finished:1";
+
+/** Under the panel store's 256 KiB cap on one value, with room for the record's own words. */
+export const FINISHED_BUDGET_BYTES = 200_000;
 
 /** A new key, so a reading saved by the previous panel is not drawn as this shape. */
 export const LINE_KEY = "line:2";
@@ -207,8 +235,7 @@ export function keptReading(stored: unknown, reading: Reading): Reading | undefi
   if (!isObject(stored) || !isTime(stored.at) || reading.at - stored.at >= 60_000) return;
   if ("unreadable" in reading) return stored.unreadable === true ? stored as Reading : undefined;
   if (stored.unreadable === true || !Array.isArray(stored.runs)) return;
-  return JSON.stringify(stored.runs) === JSON.stringify(reading.runs)
-    && JSON.stringify(stored.finished) === JSON.stringify(reading.finished) ? stored as Reading : undefined;
+  return JSON.stringify(stored.runs) === JSON.stringify(reading.runs) ? stored as Reading : undefined;
 }
 
 /** A saved reading as the panel draws it. A value that is not a reading was never read, so it has no time. */
@@ -217,31 +244,108 @@ export type Shown = Reading | { at?: undefined; unreadable: true };
 const isPeak = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 
 /**
- * The finished runs of a saved reading, or undefined when there are none to draw. One record that is not the shape
- * this panel writes drops that record alone, so a damaged entry never hides the rest or makes the line unreadable.
+ * The saved list. Times are whole milliseconds counted from `base`, the oldest run's end, and each run is one array:
+ * id, task and size (indexes into `tasks` and `sizes`), end, end less stop, run time, wait (-1 when the journal lost
+ * its start) and peak (-1 without a reading). A run is about 55 bytes against 222 as plain objects.
  */
-export function asFinished(value: unknown): Finished | undefined {
-  if (!isObject(value) || !Array.isArray(value.runs)) return undefined;
+type Packed = {
+  v: 1;
+  window: number | "all";
+  from?: number;
+  base: number;
+  tasks: string[];
+  sizes: [number, number][];
+  runs: number[][];
+};
+
+type Row = [string, number, number, number, number, number, number, number];
+
+/** The shortest prefix length, from 8, at which no two ids of the list share a prefix. */
+function idLength(ids: string[]): number {
+  const longest = ids.reduce((most, id) => Math.max(most, id.length), 0);
+  for (let length = 8; length < longest; length++) {
+    if (new Set(ids.map((id) => id.slice(0, length))).size === ids.length) return length;
+  }
+  return longest;
+}
+
+function pack(finished: Finished, runs: Ended[], from: number | undefined): Packed {
+  const length = idLength(runs.map((run) => run.id));
+  const tasks = new Map<string, number>();
+  const sizes = new Map<string, number>();
+  const base = runs.length ? runs[runs.length - 1].left : 0;
+  const rows = runs.map((run): Row => {
+    const size = `${run.demand.cpu}\0${run.demand.memoryBytes}`;
+    if (!tasks.has(run.taskId)) tasks.set(run.taskId, tasks.size);
+    if (!sizes.has(size)) sizes.set(size, sizes.size);
+    return [
+      run.id.slice(0, length), tasks.get(run.taskId)!, sizes.get(size)!, run.left - base, run.left - run.stopped,
+      run.stopped - run.admitted, run.joined === undefined ? -1 : run.admitted - run.joined, run.peakBytes ?? -1,
+    ];
+  });
+  return {
+    v: 1,
+    window: Number.isFinite(finished.window) ? finished.window : "all",
+    ...(from !== undefined ? { from } : {}),
+    base,
+    tasks: [...tasks.keys()],
+    sizes: [...sizes.keys()].map((key) => key.split("\0").map(Number) as [number, number]),
+    runs: rows,
+  };
+}
+
+/**
+ * The list as the store keeps it, and what that list vouches for. A list that would pass the budget drops its oldest
+ * runs, never splitting runs that ended together, and then vouches only from just after the newest run it dropped.
+ */
+export function packFinished(finished: Finished): { value: Packed; finished: Finished } {
+  const fits = (count: number) => JSON.stringify(pack(finished, finished.runs.slice(0, count), undefined)).length <= FINISHED_BUDGET_BYTES;
+  const { runs } = finished;
+  if (fits(runs.length)) return { value: pack(finished, runs, finished.from), finished };
+  // The largest count that fits, found by halving: the size grows with the count.
+  let low = 0;
+  let high = runs.length;
+  while (low < high) {
+    const middle = (low + high + 1) >> 1;
+    if (fits(middle)) low = middle;
+    else high = middle - 1;
+  }
+  let count = low;
+  while (count > 0 && runs[count - 1].left === runs[count].left) count--;
+  const from = Math.max(finished.from ?? 0, runs[count].left + 1);
+  const kept = { ...finished, from, runs: runs.slice(0, count) };
+  return { value: pack(kept, kept.runs, from), finished: kept };
+}
+
+/**
+ * The finished runs of a saved list, or undefined when it is not a list this panel wrote. One run that is not the shape
+ * this panel writes drops that run alone, so a damaged entry never hides the rest. The ids of a saved list are prefixes.
+ */
+export function unpackFinished(value: unknown): Finished | undefined {
+  if (!isObject(value) || value.v !== 1 || !Array.isArray(value.runs) || !Array.isArray(value.tasks) || !Array.isArray(value.sizes)) return undefined;
+  const window = value.window === "all" ? Infinity : value.window;
+  if (typeof window !== "number" || !(window > 0) || !isTime(value.base)) return undefined;
   const runs: Ended[] = [];
-  for (const entry of value.runs) {
-    const demand = isObject(entry) ? asDemand(entry.demand) : null;
-    if (!isObject(entry) || !demand || demand.memoryBytes <= 0) continue;
-    if (typeof entry.id !== "string" || typeof entry.taskId !== "string" || !entry.taskId.trim()) continue;
-    if (!isTime(entry.admitted) || !isTime(entry.stopped) || !isTime(entry.left)) continue;
-    if (entry.joined !== undefined && !isTime(entry.joined)) continue;
-    if (entry.peakBytes !== undefined && !isPeak(entry.peakBytes)) continue;
+  const seen = new Set<string>();
+  for (const row of value.runs) {
+    if (!Array.isArray(row) || row.length !== 8) continue;
+    const [id, task, size, ended, gap, ran, waited, peak] = row;
+    const taskId = typeof task === "number" ? value.tasks[task] : undefined;
+    const sized = typeof size === "number" ? value.sizes[size] : undefined;
+    const demand = Array.isArray(sized) ? asDemand({ cpu: sized[0], memoryBytes: sized[1] }) : null;
+    if (typeof id !== "string" || !id || seen.has(id) || typeof taskId !== "string" || !taskId.trim() || !demand || demand.memoryBytes <= 0) continue;
+    if (![ended, gap, ran, waited, peak].every(Number.isSafeInteger) || ran < 0 || waited < -1 || peak < -1) continue;
+    const left = value.base + ended;
+    const stopped = left - gap;
+    const admitted = stopped - ran;
+    const joined = waited < 0 ? undefined : admitted - waited;
+    if (!isTime(left) || !isTime(stopped) || !isTime(admitted) || (joined !== undefined && !isTime(joined))) continue;
+    seen.add(id);
     runs.push({
-      id: entry.id,
-      taskId: entry.taskId,
-      demand,
-      ...(isTime(entry.joined) ? { joined: entry.joined } : {}),
-      admitted: entry.admitted,
-      stopped: entry.stopped,
-      left: entry.left,
-      ...(isPeak(entry.peakBytes) ? { peakBytes: entry.peakBytes } : {}),
+      id, taskId, demand, ...(joined !== undefined ? { joined } : {}), admitted, stopped, left, ...(peak >= 0 ? { peakBytes: peak } : {}),
     });
   }
-  return { ...(isTime(value.from) ? { from: value.from } : {}), runs };
+  return { ...(isTime(value.from) ? { from: value.from } : {}), window, runs };
 }
 
 /**
@@ -253,8 +357,7 @@ export function shownReading(value: unknown): Shown | null {
   if (!isObject(value) || !isTime(value.at)) return { unreadable: true };
   if (value.unreadable === true) return { at: value.at, unreadable: true };
   if (!Array.isArray(value.runs)) return { at: value.at, unreadable: true };
-  const finished = asFinished(value.finished);
-  return { at: value.at, runs: value.runs as Run[], ...(finished ? { finished } : {}) };
+  return { at: value.at, runs: value.runs as Run[] };
 }
 
 export type Group = { taskId: string; runs: Run[] };

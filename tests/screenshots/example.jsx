@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { useState } from "react";
 import Panel from "../../panel.tsx";
 import LineCard from "../../cards/line.tsx";
-import { LINE_KEY } from "../../line.ts";
+import { FINISHED_KEY, LINE_KEY, packFinished } from "../../line.ts";
 import manifest from "../../manifest.json";
 import styles from "./frame.css";
 
@@ -55,8 +55,10 @@ const mixed = window.runningBesideWait;
 // and with a total that is not a whole number of GB, which prints the longest headings.
 const memoryUsedGb = window.memoryUsedGb ?? 11.4;
 const missingReading = window.missingReading;
-// finished.mjs sets this to show the last hour's ended runs while the option is on: "all" (a journal that reaches back past
-// the hour), "cut" (a journal whose first record is 25 minutes ago), "old" (none within the hour), "few" (two runs without a peak or a wait).
+// finished.mjs sets this to say what the server saved for Finished: "all" (a journal that reaches back past the hour, 23
+// runs within it), "cut" (a journal whose first record is 25 minutes ago), "old" (none within the hour), "few" (two runs
+// without a peak or a wait), "reach" (the 23 and 34 older ones over 30 hours, from a journal that starts 31 hours ago and
+// is kept whole), or "trimmed" (the same, trimmed to the newest 40 runs of 24 hours, which vouch from the oldest of them).
 const finishedMode = window.finishedRuns;
 const ended = (id, taskId, gb, peak, ran, waited, left) => ({
   id, taskId: swap[taskId] ?? taskId, demand: demand(2, gb), joined: ago(left + ran + waited), admitted: ago(left + ran), stopped: ago(left),
@@ -78,16 +80,28 @@ const fewRuns = [
   { ...ended("g1", "UI-5", 3, 0, 4, 0, 2), peakBytes: undefined },
   { ...ended("g2", "WEB-3", 4, 0, 2, 0, 5), peakBytes: undefined },
 ];
-const finished = finishedMode === "few" ? { from: ago(90), runs: fewRuns } : finishedMode === "all" ? { from: ago(90), runs: endedRuns }
-  : finishedMode === "cut" ? { from: ago(25), runs: endedRuns.filter((run) => run.left > ago(25)) }
-    : finishedMode === "old" ? { from: ago(90), runs: endedRuns.map((run) => ({ ...run, left: ago(75) })) } : undefined;
+// Runs older than the hour: the same tasks again and again, each ending a few at a time, and four past a day.
+const olderRuns = Array.from({ length: 34 }, (_, index) => {
+  const gap = index < 30 ? 70 + index * 46 : 25 * 60 + (index - 30) * 90;
+  const task = ["APP-7", "QA-12", "WEB-3", "DOC-2", "API-8", "OPS-4"][(index * 5 + (index >> 2)) % 6];
+  const ask = [4, 6, 3, 2, 8][index % 5];
+  return ended(`o${index}`, task, ask, ask * (0.15 + ((index * 37) % 80) / 100), 3 + (index % 9) * 2, index % 3 === 0 ? 0 : (index * 7) % 25, gap);
+});
+const fullRecord = [...endedRuns, ...olderRuns];
+const recorded = {
+  all: { from: ago(90), window: 60 * 60_000, runs: endedRuns },
+  cut: { from: ago(25), window: 60 * 60_000, runs: endedRuns.filter((run) => run.left > ago(25)) },
+  old: { from: ago(90), window: 60 * 60_000, runs: endedRuns.map((run) => ({ ...run, left: ago(75) })) },
+  few: { from: ago(90), window: 60 * 60_000, runs: fewRuns },
+  reach: { from: ago(31 * 60), window: Infinity, runs: fullRecord },
+  trimmed: { from: fullRecord[39].left, window: Infinity, runs: fullRecord.slice(0, 40) },
+}[finishedMode];
 
 // capture.mjs sets this to leave the processors bar without a run's CPU reading while every memory reading stays,
 // and sets idleFraction (null for no reading) to move the computer's CPU in use, which the header and other apps take.
 const missingCpu = window.missingCpu;
 const line = {
   at: Date.now(),
-  ...(finished ? { finished } : {}),
   runs: uneven ? [
     { id: "a", taskId: "APP-7", state: "running", joined: ago(9), admitted: ago(8), demand: demand(5, 12) },
     { id: "b", taskId: "DOC-2", state: "running", joined: ago(7), admitted: ago(6), demand: demand(4, 2.44) },
@@ -179,7 +193,7 @@ if (missingCpu) liveUsage.runs.a = { ...liveUsage.runs.a, cpu: null, windowMs: n
 
 // focus.mjs counts the writes two surfaces on one store make.
 window.storeWrites = [];
-const saved = new Map([[LINE_KEY, line]]);
+const saved = new Map([[LINE_KEY, line], ...(recorded ? [[FINISHED_KEY, packFinished(recorded).value]] : [])]);
 const listeners = new Set();
 const store = {
   async get(key) { return saved.get(key); },
@@ -236,6 +250,9 @@ async function invoke(name) {
   if (name === "supported") return true;
   throw new Error(`Unexpected command: ${name}`);
 }
+
+// focus.mjs saves finished lists the way the server does.
+window.packFinished = (finished) => packFinished(finished).value;
 
 // capture.mjs saves display settings here as the view menu would.
 window.queueStore = store;

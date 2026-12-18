@@ -753,6 +753,26 @@
 .hrq-fin-bar i { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
 .hrq-fin-bar i.excess { background: var(--warn); }
 .hrq-fin-num { white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* A window over an hour: one row per task, then its runs. The same grid with one more column, for the run count. */
+.hrq-fin.is-wide .hrq-fin-rows.is-tasks { grid-template-columns: minmax(0, 1fr) max-content max-content max-content minmax(80px, 1.4fr) max-content; }
+.hrq-fin-count { color: var(--fg-1); font-variant-numeric: tabular-nums; }
+.hrq-fin-grp { font-family: var(--font-mono); }
+.hrq-fin-caret {
+  flex: none;
+  width: 0;
+  height: 0;
+  border: 4px solid transparent;
+  border-inline-start-color: var(--fg-3);
+  border-inline-end-width: 0;
+  transition: transform var(--dur-med) var(--ease-out);
+}
+.hrq-fin-grp.open .hrq-fin-caret { transform: rotate(90deg); }
+.hrq-fin-sub .hrq-fin-task { padding-inline-start: 14px; }
+.hrq-fin-ran { color: var(--fg-2); font-family: var(--font-ui); }
+.hrq-fin-all { grid-column: 1 / -1; justify-self: start; margin-inline-start: 18px; }
+/* How far back sits under Finished runs, indented past the checkbox so it reads as that option's own. */
+.hrq-fin-reach { display: grid; gap: 3px; padding: 0 8px 4px 28px; }
+.hrq-fin-reach .hrq-menu-label { padding: 0 2px; text-transform: none; letter-spacing: 0; }
 
 /* Following the app's focus: runs of other projects fade to grey, and the task on screen is edged by a bar and a
    faint fill that the hover fill, the lit ring and the ended runs' fade do not share. Later than the row rules above

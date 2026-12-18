@@ -1,5 +1,16 @@
 import type { PanelComputerResources, PanelStore } from "@infinitary/contracts";
-import { type Demand, type Run, type RunUsage, SAMPLE_GAP_MS, TREND_WINDOW_MS, type UsagePoint, longestMs } from "./line.ts";
+import {
+  DEFAULT_FINISHED_WINDOW,
+  type Demand,
+  FINISHED_WINDOW_OPTIONS,
+  type FinishedWindowId,
+  type Run,
+  type RunUsage,
+  SAMPLE_GAP_MS,
+  TREND_WINDOW_MS,
+  type UsagePoint,
+  longestMs,
+} from "./line.ts";
 
 /** Every word the rail and the card share, in one place. */
 export const UNREADABLE = "Can't read this computer's heavy runs. An Infinitary update may have changed how it saves them.";
@@ -35,8 +46,10 @@ export type SurfaceDisplaySetting = {
   showNowAsk: boolean;
   showWaiting: boolean;
   showEnded: boolean;
-  /** Off by default: the last hour's finished runs, which also makes server.ts read them from the journal. */
+  /** Off by default: runs that ended recently, which also makes server.ts read them from the journal. */
   showFinished: boolean;
+  /** How far back the Finished section reaches; shown beside the option only while it is on. */
+  finishedWindow: FinishedWindowId;
   showNames: boolean;
   showGuide: boolean;
 };
@@ -58,6 +71,7 @@ export const DEFAULT_SURFACE_DISPLAY: SurfaceDisplaySetting = {
   showWaiting: true,
   showEnded: true,
   showFinished: false,
+  finishedWindow: DEFAULT_FINISHED_WINDOW,
   showNames: true,
   showGuide: true,
 };
@@ -98,7 +112,7 @@ export const SURFACE_TOGGLES: { key: SurfaceToggleKey; label: string; hint: stri
   { key: "showNowAsk", label: "Now / ask table", hint: "Per-run use under Room map" },
   { key: "showWaiting", label: "Waiting runs", hint: "Tasks waiting in line" },
   { key: "showEnded", label: "Ended runs", hint: "Exited programs holding a place" },
-  { key: "showFinished", label: "Finished runs", hint: "Runs that ended in the last hour, with peak memory" },
+  { key: "showFinished", label: "Finished runs", hint: "Runs that ended recently, with peak memory" },
   { key: "showNames", label: "Task names", hint: "Titles beside task keys" },
   { key: "showGuide", label: "Labels and legend", hint: "Descriptions, capacities and key" },
 ];
@@ -107,6 +121,7 @@ const VIEW_MODES = new Set<string>(VIEW_OPTIONS.map((option) => option.id));
 const VIEW_WHERES = new Set<string>(WHERE_OPTIONS.map((option) => option.id));
 const RUN_DISPLAY_MODES = new Set<string>(RUN_DISPLAY_OPTIONS.map((option) => option.id));
 const TOTAL_SCOPES = new Set<string>(TOTAL_SCOPE_OPTIONS.map((option) => option.id));
+const FINISHED_WINDOWS = new Set<string>(FINISHED_WINDOW_OPTIONS.map((option) => option.id));
 
 export function parseViewSetting(value: unknown): ViewSetting {
   if (!value || typeof value !== "object") return { view: DEFAULT_VIEW, where: DEFAULT_WHERE };
@@ -134,6 +149,9 @@ export function parseSurfaceDisplay(value: unknown): SurfaceDisplaySetting {
     showWaiting: typeof record.showWaiting === "boolean" ? record.showWaiting : DEFAULT_SURFACE_DISPLAY.showWaiting,
     showEnded: typeof record.showEnded === "boolean" ? record.showEnded : DEFAULT_SURFACE_DISPLAY.showEnded,
     showFinished: typeof record.showFinished === "boolean" ? record.showFinished : DEFAULT_SURFACE_DISPLAY.showFinished,
+    finishedWindow: typeof record.finishedWindow === "string" && FINISHED_WINDOWS.has(record.finishedWindow)
+      ? record.finishedWindow as FinishedWindowId
+      : DEFAULT_FINISHED_WINDOW,
     showNames: typeof record.showNames === "boolean" ? record.showNames : DEFAULT_SURFACE_DISPLAY.showNames,
     showGuide: typeof record.showGuide === "boolean" ? record.showGuide : DEFAULT_SURFACE_DISPLAY.showGuide,
   };
@@ -182,6 +200,7 @@ export function isDefaultSurfaceDisplay(setting: SurfaceDisplaySetting): boolean
     && setting.showWaiting === DEFAULT_SURFACE_DISPLAY.showWaiting
     && setting.showEnded === DEFAULT_SURFACE_DISPLAY.showEnded
     && setting.showFinished === DEFAULT_SURFACE_DISPLAY.showFinished
+    && setting.finishedWindow === DEFAULT_SURFACE_DISPLAY.finishedWindow
     && setting.showNames === DEFAULT_SURFACE_DISPLAY.showNames
     && setting.showGuide === DEFAULT_SURFACE_DISPLAY.showGuide
   );
