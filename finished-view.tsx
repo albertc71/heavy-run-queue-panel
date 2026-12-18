@@ -47,7 +47,7 @@ export function FinishedSection({ view, tasks, wide, showNames, activeKey, block
   const peak = view.medianPeakPercent === undefined ? undefined : peakSentence(view.medianPeakPercent);
   const longest = wide && view.longestWaitMs !== undefined ? longestWaitSentence(view.longestWaitMs) : undefined;
   return (
-    <section className={`hrq-fin${wide ? " is-wide" : ""}${wide && showNames ? " has-names" : ""}`} aria-label="Finished runs">
+    <div role="region" className={`hrq-fin${wide ? " is-wide" : ""}${wide && showNames ? " has-names" : ""}`} aria-label="Finished runs">
       <div className="hrq-sec-head">
         <MicroLabel count={view.runs.length}>Finished</MicroLabel>
         <span className="hrq-sec-order">· {view.span}</span>
@@ -97,6 +97,6 @@ export function FinishedSection({ view, tasks, wide, showNames, activeKey, block
       {!wide && onShowAll && view.runs.length > rows.length && (
         <button type="button" className="hrq-more" onClick={onShowAll}>{showAllFinished(view.runs.length)}</button>
       )}
-    </section>
+    </div>
   );
 }

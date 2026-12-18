@@ -47,8 +47,30 @@ const mixed = window.runningBesideWait;
 // and with a total that is not a whole number of GB, which prints the longest headings.
 const memoryUsedGb = window.memoryUsedGb ?? 11.4;
 const missingReading = window.missingReading;
+// finished.mjs sets this to show the last hour's ended runs as server.ts saves them while the option is on:
+// "all" (a whole journal), "cut" (a journal cut to its last MiB, which starts 25 minutes ago), "old" (none within the hour).
+const finishedMode = window.finishedRuns;
+const ended = (id, taskId, gb, peak, ran, waited, left) => ({
+  id, taskId, demand: demand(2, gb), joined: ago(left + ran + waited), admitted: ago(left + ran), stopped: ago(left),
+  left: ago(left), peakBytes: Math.round(peak * GB),
+});
+// The first six are the HERQ-94 mock-up's rows. The rest make 23, with 37% for the median share of the ask.
+const endedRuns = [
+  ended("f1", "WEB-3", 4, 0.9, 3, 0, 1),
+  ended("f2", "APP-7", 6, 5.1, 11, 2, 3),
+  ended("f3", "OPS-4", 3, 0.3, 1, 9, 6),
+  ended("f4", "QA-12", 4, 1.4, 4, 1, 9),
+  ended("f5", "API-8", 2, 0.4, 2, 0, 12),
+  ended("f6", "DOC-2", 3, 2.2, 6, 3, 16),
+  ...[0.05, 0.12, 0.18, 0.22, 0.28, 0.31, 0.33, 0.37, 0.42, 0.5, 0.55, 0.61, 0.68, 0.74, 0.8, 0.9, 1.02].map((share, index) =>
+    ended(`g${index}`, tasks[index % tasks.length].id, 4, 4 * share, 2 + (index % 5), index % 4, 20 + index * 2)),
+];
+const finished = finishedMode === "all" ? { runs: endedRuns }
+  : finishedMode === "cut" ? { from: ago(25), runs: endedRuns.filter((run) => run.left > ago(25)) }
+    : finishedMode === "old" ? { runs: endedRuns.map((run) => ({ ...run, left: ago(75) })) } : undefined;
 const line = {
   at: Date.now(),
+  ...(finished ? { finished } : {}),
   runs: uneven ? [
     { id: "a", taskId: "APP-7", state: "running", joined: ago(9), admitted: ago(8), demand: demand(5, 12) },
     { id: "b", taskId: "DOC-2", state: "running", joined: ago(7), admitted: ago(6), demand: demand(4, 2.44) },
@@ -161,7 +183,10 @@ const reads = {
     return () => {};
   },
 };
+// finished.mjs reads which commands the panel sent.
+window.invoked = [];
 async function invoke(name) {
+  window.invoked.push(name);
   if (name === "read") return line;
   if (name === "usage") return liveUsage;
   if (name === "supported") return true;

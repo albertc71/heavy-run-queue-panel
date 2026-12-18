@@ -82,3 +82,8 @@ waiting part after 10 minutes, the start line for two minutes, a newer start rep
 words. Pass a new directory to keep a picture of each state, drawn from the recorded parts by a stand-in for the
 host's header at a 300 px and a 335 px rail, with the host's whole-parts rule and estimated sizes. Set
 `BASELINE` to a copy of the panel from before a change to also check that the open panel draws the same HTML.
+
+Run `node finished.mjs` from this directory to check the **Finished runs** option in the same offline Chromium: it is off until
+switched on in the rail's menu or the full list's **Customize**, then shows the section after Waiting in each view with the
+newest three runs on the rail, the full list's rows and longest wait, run details with **Open task** and no request, and a
+**since** time when the journal is cut. Pass a new directory name to keep a picture of each state.
