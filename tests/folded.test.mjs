@@ -66,6 +66,13 @@ test("the start line ends two minutes after the start and needs a wait of a minu
   assert.equal(lines(0, 10_000), 0);
 });
 
+// The saved line lists runs that joined earlier first, so a waiting run often sits ahead of a just-started one.
+test("a waiting run listed before a recent start does not hide it", () => {
+  const runs = [waiting("w", "a", 13 * MIN), started("r", "b", 4 * MIN, 10_000)];
+  assert.equal(say(runs)[0].lead, "QA-12");
+  assert.equal(keepStart(undefined, runs, now).taskId, "b");
+});
+
 test("a run with no start time has no line", () => {
   assert.equal(say([waiting("w", "a", 13 * MIN)]).filter((part) => "line" in part).length, 0);
 });
