@@ -109,8 +109,9 @@ function costRow(
 /**
  * Memory and processors in use now plus the asks of the runs a choice covers, against this computer's size. Null when
  * no run is covered, as for Make this task urgent, where nothing is said, or the computer's size is unknown, where only the general warning can be said.
- * With the memory room, memory counts what the running runs hold plus other apps, so the box and Memory now agree on
- * what is free; without it (a reading is missing) it counts the computer's memory in use.
+ * With the memory room, memory counts what the running runs hold plus other apps, as Memory now does, but never takes
+ * out the reserve that Memory now takes out when Reserved room is on, so the two can differ then; without the room (a
+ * reading is missing) it counts the computer's memory in use.
  */
 export function skipCost(
   computer: ComputerResources | null,

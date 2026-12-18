@@ -16,7 +16,8 @@ import {
 
 // Asked for: the rail and the full list each choose their own display style, total, Now / ask table and
 // what else they show, with meters and the whole-computer total as defaults. Each also chooses how far back its
-// Finished runs reach, 1 h until changed.
+// Finished runs reach, 1 h until changed. Each also chooses whether to draw the room Infinitary keeps back, off until
+// switched on (HERQ-130).
 
 function allSurfaceConfigs() {
   const configs = [];
@@ -31,7 +32,9 @@ function allSurfaceConfigs() {
                 for (const showGuide of [true, false]) {
                   // Each configuration takes one window; across the pairs below every window meets every other, without multiplying them by five.
                   const finishedWindow = windows[configs.length % windows.length];
-                  configs.push({ runDisplay, totalScope, showNowAsk, showWaiting, showEnded, showFinished, finishedWindow, showNames, showGuide });
+                  // The reserved-room switch is taken the same way, one value each, so every other option meets both values.
+                  const showReserved = configs.length % 3 === 0;
+                  configs.push({ runDisplay, totalScope, showNowAsk, showWaiting, showEnded, showFinished, finishedWindow, showNames, showGuide, showReserved });
                 }
               }
             }
@@ -69,8 +72,8 @@ function lateStore() {
   };
 }
 
-// Showing finished runs is optional and off by default; every other toggle stays on.
-test("defaults use meters, whole-computer total, and every visibility toggle on except finished runs", async () => {
+// Showing finished runs and the reserved room is optional and off by default; every other toggle stays on.
+test("defaults use meters, whole-computer total, and every visibility toggle on except finished runs and reserved room", async () => {
   assert.deepEqual(DEFAULT_SURFACE_DISPLAY, {
     runDisplay: "meters",
     totalScope: "computer",
@@ -81,12 +84,14 @@ test("defaults use meters, whole-computer total, and every visibility toggle on 
     finishedWindow: "1h",
     showNames: true,
     showGuide: true,
+    showReserved: false,
   });
   assert.deepEqual(await loadDisplaySettings(lateStore()), { rail: DEFAULT_SURFACE_DISPLAY, list: DEFAULT_SURFACE_DISPLAY });
   assert.equal(isDefaultSurfaceDisplay(DEFAULT_SURFACE_DISPLAY), true);
   assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, showNowAsk: false }), false);
   assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, showFinished: true }), false);
   assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, finishedWindow: "6h" }), false);
+  assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, showReserved: true }), false);
   assert.deepEqual(FINISHED_WINDOW_OPTIONS.map((option) => option.label), ["1 h", "6 h", "12 h", "24 h", "All kept"]);
 });
 
@@ -145,6 +150,15 @@ test("quick presses on one surface all land, even before the first save's notifi
   await saveSurfaceDisplay(store, "rail", { ...DEFAULT_SURFACE_DISPLAY });
   assert.deepEqual((await loadDisplaySettings(store)).rail, DEFAULT_SURFACE_DISPLAY);
   assert.equal((await loadDisplaySettings(store)).list.finishedWindow, "24h");
+
+  // Reserved room is per surface too: Apply to both carries it and Reset turns it off.
+  await saveSurfaceDisplay(store, "list", { showReserved: true });
+  assert.equal((await loadDisplaySettings(store)).rail.showReserved, false);
+  await copySurfaceDisplay(store, "list", "rail");
+  assert.equal((await loadDisplaySettings(store)).rail.showReserved, true);
+  await saveSurfaceDisplay(store, "rail", { ...DEFAULT_SURFACE_DISPLAY });
+  assert.equal((await loadDisplaySettings(store)).rail.showReserved, false);
+  assert.equal((await loadDisplaySettings(store)).list.showReserved, true);
 });
 
 test("invalid or partial display settings fall back per field to defaults", async () => {
@@ -165,6 +179,7 @@ test("invalid or partial display settings fall back per field to defaults", asyn
       finishedWindow: "a week",
       showNames: false,
       showGuide: null,
+      showReserved: "yes",
     }),
     {
       runDisplay: "meters",
@@ -176,9 +191,11 @@ test("invalid or partial display settings fall back per field to defaults", asyn
       finishedWindow: "1h",
       showNames: false,
       showGuide: true,
+      showReserved: false,
     },
   );
   assert.equal(parseSurfaceDisplay({ showFinished: true }).showFinished, true);
+  assert.equal(parseSurfaceDisplay({ showReserved: true }).showReserved, true);
   for (const id of ["1h", "6h", "12h", "24h", "all"]) assert.equal(parseSurfaceDisplay({ finishedWindow: id }).finishedWindow, id);
   // A saved value that is not one of the five choices reads as 1 h, including ones another version might write.
   for (const odd of ["3d", "", 6, null, ["6h"]]) assert.equal(parseSurfaceDisplay({ finishedWindow: odd }).finishedWindow, "1h");

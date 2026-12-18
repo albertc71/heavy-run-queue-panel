@@ -37,9 +37,12 @@ column in the Now / ask, Table or Timeline views, or of a tile's two rows, do no
 every captured frame, then draws running asks of different sizes, such as 12, 2.44 and 1.95 GB,
 with meters and recent trends on the rail and in the wide and narrow full list.
 
-It also fails when the Room map's processors bar does not read "4.2 free of 12" with run blocks of 3.1, 2.5 and 0.1 of
-12 processors and its other-apps (2.1) and free blocks drawn in proportion, with "other" on the rail and "other apps" in the
-list, or when hovering other apps or free does not name the share Infinitary keeps back, memory and the line's order. It
+It also fails when the Room map's processors bar does not read "4.2 free of 12" with run blocks of 4, 2.5 and 0.1 of
+12 processors (each run's ask, or its use when larger, and the ended run's use), the hollow end of the first run (0.9
+idle) and the orange end of the second drawn inside them, its other-apps (2.1) and free blocks (the 3.3 gap) drawn in
+proportion, with "other" on the rail and "other apps" in the list, or when hovering a run, other apps or free does not
+say the idle part is free because Infinitary counts processors from use, name the share Infinitary keeps back, memory and
+the line's order. It fails when the key line under the bars does not read the hollow sentence (shorter on the rail). It
 checks that the list's guide covers both bars, that a missing run CPU or computer CPU in use keeps "not asked for" and
 "7 of 12" while the memory bar keeps its room, that the ended run, once hidden, moves its 0.1 into other apps with free
 unchanged, and that a 0.3-processor other-apps block draws no label.
@@ -54,13 +57,21 @@ heading, even at "10.52 GB free of 15.38 GB", must stay inside the lane's last c
 It also fails when the rail shows a link under its runs anywhere but Table view with more than
 three waiting tasks, where the link reads **Show all N waiting tasks**.
 
+Run `node room.mjs` from this directory for the Reserved room and memory-past-ask journeys: a memory block past its
+ask is orange from the ask on and counts the run's use; Reserved room is off by default; turning it on in the rail
+menu draws the dashed reserved blocks, heads "3.36 free of 12" and "1.2 GB free of 16 GB", adds the second key line
+and the hover words, and takes "safety margin" out of Memory now; it leaves the list alone until set there; Labels and
+legend off removes the key lines; **Customize**, **Reset** and **Apply to both** carry it; a crowded computer keeps
+the reserve inside the bar.
+
 Run `node paint.mjs` from this directory after changing what redraws with a new computer reading. It
 opens the rail and the full list in the same offline Chromium and checks which graphics layers exist
 and which each reading paints again. On a long Room map, a reading that keeps each number's width
 paints only the changing CPU and RAM numbers and each bar's heading, other-apps block and free block, eight
 on the rail and sixteen while the full list is open.
 It also covers every view, total, waiting-list and visibility choice, that closing, hiding or
-shortening a list drops its layers, that a surface scrolled just below the screen keeps them, and that a surface
+shortening a list drops its layers, that Reserved room on adds each bar's reserved block as a layer (the processors
+one repaints with a reading, the memory one does not), that a surface scrolled just below the screen keeps them, and that a surface
 hidden and shown again holds them in the first layer tree Chromium reports.
 
 Run `node subscriptions.mjs` from this directory to check subscription cleanup across empty,

@@ -52,6 +52,8 @@ export type SurfaceDisplaySetting = {
   finishedWindow: FinishedWindowId;
   showNames: boolean;
   showGuide: boolean;
+  /** Off by default: what Infinitary keeps back from heavy runs, drawn as a dashed block at the end of the Room map's bars. */
+  showReserved: boolean;
 };
 
 export type DisplaySettings = {
@@ -74,6 +76,7 @@ export const DEFAULT_SURFACE_DISPLAY: SurfaceDisplaySetting = {
   finishedWindow: DEFAULT_FINISHED_WINDOW,
   showNames: true,
   showGuide: true,
+  showReserved: false,
 };
 
 export const DEFAULT_DISPLAY_SETTINGS: DisplaySettings = {
@@ -106,7 +109,7 @@ export const TOTAL_SCOPE_OPTIONS: { id: TotalScope; label: string; note?: string
   { id: "off", label: "No total" },
 ];
 
-export type SurfaceToggleKey = "showNowAsk" | "showWaiting" | "showEnded" | "showFinished" | "showNames" | "showGuide";
+export type SurfaceToggleKey = "showNowAsk" | "showWaiting" | "showEnded" | "showFinished" | "showNames" | "showGuide" | "showReserved";
 
 export const SURFACE_TOGGLES: { key: SurfaceToggleKey; label: string; hint: string }[] = [
   { key: "showNowAsk", label: "Now / ask table", hint: "Per-run use under Room map" },
@@ -115,6 +118,7 @@ export const SURFACE_TOGGLES: { key: SurfaceToggleKey; label: string; hint: stri
   { key: "showFinished", label: "Finished runs", hint: "Runs that ended recently, with peak memory" },
   { key: "showNames", label: "Task names", hint: "Titles beside task keys" },
   { key: "showGuide", label: "Labels and legend", hint: "Descriptions, capacities and key" },
+  { key: "showReserved", label: "Reserved room", hint: "What Infinitary keeps back from heavy runs" },
 ];
 
 const VIEW_MODES = new Set<string>(VIEW_OPTIONS.map((option) => option.id));
@@ -154,6 +158,7 @@ export function parseSurfaceDisplay(value: unknown): SurfaceDisplaySetting {
       : DEFAULT_FINISHED_WINDOW,
     showNames: typeof record.showNames === "boolean" ? record.showNames : DEFAULT_SURFACE_DISPLAY.showNames,
     showGuide: typeof record.showGuide === "boolean" ? record.showGuide : DEFAULT_SURFACE_DISPLAY.showGuide,
+    showReserved: typeof record.showReserved === "boolean" ? record.showReserved : DEFAULT_SURFACE_DISPLAY.showReserved,
   };
 }
 
@@ -203,6 +208,7 @@ export function isDefaultSurfaceDisplay(setting: SurfaceDisplaySetting): boolean
     && setting.finishedWindow === DEFAULT_SURFACE_DISPLAY.finishedWindow
     && setting.showNames === DEFAULT_SURFACE_DISPLAY.showNames
     && setting.showGuide === DEFAULT_SURFACE_DISPLAY.showGuide
+    && setting.showReserved === DEFAULT_SURFACE_DISPLAY.showReserved
   );
 }
 
@@ -417,8 +423,18 @@ export function barSegments(
 }
 
 /**
+ * What Infinitary's load line keeps back from heavy runs. These copy `memoryMarginBytes` (the greater of 512 MiB or a
+ * tenth of memory) and `IDLE_SHARE` (heavy runs get 0.8 of the idle processors) from Infinitary's
+ * src/core/placed/resourceCapacity.ts, build 0.8.19. They are fixed there and the panel's readings do not carry them, so
+ * these can drift if Infinitary changes them; the Room map draws them only behind the Reserved room switch.
+ */
+export const RESERVED_MEMORY_FLOOR_BYTES = 512 * 1024 ** 2;
+export const RESERVED_MEMORY_SHARE = 0.1;
+export const RESERVED_PROCESSOR_SHARE = 0.2;
+
+/**
  * How much of this computer's memory is taken and how much is left, from readings the panel already has.
- * Memory only: Infinitary also keeps a safety margin and checks processors before it starts a run, so room here is
+ * Memory only: Infinitary also checks processors before it starts a run, and starts runs in line order, so room here is
  * never a promise that a waiting run starts.
  */
 export type MemoryRoom = {
@@ -427,6 +443,10 @@ export type MemoryRoom = {
   heldBytes: number;
   /** Memory in use on this computer beyond the running runs' resident memory. */
   otherBytes: number;
+  /** What Infinitary keeps back, whole; zero while the surface does not show reserved room. */
+  reserveBytes: number;
+  /** The part of the reserve the bar draws at its end: never more than what is left after the runs and other apps. */
+  reservedBytes: number;
   freeBytes: number;
 };
 
@@ -442,14 +462,15 @@ export const footprintBytes = (run: Run, usage: RunUsage | undefined): number =>
 
 /**
  * Other apps are the computer's memory in use less the running runs' resident memory, never below zero (a resident
- * set counts shared pages, so the runs can add up to more than the whole). Free is the total less each run's footprint
- * less other apps, never below zero. Null when any of those readings is missing, so a missing one is never read as
- * zero and never makes other apps look larger.
+ * set counts shared pages, so the runs can add up to more than the whole). What is left is the total less each run's
+ * footprint less other apps, never below zero; with the reserve on, free is what is left less the reserve. Null when any
+ * of those readings is missing, so a missing one is never read as zero and never makes other apps look larger.
  */
 export function memoryRoom(
   running: Run[],
   usageByRunId: Record<string, RunUsage | undefined>,
   computer: ComputerResources | null,
+  withReserved = false,
 ): MemoryRoom | null {
   if (!computer || computer.memoryUsedBytes === null) return null;
   let resident = 0;
@@ -461,11 +482,18 @@ export function memoryRoom(
     held += footprintBytes(run, usage);
   }
   const otherBytes = Math.max(0, computer.memoryUsedBytes - resident);
+  const left = Math.max(0, computer.memoryBytes - held - otherBytes);
+  const reserveBytes = withReserved
+    ? Math.max(RESERVED_MEMORY_FLOOR_BYTES, computer.memoryBytes * RESERVED_MEMORY_SHARE)
+    : 0;
+  const reservedBytes = Math.min(left, reserveBytes);
   return {
     totalBytes: computer.memoryBytes,
     heldBytes: held,
     otherBytes,
-    freeBytes: Math.max(0, computer.memoryBytes - held - otherBytes),
+    reserveBytes,
+    reservedBytes,
+    freeBytes: left - reservedBytes,
   };
 }
 
@@ -473,45 +501,97 @@ export function memoryRoom(
 export const roomHeading = (room: MemoryRoom) => `${memoryLabel(room.freeBytes)} free of ${memoryLabel(room.totalBytes)}`;
 
 /**
- * The processors' share of this computer, from readings the panel already has. A block is what its run uses now,
- * because Infinitary's line counts processors from what is idle and charges a run's ask only until its first full
- * sample; free here is therefore the idle processors. It says nothing of the share Infinitary keeps back, memory or the
+ * The processors' share of this computer, from readings the panel already has. A block is its run's ask, or its use
+ * when larger, as the memory bar draws memory; the part of an ask a running run leaves idle is hollow inside its block.
+ * Infinitary's line counts processors from what is idle and charges a run's ask only until its first full sample, so
+ * that hollow part is free as far as the computer has those processors idle: free is the idle processors, whatever the
+ * blocks cover, so `hollowFree` can be less than `hollow`. It says nothing of memory or the
  * line's order, so it is never a promise that a waiting run starts.
  */
 export type ProcessorRoom = {
   total: number;
-  /** The running runs' live CPU, summed: what their blocks add up to. */
+  /** The running runs' live CPU, summed. */
   runsUsed: number;
+  /** Each running run's ask, or its use when larger, an ended run its use, summed: what the blocks add up to. */
+  runsHeld: number;
   /** Processors in use on this computer beyond the running runs' use. */
   other: number;
+  /** The hollow ends together: what running runs asked for and do not use. Drawn whether or not it is free. */
+  hollow: number;
+  /** The part of the hollow ends the heading counts as free: none while other apps use what the runs leave, and less when the reserve is taken out. */
+  hollowFree: number;
+  /** What Infinitary keeps back, whole; zero while the surface does not show reserved room. */
+  reserve: number;
+  /** The part of the reserve the bar draws at its end: never more than what is left after the blocks and other apps. */
+  reserved: number;
+  /** What is left after the blocks, other apps and the drawn reserve: the free part outside the blocks. */
+  gap: number;
+  /**
+   * The idle processors less the reserve, never below zero: the heading's number. It is the gap plus the free part of
+   * the hollow ends, and the whole reserve comes out of it even where the gap was too small to draw it all.
+   */
   free: number;
 };
 
+/** A run's processors block: its ask, or its use when larger; a run whose program ended counts only its use. */
+export const processorBlock = (run: Run, usage: RunUsage | undefined): number =>
+  run.exitedAt !== undefined ? usage?.cpu ?? run.demand.cpu : Math.max(run.demand.cpu, usage?.cpu ?? 0);
+
 /**
  * Other apps are the computer's processors in use less the running runs' use, never below zero (the header and each
- * run are sampled over different windows, so the runs can add up to a little more than the computer). Free is the
- * processors less the runs' use less other apps, never below zero. Null when the computer's CPU in use or any run's
- * CPU is missing, so a missing reading is never read as zero. Rounded to two places as the computer's own reading is, so
- * the three parts print without sampling noise.
+ * run are sampled over different windows, so the runs can add up to a little more than the computer). The idle
+ * processors are the total less the runs' use less other apps, never below zero. The gap is the total less the blocks
+ * less other apps, never below zero; the rest of the idle processors lie inside the blocks. Null when the computer's
+ * CPU in use or any run's CPU is missing, so a missing reading is never read as zero. Rounded to two places as the
+ * computer's own reading is, so the parts print without sampling noise.
  */
 export function processorRoom(
   running: Run[],
   usageByRunId: Record<string, RunUsage | undefined>,
   computer: ComputerResources | null,
+  withReserved = false,
 ): ProcessorRoom | null {
   if (!computer || computer.cpuUsed === null) return null;
   let runsUsed = 0;
+  let runsHeld = 0;
   for (const run of running) {
-    const cpu = run.id ? usageByRunId[run.id]?.cpu : undefined;
+    const usage = run.id ? usageByRunId[run.id] : undefined;
+    const cpu = usage?.cpu;
     if (cpu == null || !Number.isFinite(cpu)) return null;
     runsUsed += cpu;
+    runsHeld += processorBlock(run, usage);
   }
   const other = Math.max(0, computer.cpuUsed - runsUsed);
+  const idle = Math.max(0, computer.cpu - runsUsed - other);
+  const left = Math.max(0, computer.cpu - runsHeld - other);
+  const reserve = withReserved ? RESERVED_PROCESSOR_SHARE * Math.max(0, computer.cpu - computer.cpuUsed) : 0;
+  const reserved = Math.min(left, reserve);
   return {
     total: computer.cpu,
     runsUsed: round(runsUsed),
+    runsHeld: round(runsHeld),
     other: round(other),
-    free: round(Math.max(0, computer.cpu - runsUsed - other)),
+    hollow: round(Math.max(0, runsHeld - runsUsed)),
+    hollowFree: round(Math.max(0, Math.max(0, idle - reserve) - Math.max(0, left - reserve))),
+    reserve: round(reserve),
+    reserved: round(reserved),
+    gap: round(left - reserved),
+    free: round(Math.max(0, idle - reserve)),
+  };
+}
+
+/**
+ * Where, inside a running run's block of `size`, the use line ends, the hollow end begins and the orange end begins, as
+ * percents of the block. The hollow end is the idle part of an ask, drawn only on the processors bar because Infinitary
+ * counts processors from use; a memory block keeps its unused part solid because Infinitary holds a run's whole memory
+ * ask. The orange end is use past the ask, where the block has grown. Null where a part is not drawn.
+ */
+export function blockParts(asked: number, used: number, size: number, hollowIdle: boolean) {
+  if (!(size > 0)) return { usePct: 0, hollowFrom: null, overFrom: null };
+  return {
+    usePct: Math.min(100, Math.max(0, (used / size) * 100)),
+    hollowFrom: hollowIdle && used < asked ? (used / size) * 100 : null,
+    overFrom: used > asked ? (asked / size) * 100 : null,
   };
 }
 
