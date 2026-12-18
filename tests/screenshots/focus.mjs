@@ -75,17 +75,22 @@ const expectBox = async (frame, text, where = "") => {
   assert.equal(await boxText(frame), text, where);
 };
 const boxText = async (frame) => (await frame.locator(".hrq-focus").count()) ? norm(await frame.locator(".hrq-focus").innerText()) : null;
-const edgedKeys = async (frame) => [...new Set((await readRows(frame)).filter((row) => row.edge).map((row) => row.key))];
-/** Waits until exactly these tasks' rows carry the edge on the surface, then checks it. */
+/** Waits until the surface draws these tasks edged, then checks every row: each of their rows is edged, and no other. */
 const expectEdged = async (frame, keys, where = "") => {
   await frame.page().waitForFunction(([id, keys]) => {
-    const edged = new Set();
-    for (const el of document.querySelectorAll(`#${id} .hrq-edge .hrq-key, #${id} .hrq-edge .hrq-seg-txt`)) {
-      if (!el.closest(".hrq-focus, .hrq-tip, .hrq-legend, .hrq-skip-note")) edged.add(el.textContent.trim());
+    const seen = new Set();
+    for (const el of document.querySelectorAll(`#${id} .hrq-key, #${id} .hrq-seg-txt`)) {
+      if (el.closest(".hrq-focus, .hrq-tip, .hrq-legend, .hrq-skip-note")) continue;
+      const text = el.textContent.trim();
+      if (!/^[A-Z]+-\d+$/.test(text)) continue;
+      if (!!el.closest(".hrq-edge") !== keys.includes(text)) return false;
+      seen.add(text);
     }
-    return JSON.stringify([...edged].sort()) === JSON.stringify([...keys].sort());
+    return keys.every((key) => seen.has(key));
   }, [await frame.evaluate((root) => root.id), keys]).catch(() => undefined);
-  assert.deepEqual(await edgedKeys(frame), keys, where);
+  const rows = await readRows(frame);
+  for (const key of keys) assert.ok(rows.some((row) => row.key === key), `${where}: ${key} has a row`);
+  for (const { key, edge } of rows) assert.equal(edge, keys.includes(key), `${where}: ${key} edge`);
 };
 
 try {
