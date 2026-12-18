@@ -99,6 +99,7 @@ const recorded = {
   cut: { from: ago(25), window: 60 * 60_000, runs: endedRuns.filter((run) => run.left > ago(25)) },
   old: { from: ago(90), window: 60 * 60_000, runs: endedRuns.map((run) => ({ ...run, left: ago(75) })) },
   few: { from: ago(90), window: 60 * 60_000, runs: fewRuns },
+  fewlong: { from: ago(31 * 60), window: 24 * 60 * 60_000, runs: fewRuns },
   reach: { from: ago(31 * 60), window: Infinity, runs: fullRecord },
   trimmed: { from: fullRecord[39].left, window: Infinity, runs: fullRecord.slice(0, 40) },
   // A list kept for 24 hours whose second run left an hour and 30 seconds before the clock, which has seconds on it.

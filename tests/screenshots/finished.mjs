@@ -208,6 +208,7 @@ try {
   assert.equal(await fewRail.locator(".hrq-fin .hrq-fin-sum").count(), 0);
   assert.equal(await fewRail.locator(".hrq-fin .hrq-more").count(), 0);
   assert.deepEqual(await fewRail.locator(".hrq-fin-row").evaluateAll((rows) => rows.map((row) => row.querySelector(".hrq-fin-num").textContent)), ["— / 3.0", "— / 4.0"]);
+  assert.match(await fewRail.locator(".hrq-fin-row").first().getAttribute("aria-label"), /No memory reading, 3\.0 GB asked$/);
   assert.equal(await fewRail.locator(".hrq-fin-bar i").evaluateAll((bars) => bars.every((bar) => bar.getBoundingClientRect().width === 0)), true);
   await fewRail.getByRole("button", { name: "Show details" }).click();
   const fewList = few.locator("#list");
@@ -218,6 +219,17 @@ try {
   await closedDetails.getByText("This task is closed.").waitFor();
   assert.equal(await closedDetails.getByRole("button", { name: "Open task" }).count(), 0);
   await few.close();
+
+  // Without a reading the spoken name still gives the ask the cell shows, on a run (here and on the rail) and on a task row.
+  const noPeak = await open("fewlong");
+  await noPeak.evaluate(async () => { await window.queueStore.set("display.list", { showFinished: true, finishedWindow: "24h" }); });
+  await noPeak.locator("#rail").getByRole("button", { name: "Show details" }).click();
+  const noPeakList = noPeak.locator("#list");
+  await noPeakList.locator(".hrq-fin-grp").first().waitFor();
+  assert.match(await noPeakList.locator(".hrq-fin-grp").first().getAttribute("aria-label"), /No memory reading, 3\.0 GB asked\. Press to show its newest runs$/);
+  await noPeakList.locator(".hrq-fin-grp").first().click();
+  assert.match(await noPeakList.locator(".hrq-fin-sub").first().getAttribute("aria-label"), /No memory reading, 3\.0 GB asked$/);
+  await noPeak.close();
 
   // How far back: a setting under the switch on each surface, shown only while the switch is on, 1 h until chosen.
   const reach = await open("reach");

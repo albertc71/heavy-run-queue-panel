@@ -36,14 +36,14 @@ export function shownFinished(view: FinishedView | null, wide: boolean): Ended[]
 
 export function finishedAriaLabel(run: Ended, task: TaskInfo | undefined): string {
   const { peak, ask } = peakPair(run);
-  const peakText = run.peakBytes === undefined ? "No memory reading" : `Peak ${peak} of ${ask} GB asked`;
+  const peakText = run.peakBytes === undefined ? `No memory reading, ${ask} GB asked` : `Peak ${peak} of ${ask} GB asked`;
   return [task?.key || CLOSED_TASK, task?.title, `Finished at ${clock(run.left)}`, `Ran ${ranLabel(run)}`, `Waited ${waitedLabel(run)}`, peakText]
     .filter(Boolean).join(". ");
 }
 
 /** The group row's name: the facts its visible cells show, then what pressing it does. */
 function groupLabel(key: string, title: string | undefined, row: TaskRow, pair: { peak: string; ask: string }, open: boolean): string {
-  const peak = row.typicalPeakBytes === undefined ? "No memory reading" : `Typical peak ${pair.peak} of ${pair.ask} GB asked`;
+  const peak = row.typicalPeakBytes === undefined ? `No memory reading, ${pair.ask} GB asked` : `Typical peak ${pair.peak} of ${pair.ask} GB asked`;
   return [
     key, title, `${row.runs.length} finished ${row.runs.length === 1 ? "run" : "runs"}, the last ended at ${clock(row.lastEnded)}`, `Longest wait ${longestLabel(row.longestWaitMs)}`, peak,
     open ? "Press to hide its runs" : "Press to show its newest runs",

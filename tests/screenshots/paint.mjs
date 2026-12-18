@@ -94,7 +94,7 @@ const bundle = await build({
           ...["rail", "list"].map((surface) => store.set(DISPLAY_KEYS[surface], on ? { showFinished: true, finishedWindow: "1h" } : {})),
         ]);
       },
-      // A line reading that differs only in its time, as every check of the queue sends.
+      // A line reading that differs only in its time, as a heartbeat sent every 15 seconds would; the server writes one only about once a minute.
       beat: (n) => store.set(LINE_KEY, { ...lineWith(50), at: start + n * 15_000 }),
       // Gives each Finished section a layer of its own, so Chromium's count says whether that section alone was painted.
       isolateFinished(on) {
