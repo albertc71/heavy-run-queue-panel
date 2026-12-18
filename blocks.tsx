@@ -199,22 +199,15 @@ export function RunDetails({ run, task, now, computer, usage, supported, pinned,
         <p className="hrq-tip-nt">This task is closed, but its run still has a place here.</p>
       )}
       {pinned ? (
-        // Only a waiting run can start sooner; a running or ended run's details offer Open task alone.
-        run.state === "waiting" && run.exitedAt === undefined ? (
-          <RunAsk
-            key={run.taskId}
-            target={target}
-            host={askHost}
-            canOpen={canOpen}
-            openTask={() => { if (canOpen && task) void point.openTask(task.id); }}
-          />
-        ) : canOpen ? (
-          <div className="hrq-tip-bt">
-            <Button size="sm" variant="secondary" onClick={() => void point.openTask(task.id)}>
-              Open task
-            </Button>
-          </div>
-        ) : null
+        // One RunAsk whatever the run's state, so Open task keeps keyboard focus when this run starts. Only a waiting run
+        // can start sooner, so the request controls alone depend on its state.
+        <RunAsk
+          key={run.taskId}
+          target={run.state === "waiting" && run.exitedAt === undefined ? target : undefined}
+          host={askHost}
+          canOpen={canOpen}
+          openTask={() => { if (canOpen && task) void point.openTask(task.id); }}
+        />
       ) : (
         <p className="hrq-tip-nt">Click to keep this open.</p>
       )}

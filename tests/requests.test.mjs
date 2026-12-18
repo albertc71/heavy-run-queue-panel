@@ -100,8 +100,7 @@ const running = { ...wait, state: "running", admitted: joined + 500 };
 const other = { ...running, id: "C2", joined: joined + 1000 };
 const ended = { ...other, exitedAt: joined + 5000 };
 
-// Asked for (HERQ-87): "why are we still allow to ask to start sooner for a task that is executing?" A request can only
-// speed up a waiting run, so a task whose runs are all running, or ended, offers none anywhere.
+// A request can only speed up a waiting run, so a task whose runs are all running or ended offers none anywhere.
 test("a task whose runs are all running or ended has no request, and one with a waiting run keeps its words", () => {
   for (const line of [[running], [running, other], [running, ended], [ended], [running, { ...other, id: undefined }]]) {
     assert.deepEqual(targets([task], line), [], JSON.stringify(line));
@@ -112,4 +111,57 @@ test("a task whose runs are all running or ended has no request, and one with a 
   assert.deepEqual(mixed.waits.map(run => run.id), ["C3"]);
   assert.match(requestText(mixed, mixed.signature, "task"), /^If DOC-3 is still waiting with no exception/);
   assert.match(requestText(mixed, mixed.signature, "urgent"), /^If DOC-3 is still waiting, make it urgent/);
+});
+
+// A wrong binding could let another task skip the memory check. Popups and tables look a request up by their run's task,
+// so that lookup is tried for every run of every short line, covering which tasks offer a request and which waits it binds.
+// Which popups show a button is not checked here.
+test("in every short line, the request found for a run's task names only that task and binds all its waiting runs", () => {
+  const board = [
+    { id: "A", key: "DOC-1", title: "Index pages", priority: 1, status: "active" },
+    { id: "B", key: "DOC-2", title: "Check links", priority: 3, status: "active" },
+    { id: "O", key: "DOC-9", title: "Not started", priority: 2, status: "open" },
+  ];
+  const kinds = [
+    { taskId: "A", state: "waiting" },
+    { taskId: "A", state: "waiting", unidentified: true },
+    { taskId: "A", state: "running" },
+    { taskId: "A", state: "running", unidentified: true },
+    { taskId: "A", state: "running", exitedAt: joined + 9000 },
+    { taskId: "B", state: "running" },
+    { taskId: "B", state: "waiting" },
+    { taskId: "O", state: "running" },
+    { taskId: "O", state: "waiting" },
+  ];
+  const keys = { A: "DOC-1", B: "DOC-2" };
+  let lines = [[]];
+  for (let length = 0; length <= 4; length++) {
+    for (const line of lines) {
+      const rows = line.map(({ unidentified, ...kind }, i) => ({
+        ...kind,
+        ...(unidentified ? {} : { id: `run-${i}` }),
+        joined: joined + i,
+        demand: wait.demand,
+      }));
+      const requests = taskRequests(board, rows);
+      const shown = JSON.stringify(rows);
+      for (const run of rows) {
+        const waits = rows.filter(row => row.taskId === run.taskId && row.state === "waiting");
+        const offered = run.taskId !== "O" && waits.length > 0 && waits.every(row => row.id);
+        const request = requests.get(run.taskId);
+        assert.equal(Boolean(request), offered, shown);
+        if (!request) continue;
+        assert.equal(request.task.id, run.taskId, shown);
+        assert.deepEqual(request.waits, waits, shown);
+        const text = requestText(request, request.signature, "task");
+        assert.deepEqual(text.match(/DOC-\d/g), [keys[run.taskId]], shown);
+        for (const held of waits) {
+          const moved = rows.map(row => row === held ? { ...row, demand: { ...row.demand, cpu: 3 } } : row);
+          const after = taskRequests(board, moved).get(run.taskId);
+          assert.equal(requestText(after, request.signature, "task"), null, shown);
+        }
+      }
+    }
+    lines = lines.flatMap(line => kinds.map(kind => [...line, kind]));
+  }
 });

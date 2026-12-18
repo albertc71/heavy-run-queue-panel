@@ -48,3 +48,8 @@ hidden and shown again holds them in the first layer tree Chromium reports.
 Run `node subscriptions.mjs` from this directory to check subscription cleanup across empty,
 replaced and overlapping queues, and tasks leaving and rejoining the board. It uses the same
 offline Chromium, with a task-read bridge that can deliver an obsolete reply after unsubscribe.
+
+Run `node keyboard.mjs` from this directory to check keyboard focus in the same offline Chromium. On the rail and in
+the full list, it focuses the last waiting row of the Room map, presses Enter, then Tab to **Open task**, and lets that
+run start with the same ID. **Open task** must stay the same focused button, press Enter must open the task, and the
+started run must offer no request.

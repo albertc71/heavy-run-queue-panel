@@ -113,6 +113,10 @@ async function invoke(name) {
 // capture.mjs saves display settings here as the view menu would.
 window.queueStore = store;
 
+// keyboard.mjs reads the tasks opened here.
+window.opened = [];
+const point = { openTask: async (id) => { window.opened.push(id); } };
+
 let press;
 const asks = { subscribe(listener) { press = listener; return () => { press = undefined; }; } };
 const icons = {
@@ -127,7 +131,7 @@ function Icon({ name }) {
 
 function Example() {
   const [card, show] = useState(null);
-  const props = { store, reads, invoke, point: {}, asks, cards: { emit: show } };
+  const props = { store, reads, invoke, point, asks, cards: { emit: show } };
   return <>
     <style>{styles}</style>
     <aside id="rail">
