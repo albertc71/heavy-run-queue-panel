@@ -590,7 +590,7 @@ try {
   const top = await following.screenshot({ animations: "disabled", omitBackground: true, clip: { ...card, height: Math.min(card.height, 1000) } });
   pictures.set("list-focus.webp", execFileSync("magick", ["png:-", "-strip", "-define", "webp:lossless=true", "webp:-"], { input: top }));
 
-  // HERQ-118 how far back. A 24 h window on both surfaces: the rail still draws its newest three, the full list draws one
+  // How far back. A 24 h window on both surfaces: the rail still draws its newest three, the full list draws one
   // row per task with the newest runs of one task open under it, and the rail's menu has the setting under the switch.
   const reaching = await browser.newPage({ viewport: { width: 1200, height: 1500 }, deviceScaleFactor: 2, locale: "en-US", timezoneId: "UTC", offline: true });
   reaching.setDefaultTimeout(5000);

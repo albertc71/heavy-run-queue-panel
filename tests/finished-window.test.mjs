@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { dirname, join } from "node:path";
 import test from "node:test";
-import { finishedByTask, finishedView, longestLabel, sinceLabel } from "../finished.ts";
+import { finishedByTask, finishedView, longestLabel } from "../finished.ts";
 import { FINISHED_BUDGET_BYTES, FINISHED_KEY, FINISHED_WINDOW_OPTIONS, finishedWindowMs, packFinished } from "../line.ts";
 import { GB, MIN, admit, demand, release, serverOn, text, wait } from "./journal-fixtures.mjs";
 
-// Asked for (HERQ-118, the captain: "possible to show tasks that finished way earlier than 1 hour and make it
-// configurable as well?"): Finished runs reach back as far as the setting says, from 1 h to all the journal keeps, each
-// surface with its own window, and the server keeps the widest one.
+// Finished runs reach back as far as the setting says, from 1 h to all the journal keeps, each surface with its own
+// window, and the server keeps the widest one.
 
 const HOUR = 60 * MIN;
 const wall = Date.parse("2026-01-15T12:30:00.000Z");
@@ -41,23 +41,37 @@ test("a surface lists the runs that left within its own window, the edge include
   assert.equal(finishedView(list([ended("x", "t", { left: wall - 2 * HOUR })]), wall, "1h"), null);
 });
 
+test("a surface's edge is the actual time, not the minute the clock last ticked", () => {
+  const edge = wall + 55_000;
+  const runs = [ended("a", "t", { left: edge - HOUR }), ended("b", "t", { left: edge - HOUR - 1 })];
+  // The list holds 24 h, so the 1 h surface must cut it itself, to the second.
+  assert.deepEqual(finishedView(list(runs, { window: 24 * HOUR }), edge, "1h").runs.map((run) => run.id), ["a"]);
+  assert.deepEqual(finishedView(list(runs, { window: 24 * HOUR }), edge + 1, "1h"), null);
+});
+
 test("the heading names the window, or since when the record starts inside it", () => {
-  const runs = [ended("a", "t", { left: wall - 10 * MIN })];
-  const span = (window, from) => finishedView(list(runs, from === undefined ? {} : { from }), wall, window).span;
-  assert.equal(span("1h", wall - 7 * HOUR), "last hour");
-  assert.equal(span("6h", wall - 7 * HOUR), "last 6 hours");
-  assert.equal(span("12h", wall - 13 * HOUR), "last 12 hours");
-  assert.equal(span("24h", wall - 25 * HOUR), "last 24 hours");
-  // All kept always says since, even when the record is old.
-  assert.match(span("all", wall - 25 * HOUR), /^since \w{3} \d{1,2}:\d{2}/);
+  // Days are the reader's own, so the fixtures are local times and the words come from Intl, whatever the zone or language.
+  const at = (day, hour, minute) => new Date(2026, 0, day, hour, minute).getTime();
+  const now = at(15, 12, 30);
+  const timeOf = (time) => new Intl.DateTimeFormat([], { hour: "numeric", minute: "2-digit" }).format(time);
+  const weekdayOf = (time) => new Intl.DateTimeFormat([], { weekday: "short" }).format(time);
+  const runs = [ended("a", "t", { left: now - 10 * MIN })];
+  const span = (window, from) => finishedView(list(runs, from === undefined ? {} : { from }), now, window).span;
+  assert.equal(span("1h", now - 7 * HOUR), "last hour");
+  assert.equal(span("6h", now - 7 * HOUR), "last 6 hours");
+  assert.equal(span("12h", now - 13 * HOUR), "last 12 hours");
+  assert.equal(span("24h", now - 25 * HOUR), "last 24 hours");
+  // All kept always says since, even when the record is old, and names the day when it is not today.
+  const old = at(12, 8, 5);
+  assert.equal(span("all", old), `since ${weekdayOf(old)} ${timeOf(old)}`);
   // Inside the window: the time alone when it is today, with the weekday when it is not.
-  const sameDay = Date.parse("2026-01-15T09:05:00.000Z");
-  const earlier = Date.parse("2026-01-14T15:08:00.000Z");
-  assert.equal(span("24h", sameDay), sinceLabel(sameDay, wall));
-  assert.doesNotMatch(sinceLabel(sameDay, wall), /^since \w{3} /);
-  const weekday = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][new Date(earlier).getDay()];
-  assert.ok(sinceLabel(earlier, wall).startsWith(`since ${weekday} `), sinceLabel(earlier, wall));
-  assert.equal(span("24h", earlier), sinceLabel(earlier, wall));
+  const sameDay = at(15, 9, 5);
+  const earlier = at(14, 15, 8);
+  assert.equal(span("24h", sameDay), `since ${timeOf(sameDay)}`);
+  assert.equal(span("24h", earlier), `since ${weekdayOf(earlier)} ${timeOf(earlier)}`);
+  // Just past midnight is already another day than the one now is on.
+  const lateYesterday = at(14, 23, 59);
+  assert.equal(span("24h", lateYesterday), `since ${weekdayOf(lateYesterday)} ${timeOf(lateYesterday)}`);
 });
 
 test("a saved list collected for less than the window says so instead of claiming more", () => {
@@ -71,7 +85,7 @@ test("a saved list collected for less than the window says so instead of claimin
 });
 
 test("the sentences and the heading count cover the whole window, not the rows a surface draws", () => {
-  // Newest first. The rail draws the first three, whose peaks are 10% and 20%: the median of the whole window is 50%.
+  // Newest first. The rail draws the first three, whose peaks are 10% and 20%; the whole window's median is another number.
   const runs = [
     ended("a", "t", { left: wall - 1 * MIN, peakBytes: 0.4 * GB }),
     ended("b", "t", { left: wall - 2 * MIN, peakBytes: 0.8 * GB }),
@@ -186,16 +200,71 @@ test("a list a previous run left behind is removed once no surface shows Finishe
   assert.deepEqual(s.writes.filter((write) => write.key === FINISHED_KEY).map((write) => write.deleted), [true]);
 });
 
+test("the journal is parsed again only when the widest window changes, once", async (t) => {
+  t.mock.method(Date, "now", () => wall);
+  const parsed = [];
+  const parse = Date.parse;
+  t.mock.method(Date, "parse", (value) => (parsed.push(value), parse(value)));
+  const s = await serverOn(t, { "display.rail": show("6h") });
+  s.holds([]);
+  s.write(text(...flow("a", "ta", wall - 30 * MIN), ...flow("b", "tb", wall - 5 * HOUR), ...flow("c", "tc", wall - 20 * HOUR)));
+  await s.read();
+  const once = parsed.length;
+  assert.ok(once > 0, "the first read parses the journal");
+  // The same journal and the same window: a heartbeat of the line parses nothing.
+  await s.read();
+  assert.equal(parsed.length, once);
+  // A window that is not the widest changes nothing for the server.
+  s.store.set("display.list", show("1h"));
+  await s.read();
+  assert.equal(parsed.length, once);
+  // The widest window changes: the journal is parsed once more, and the list gains the older run.
+  s.store.set("display.rail", show("24h"));
+  await s.read();
+  assert.equal(parsed.length, 2 * once);
+  assert.deepEqual(s.saved().runs.map((run) => run.id), ["a", "b", "c"]);
+  await s.read();
+  assert.equal(parsed.length, 2 * once);
+});
+
+test("no list is kept beside a queue read without its journal or holds file, and it returns when they do", async (t) => {
+  t.mock.method(Date, "now", () => wall);
+  const s = await serverOn(t, { "display.rail": show("all") });
+  s.holds([]);
+  const body = text(...flow("a", "ta", wall - 30 * MIN), ...flow("b", "tb", wall - 5 * HOUR));
+  s.write(body);
+  await s.read();
+  assert.deepEqual(s.saved().runs.map((run) => run.id), ["a", "b"]);
+  // The journal goes: the line is read without it, and the list stays out until it can be vouched for again.
+  fs.rmSync(s.journal);
+  await s.read();
+  assert.equal(s.store.has(FINISHED_KEY), false, "journal missing");
+  s.write(body);
+  await s.read();
+  assert.deepEqual(s.saved().runs.map((run) => run.id), ["a", "b"], "journal back");
+  // So does a missing holds file, which the line cannot be read without.
+  const holdsFile = join(dirname(s.journal), "holds.json");
+  fs.rmSync(holdsFile);
+  await s.read();
+  assert.equal(s.store.has(FINISHED_KEY), false, "holds file missing");
+  s.holds([]);
+  await s.read();
+  assert.deepEqual(s.saved().runs.map((run) => run.id), ["a", "b"], "holds file back");
+});
+
 test("a list too big for the store drops its oldest runs and vouches only from after them", () => {
   // 6000 runs of long ids, huge numbers and no shared ends cannot fit under the budget.
   const runs = Array.from({ length: 6000 }, (_, i) => {
     const left = wall - i * 100_000_000 - (i % 7);
-    return ended(`${(i * 2654435761 % 4294967296).toString(16).padStart(8, "0")}-${i}`, `task${i % 50}`, {
+    return ended(`${(i * 2654435761 % 4294967296).toString(16).padStart(8, "0")}-${i}`, `задача-${i % 50}`, {
       left, stopped: left - 10, admitted: left - 4_000_000_000, joined: left - 8_000_000_000, peakBytes: 100 * GB + i,
     });
   });
   const { value, finished } = packFinished({ from: runs[5999].left - 5, window: Infinity, runs });
-  assert.ok(JSON.stringify(value).length <= FINISHED_BUDGET_BYTES);
+  // The store counts UTF-8 bytes of the whole value; these task names take two bytes a letter.
+  const json = JSON.stringify(value);
+  assert.ok(Buffer.byteLength(json) > json.length);
+  assert.ok(Buffer.byteLength(json) <= FINISHED_BUDGET_BYTES, `${Buffer.byteLength(json)} bytes`);
   assert.ok(finished.runs.length < 6000 && finished.runs.length > 1000);
   assert.deepEqual(finished.runs.map((run) => run.id), runs.slice(0, finished.runs.length).map((run) => run.id));
   // It vouches from just after the newest run it dropped, so a heading says since then.

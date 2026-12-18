@@ -226,11 +226,13 @@ let savedFinished: string | null | undefined;
 
 /**
  * The finished list has a key of its own, written only when its saved form differs from the last one written: a queue
- * change or journal append that ends no run, and does not age one out, writes nothing. The key is removed while no
- * surface shows Finished. A read that could not collect the list, such as an unreadable journal, leaves it as it was.
+ * change or journal append that ends no run, and does not age one out, writes nothing. The key is removed whenever there
+ * is no list to vouch for, as the line reading carries none then: while no surface shows Finished, and while the journal
+ * or holds file cannot be read, so a list is never shown beside a queue that was read without it.
  */
 async function saveFinished(context: ServerContext, outcome: Read): Promise<void> {
-  if (outcome.wanted === false) {
+  const finished = outcome.wanted === false ? undefined : outcome.history?.finished;
+  if (!finished) {
     // After a restart a list saved by the last run may still be there, so look once before removing.
     if (savedFinished !== null && (savedFinished !== undefined || (await context.db.get(FINISHED_KEY)) !== undefined)) {
       await context.db.delete(FINISHED_KEY);
@@ -238,8 +240,6 @@ async function saveFinished(context: ServerContext, outcome: Read): Promise<void
     savedFinished = null;
     return;
   }
-  const finished = outcome.history?.finished;
-  if (!finished) return;
   const { value } = packFinished(finished);
   const json = JSON.stringify(value);
   if (json === savedFinished) return;

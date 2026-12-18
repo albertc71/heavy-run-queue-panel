@@ -299,22 +299,30 @@ function pack(finished: Finished, runs: Ended[], from: number | undefined): Pack
  * runs, never splitting runs that ended together, and then vouches only from just after the newest run it dropped.
  */
 export function packFinished(finished: Finished): { value: Packed; finished: Finished } {
-  const fits = (count: number) => JSON.stringify(pack(finished, finished.runs.slice(0, count), undefined)).length <= FINISHED_BUDGET_BYTES;
   const { runs } = finished;
-  if (fits(runs.length)) return { value: pack(finished, runs, finished.from), finished };
+  // The size the store counts is the UTF-8 bytes of the whole value, its cutoff included.
+  const encoder = new TextEncoder();
+  const candidate = (count: number) => {
+    const whole = count === runs.length;
+    const from = whole ? finished.from : Math.max(finished.from ?? 0, runs[count].left + 1);
+    const kept = whole ? finished : { ...finished, from, runs: runs.slice(0, count) };
+    const value = pack(kept, kept.runs, from);
+    return { value, finished: kept, bytes: encoder.encode(JSON.stringify(value)).length };
+  };
+  const all = candidate(runs.length);
+  if (all.bytes <= FINISHED_BUDGET_BYTES) return all;
   // The largest count that fits, found by halving: the size grows with the count.
   let low = 0;
-  let high = runs.length;
+  let high = runs.length - 1;
   while (low < high) {
     const middle = (low + high + 1) >> 1;
-    if (fits(middle)) low = middle;
+    if (candidate(middle).bytes <= FINISHED_BUDGET_BYTES) low = middle;
     else high = middle - 1;
   }
+  // Runs that ended together are kept or dropped together; fewer runs only shrink the list.
   let count = low;
   while (count > 0 && runs[count - 1].left === runs[count].left) count--;
-  const from = Math.max(finished.from ?? 0, runs[count].left + 1);
-  const kept = { ...finished, from, runs: runs.slice(0, count) };
-  return { value: pack(kept, kept.runs, from), finished: kept };
+  return candidate(count);
 }
 
 /**

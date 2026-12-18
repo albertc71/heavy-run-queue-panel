@@ -15,8 +15,8 @@ import {
 } from "../words.ts";
 
 // Asked for: the rail and the full list each choose their own display style, total, Now / ask table and
-// what else they show, with meters and the whole-computer total as defaults. HERQ-118: each also chooses how far back
-// its Finished runs reach, 1 h until changed.
+// what else they show, with meters and the whole-computer total as defaults. Each also chooses how far back its
+// Finished runs reach, 1 h until changed.
 
 function allSurfaceConfigs() {
   const configs = [];
@@ -90,8 +90,9 @@ test("defaults use meters, whole-computer total, and every visibility toggle on 
   assert.deepEqual(FINISHED_WINDOW_OPTIONS.map((option) => option.label), ["1 h", "6 h", "12 h", "24 h", "All kept"]);
 });
 
-// Bounded check over every pair of rail and full-list settings (576 x 576 = 331,776 pairs), each saved through the
-// write path both menus use, from two frames whose writes interleave on a store that answers late.
+// Bounded check over every pair of the 576 configurations on the rail and the full list (331,776 pairs), each saved
+// through the write path both menus use, from two frames whose writes interleave on a store that answers late. Each
+// configuration carries one of the five reach windows, so the pairs meet every window pair only in part, not all 25.
 test("bounded check: saving one surface never changes the other, whatever both hold", async () => {
   const all = allSurfaceConfigs();
   assert.equal(all.length, 576);

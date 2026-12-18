@@ -669,7 +669,13 @@ export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validK
     },
   }), []);
 
-  return { activeKey, pinned, tipRef, blockHandlers };
+  // A row that closes with details open on one of its runs, from the keyboard, redraws only itself, so it closes them.
+  const dismiss = useCallback(() => {
+    setPinKey(null);
+    setHoverKey(null);
+  }, []);
+
+  return { activeKey, pinned, tipRef, blockHandlers, dismiss };
 }
 
 export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, display, liveUsage, supported, computer: parentComputer, asks, askHost, menuOpen = false, rootRef, layeredTotals, finished = null, onShowAllFinished, focus = NO_FOCUS, focusBox = null }: {
@@ -721,7 +727,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     return runsByKey.has(key) ? key : null;
   };
 
-  const { activeKey, pinned, tipRef, blockHandlers } = useRunPopover({
+  const { activeKey, pinned, tipRef, blockHandlers, dismiss } = useRunPopover({
     rail,
     menuOpen,
     rootRef,
@@ -746,10 +752,11 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       showNames={display.showNames}
       activeKey={activeKey}
       blockHandlers={blockHandlers}
+      dismiss={dismiss}
       onShowAll={onShowAllFinished}
       focus={focus}
     />
-  ), [finished, tasks, rail, display.showNames, activeKey, blockHandlers, onShowAllFinished, focus]);
+  ), [finished, tasks, rail, display.showNames, activeKey, blockHandlers, dismiss, onShowAllFinished, focus]);
   const waitingKey = displayRun?.state === "waiting" ? activeKey : null;
   const cpu = computer?.cpu ?? null;
   const memory = computer?.memoryBytes ?? null;

@@ -55,7 +55,7 @@ export async function serverOn(t, settings = {}) {
       },
       async set(key, value) {
         // The store refuses a value over 256 KiB, as the host's does.
-        const bytes = JSON.stringify(value).length;
+        const bytes = Buffer.byteLength(JSON.stringify(value));
         assert.ok(bytes <= 262_144, `${key} is ${bytes} bytes`);
         writes.push({ key, bytes });
         store.set(key, structuredClone(value));

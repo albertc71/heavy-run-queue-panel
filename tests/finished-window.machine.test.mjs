@@ -43,8 +43,10 @@ function generate(random, shape) {
   const target = shape.bytes ?? int(0, JOURNAL_BYTES - 4096);
   const taskCount = int(1, 40);
   const lefts = new Set();
-  // A time that leaves the queue is unique, so "newest first" is one order. Some sit on a window's edge, where an off-by-one shows.
+  // A time that leaves the queue is unique unless a case allows ties, so "newest first" is one order. Some sit on a window's edge, where an off-by-one shows.
   const unique = () => {
+    // Minimal-line journals also hold runs that left in the same millisecond.
+    if (shape.tiny && lefts.size && random() < 0.1) return [...lefts][Math.floor(random() * lefts.size)];
     for (;;) {
       const edge = random() < 0.15 ? wall - pick(WINDOWS.filter((w) => w.ms !== Infinity)).ms + int(-2, 2) : wall - int(0, horizon);
       if (!lefts.has(edge) && edge <= wall) return lefts.add(edge) && edge;
@@ -140,10 +142,65 @@ const settingsOf = (random) => {
 };
 
 const compact = (run) => JSON.parse(JSON.stringify(run));
+const byteLength = (value) => Buffer.byteLength(JSON.stringify(value));
+
+/**
+ * The saved list written out again from the format's own description, apart from line.ts: times as whole milliseconds
+ * from the oldest run's end, ids cut to one shared length of at least 8 that tells them apart, tasks and sizes numbered by
+ * first use. Only its length matters, the store counting the UTF-8 bytes of the whole value.
+ */
+function encodedBytes(runs, from, windowMs) {
+  let length = 8;
+  const longest = Math.max(0, ...runs.map((run) => run.id.length));
+  while (length < longest && new Set(runs.map((run) => run.id.slice(0, length))).size < runs.length) length++;
+  const base = runs.length ? runs[runs.length - 1].left : 0;
+  const tasks = [];
+  const sizes = [];
+  const rows = runs.map((run) => {
+    const size = `${run.demand.cpu},${run.demand.memoryBytes}`;
+    if (!tasks.includes(run.taskId)) tasks.push(run.taskId);
+    if (!sizes.includes(size)) sizes.push(size);
+    return [run.id.slice(0, length), tasks.indexOf(run.taskId), sizes.indexOf(size), run.left - base, run.left - run.stopped, run.stopped - run.admitted,
+      run.joined === undefined ? -1 : run.admitted - run.joined, run.peakBytes ?? -1];
+  });
+  return byteLength({
+    v: 1, window: windowMs === Infinity ? "all" : windowMs, ...(from === undefined ? {} : { from }), base, tasks,
+    sizes: sizes.map((size) => size.split(",").map(Number)), runs: rows,
+  });
+}
+
+/**
+ * What the server must have saved from these runs (newest first) of a journal that starts at `journalFrom`: all of them
+ * when the list fits the budget, and otherwise the newest runs that fit, runs that ended together kept or dropped
+ * together, vouching from just after the newest run dropped. The next group that would not be dropped must not fit.
+ */
+function expectedSaved(wanted, journalFrom, windowMs) {
+  const count = wanted.length;
+  const candidate = (kept) => {
+    const from = kept === count ? journalFrom : Math.max(journalFrom, wanted[kept].left + 1);
+    return { kept, from, bytes: encodedBytes(wanted.slice(0, kept), from, windowMs) };
+  };
+  const whole = (kept) => kept === 0 || kept === count || wanted[kept - 1].left !== wanted[kept].left;
+  if (candidate(count).bytes <= FINISHED_BUDGET_BYTES) return candidate(count);
+  let low = 0;
+  let high = count - 1;
+  while (low < high) {
+    const middle = (low + high + 1) >> 1;
+    if (candidate(middle).bytes <= FINISHED_BUDGET_BYTES) low = middle;
+    else high = middle - 1;
+  }
+  while (!whole(low)) low--;
+  let next = low + 1;
+  while (!whole(next)) next++;
+  assert.ok(candidate(next).bytes > FINISHED_BUDGET_BYTES, "the oracle's own boundary: one more group would not fit");
+  return candidate(low);
+}
 
 async function check(t, random, shape, label) {
   const { lines, holds, expected } = generate(random, shape);
   const settings = settingsOf(random);
+  // A journal of minimal lines is the one that can pass the budget, and only the widest window reaches all of it.
+  if (shape.tiny) settings["display.rail"] = { showFinished: true, finishedWindow: "all" };
   const showing = Object.values(settings).filter((setting) => setting.showFinished);
   const widest = showing.length ? Math.max(...showing.map((setting) => finishedWindowMs(setting.finishedWindow))) : undefined;
   let now = wall;
@@ -158,37 +215,44 @@ async function check(t, random, shape, label) {
     assert.equal(s.store.has(FINISHED_KEY), false, `${label}: nothing is kept while no surface shows Finished`);
     return { trimmed: false, empty: true };
   }
-  const bytes = JSON.stringify(s.store.get(FINISHED_KEY)).length;
-  assert.ok(bytes < 262_144, `${label}: the saved list is ${bytes} bytes`);
-  const saved = s.saved();
-  assert.equal(saved.window, widest, `${label}: the record's window is the widest shown`);
-
-  // What the record holds: the runs that left within the widest window, or, when over the budget, the newest of them.
-  const wanted = expected.filter((run) => run.left >= wall - widest);
-  const trimmed = saved.runs.length < wanted.length;
-  if (!trimmed) assert.equal(bytes <= FINISHED_BUDGET_BYTES, true, `${label}: a whole list is within the budget`);
-  else {
-    assert.ok(saved.from !== undefined && saved.from > wall - widest, `${label}: a trimmed list vouches only from after the runs it dropped`);
-    assert.ok(bytes > FINISHED_BUDGET_BYTES - 300, `${label}: a run was dropped though the list had room (${bytes} bytes)`);
-  }
-  const record = trimmed ? wanted.filter((run) => run.left >= saved.from) : wanted;
-  assert.equal(saved.runs.length, record.length, `${label}: the record holds the runs that left within its window`);
-
-  // Each surface lists exactly the runs that left within its own window, once each, newest first, with their times.
+  const journalFrom = lines.length ? Date.parse(lines[0].at) : now;
   const view = (list, at, id) => finishedView(list, at, id)?.runs ?? [];
   const listed = (runs, at, window) => runs.filter((run) => run.left >= at - window);
+  // The same runs once each with their times, newest first; runs that left together may come in either order.
   const agree = (got, want, what) => {
     assert.deepEqual(got.map((run) => run.left), want.map((run) => run.left), `${what}: the runs, newest first`);
     assert.equal(new Set(got.map((run) => run.id)).size, got.length, `${what}: each run once`);
-    got.forEach((run, i) => {
-      assert.ok(want[i].id.startsWith(run.id), `${what}: ${run.id} is a prefix of ${want[i].id}`);
-      assert.deepEqual(compact({ ...run, id: 0 }), compact({ ...want[i], id: 0 }), `${what}: the run's times, task, ask and peak`);
+    const order = (runs) => [...runs].sort((a, b) => b.left - a.left || (a.id < b.id ? -1 : 1));
+    const gotOrdered = order(got);
+    const wantOrdered = order(want);
+    gotOrdered.forEach((run, i) => {
+      assert.ok(wantOrdered[i].id.startsWith(run.id), `${what}: ${run.id} is a prefix of ${wantOrdered[i].id}`);
+      assert.deepEqual(compact({ ...run, id: 0 }), compact({ ...wantOrdered[i], id: 0 }), `${what}: the run's times, task, ask and peak`);
     });
   };
+  // What one read saved is exactly what the rule and the format give for the runs of the widest window.
+  const saves = (at, what) => {
+    const stored = s.store.get(FINISHED_KEY);
+    const list = s.saved();
+    assert.equal(list.window, widest, `${what}: the record's window is the widest shown`);
+    const wanted = expected.filter((run) => run.left >= at - widest);
+    const want = expectedSaved(wanted, journalFrom, widest);
+    assert.equal(byteLength(stored), want.bytes, `${what}: the saved list is the size the format gives`);
+    assert.ok(byteLength(stored) <= FINISHED_BUDGET_BYTES && byteLength(stored) < 262_144, `${what}: the saved list is ${byteLength(stored)} bytes`);
+    assert.equal(list.from, want.from, `${what}: where the saved list starts vouching`);
+    agree(list.runs, wanted.slice(0, want.kept), `${what} saved`);
+    return { list, want, wanted };
+  };
+
+  const first = saves(wall, `${label} first read`);
+  const { list: saved, wanted } = first;
+  const record = wanted.slice(0, first.want.kept);
+  const trimmed = first.want.kept < wanted.length;
+  // Journals Infinitary keeps in its real lines hold far fewer runs than the budget; only minimal lines can pass it.
+  if (!shape.tiny) assert.equal(trimmed, false, `${label}: a journal of ordinary lines fits whole`);
   for (const [key, setting] of Object.entries(settings)) {
     if (!setting.showFinished) continue;
-    const window = finishedWindowMs(setting.finishedWindow);
-    agree(view(saved, wall, setting.finishedWindow), listed(record, wall, window), `${label} ${key} ${setting.finishedWindow}`);
+    agree(view(saved, wall, setting.finishedWindow), listed(record, wall, finishedWindowMs(setting.finishedWindow)), `${label} ${key} ${setting.finishedWindow}`);
   }
 
   // Time passes with no read: a surface's list ages out of its window on the panel's clock alone.
@@ -210,13 +274,8 @@ async function check(t, random, shape, label) {
   // And a read at that later time keeps the same rule: the list is rebuilt, or reused and aged, from the same journal.
   now = later;
   await s.read();
-  const again = s.saved();
-  const bytesAgain = JSON.stringify(s.store.get(FINISHED_KEY)).length;
-  assert.ok(bytesAgain < 262_144, `${label}: the list read again is ${bytesAgain} bytes`);
-  const wantedAgain = expected.filter((run) => run.left >= later - widest);
-  const trimmedAgain = again.runs.length < wantedAgain.length;
-  const recordAgain = trimmedAgain ? wantedAgain.filter((run) => run.left >= again.from) : wantedAgain;
-  agree(again.runs, recordAgain, `${label} saved again`);
+  const second = saves(later, `${label} read at a later clock`);
+  if (!shape.tiny) assert.equal(second.want.kept, second.wanted.length, `${label}: a journal of ordinary lines fits whole when read again`);
   return { trimmed, empty: false };
 }
 

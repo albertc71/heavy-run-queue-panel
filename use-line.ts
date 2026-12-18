@@ -115,9 +115,9 @@ export function useFinishedList(store: PanelProps["store"], on: boolean): Finish
  * the minute clock, so a run leaves the section when its window has passed without another reading.
  */
 export function useFinishedView(finished: Finished | undefined, reach: FinishedWindowId, now: number): FinishedView | null {
-  // The minute clock is the only thing that moves the window, so the view is drawn again once a minute at most.
-  const minute = Math.floor(now / 60_000);
-  return useMemo(() => finishedView(finished, minute * 60_000, reach), [finished, reach, minute]);
+  // `now` is the host's minute clock, passed whole: rounding it down would list a run the server's own read, at the
+  // actual time, had already left out of the same window.
+  return useMemo(() => finishedView(finished, now, reach), [finished, reach, now]);
 }
 
 /**
@@ -148,7 +148,17 @@ const pick = ({ id, key, projectId, title, shortTitle, status, priority, place }
 const NO_TASKS = new Map<string, TaskInfo>();
 const NO_ENDED: Ended[] = [];
 
-/** Tasks wanted by the current runs and the finished runs shown, including closed ones. */
+/**
+ * The host allows 32 subscriptions to one panel mount, and the board, the computer and the focus take a few. A day of
+ * finished runs can name more closed tasks than that, so only this many closed tasks are looked up one by one, the newest
+ * runs' first; the rest stay "Closed task".
+ */
+export const CLOSED_LOOKUPS = 12;
+
+/**
+ * Tasks wanted by the current runs and the finished runs shown, including closed ones. The whole board, which holds the
+ * week's closed rows, is read so that most of them need no lookup of their own.
+ */
 export function useTasks(reads: PanelProps["reads"], runs: Run[], finished: Ended[] = NO_ENDED): Map<string, TaskInfo> {
   const [tasks, setTasks] = useState(NO_TASKS);
   const wanted = useMemo(
@@ -156,6 +166,11 @@ export function useTasks(reads: PanelProps["reads"], runs: Run[], finished: Ende
     [runs, finished],
   );
   const ids = useMemo(() => wanted ? wanted.split("\n") : [], [wanted]);
+  // Lower is newer: a task in the line first, then by the newest finished run, which `finished` lists first.
+  const rank = useRef(new Map<string, number>());
+  rank.current = new Map();
+  for (const run of runs) if (!rank.current.has(run.taskId)) rank.current.set(run.taskId, -1);
+  finished.forEach((run, index) => { if (!rank.current.has(run.taskId)) rank.current.set(run.taskId, index); });
   useEffect(() => {
     if (!ids.length) {
       setTasks(NO_TASKS);
@@ -172,17 +187,18 @@ export function useTasks(reads: PanelProps["reads"], runs: Run[], finished: Ende
         setTasks(new Map(found));
       }
     };
-    const stop = reads.subscribe("tasks.board", { closed: false }, (board: PanelTaskBoard) => {
+    const newestFirst = [...ids].sort((a, b) => (rank.current.get(a) ?? Infinity) - (rank.current.get(b) ?? Infinity));
+    const stop = reads.subscribe("tasks.board", (board: PanelTaskBoard) => {
       if (!live) return;
       const listed = new Map(board.tasks.map((task) => [task.id, task]));
-      for (const id of ids) {
+      for (const id of newestFirst) {
         const task = listed.get(id);
         if (task) {
           const detail = closed.get(id);
           closed.delete(id);
           detail?.stop?.();
           found.set(id, pick(task));
-        } else if (!closed.has(id)) {
+        } else if (!closed.has(id) && closed.size < CLOSED_LOOKUPS) {
           found.delete(id);
           const detail: { stop?: () => void } = {};
           closed.set(id, detail);

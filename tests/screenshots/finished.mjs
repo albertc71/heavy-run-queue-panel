@@ -239,14 +239,14 @@ try {
   const heading = async (frame) => (await frame.locator(".hrq-fin .hrq-sec-head").innerText()).replace(/\s+/g, " ");
   const expectHeadings = [["6 h", "FINISHED 30 · last 6 hours"], ["12 h", "FINISHED 38 · last 12 hours"], ["24 h", "FINISHED 53 · last 24 hours"], ["All kept", "FINISHED 57 · since Tue 10:15 AM"], ["1 h", "FINISHED 23 · last hour"]];
   const readCount = () => reach.evaluate(() => window.invoked.filter((name) => name === "read").length);
-  const readsAtOneHour = await readCount();
   for (const [label, want] of expectHeadings) {
+    const readsBefore = await readCount();
     await railPills.getByRole("button", { name: label, exact: true }).click();
     await reach.waitForFunction((want) => document.querySelector("#rail .hrq-fin .hrq-sec-head")?.innerText.replace(/\s+/g, " ") === want, want);
     assert.equal(await heading(reachRail), want);
+    assert.equal(await readCount(), readsBefore + 1, `${label}: one window change asks the server for exactly one read`);
     assert.equal(await reachRail.locator(".hrq-fin-row").count(), 3, `${label}: the rail still draws the newest three`);
   }
-  assert.ok(await readCount() >= readsAtOneHour + expectHeadings.length, "each new window asks the server to read again");
   await railPills.getByRole("button", { name: "24 h", exact: true }).click();
   await reachRail.getByRole("button", { name: "Show all 53 finished runs" }).waitFor();
   assert.equal((await saved(reach, "rail")).finishedWindow, "24h");
@@ -290,22 +290,94 @@ try {
   await more.click();
   assert.equal(await reachList.locator(".hrq-fin-sub").count(), 8);
   assert.equal(await more.count(), 0);
-  await groups.first().click();
+  // Closing the task from the keyboard takes the pinned details of one of its runs with it, as a pointer press does.
+  await reachList.locator(".hrq-fin-sub").first().click();
+  await reachList.getByRole("dialog").waitFor();
+  await reach.keyboard.press("Shift+Tab");
+  assert.equal(await groups.first().evaluate((row) => row === document.activeElement), true, "Shift+Tab from the run reaches its task");
+  await reach.keyboard.press("Enter");
   assert.equal(await reachList.locator(".hrq-fin-sub").count(), 0, "pressing again hides its runs");
+  await reachList.getByRole("dialog").waitFor({ state: "detached" });
 
   // Apply to both carries the window with the switch; Reset puts back 1 h and takes the setting away with the switch.
   await reachList.getByRole("button", { name: "Customize" }).click();
   await reachList.getByRole("tab", { name: "Full list" }).click();
-  await reachList.getByRole("button", { name: "Apply to both" }).click();
-  await reach.waitForFunction(async () => (await window.queueStore.get("display.rail"))?.finishedWindow === "24h");
+  // The rail is on 24 h; the list moves to 12 h, so Apply to both has a different value to carry.
   await listPills.getByRole("button", { name: "12 h", exact: true }).click();
+  await reach.waitForFunction(() => document.querySelector("#list .hrq-fin .hrq-sec-head")?.innerText.replace(/\s+/g, " ") === "FINISHED 38 · last 12 hours");
+  assert.equal((await saved(reach, "rail")).finishedWindow, "24h");
+  const readsBeforeApply = await readCount();
+  await reachList.getByRole("button", { name: "Apply to both" }).click();
+  await reach.waitForFunction(() => document.querySelector("#rail .hrq-fin .hrq-sec-head")?.innerText.replace(/\s+/g, " ") === "FINISHED 38 · last 12 hours");
+  assert.equal((await saved(reach, "rail")).finishedWindow, "12h");
+  assert.equal(await readCount(), readsBeforeApply + 1, "Apply to both changes one window and asks for one read");
+  await listPills.getByRole("button", { name: "6 h", exact: true }).click();
   await reachList.getByRole("button", { name: "Reset" }).click();
   await reachList.locator(".hrq-fin").waitFor({ state: "detached" });
   assert.equal(await reachList.getByText("How far back").count(), 0, "Reset turns Finished runs off, so its setting goes with it");
   await reachList.getByRole("checkbox", { name: /Finished runs/ }).check();
   assert.equal(await listPills.getByRole("button", { pressed: true }).innerText(), "1 h", "Reset puts back 1 h");
   assert.equal(await heading(reachList), "FINISHED 23 · last hour");
+
+  // Both surfaces on 24 h: a reading that moves only its time, and one that changes the queue, draw the rest of the panel
+  // and leave the Finished sections' own nodes untouched. The last step shows the observer sees a change if there is one.
+  await reach.evaluate(async () => {
+    for (const surface of ["rail", "list"]) await window.queueStore.set(`display.${surface}`, { showFinished: true, finishedWindow: "24h" });
+  });
+  await reachList.locator(".hrq-fin-grp").first().waitFor();
+  await reachRail.locator(".hrq-fin-row").first().waitFor();
+  await reach.evaluate(() => {
+    window.finRow = document.querySelector("#list .hrq-fin-grp");
+    window.railRow = document.querySelector("#rail .hrq-fin-row");
+    window.mutations = { inside: 0, outside: 0 };
+    new MutationObserver((records) => {
+      for (const record of records) {
+        const node = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+        window.mutations[node?.closest(".hrq-fin") ? "inside" : "outside"] += 1;
+      }
+    }).observe(document.getElementById("root"), { subtree: true, childList: true, attributes: true, characterData: true });
+  });
+  const settle = () => reach.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 100)))));
+  await reach.evaluate(async () => {
+    const current = await window.queueStore.get(window.lineKey);
+    await window.queueStore.set(window.lineKey, { ...current, at: current.at + 5000 });
+  });
+  await settle();
+  const heartbeat = await reach.evaluate(() => window.mutations);
+  assert.ok(heartbeat.outside > 0, "the heartbeat reaches the panel, which draws its ages again");
+  assert.equal(heartbeat.inside, 0, "and the Finished sections are not drawn again");
+  await reach.evaluate(async () => {
+    const current = await window.queueStore.get(window.lineKey);
+    const waiting = { id: "z", taskId: "API-8", state: "waiting", joined: current.at - 60_000, demand: { cpu: 1, memoryBytes: 2 * 2 ** 30 } };
+    await window.queueStore.set(window.lineKey, { ...current, at: current.at + 10_000, runs: [...current.runs, waiting] });
+  });
+  await settle();
+  const afterQueue = await reach.evaluate(() => window.mutations);
+  assert.ok(afterQueue.outside > heartbeat.outside, "a new waiting run is drawn");
+  assert.equal(afterQueue.inside, 0, "and the Finished sections are not drawn again");
+  assert.equal(await reach.evaluate(() => document.querySelector("#list .hrq-fin-grp") === window.finRow && document.querySelector("#rail .hrq-fin-row") === window.railRow), true);
+  await reachList.locator(".hrq-fin-grp").first().click();
+  assert.ok((await reach.evaluate(() => window.mutations)).inside > 0, "the observer does see the Finished section change");
   await reach.close();
+
+  // A day of finished runs naming 40 closed tasks: the week's closed rows come with the board, and only a few of the
+  // rest are looked up one by one, so the panel stays under the host's 32 subscriptions and the newest runs keep their keys.
+  const many = await open("closed");
+  await many.evaluate(async () => { await window.queueStore.set("display.list", { showFinished: true, finishedWindow: "24h" }); });
+  await many.locator("#rail").getByRole("button", { name: "Show details" }).click();
+  const manyList = many.locator("#list");
+  await manyList.locator(".hrq-fin-grp").first().waitFor();
+  assert.equal(await manyList.locator(".hrq-fin-grp").count(), 40);
+  await many.waitForFunction(() => document.querySelectorAll("#list .hrq-fin-grp .hrq-key")[20]?.textContent === "CL-21");
+  const rowKeys = await manyList.locator(".hrq-fin-grp .hrq-key").allInnerTexts();
+  assert.deepEqual(rowKeys.slice(0, 21), Array.from({ length: 21 }, (_, index) => `CL-${index + 1}`), "the newest 21 keep their keys");
+  assert.ok(rowKeys.slice(21).every((key) => key === "Closed task"), "the oldest are left as closed tasks");
+  const asked = await many.evaluate(() => window.detailsAsked);
+  // The line's own closed task (UI-5) and the eleven newest older ones fill the twelve lookups.
+  assert.deepEqual([...new Set(asked)].sort(), ["UI-5", ...Array.from({ length: 11 }, (_, index) => `CL-${index + 11}`)].sort(), "twelve lookups, the newest runs' tasks");
+  assert.ok(await many.evaluate(() => window.readsMost) <= 32, "within the host's subscriptions");
+  assert.deepEqual(errors, []);
+  await many.close();
 
   // A list the server had to trim, or has kept for less time than the setting asks, says since when instead of claiming a day.
   const trimmed = await open("trimmed");

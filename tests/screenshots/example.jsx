@@ -47,6 +47,12 @@ if (focusDemo) {
 }
 const swap = focusDemo ? { "DOC-2": "QA-9", "API-8": "QA-15" } : {};
 const closed = task("UI-5", "Compare the layouts", "Layout check", 2, "done");
+// finished.mjs "closed" mode: 40 closed tasks each with one finished run, the newest ten closed within the week (the whole
+// board lists them) and the rest longer ago (only a lookup of their own finds them).
+const closedMode = window.finishedRuns === "closed";
+const closedTasks = closedMode ? Array.from({ length: 40 }, (_, index) => task(`CL-${index + 1}`, `Closed work ${index + 1}`, `Closed ${index + 1}`, 2, "done")) : [];
+const closedWeek = closedTasks.slice(0, 10);
+const closedOlder = new Map(closedTasks.slice(10).map((entry) => [entry.id, entry]));
 // capture.mjs sets this to check meter lengths beside running asks that print to different lengths.
 const uneven = window.unevenAsks;
 // capture.mjs sets this to check that a running run of a task that also waits still offers no request.
@@ -95,6 +101,7 @@ const recorded = {
   few: { from: ago(90), window: 60 * 60_000, runs: fewRuns },
   reach: { from: ago(31 * 60), window: Infinity, runs: fullRecord },
   trimmed: { from: fullRecord[39].left, window: Infinity, runs: fullRecord.slice(0, 40) },
+  closed: { from: ago(31 * 60), window: Infinity, runs: closedTasks.map((entry, index) => ended(`c${index}`, entry.id, 4, 1, 3, 0, 70 + index * 20)) },
 }[finishedMode];
 
 // capture.mjs sets this to leave the processors bar without a run's CPU reading while every memory reading stays,
@@ -222,23 +229,46 @@ window.setBoard = (next) => {
   tasks.push(...next.map((entry) => task(entry.key, entry.title ?? entry.key, entry.shortTitle ?? entry.key, entry.priority ?? 2, entry.status)));
   for (const send of boardListeners) send();
 };
+// finished.mjs counts the read subscriptions the panel holds; the host refuses more than 32 to one mount.
+const FRAME_MAX_SUBSCRIPTIONS = 32;
+window.readsOpen = 0;
+window.readsMost = 0;
+window.detailsAsked = [];
 const reads = {
   subscribe(name, args, receive) {
+    // A read with no arguments passes its listener second, as the host's does.
+    if (typeof args === "function") [args, receive] = [undefined, args];
+    if (window.readsOpen >= FRAME_MAX_SUBSCRIPTIONS) throw new Error("too many subscriptions");
+    window.readsOpen += 1;
+    window.readsMost = Math.max(window.readsMost, window.readsOpen);
+    let open = true;
+    const release = (stop) => () => {
+      if (!open) return;
+      open = false;
+      window.readsOpen -= 1;
+      stop?.();
+    };
     if (name === "computers.resources") {
-      watchers.add(args);
-      args(resources);
-      return () => watchers.delete(args);
+      const listener = args ?? receive;
+      watchers.add(listener);
+      listener(resources);
+      return release(() => watchers.delete(listener));
     } else if (name === "tasks.board") {
-      // focus.mjs swaps the board and the focus; the board answers again, as the app's does on a change.
-      const send = () => receive(board());
+      // focus.mjs swaps the board and the focus; the board answers again, as the app's does on a change. Asked for without
+      // its closed rows it leaves out the week's closed work; asked for whole it holds it.
+      const whole = args === undefined;
+      const send = () => receive(whole ? { ...board(), tasks: [...board().tasks, ...closedWeek] } : board());
       boardListeners.add(send);
       send();
-      return () => boardListeners.delete(send);
+      return release(() => boardListeners.delete(send));
     }
     // A task that is not there is a read that fails: the listener is never called.
-    else if (name === "tasks.detail") { if (args.id === closed.id) receive(closed); }
-    else throw new Error(`Unexpected read: ${name}`);
-    return () => {};
+    else if (name === "tasks.detail") {
+      window.detailsAsked.push(args.id);
+      if (args.id === closed.id) receive(closed);
+      else if (closedOlder.has(args.id)) receive(closedOlder.get(args.id));
+    } else throw new Error(`Unexpected read: ${name}`);
+    return release();
   },
 };
 // finished.mjs reads which commands the panel sent.
@@ -253,6 +283,7 @@ async function invoke(name) {
 
 // focus.mjs saves finished lists the way the server does.
 window.packFinished = (finished) => packFinished(finished).value;
+window.lineKey = LINE_KEY;
 
 // capture.mjs saves display settings here as the view menu would.
 window.queueStore = store;

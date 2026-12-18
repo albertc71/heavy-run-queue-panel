@@ -40,7 +40,8 @@ async function bundle(panelRoot) {
       const reads = {
         subscribe(name, args, receive) {
           if (name === "computers.resources") { resources.add(args); args(current()); return () => resources.delete(args); }
-          if (name === "tasks.board") receive({ tasks });
+          // The whole board is asked for with the listener second.
+          if (name === "tasks.board") (receive ?? args)({ tasks });
           return () => {};
         },
       };

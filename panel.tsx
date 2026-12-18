@@ -134,7 +134,7 @@ function RailTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
   const historyByRun = liveUsage?.history ?? {};
   const nowAt = liveUsage?.at ?? readAt;
 
-  const { activeKey, pinned, tipRef, blockHandlers } = useRunPopover({
+  const { activeKey, pinned, tipRef, blockHandlers, dismiss } = useRunPopover({
     rail: true,
     menuOpen,
     rootRef,
@@ -271,6 +271,7 @@ function RailTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
           showNames={display.showNames}
           activeKey={activeKey}
           blockHandlers={blockHandlers}
+          dismiss={dismiss}
           onShowAll={openLine}
           focus={focus}
         />

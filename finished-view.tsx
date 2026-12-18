@@ -52,22 +52,27 @@ function typicalPair(row: TaskRow): { peak: string; ask: string } {
 }
 
 /** The full list for a window over an hour: one row per task, newest first; a task opens to its newest runs, then to all. */
-function TaskRows({ runs, tasks, showNames, activeKey, blockHandlers, focus }: {
+function TaskRows({ runs, tasks, showNames, activeKey, blockHandlers, dismiss, focus }: {
   runs: Ended[];
   tasks: Map<string, TaskInfo>;
   showNames: boolean;
   activeKey: string | null;
   blockHandlers: ReturnType<typeof useRunPopover>["blockHandlers"];
+  dismiss: () => void;
   focus: Focus;
 }) {
   const rows = useMemo(() => finishedByTask(runs), [runs]);
   const [opened, setOpened] = useState<Opened>(new Map());
-  const toggle = (taskId: string) => setOpened((prior) => {
-    const next = new Map(prior);
-    if (next.has(taskId)) next.delete(taskId);
-    else next.set(taskId, "newest");
-    return next;
-  });
+  const toggle = (taskId: string) => {
+    // Closing a task removes its run rows, and details open on one of them with them.
+    if (opened.has(taskId) && activeKey?.startsWith("done:") && runs.some((run) => run.taskId === taskId && finishedKey(run) === activeKey)) dismiss();
+    setOpened((prior) => {
+      const next = new Map(prior);
+      if (next.has(taskId)) next.delete(taskId);
+      else next.set(taskId, "newest");
+      return next;
+    });
+  };
   const showAll = (taskId: string) => setOpened((prior) => new Map(prior).set(taskId, "all"));
   return (
     <div className="hrq-fin-rows is-tasks">
@@ -152,13 +157,14 @@ function TaskRows({ runs, tasks, showNames, activeKey, blockHandlers, focus }: {
  * the full list shows every one with its name and wait, or, for a window over an hour, one row per task that opens to its
  * runs. Rows open the same details as other runs, without any request to start sooner.
  */
-export function FinishedSection({ view, tasks, wide, showNames, activeKey, blockHandlers, onShowAll, focus = NO_FOCUS }: {
+export function FinishedSection({ view, tasks, wide, showNames, activeKey, blockHandlers, dismiss, onShowAll, focus = NO_FOCUS }: {
   view: FinishedView;
   tasks: Map<string, TaskInfo>;
   wide: boolean;
   showNames: boolean;
   activeKey: string | null;
   blockHandlers: ReturnType<typeof useRunPopover>["blockHandlers"];
+  dismiss: () => void;
   onShowAll?: () => void;
   focus?: Focus;
 }) {
@@ -178,7 +184,7 @@ export function FinishedSection({ view, tasks, wide, showNames, activeKey, block
         </p>
       )}
       {grouped ? (
-        <TaskRows runs={view.runs} tasks={tasks} showNames={showNames} activeKey={activeKey} blockHandlers={blockHandlers} focus={focus} />
+        <TaskRows runs={view.runs} tasks={tasks} showNames={showNames} activeKey={activeKey} blockHandlers={blockHandlers} dismiss={dismiss} focus={focus} />
       ) : (
         <div className="hrq-fin-rows">
           <div className="hrq-fin-head" aria-hidden="true">

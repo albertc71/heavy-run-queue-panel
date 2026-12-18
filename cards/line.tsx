@@ -152,7 +152,7 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
   // Without per-run readings the rows hold requests alone, in the wide layout whatever the chosen style.
   const compact = supported && display.runDisplay === "compact";
 
-  const { activeKey, pinned, tipRef, blockHandlers } = useRunPopover({
+  const { activeKey, pinned, tipRef, blockHandlers, dismiss } = useRunPopover({
     rail: false,
     rootRef,
     areaRef,
@@ -312,6 +312,7 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
           showNames={display.showNames}
           activeKey={activeKey}
           blockHandlers={blockHandlers}
+          dismiss={dismiss}
           focus={focus}
         />
       )}

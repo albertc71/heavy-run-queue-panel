@@ -18,7 +18,7 @@ import { GB, MIN, admit, demand, exited, iso, readAt, release, serverOn, text, w
 
 // Requirement: keep the ended runs of the window a surface shows from the journal read already made, with task, run time
 // (admit to exited), wait (joined to admit), memory ask and peak memory (release.peakBytes, else exited.peakBytes).
-// Showing them is optional and off by default. The window is 1 h until a surface picks another (HERQ-118).
+// Showing them is optional and off by default. The window is 1 h until a surface picks another.
 
 const HOUR = 60 * MIN;
 const finishedOf = (body, runs = [], window = HOUR) => withJournal(runs, body, readAt, window).finished;
