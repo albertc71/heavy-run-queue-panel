@@ -140,7 +140,7 @@ try {
   await rail.getByRole("region", { name: "Waiting requests" }).getByRole("button").first().click();
   await rail.getByRole("button", { name: "Ask to start QA-12 sooner" }).click();
   await rail.getByRole("radio", { name: /Skip the wait for this version only/ }).check();
-  await rail.locator(".hrq-risk").waitFor();
+  await rail.locator(".hrq-cost.over").waitFor();
   await capture(rail, "rail-ask");
   await page.keyboard.press("Escape");
 
@@ -165,7 +165,7 @@ try {
 
   await list.getByRole("button", { name: "Ask to start QA-12 sooner" }).click();
   await list.getByRole("radio", { name: /Skip the wait for this version only/ }).check();
-  await list.locator(".hrq-risk").waitFor();
+  await list.locator(".hrq-cost.over").waitFor();
   await capture(list, "ask-sooner");
 
   // Three waiting tasks fit the table's three rows, so the link leaves with the fourth.

@@ -1,5 +1,6 @@
 import { type Run, byTask } from "../line.ts";
 import type { TaskInfo } from "../use-line.ts";
+import { type ComputerResources, gbValue, round2 } from "../words.ts";
 
 export type Choice = "urgent" | "version" | "task";
 export type Target = { task: TaskInfo; waits: Run[]; signature: string };
@@ -44,4 +45,86 @@ export function requestText(target: Target, reviewed: string, choice: Choice | n
   const scope = choice === "version" ? "for this version only" : "until the task ends";
   return `If ${key} is still waiting with no exception, let all its heavy runs skip the queue ${scope}. ` +
     "I accept that my computer may slow down or run out of memory. ";
+}
+
+/**
+ * The waiting runs a choice would let skip the queue. Making a task urgent still waits for room, so it covers none.
+ * Both skip choices cover every waiting run: a run carries no version, so "this version only" cannot name a smaller set.
+ */
+export function coveredWaits(target: Target, choice: Choice | null): Run[] {
+  return choice === "version" || choice === "task" ? target.waits : [];
+}
+
+/** One bar of the cost box: shares of the bar's scale, which is the larger of use plus asks and the computer's size. */
+export type CostRow = {
+  label: "Memory" | "CPU";
+  /** "17.4 / 16 GB": use plus asks, then the computer's size. */
+  now: string;
+  /** "11.4 in use + 6 for QA-12" */
+  caption: string;
+  over: boolean;
+  /** Whether the reading of what is in use is known; without it only the asks are drawn. */
+  measured: boolean;
+  usedShare: number;
+  askedShare: number;
+  tickShare: number;
+};
+
+/**
+ * "over": a total is passed. "fits": both are within the computer, from readings of what is in use now.
+ * "unknown": no reading, so nothing says the runs fit.
+ */
+export type SkipCost = { rows: CostRow[]; verdict: "over" | "fits" | "unknown" };
+
+const trim1 = (n: number) => String(Math.round(Math.max(0, n) * 10) / 10);
+/** One decimal, rounded up when the sum is over the total, so a figure never prints as the total while the box says more. */
+const sum1 = (sum: number, total: number, over: boolean) =>
+  over && trim1(sum) === trim1(total) ? String(Math.ceil(sum * 10) / 10) : trim1(sum);
+
+function costRow(
+  label: CostRow["label"],
+  used: number | null,
+  asked: number,
+  total: number,
+  words: { total: string; use: string; key: string },
+): CostRow {
+  const sum = (used ?? 0) + asked;
+  const over = round2(sum) > round2(total);
+  const scale = Math.max(sum, total);
+  const figure = sum1(sum, total, over);
+  return {
+    label,
+    now: `${used === null ? `${figure}+` : figure} / ${words.total}`,
+    caption: used === null
+      ? `${words.use[0].toUpperCase()}${words.use.slice(1)} unavailable + ${trim1(asked)} for ${words.key}`
+      : `${trim1(used)} ${words.use} + ${trim1(asked)} for ${words.key}`,
+    over,
+    measured: used !== null,
+    usedShare: (used ?? 0) / scale,
+    askedShare: asked / scale,
+    tickShare: total / scale,
+  };
+}
+
+/**
+ * Memory and processors in use now plus the asks of the runs a choice covers, against this computer's size. Null when
+ * no run is covered, as for Make this task urgent, where nothing is said, or the computer's size is unknown, where only the general warning can be said.
+ */
+export function skipCost(computer: ComputerResources | null, covered: Run[], key: string): SkipCost | null {
+  if (!computer || !covered.length) return null;
+  const memoryAsked = covered.reduce((sum, run) => sum + run.demand.memoryBytes, 0);
+  const cpuAsked = covered.reduce((sum, run) => sum + run.demand.cpu, 0);
+  const memory = costRow(
+    "Memory",
+    computer.memoryUsedBytes === null ? null : gbValue(computer.memoryUsedBytes),
+    gbValue(memoryAsked),
+    gbValue(computer.memoryBytes),
+    { total: `${round2(gbValue(computer.memoryBytes))} GB`, use: "in use", key },
+  );
+  const cpu = costRow("CPU", computer.cpuUsed, cpuAsked, computer.cpu, {
+    total: String(round2(computer.cpu)), use: "busy", key,
+  });
+  const rows = [memory, cpu];
+  const verdict = rows.some((row) => row.over) ? "over" : rows.every((row) => row.measured) ? "fits" : "unknown";
+  return { rows, verdict };
 }
