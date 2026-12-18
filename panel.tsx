@@ -20,6 +20,7 @@ import {
   priorityOf,
   useComputerResources,
   useDisplaySettings,
+  useFinishedList,
   useFinishedView,
   useFocus,
   useLine,
@@ -133,7 +134,7 @@ function RailTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
   const historyByRun = liveUsage?.history ?? {};
   const nowAt = liveUsage?.at ?? readAt;
 
-  const { activeKey, pinned, tipRef, blockHandlers } = useRunPopover({
+  const { activeKey, pinned, tipRef, blockHandlers, dismiss } = useRunPopover({
     rail: true,
     menuOpen,
     rootRef,
@@ -270,6 +271,7 @@ function RailTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
           showNames={display.showNames}
           activeKey={activeKey}
           blockHandlers={blockHandlers}
+          dismiss={dismiss}
           onShowAll={openLine}
           focus={focus}
         />
@@ -297,11 +299,12 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
   const viewSetting = useViewSetting(store);
   const displaySettings = useDisplaySettings(store);
   const display = displaySettings.rail;
-  const finished = useFinishedView(line, display.showFinished, now);
+  const finishedList = useFinishedList(store, display.showFinished);
+  const finished = useFinishedView(finishedList, display.finishedWindow, now);
   // Only the rows the rail draws need their tasks; the rest are in the full list.
   const finishedShown = useMemo(() => finished ? shownFinished(finished, false) : undefined, [finished]);
   const tasks = useTasks(reads, runs, finishedShown);
-  useReadOnEnable(invoke, display.showFinished);
+  useReadOnEnable(invoke, display.showFinished ? display.finishedWindow : null);
   // Only the rail saves the last task shown, for the full list to edge.
   const { focus, toggleShowAll } = useFocus({ reads, store, view, runs, tasks, finishedRows: finishedShown ?? NO_FINISHED, saveLastViewed: true });
   const focusBox = focus.box && <FocusBoxView box={focus.box} onToggleShowAll={toggleShowAll} />;

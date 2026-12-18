@@ -2,7 +2,23 @@ import type { PanelComputerResources, PanelProps, PanelStore, PanelTaskBoard, Pa
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type FinishedView, finishedView } from "./finished.ts";
 import { type Focus, LAST_VIEWED_KEY, type LastViewed, focusOf, lastViewedUnder, parseLastViewed } from "./focus.ts";
-import { type Ended, LINE_KEY, type LiveUsage, SAMPLE_INTERVAL_MS, type Shown, USAGE_FRESH_MS, isFreshAt, parseLiveUsage, type Run, sections, shownReading } from "./line.ts";
+import {
+  type Ended,
+  FINISHED_KEY,
+  type Finished,
+  type FinishedWindowId,
+  LINE_KEY,
+  type LiveUsage,
+  SAMPLE_INTERVAL_MS,
+  type Shown,
+  USAGE_FRESH_MS,
+  isFreshAt,
+  parseLiveUsage,
+  type Run,
+  sections,
+  shownReading,
+  unpackFinished,
+} from "./line.ts";
 import {
   type ComputerResources,
   type ComputerSize,
@@ -25,7 +41,6 @@ export function useLine({ store, invoke }: Pick<PanelProps, "store" | "invoke">)
     let live = true;
     let prior: Shown | null = null;
     let savedRuns: string | undefined;
-    let savedFinished: string | undefined;
     const load = () => {
       void store.get(LINE_KEY).then((value) => {
         if (!live) return;
@@ -33,18 +48,14 @@ export function useLine({ store, invoke }: Pick<PanelProps, "store" | "invoke">)
         // A saved heartbeat can advance the reading time without changing any of the JSON run records.
         if (next && "runs" in next) {
           const serialized = JSON.stringify(next.runs);
-          const finished = JSON.stringify(next.finished);
           if (prior && "runs" in prior) {
-            if (serialized === savedRuns && finished === savedFinished && next.at === prior.at) return;
-            // Keeping the old objects keeps every memoized drawing of them, whichever of the two changed.
+            if (serialized === savedRuns && next.at === prior.at) return;
+            // Keeping the old objects keeps every memoized drawing of them.
             if (serialized === savedRuns) next.runs = prior.runs;
-            if (finished === savedFinished) next.finished = prior.finished;
           }
           savedRuns = serialized;
-          savedFinished = finished;
         } else {
           savedRuns = undefined;
-          savedFinished = undefined;
         }
         prior = next;
         setLine(next);
@@ -65,27 +76,62 @@ export function useLine({ store, invoke }: Pick<PanelProps, "store" | "invoke">)
 const NO_RUNS: Run[] = [];
 
 /**
- * The Finished section one surface draws, or null while its option is off or no run ended in the last hour. It follows
- * the minute clock, so a run leaves the section an hour after it left the line without another reading.
+ * The finished list the server saved under its own key, read only while a surface shows it. It is saved only when it
+ * changes, so a reading of the queue never reaches it, and a saved list equal to the one drawn keeps its object.
  */
-export function useFinishedView(line: Shown | null, on: boolean, now: number): FinishedView | null {
-  const finished = line && "runs" in line ? line.finished : undefined;
-  // The minute clock is the only thing that moves the hour, so the view is drawn again once a minute at most.
-  const minute = Math.floor(now / 60_000);
-  return useMemo(() => on ? finishedView(finished, minute * 60_000) : null, [on, finished, minute]);
+export function useFinishedList(store: PanelProps["store"], on: boolean): Finished | undefined {
+  const [list, setList] = useState<Finished | undefined>(undefined);
+  useEffect(() => {
+    if (!on) {
+      setList(undefined);
+      return;
+    }
+    let live = true;
+    let latest = 0;
+    let saved: string | undefined;
+    const load = () => {
+      const mine = ++latest;
+      void store.get(FINISHED_KEY).then((value) => {
+        if (!live || mine !== latest) return;
+        const next = unpackFinished(value);
+        const serialized = next && JSON.stringify(value);
+        if (serialized === saved) return;
+        saved = serialized;
+        setList(next);
+      }).catch(() => undefined);
+    };
+    load();
+    const stop = store.subscribe((key) => key === FINISHED_KEY && load());
+    return () => {
+      live = false;
+      stop();
+    };
+  }, [store, on]);
+  return on ? list : undefined;
 }
 
 /**
- * Asks the server for a reading when a surface turns the Finished option on, because server.ts reads the journal for it
- * only while an option is on and would otherwise wait out its check interval. Settings load after mount from their
- * defaults (off), so a surface mounted with the option saved on also asks once beside the line's own first read.
+ * The Finished section one surface draws, or null while its option is off or no run ended in its window. It follows
+ * the minute clock, so a run leaves the section when its window has passed without another reading.
  */
-export function useReadOnEnable(invoke: PanelProps["invoke"], on: boolean) {
-  const before = useRef(on);
+export function useFinishedView(finished: Finished | undefined, reach: FinishedWindowId, now: number): FinishedView | null {
+  // `now` is the host's minute clock, passed whole: rounding it down would list a run the server's own read, at the
+  // actual time, had already left out of the same window.
+  return useMemo(() => finishedView(finished, now, reach), [finished, reach, now]);
+}
+
+/**
+ * Asks the server for a reading when a surface turns the Finished option on or changes how far back it reaches,
+ * because server.ts collects the runs only for the windows surfaces show and would otherwise wait out its check
+ * interval. Settings load after mount from their defaults (off), so a surface mounted with the option saved on also
+ * asks once beside the line's own first read.
+ */
+export function useReadOnEnable(invoke: PanelProps["invoke"], reach: FinishedWindowId | null) {
+  const before = useRef(reach);
   useEffect(() => {
-    if (on && !before.current) void invoke("read", null).catch(() => undefined);
-    before.current = on;
-  }, [invoke, on]);
+    if (reach !== null && reach !== before.current) void invoke("read", null).catch(() => undefined);
+    before.current = reach;
+  }, [invoke, reach]);
 }
 
 export function useRunSections(line: Shown | null) {
@@ -102,7 +148,17 @@ const pick = ({ id, key, projectId, title, shortTitle, status, priority, place }
 const NO_TASKS = new Map<string, TaskInfo>();
 const NO_ENDED: Ended[] = [];
 
-/** Tasks wanted by the current runs and the finished runs shown, including closed ones. */
+/**
+ * The host allows 32 subscriptions to one panel mount, and the board, the computer and the focus take a few. A day of
+ * finished runs can name more closed tasks than that, so only this many closed tasks are looked up one by one, the newest
+ * runs' first; the rest stay "Closed task".
+ */
+export const CLOSED_LOOKUPS = 12;
+
+/**
+ * Tasks wanted by the current runs and the finished runs shown, including closed ones. The whole board, which holds the
+ * week's closed rows, is read so that most of them need no lookup of their own.
+ */
 export function useTasks(reads: PanelProps["reads"], runs: Run[], finished: Ended[] = NO_ENDED): Map<string, TaskInfo> {
   const [tasks, setTasks] = useState(NO_TASKS);
   const wanted = useMemo(
@@ -110,6 +166,11 @@ export function useTasks(reads: PanelProps["reads"], runs: Run[], finished: Ende
     [runs, finished],
   );
   const ids = useMemo(() => wanted ? wanted.split("\n") : [], [wanted]);
+  // Lower is newer: a task in the line first, then by the newest finished run, which `finished` lists first.
+  const rank = useRef(new Map<string, number>());
+  rank.current = new Map();
+  for (const run of runs) if (!rank.current.has(run.taskId)) rank.current.set(run.taskId, -1);
+  finished.forEach((run, index) => { if (!rank.current.has(run.taskId)) rank.current.set(run.taskId, index); });
   useEffect(() => {
     if (!ids.length) {
       setTasks(NO_TASKS);
@@ -126,17 +187,18 @@ export function useTasks(reads: PanelProps["reads"], runs: Run[], finished: Ende
         setTasks(new Map(found));
       }
     };
-    const stop = reads.subscribe("tasks.board", { closed: false }, (board: PanelTaskBoard) => {
+    const newestFirst = [...ids].sort((a, b) => (rank.current.get(a) ?? Infinity) - (rank.current.get(b) ?? Infinity));
+    const stop = reads.subscribe("tasks.board", (board: PanelTaskBoard) => {
       if (!live) return;
       const listed = new Map(board.tasks.map((task) => [task.id, task]));
-      for (const id of ids) {
+      for (const id of newestFirst) {
         const task = listed.get(id);
         if (task) {
           const detail = closed.get(id);
           closed.delete(id);
           detail?.stop?.();
           found.set(id, pick(task));
-        } else if (!closed.has(id)) {
+        } else if (!closed.has(id) && closed.size < CLOSED_LOOKUPS) {
           found.delete(id);
           const detail: { stop?: () => void } = {};
           closed.set(id, detail);

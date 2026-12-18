@@ -1,4 +1,4 @@
-import { type AdmitBasis, type Block, type Demand, type Ended, FINISHED_WINDOW_MS, type Finished, type Run, asBasis, asDemand, isTime } from "./line.ts";
+import { type AdmitBasis, type Block, type Demand, type Ended, type Finished, type Run, asBasis, asDemand, isTime } from "./line.ts";
 
 type Entry = {
   at: number;
@@ -20,8 +20,8 @@ const ISO_TIME = /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\.\d{3}Z$/
  * A damaged time still names its run, so an older block does not come back. A time that does not round-trip is damaged.
  * A line that names none of the current runs or their tasks changes only the line count and the newest time, so
  * when its time is plainly sound it is counted without being converted or kept. Any doubt takes the full path.
- * The Finished section needs the lines of runs that are no longer in the line, so while it is wanted every line takes
- * the full path; while it is not, nothing extra is read or converted.
+ * The Finished section needs the lines of runs that are no longer in the line, so while any surface wants it every
+ * line takes the full path, whatever the window; while none does, nothing extra is read or converted.
  */
 function parse(text: string, runs: Run[], finished: boolean): { entries: Entry[]; skipped: number; stableFrom?: number } {
   const entries: Entry[] = [];
@@ -150,11 +150,12 @@ type Draft = {
 };
 
 /**
- * Runs admitted and then released within the hour before `readAt`, newest first. A run cancelled while waiting never
- * ran, so it has no admit and is left out; so is one whose admit the journal tail no longer holds. A hold still in the
- * saved line is not finished, whatever the journal says.
+ * Runs admitted and then released within `window` milliseconds before `readAt` (Infinity: whenever the journal holds),
+ * newest first and each hold once. A run cancelled while waiting never ran, so it has no admit and is left out; so is
+ * one whose admit the journal tail no longer holds. A hold still in the saved line is not finished, whatever the
+ * journal says.
  */
-export function finishedRuns(lines: Entry[], current: Set<string>, readAt: number): Ended[] {
+export function finishedRuns(lines: Entry[], current: Set<string>, readAt: number, window: number): Ended[] {
   const drafts = new Map<string, Draft>();
   for (const line of lines) {
     if (!line.hold || !line.taskId) continue;
@@ -172,7 +173,7 @@ export function finishedRuns(lines: Entry[], current: Set<string>, readAt: numbe
       draft.exited = undefined;
     } else draft.released = { at: line.at, peakBytes: line.peakBytes };
   }
-  const from = readAt - FINISHED_WINDOW_MS;
+  const from = readAt - window;
   const ended: Ended[] = [];
   for (const [id, draft] of drafts) {
     const { released, admitted, exited } = draft;
@@ -194,19 +195,19 @@ export function finishedRuns(lines: Entry[], current: Set<string>, readAt: numbe
   return ended.sort((a, b) => b.left - a.left);
 }
 
-/** The finished runs still inside the hour at `at`; a saved list ages without another read. */
-export function withinHour(finished: Finished, at: number): Finished {
-  const runs = finished.runs.filter((run) => run.left >= at - FINISHED_WINDOW_MS);
+/** The finished runs still inside the list's window at `at`; a saved list ages without another read. */
+export function withinWindow(finished: Finished, at: number): Finished {
+  const runs = finished.runs.filter((run) => run.left >= at - finished.window);
   return runs.length === finished.runs.length ? finished : { ...finished, runs };
 }
 
 /**
  * Reuse is safe only from the newest event time and only if the scan found no ambiguous lines.
- * `finished` is true only while a surface shows the Finished section.
+ * `window` is set only while a surface shows the Finished section: the widest window any surface shows.
  */
-export function withJournal(runs: Run[], text: string, readAt: number, finished = false):
+export function withJournal(runs: Run[], text: string, readAt: number, window?: number):
 { runs: Run[]; lines: number; stableFrom?: number; finished?: Finished } {
-  const { entries: lines, skipped, stableFrom } = parse(text, runs, finished);
+  const { entries: lines, skipped, stableFrom } = parse(text, runs, window !== undefined);
   const last = new Map<string, Entry>();
   const exited = new Map<string, number>();
   // A hold's start is its newest admit with no lapse after it, so a run admitted again after a lapse shows its own
@@ -222,10 +223,13 @@ export function withJournal(runs: Run[], text: string, readAt: number, finished 
       else if (entry.event === "admit" || entry.event === "lapse") exited.delete(key);
     }
   }
-  const kept = finished && {
-    // Infinitary trims the journal itself, so its first record, not the file's size, says how far back the hour reaches.
-    from: lines.find((entry) => entry.event !== "invalid")?.at ?? readAt,
-    runs: finishedRuns(lines, new Set(runs.flatMap((run) => run.id ? [run.id] : [])), readAt),
+  const first = lines.find((entry) => entry.event !== "invalid")?.at;
+  const kept: Finished | undefined = window === undefined ? undefined : {
+    // Infinitary trims the journal itself, so its first record, not the file's size, says how far back the window reaches.
+    // With no usable record there is no start to name, and the read's own time would change the saved list on every read.
+    ...(first !== undefined ? { from: first } : {}),
+    window,
+    runs: finishedRuns(lines, new Set(runs.flatMap((run) => run.id ? [run.id] : [])), readAt, window),
   };
   return {
     lines: lines.length + skipped,

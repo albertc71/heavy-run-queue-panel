@@ -20,7 +20,7 @@ const bundle = await build({
     import { createRoot } from "react-dom/client";
     import Panel from "../../panel.tsx";
     import LineCard from "../../cards/line.tsx";
-    import { LINE_KEY } from "../../line.ts";
+    import { FINISHED_KEY, LINE_KEY, packFinished } from "../../line.ts";
     import { DISPLAY_KEYS, VIEW_KEY } from "../../words.ts";
     import frame from "./frame.css";
 
@@ -36,6 +36,11 @@ const bundle = await build({
     const lineWith = (waits) => ({ at: start, runs: [...running, ...Array.from({ length: waits }, (_, i) =>
       run("w" + i, tasks[2 + i % 4].id, "waiting", ...asks[i % 5]))] });
 
+    // Five runs that left within the hour, from a list the server kept for it.
+    const minutes = (n) => start - n * 60_000;
+    const finishedRuns = [0, 1, 2, 3, 4].map((i) => ({ id: "fin" + i + "-run", taskId: tasks[i].id, demand: { cpu: 2, memoryBytes: 4 * GB },
+      joined: minutes(40 + i * 5), admitted: minutes(38 + i * 5), stopped: minutes(35 + i * 5), left: minutes(35 + i * 5), peakBytes: 2 * GB }));
+
     const saved = new Map([[LINE_KEY, lineWith(5)]]);
     const listeners = new Set();
     const store = {
@@ -50,7 +55,8 @@ const bundle = await build({
     const reads = {
       subscribe(name, args, receive) {
         if (name === "computers.resources") { resources.add(args); args(current()); return () => resources.delete(args); }
-        if (name === "tasks.board") receive({ tasks });
+        // The whole board is asked for with the listener second.
+        if (name === "tasks.board") (receive ?? args)({ tasks });
         return () => {};
       },
     };
@@ -82,6 +88,25 @@ const bundle = await build({
       draw,
       close(id) { roots[id].root.unmount(); roots[id].section.remove(); delete roots[id]; },
       waits: (n) => store.set(LINE_KEY, lineWith(n)),
+      finished(on) {
+        return Promise.all([
+          store.set(FINISHED_KEY, packFinished({ from: minutes(90), window: 3_600_000, runs: finishedRuns }).value),
+          ...["rail", "list"].map((surface) => store.set(DISPLAY_KEYS[surface], on ? { showFinished: true, finishedWindow: "1h" } : {})),
+        ]);
+      },
+      // A line reading that differs only in its time, as a heartbeat sent every 15 seconds would; the server writes one only about once a minute.
+      beat: (n) => store.set(LINE_KEY, { ...lineWith(50), at: start + n * 15_000 }),
+      // Gives each Finished section a layer of its own, so Chromium's count says whether that section alone was painted.
+      isolateFinished(on) {
+        document.getElementById("finished-layers")?.remove();
+        if (!on) return;
+        const style = document.createElement("style");
+        style.id = "finished-layers";
+        style.textContent = ".hrq-fin { will-change: transform; }";
+        document.head.append(style);
+      },
+      // A change that must repaint a Finished section, to show the count can see one.
+      touch() { for (const time of document.querySelectorAll(".hrq-fin-time")) time.textContent += " "; },
       view: (view) => store.set(VIEW_KEY, { view, where: "both" }),
       display: (surface, setting) => store.set(DISPLAY_KEYS[surface], setting),
       read(patch) { reading = { ...reading, ...patch }; for (const receive of resources) receive(current()); },
@@ -344,6 +369,36 @@ try {
     await restore();
   }
   console.log("A rail and a full list just below the screen kept their layers.");
+
+  // Finished runs: a line reading that differs only in its time redraws nothing in the Finished sections. Each gets a layer
+  // of its own here, and Chromium's paint count for that layer is what is read; a change to its text must raise the count.
+  await restore();
+  await page.evaluate(() => Promise.all([lab.view("room"), lab.display("rail", {}), lab.display("list", {})]));
+  await page.evaluate(() => lab.waits(50));
+  await page.evaluate(() => lab.finished(true));
+  await page.evaluate(() => lab.isolateFinished(true));
+  await page.waitForFunction(() => ["rail", "list"].every((id) => document.querySelectorAll(`#${id} .hrq-fin .hrq-fin-row`).length >= 3));
+  await settle();
+  const finishedNames = (await panelLayers()).filter((name) => name.includes("hrq-fin"));
+  assert.equal(finishedNames.length, 2, `each surface's Finished section has its own layer: ${finishedNames}`);
+  /** The layers Chromium paints again while `action` runs. */
+  async function paintedDuring(action, arg) {
+    await settle();
+    step = { counts: new Map(layers.map((layer) => [layer.layerId, layer.paintCount])), seen: new Map() };
+    await page.evaluate(action, arg);
+    await settle();
+    const painted = [...step.seen.values()];
+    step = undefined;
+    return [...new Set(await Promise.all(painted.map(layerName)))].filter((name) => name.includes("hrq-fin")).sort();
+  }
+  for (let beat = 1; beat <= 3; beat++) {
+    assert.deepEqual(await paintedDuring((n) => lab.beat(n), beat), [], `queue reading ${beat} paints no Finished section`);
+  }
+  assert.deepEqual(await paintedDuring(() => lab.touch()), finishedNames, "a change inside the Finished sections does repaint them");
+  await page.evaluate(() => lab.isolateFinished(false));
+  await page.evaluate(() => lab.finished(false));
+  await restore();
+  console.log("Queue readings that differ only in their time repainted no Finished section; a change inside one did.");
 
   // Shrinking, hiding, losing the reading and closing drop the layers; each way back restores them.
   await restore();

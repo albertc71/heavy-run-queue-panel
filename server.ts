@@ -5,8 +5,8 @@ import { isUtf8 } from "node:buffer";
 import { open, readFile, stat } from "node:fs/promises";
 import { homedir, platform } from "node:os";
 import { join } from "node:path";
-import { withJournal, withinHour } from "./journal.ts";
-import { type Finished, LINE_KEY, type Reading, type Run, asRuns, keptReading } from "./line.ts";
+import { withJournal, withinWindow } from "./journal.ts";
+import { FINISHED_KEY, type Finished, LINE_KEY, type Reading, type Run, asRuns, finishedWindowMs, keptReading, packFinished } from "./line.ts";
 import { type HeldIdentity, asHeldIdentities, createUsageSampler, readingsSupported } from "./proc-usage.ts";
 import { DEFAULT_SECONDS, DISPLAY_KEYS, PACE_KEY, paceSeconds, parseSurfaceDisplay } from "./words.ts";
 
@@ -34,8 +34,16 @@ type History = {
   finished?: Finished;
   reused?: { clock: Clock; revision: number };
 };
-type Read = { reading: Reading; holds: Stamp; lineWords: string; history?: History; journalWords?: string };
-type Enrichment = { journal: BigIntStats; digest: string; clock: Clock; runs: Run[]; finished?: Finished; wantedFinished: boolean };
+type Read = {
+  reading: Reading;
+  holds: Stamp;
+  lineWords: string;
+  history?: History;
+  journalWords?: string;
+  /** Whether a surface showed Finished when the line was read; absent where the journal was never asked for. */
+  wanted?: boolean;
+};
+type Enrichment = { journal: BigIntStats; digest: string; clock: Clock; runs: Run[]; finished?: Finished; window?: number };
 
 let enrichment: Enrichment | undefined;
 let changed = 0;
@@ -102,13 +110,17 @@ async function tail(): Promise<{ journal: BigIntStats; bytes: Buffer; uncut: boo
   }
 }
 
-/** Whether any surface shows the Finished section. While none does, the journal is read and parsed exactly as without it. */
-async function finishedWanted(context: ServerContext): Promise<boolean> {
+/**
+ * The widest window any surface shows its Finished section for, in milliseconds (Infinity: all the journal holds), or
+ * undefined while none shows it. Then the journal is read and parsed exactly as without it.
+ */
+async function finishedWanted(context: ServerContext): Promise<number | undefined> {
   try {
     const [rail, list] = await Promise.all([context.db.get(DISPLAY_KEYS.rail), context.db.get(DISPLAY_KEYS.list)]);
-    return parseSurfaceDisplay(rail).showFinished || parseSurfaceDisplay(list).showFinished;
+    const shown = [parseSurfaceDisplay(rail), parseSurfaceDisplay(list)].filter((display) => display.showFinished);
+    return shown.length ? Math.max(...shown.map((display) => finishedWindowMs(display.finishedWindow))) : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -149,9 +161,11 @@ async function readLine(mine: number, context: ServerContext): Promise<Read> {
   }
   const base: Read = { reading: { at, runs }, holds, lineWords: "heavy-run line read" };
   // Asked after the line is read, so the line's own read still starts at once.
-  const wantFinished = await finishedWanted(context);
+  const window = await finishedWanted(context);
+  const wanted = window !== undefined;
+  base.wanted = wanted;
   // Runs that ended are in the journal, not in the line, so the Finished section reads it even while the line is empty.
-  if (!runs.length && !wantFinished) {
+  if (!runs.length && !wanted) {
     invalidate();
     return base;
   }
@@ -166,22 +180,22 @@ async function readLine(mine: number, context: ServerContext): Promise<Read> {
     // Even nanosecond stamps may be identical across two writes in the same filesystem tick.
     const digest = eligible ? hash("sha256", bytes) : undefined;
     const kept = enrichment;
-    if (kept && digest === kept.digest && kept.wantedFinished === wantFinished && sameStamp(kept.journal, journal)
+    if (kept && digest === kept.digest && kept.window === window && sameStamp(kept.journal, journal)
       && sameHolds(runs, kept.runs) && continuous(kept.clock, time)) {
       if (mine === ticket) enrichment = { ...kept, clock: time };
-      // Nothing was written, but an hour has gone on: runs that left more than an hour ago drop out of the saved list.
-      const finished = kept.finished && withinHour(kept.finished, at);
+      // Nothing was written, but time has gone on: runs that left before the window drop out of the saved list.
+      const finished = kept.finished && withinWindow(kept.finished, at);
       return {
         ...base, journalWords: "heavy-run journal read",
         history: { journal, runs: kept.runs, ...(finished ? { finished } : {}), reused: { clock: time, revision } },
       };
     }
     invalidate();
-    const detailed = withJournal(runs, bytes.toString("utf8"), at, wantFinished);
+    const detailed = withJournal(runs, bytes.toString("utf8"), at, window);
     if (mine === ticket && digest && isUtf8(bytes) && detailed.lines
       && detailed.stableFrom !== undefined && detailed.stableFrom <= at && continuous(time, clock())) {
       enrichment = {
-        journal, digest, clock: time, runs: detailed.runs, wantedFinished: wantFinished,
+        journal, digest, clock: time, runs: detailed.runs, window,
         ...(detailed.finished ? { finished: detailed.finished } : {}),
       };
     }
@@ -207,6 +221,32 @@ function say(context: ServerContext, previous: string, words: string): string {
   return words;
 }
 
+/** The finished list as last saved (JSON), null once removed, undefined until this server has saved or removed it. */
+let savedFinished: string | null | undefined;
+
+/**
+ * The finished list has a key of its own, written only when its saved form differs from the last one written: a queue
+ * change or journal append that ends no run, and does not age one out, writes nothing. The key is removed whenever there
+ * is no list to vouch for, as the line reading carries none then: while no surface shows Finished, and while the journal
+ * or holds file cannot be read, so a list is never shown beside a queue that was read without it.
+ */
+async function saveFinished(context: ServerContext, outcome: Read): Promise<void> {
+  const finished = outcome.wanted === false ? undefined : outcome.history?.finished;
+  if (!finished) {
+    // After a restart a list saved by the last run may still be there, so look once before removing.
+    if (savedFinished !== null && (savedFinished !== undefined || (await context.db.get(FINISHED_KEY)) !== undefined)) {
+      await context.db.delete(FINISHED_KEY);
+    }
+    savedFinished = null;
+    return;
+  }
+  const { value } = packFinished(finished);
+  const json = JSON.stringify(value);
+  if (json === savedFinished) return;
+  await context.db.set(FINISHED_KEY, value);
+  savedFinished = json;
+}
+
 /** `moved` is called when the read is thrown away because holds.json is no longer the file it read. */
 function publish(context: ServerContext, mine: number, outcome: Read, moved?: () => void): Promise<Reading | undefined> {
   // Checking tickets alone cannot order asynchronous writes already sent to the store.
@@ -224,13 +264,12 @@ function publish(context: ServerContext, mine: number, outcome: Read, moved?: ()
     if (history) {
       const { reused } = history;
       if (sameStamp(history.journal, journal) && (!reused || (reused.revision === changed && continuous(reused.clock, clock())))) {
-        reading = { at: reading.at, runs: history.runs, ...(history.finished ? { finished: history.finished } : {}) };
+        reading = { at: reading.at, runs: history.runs };
       } else {
-        // A journal append must not prevent a new holds snapshot or the saved-reading heartbeat.
+        // A journal append must not prevent a new holds snapshot or the saved-reading heartbeat. A run that left the
+        // line stays finished whatever is appended after this read, so the finished list is saved either way.
         if (mine === ticket) enrichment = undefined;
         journalWords = "heavy-run journal changed during the read";
-        // A run that left the line stays finished whatever is appended after this read.
-        if (history.finished) reading = { ...reading, finished: history.finished };
       }
     }
     latestPublished = mine;
@@ -239,6 +278,7 @@ function publish(context: ServerContext, mine: number, outcome: Read, moved?: ()
       if (journalWords) lastJournalWords = say(context, lastJournalWords, journalWords);
       await context.db.set(LINE_KEY, reading);
     }
+    await saveFinished(context, outcome);
     publishedAt = performance.now();
     return reading;
   });

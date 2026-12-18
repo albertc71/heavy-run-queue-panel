@@ -28,6 +28,11 @@ details to prepare a request to start its task sooner, or open the full list for
 </p>
 
 <p align="center">
+  <img src="docs/rail-reach-menu.webp" alt="The rail's menu with Finished runs on and How far back set to 24 h; the rail's Finished section reads 53 · last 24 hours and still draws its newest three" width="320">
+  <img src="docs/list-reach.webp" alt="The full list's Finished section over 24 hours: one row per task with its last ended time, runs, longest wait and typical peak against ask, and the newest runs of one task open under it" width="800">
+</p>
+
+<p align="center">
   <img src="docs/rail-focus.webp" alt="The rail while a project is focused: a box above Running reads Focused on QA, 4 of 8 runs, other projects' runs are faint and grey, and the task on screen has an accent bar" width="320">
   <img src="docs/list-focus.webp" alt="The full list with the same focus: the box, faint grey runs of other projects, and the accent bar on the shown task's waiting and finished rows" width="800">
 </p>
@@ -55,7 +60,7 @@ folder and `LICENSE` into a folder named `heavy-run-queue` in your personal pane
 Read `server.ts` and `proc-usage.ts` before installing or asking Infinitary to build it. A personal panel runs as
 your own code without Infinitary checking it. This panel reads `load/holds.json` and, while a run is saved or Finished runs is on, up to the last 1 MiB of
 `load/journal.jsonl` from Infinitary's data folder. On Linux, while a visible surface has active runs, it reads local `/proc` process status and memory counters every two seconds for matched running process groups (never command arguments or environments, and never written to disk; what it keeps in memory is dropped 20 seconds after no surface asks). It also reads this computer's resources and
-open or closed task details from the app, and, only while a project is focused, the board's project keys. It keeps its latest line reading, check interval, view, placement, per-surface display options and the last task you viewed, with the project that was focused then. It does not send a message by itself.
+open or closed task details from the app, and, only while a project is focused, the board's project keys. It keeps its latest line reading, check interval, view, placement, per-surface display options, the finished list while a surface shows Finished runs, and the last task you viewed, with the project that was focused then. It does not send a message by itself.
 
 The panel stays hidden if its first reading is empty. Once it has shown runs, it shows the
 empty state for two minutes before hiding. If work is active or waiting and the panel does not
@@ -113,13 +118,26 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
   processors or memory, a note under the Room map bars names the runs that skipped. Runs started on capacity or
   on an idle computer show nothing, and the legend is unchanged.
 - **Finished runs.** Off by default; turn on **Finished runs** in **How runs are shown** or **Customize**
-  for a surface. A **Finished** section then follows Waiting in every view, listing runs that ended in the last hour
+  for a surface. A **Finished** section then follows Waiting in every view, listing runs that ended recently
   with their run time, wait time and peak memory against what they asked for, and the median peak
-  as a share of the ask. The rail shows the newest three and **Show all N finished runs** opens the full list, which
-  shows every run, task names, waits and the longest wait. A run's details open like any other row's, with **Open
-  task** and never **Ask to start sooner**. The history comes from the same 1 MiB read of the journal; when the journal
-  covers less than an hour the heading says **since** a time instead of **last hour**, and runs whose start was cut off are left out. A run that never
-  started is not listed. With the option off, the panel does not read the journal for this, so nothing extra is parsed.
+  as a share of the ask. While the switch is on, **How far back** appears under it with **1 h**, **6 h**, **12 h**,
+  **24 h** and **All kept** (everything the journal still holds). It is 1 h until you choose, is set for each
+  surface, and **Apply to both** and **Reset** carry it with the switch. The rail shows the newest three and
+  **Show all N finished runs** opens the full list. With 1 h the full list shows every run, with task names, waits and
+  the longest wait. With a longer window it shows one row per task, the task that ended a run most recently first,
+  with **Last ended**, **Runs**, **Longest wait** and the typical (median) peak against the typical ask; pressing a
+  task opens its newest five runs and **Show all N runs of KEY** opens the rest. A run's details open like any other row's, with **Open
+  task** and never **Ask to start sooner**. The heading says **last N hours**, or **since** a time (with the weekday
+  when it is not today) when the saved list starts inside the window: **All kept** always says since, and a list the
+  server had to trim says since instead of claiming more. A list the server has only just begun keeping for a wider
+  window shows the shorter window it has collected (**last 6 hours** while it waits to hold 24) until it catches up.
+  Infinitary trims its journal itself, so how far back it reaches depends on how busy the queue has been. The sentences
+  under the heading cover the whole window, not only the rows drawn. A run that never started is not listed, and
+  neither is one whose start was cut off. The server keeps the runs within the widest window any surface shows and each
+  surface lists its own part. The list has a key of its own in the panel's store (`finished:1`, about 50 bytes a run, kept
+  under 200,000 bytes by dropping the oldest runs, which the heading then says), written only when it changes and
+  removed while no surface shows Finished. With the option off, the panel does not read the journal for this, so
+  nothing extra is parsed.
 - **Follows the focused project and the task on screen.** While a project is focused in the app, a box above
   **Running** reads **Focused on KEY · N of M runs**, counting runs of that project against every run in the line.
   Runs of other projects turn faint and grey in every view (the Room map bars, Now / ask, Waiting, Tiles, Timeline,

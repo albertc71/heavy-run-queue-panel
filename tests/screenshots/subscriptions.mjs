@@ -16,6 +16,8 @@ const bundle = await build({
     let board = [];
     const reads = {
       subscribe(name, args, receive) {
+        // The whole board is asked for with the listener second.
+        if (typeof args === "function") [args, receive] = [{}, args];
         const read = { name, id: args.id, receive };
         active.add(read);
         if (name === "tasks.board") receive({ tasks: board });

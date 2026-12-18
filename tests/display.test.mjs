@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { FINISHED_WINDOW_OPTIONS } from "../line.ts";
 import {
   DEFAULT_DISPLAY_SETTINGS,
   DEFAULT_SURFACE_DISPLAY,
@@ -14,10 +15,12 @@ import {
 } from "../words.ts";
 
 // Asked for: the rail and the full list each choose their own display style, total, Now / ask table and
-// what else they show, with meters and the whole-computer total as defaults.
+// what else they show, with meters and the whole-computer total as defaults. Each also chooses how far back its
+// Finished runs reach, 1 h until changed.
 
 function allSurfaceConfigs() {
   const configs = [];
+  const windows = FINISHED_WINDOW_OPTIONS.map((option) => option.id);
   for (const runDisplay of RUN_DISPLAY_OPTIONS.map((o) => o.id)) {
     for (const totalScope of TOTAL_SCOPE_OPTIONS.map((o) => o.id)) {
       for (const showNowAsk of [true, false]) {
@@ -26,7 +29,9 @@ function allSurfaceConfigs() {
             for (const showFinished of [true, false]) {
               for (const showNames of [true, false]) {
                 for (const showGuide of [true, false]) {
-                  configs.push({ runDisplay, totalScope, showNowAsk, showWaiting, showEnded, showFinished, showNames, showGuide });
+                  // Each configuration takes one window; across the pairs below every window meets every other, without multiplying them by five.
+                  const finishedWindow = windows[configs.length % windows.length];
+                  configs.push({ runDisplay, totalScope, showNowAsk, showWaiting, showEnded, showFinished, finishedWindow, showNames, showGuide });
                 }
               }
             }
@@ -73,6 +78,7 @@ test("defaults use meters, whole-computer total, and every visibility toggle on 
     showWaiting: true,
     showEnded: true,
     showFinished: false,
+    finishedWindow: "1h",
     showNames: true,
     showGuide: true,
   });
@@ -80,10 +86,14 @@ test("defaults use meters, whole-computer total, and every visibility toggle on 
   assert.equal(isDefaultSurfaceDisplay(DEFAULT_SURFACE_DISPLAY), true);
   assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, showNowAsk: false }), false);
   assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, showFinished: true }), false);
+  assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, finishedWindow: "6h" }), false);
+  assert.deepEqual(FINISHED_WINDOW_OPTIONS.map((option) => option.label), ["1 h", "6 h", "12 h", "24 h", "All kept"]);
 });
 
-// Bounded check over every pair of rail and full-list settings (576 x 576 = 331,776 pairs), each saved through the
-// write path both menus use, from two frames whose writes interleave on a store that answers late.
+// Bounded check over every pair of the 576 configurations on the rail and the full list (331,776 pairs), each saved
+// through the write path both menus use, from two frames whose writes interleave on a store that answers late. Each
+// configuration carries one of the five reach windows, so all 25 window pairs occur across the pairs, but any one
+// configuration is checked with its own window only.
 test("bounded check: saving one surface never changes the other, whatever both hold", async () => {
   const all = allSurfaceConfigs();
   assert.equal(all.length, 576);
@@ -126,6 +136,15 @@ test("quick presses on one surface all land, even before the first save's notifi
   const both = await loadDisplaySettings(store);
   assert.deepEqual(both.rail, both.list);
   assert.equal(both.rail.showGuide, false);
+
+  // How far back is one of those options: it stays on its surface until Apply to both, and Reset puts it back to 1 h.
+  await saveSurfaceDisplay(store, "list", { showFinished: true, finishedWindow: "24h" });
+  assert.equal((await loadDisplaySettings(store)).rail.finishedWindow, "1h");
+  await copySurfaceDisplay(store, "list", "rail");
+  assert.equal((await loadDisplaySettings(store)).rail.finishedWindow, "24h");
+  await saveSurfaceDisplay(store, "rail", { ...DEFAULT_SURFACE_DISPLAY });
+  assert.deepEqual((await loadDisplaySettings(store)).rail, DEFAULT_SURFACE_DISPLAY);
+  assert.equal((await loadDisplaySettings(store)).list.finishedWindow, "24h");
 });
 
 test("invalid or partial display settings fall back per field to defaults", async () => {
@@ -143,6 +162,7 @@ test("invalid or partial display settings fall back per field to defaults", asyn
       showWaiting: "yes",
       showEnded: 0,
       showFinished: "on",
+      finishedWindow: "a week",
       showNames: false,
       showGuide: null,
     }),
@@ -153,9 +173,13 @@ test("invalid or partial display settings fall back per field to defaults", asyn
       showWaiting: true,
       showEnded: true,
       showFinished: false,
+      finishedWindow: "1h",
       showNames: false,
       showGuide: true,
     },
   );
   assert.equal(parseSurfaceDisplay({ showFinished: true }).showFinished, true);
+  for (const id of ["1h", "6h", "12h", "24h", "all"]) assert.equal(parseSurfaceDisplay({ finishedWindow: id }).finishedWindow, id);
+  // A saved value that is not one of the five choices reads as 1 h, including ones another version might write.
+  for (const odd of ["3d", "", 6, null, ["6h"]]) assert.equal(parseSurfaceDisplay({ finishedWindow: odd }).finishedWindow, "1h");
 });

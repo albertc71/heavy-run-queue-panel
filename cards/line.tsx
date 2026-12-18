@@ -15,6 +15,7 @@ import {
   type TaskInfo,
   useComputerResources,
   useDisplaySettings,
+  useFinishedList,
   useFinishedView,
   useFocus,
   useLine,
@@ -151,7 +152,7 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
   // Without per-run readings the rows hold requests alone, in the wide layout whatever the chosen style.
   const compact = supported && display.runDisplay === "compact";
 
-  const { activeKey, pinned, tipRef, blockHandlers } = useRunPopover({
+  const { activeKey, pinned, tipRef, blockHandlers, dismiss } = useRunPopover({
     rail: false,
     rootRef,
     areaRef,
@@ -311,6 +312,7 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
           showNames={display.showNames}
           activeKey={activeKey}
           blockHandlers={blockHandlers}
+          dismiss={dismiss}
           focus={focus}
         />
       )}
@@ -337,9 +339,10 @@ export default function LineCard({ store, invoke, reads, point, view }: PanelPro
   const viewSetting = useViewSetting(store);
   const displaySettings = useDisplaySettings(store);
   const display = displaySettings.list;
-  const finished = useFinishedView(line, display.showFinished, now);
+  const finishedList = useFinishedList(store, display.showFinished);
+  const finished = useFinishedView(finishedList, display.finishedWindow, now);
   const tasks = useTasks(reads, runs, finished?.runs);
-  useReadOnEnable(invoke, display.showFinished);
+  useReadOnEnable(invoke, display.showFinished ? display.finishedWindow : null);
   const { focus, toggleShowAll } = useFocus({ reads, store, view, runs, tasks, finishedRows: finished?.runs ?? NO_FINISHED, saveLastViewed: false });
   const focusBox = focus.box && <FocusBoxView box={focus.box} onToggleShowAll={toggleShowAll} />;
   const mode = activeViewFor(viewSetting, "list");

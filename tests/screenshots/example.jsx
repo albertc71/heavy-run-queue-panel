@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { useState } from "react";
 import Panel from "../../panel.tsx";
 import LineCard from "../../cards/line.tsx";
-import { LINE_KEY } from "../../line.ts";
+import { FINISHED_KEY, LINE_KEY, packFinished } from "../../line.ts";
 import manifest from "../../manifest.json";
 import styles from "./frame.css";
 
@@ -47,6 +47,12 @@ if (focusDemo) {
 }
 const swap = focusDemo ? { "DOC-2": "QA-9", "API-8": "QA-15" } : {};
 const closed = task("UI-5", "Compare the layouts", "Layout check", 2, "done");
+// finished.mjs "closed" mode: 40 closed tasks each with one finished run, the newest ten closed within the week (the whole
+// board lists them) and the rest longer ago (only a lookup of their own finds them).
+const closedMode = window.finishedRuns === "closed";
+const closedTasks = closedMode ? Array.from({ length: 40 }, (_, index) => task(`CL-${index + 1}`, `Closed work ${index + 1}`, `Closed ${index + 1}`, 2, "done")) : [];
+const closedWeek = closedTasks.slice(0, 10);
+const closedOlder = new Map(closedTasks.slice(10).map((entry) => [entry.id, entry]));
 // capture.mjs sets this to check meter lengths beside running asks that print to different lengths.
 const uneven = window.unevenAsks;
 // capture.mjs sets this to check that a running run of a task that also waits still offers no request.
@@ -55,8 +61,10 @@ const mixed = window.runningBesideWait;
 // and with a total that is not a whole number of GB, which prints the longest headings.
 const memoryUsedGb = window.memoryUsedGb ?? 11.4;
 const missingReading = window.missingReading;
-// finished.mjs sets this to show the last hour's ended runs while the option is on: "all" (a journal that reaches back past
-// the hour), "cut" (a journal whose first record is 25 minutes ago), "old" (none within the hour), "few" (two runs without a peak or a wait).
+// finished.mjs sets this to say what the server saved for Finished: "all" (a journal that reaches back past the hour, 23
+// runs within it), "cut" (a journal whose first record is 25 minutes ago), "old" (none within the hour), "few" (two runs
+// without a peak or a wait), "reach" (the 23 and 34 older ones over 30 hours, from a journal that starts 31 hours ago and
+// is kept whole), or "trimmed" (the same, trimmed to the newest 40 runs of 24 hours, which vouch from the oldest of them).
 const finishedMode = window.finishedRuns;
 const ended = (id, taskId, gb, peak, ran, waited, left) => ({
   id, taskId: swap[taskId] ?? taskId, demand: demand(2, gb), joined: ago(left + ran + waited), admitted: ago(left + ran), stopped: ago(left),
@@ -78,16 +86,32 @@ const fewRuns = [
   { ...ended("g1", "UI-5", 3, 0, 4, 0, 2), peakBytes: undefined },
   { ...ended("g2", "WEB-3", 4, 0, 2, 0, 5), peakBytes: undefined },
 ];
-const finished = finishedMode === "few" ? { from: ago(90), runs: fewRuns } : finishedMode === "all" ? { from: ago(90), runs: endedRuns }
-  : finishedMode === "cut" ? { from: ago(25), runs: endedRuns.filter((run) => run.left > ago(25)) }
-    : finishedMode === "old" ? { from: ago(90), runs: endedRuns.map((run) => ({ ...run, left: ago(75) })) } : undefined;
+// Runs older than the hour: the same tasks again and again, each ending a few at a time, and four past a day.
+const olderRuns = Array.from({ length: 34 }, (_, index) => {
+  const gap = index < 30 ? 70 + index * 46 : 25 * 60 + (index - 30) * 90;
+  const task = ["APP-7", "QA-12", "WEB-3", "DOC-2", "API-8", "OPS-4"][(index * 5 + (index >> 2)) % 6];
+  const ask = [4, 6, 3, 2, 8][index % 5];
+  return ended(`o${index}`, task, ask, ask * (0.15 + ((index * 37) % 80) / 100), 3 + (index % 9) * 2, index % 3 === 0 ? 0 : (index * 7) % 25, gap);
+});
+const fullRecord = [...endedRuns, ...olderRuns];
+const recorded = {
+  all: { from: ago(90), window: 60 * 60_000, runs: endedRuns },
+  cut: { from: ago(25), window: 60 * 60_000, runs: endedRuns.filter((run) => run.left > ago(25)) },
+  old: { from: ago(90), window: 60 * 60_000, runs: endedRuns.map((run) => ({ ...run, left: ago(75) })) },
+  few: { from: ago(90), window: 60 * 60_000, runs: fewRuns },
+  fewlong: { from: ago(31 * 60), window: 24 * 60 * 60_000, runs: fewRuns },
+  reach: { from: ago(31 * 60), window: Infinity, runs: fullRecord },
+  trimmed: { from: fullRecord[39].left, window: Infinity, runs: fullRecord.slice(0, 40) },
+  // A list kept for 24 hours whose second run left an hour and 30 seconds before the clock, which has seconds on it.
+  edge: { from: ago(31 * 60), window: 24 * 60 * 60_000, runs: [ended("e1", "WEB-3", 4, 0.9, 3, 0, 30), ended("e2", "APP-7", 4, 0.9, 3, 0, 60.5)] },
+  closed: { from: ago(31 * 60), window: Infinity, runs: closedTasks.map((entry, index) => ended(`c${index}`, entry.id, 4, 1, 3, 0, 70 + index * 20)) },
+}[finishedMode];
 
 // capture.mjs sets this to leave the processors bar without a run's CPU reading while every memory reading stays,
 // and sets idleFraction (null for no reading) to move the computer's CPU in use, which the header and other apps take.
 const missingCpu = window.missingCpu;
 const line = {
   at: Date.now(),
-  ...(finished ? { finished } : {}),
   runs: uneven ? [
     { id: "a", taskId: "APP-7", state: "running", joined: ago(9), admitted: ago(8), demand: demand(5, 12) },
     { id: "b", taskId: "DOC-2", state: "running", joined: ago(7), admitted: ago(6), demand: demand(4, 2.44) },
@@ -179,7 +203,7 @@ if (missingCpu) liveUsage.runs.a = { ...liveUsage.runs.a, cpu: null, windowMs: n
 
 // focus.mjs counts the writes two surfaces on one store make.
 window.storeWrites = [];
-const saved = new Map([[LINE_KEY, line]]);
+const saved = new Map([[LINE_KEY, line], ...(recorded ? [[FINISHED_KEY, packFinished(recorded).value]] : [])]);
 const listeners = new Set();
 const store = {
   async get(key) { return saved.get(key); },
@@ -208,23 +232,46 @@ window.setBoard = (next) => {
   tasks.push(...next.map((entry) => task(entry.key, entry.title ?? entry.key, entry.shortTitle ?? entry.key, entry.priority ?? 2, entry.status)));
   for (const send of boardListeners) send();
 };
+// finished.mjs counts the read subscriptions the panel holds; the host refuses more than 32 to one mount.
+const FRAME_MAX_SUBSCRIPTIONS = 32;
+window.readsOpen = 0;
+window.readsMost = 0;
+window.detailsAsked = [];
 const reads = {
   subscribe(name, args, receive) {
+    // A read with no arguments passes its listener second, as the host's does.
+    if (typeof args === "function") [args, receive] = [undefined, args];
+    if (window.readsOpen >= FRAME_MAX_SUBSCRIPTIONS) throw new Error("too many subscriptions");
+    window.readsOpen += 1;
+    window.readsMost = Math.max(window.readsMost, window.readsOpen);
+    let open = true;
+    const release = (stop) => () => {
+      if (!open) return;
+      open = false;
+      window.readsOpen -= 1;
+      stop?.();
+    };
     if (name === "computers.resources") {
-      watchers.add(args);
-      args(resources);
-      return () => watchers.delete(args);
+      const listener = args ?? receive;
+      watchers.add(listener);
+      listener(resources);
+      return release(() => watchers.delete(listener));
     } else if (name === "tasks.board") {
-      // focus.mjs swaps the board and the focus; the board answers again, as the app's does on a change.
-      const send = () => receive(board());
+      // focus.mjs swaps the board and the focus; the board answers again, as the app's does on a change. Asked for without
+      // its closed rows it leaves out the week's closed work; asked for whole it holds it.
+      const whole = args === undefined;
+      const send = () => receive(whole ? { ...board(), tasks: [...board().tasks, ...closedWeek] } : board());
       boardListeners.add(send);
       send();
-      return () => boardListeners.delete(send);
+      return release(() => boardListeners.delete(send));
     }
     // A task that is not there is a read that fails: the listener is never called.
-    else if (name === "tasks.detail") { if (args.id === closed.id) receive(closed); }
-    else throw new Error(`Unexpected read: ${name}`);
-    return () => {};
+    else if (name === "tasks.detail") {
+      window.detailsAsked.push(args.id);
+      if (args.id === closed.id) receive(closed);
+      else if (closedOlder.has(args.id)) receive(closedOlder.get(args.id));
+    } else throw new Error(`Unexpected read: ${name}`);
+    return release();
   },
 };
 // finished.mjs reads which commands the panel sent.
@@ -236,6 +283,10 @@ async function invoke(name) {
   if (name === "supported") return true;
   throw new Error(`Unexpected command: ${name}`);
 }
+
+// focus.mjs saves finished lists the way the server does.
+window.packFinished = (finished) => packFinished(finished).value;
+window.lineKey = LINE_KEY;
 
 // capture.mjs saves display settings here as the view menu would.
 window.queueStore = store;
