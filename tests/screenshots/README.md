@@ -53,3 +53,10 @@ Run `node keyboard.mjs` from this directory to check keyboard focus in the same 
 the full list, it focuses the last waiting row of the Room map, presses Enter, then Tab to **Open task**, and lets that
 run start with the same ID. **Open task** must stay the same focused button, press Enter must open the task, and the
 started run must offer no request.
+
+Run `node long-keys.mjs` from this directory to check long task keys in the same offline Chromium. On the rail at 300, 320 and
+440 px, in Timeline and in Tiles, it draws urgent waiting runs, a Normal one and a running urgent one, with keys from
+`WEB-3` to `PLATFORM-98765`. It fails when a key, its whole priority mark or a tile's elapsed time lies outside the label
+or tile that clips it, when a mark overlaps its key, when a Timeline lane is under 80 px wide or the lanes differ in
+extent, when the page or the rail scrolls sideways, when an urgent mark takes a different width from a Normal one, or when a
+run's own button does not name its priority.

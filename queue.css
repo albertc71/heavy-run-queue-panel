@@ -308,8 +308,12 @@
 }
 
 .hrq-tiles { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
+/* A tile grows before its key, mark or time is cut off, so it is at least as wide as its top row. The floors keep a tile
+   with a short key as wide as its CPU and RAM line or meters need. They sit on the rows that never carry the
+   key, because a grid item with its own minimum width no longer widens its tile to fit its content. */
 .hrq-tile {
-  min-width: 112px;
+  --floor: 94px;
+  min-width: min-content;
   height: 62px;
   padding: 6px 8px;
   border: 0;
@@ -324,24 +328,32 @@
   overflow: hidden;
   color: var(--fg-2);
 }
-.hrq-tile.has-use { min-width: min(148px, 100%); height: auto; min-height: 68px; grid-template-rows: auto auto auto; align-content: start; gap: 3px; }
-.is-rail .hrq-tile { min-width: 96px; height: 46px; padding: 5px 7px; }
-.is-rail .hrq-tile.has-use { min-width: min(132px, 100%); height: auto; min-height: 58px; }
+.hrq-tile-bot, .hrq-tile-use { min-width: var(--floor); }
+.hrq-tile.has-use { --floor: 130px; height: auto; min-height: 68px; grid-template-rows: auto auto auto; align-content: start; gap: 3px; }
+.is-rail .hrq-tile { --floor: 80px; height: 46px; padding: 5px 7px; }
+.is-rail .hrq-tile.has-use { --floor: 116px; height: auto; min-height: 58px; }
 .hrq-tile.run { background: var(--accent-dim); border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); }
 .hrq-tile.wait { border: 1px dashed var(--fg-3); }
-.hrq-tile-top, .hrq-tile-bot { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.hrq-tile-top, .hrq-tile-bot, .hrq-tile-id { display: flex; align-items: center; gap: 5px; }
+.hrq-tile-id { flex: none; }
 .hrq-tile-top .hrq-key { color: var(--fg-1); }
 .hrq-tile-age { margin-left: auto; font-family: var(--font-mono); font-size: var(--text-xs); color: var(--fg-3); white-space: nowrap; }
-.hrq-tile-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-2); align-self: center; font-size: var(--text-sm); }
+/* A name never widens its tile; it takes the tile's width and cuts itself short. */
+.hrq-tile > .hrq-tile-name { width: 0; min-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-2); align-self: center; font-size: var(--text-sm); }
 .hrq-tile-bot { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--fg-3); justify-content: space-between; white-space: nowrap; }
 .hrq-tile-use { display: grid; gap: 3px; width: 100%; }
 .is-rail .hrq-tile-name { display: none; }
 
 .hrq-tl { display: grid; grid-template-columns: 200px minmax(0, 1fr); column-gap: 10px; row-gap: 3px; align-items: center; overflow-x: clip; }
-.is-rail .hrq-tl { grid-template-columns: 64px minmax(0, 1fr); column-gap: 6px; }
+/* The label column holds the widest key, its gap and its mark, but never more than a share of the rail, so the lanes
+   stay aligned without scrolling sideways. Past that share the key shortens and the mark stays. */
+.is-rail .hrq-tl { grid-template-columns: fit-content(55%) minmax(0, 1fr); column-gap: 6px; }
+.is-rail .hrq-tl-lab { min-width: 64px; }
 .hrq-tl-sec { grid-column: 1 / -1; }
 .hrq-tl-row { display: contents; }
 .hrq-tl-lab { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; overflow: hidden; }
+.hrq-tl-lab > :not(.hrq-key, .hrq-tl-name) { flex: none; }
+.is-rail .hrq-tl-lab .hrq-key { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .hrq-tl-name { overflow: hidden; text-overflow: ellipsis; color: var(--fg-2); font-size: var(--text-sm); }
 .is-rail .hrq-tl-name, .is-rail .hrq-tl-lab > span:first-child { display: none; }
 .hrq-trk { position: relative; height: 20px; border-radius: var(--radius-xs); background: linear-gradient(var(--line-1), var(--line-1)) center / 100% 1px no-repeat; }
