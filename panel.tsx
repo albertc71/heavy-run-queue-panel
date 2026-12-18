@@ -235,6 +235,23 @@ function RailTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
       ) : !hasRunning && waiting.length > 0 ? (
         <Empty>Waiting runs hidden ({waiting.length})</Empty>
       ) : null}
+      {/* Before the Finished section, so Tab from a pinned run reaches its buttons without passing every finished row. */}
+      {displayRun && (
+        <div ref={tipRef} className={`hrq-tip${pinned ? " pin" : ""}`} role={pinned ? "dialog" : "status"}>
+          <RunDetails
+            run={displayRun}
+            task={tasks.get(displayRun.taskId)}
+            now={now}
+            computer={computer}
+            usage={displayRun.id ? usageByRun[displayRun.id] : undefined}
+            supported={supported}
+            pinned={pinned}
+            point={point}
+            target={asks.get(displayRun.taskId)}
+            askHost={host}
+          />
+        </div>
+      )}
       {finished && (
         <FinishedSection
           view={finished}
@@ -257,22 +274,6 @@ function RailTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
           point={point}
           askHost={host}
         />
-      )}
-      {displayRun && (
-        <div ref={tipRef} className={`hrq-tip${pinned ? " pin" : ""}`} role={pinned ? "dialog" : "status"}>
-          <RunDetails
-            run={displayRun}
-            task={tasks.get(displayRun.taskId)}
-            now={now}
-            computer={computer}
-            usage={displayRun.id ? usageByRun[displayRun.id] : undefined}
-            supported={supported}
-            pinned={pinned}
-            point={point}
-            target={asks.get(displayRun.taskId)}
-            askHost={host}
-          />
-        </div>
       )}
     </div>
   );

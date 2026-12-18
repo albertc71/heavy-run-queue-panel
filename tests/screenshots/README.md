@@ -61,7 +61,7 @@ offline Chromium, with a task-read bridge that can deliver an obsolete reply aft
 Run `node keyboard.mjs` from this directory to check keyboard focus in the same offline Chromium. On the rail and in
 the full list, it focuses the last waiting row of the Room map, presses Enter, then Tab to **Open task**, and lets that
 run start with the same ID. **Open task** must stay the same focused button, press Enter must open the task, and the
-started run must offer no request.
+started run must offer no request. It runs this twice more with **Finished runs** on, where the pinned details must still come before the finished rows in Tab order.
 
 Run `node long-keys.mjs` from this directory to check long task keys in the same offline Chromium. On the rail at 300, 320 and
 440 px, in Timeline and in Tiles, it draws urgent waiting runs, a Normal one and a running urgent one, with keys from

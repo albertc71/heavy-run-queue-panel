@@ -136,6 +136,21 @@ try {
     await keep(page, list, `list-${view}`);
   }
 
+  // Pinned details of a run come before the Finished section in the page, so Tab reaches them first.
+  for (const [frame, name] of [[list, "list"], [rail, "rail"]]) {
+    for (const view of ["room", "tiles", "timeline", "table"]) {
+      await setView(page, view);
+      const target = frame.locator('[data-block-key^="run:"]:visible').first();
+      await target.waitFor();
+      await target.click();
+      const pinnedBox = frame.locator(".hrq-tip.pin");
+      await pinnedBox.waitFor();
+      const before = await pinnedBox.evaluate((box, root) => !!(box.compareDocumentPosition(root.querySelector(".hrq-fin")) & Node.DOCUMENT_POSITION_FOLLOWING), await frame.elementHandle());
+      assert.equal(before, true, `${name} ${view}: the pinned run's details come before the Finished section`);
+      await page.keyboard.press("Escape");
+    }
+  }
+
   // The task of a finished run may also be waiting (QA-12 is). Its finished row still offers no request.
   await setView(page, "room");
   await list.getByRole("button", { name: /^QA-12\..*Finished/ }).first().click();

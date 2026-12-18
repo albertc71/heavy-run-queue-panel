@@ -1042,6 +1042,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
         ) : running.length === 0 && waiting.length > 0 ? (
           <Empty>Waiting runs hidden ({waiting.length})</Empty>
         ) : null}
+        {pinnedTips}
         {finishedSection}
         {!rail && display.showGuide && (running.length > 0 || (display.showWaiting && waiting.length > 0)) && (
           <div className="hrq-legend">
@@ -1135,6 +1136,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
         ) : running.length === 0 && waiting.length > 0 ? (
           <Empty>Waiting runs hidden ({waiting.length})</Empty>
         ) : null}
+        {pinnedTips}
         {finishedSection}
         {!rail && display.showGuide && (
           <div className="hrq-legend">
@@ -1279,6 +1281,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
             <span className="hrq-ax-end" style={{ left: "100%" }}>now</span>
           </div>
         </div>
+        {pinnedTips}
         {finishedSection}
         {!rail && display.showGuide && (
           <div className="hrq-legend">
@@ -1294,20 +1297,9 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   const activeRest: RestKind | null = activeKey === "rest:cpu" ? "cpu" : activeKey === "rest:memoryBytes" ? "memoryBytes" : null;
   const activeRoom: RoomKind | null = activeKey === "rest:memoryOther" ? "memoryOther" : activeKey === "rest:memoryFree" ? "memoryFree" : null;
 
-  return (
-    <div ref={areaRef} className={`hrq-blocks${rail ? " is-rail" : ""}`}>
-      {rail && (
-        <TotalHeader
-          scope={display.totalScope}
-          computer={computer}
-          runs={live}
-          usageByRunId={usageByRun}
-          layered={layeredTotals}
-        />
-      )}
-      {mode === "room" && renderRoom()}
-      {mode === "tiles" && renderTiles()}
-      {mode === "timeline" && renderTimeline()}
+  // Drawn before the Finished section in the page, so Tab from a pinned run reaches its buttons first.
+  const pinnedTips = (
+    <>
       {displayRun && (
         <div ref={tipRef} className={`hrq-tip${pinned ? " pin" : ""}${rail ? "" : " wide"}`} role={pinned ? "dialog" : "status"}>
           <RunDetails
@@ -1330,6 +1322,28 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
           <RoomDetails kind={activeRoom} room={room} pinned={pinned} />
         </div>
       )}
+      {activeRest && computer && (
+        <div ref={tipRef} className={`hrq-tip${pinned ? " pin" : ""}${rail ? "" : " wide"}`} role={pinned ? "dialog" : "status"}>
+          <RestDetails kind={activeRest} layout={activeRest === "cpu" ? cpuRunning : memRunning} computer={computer} pinned={pinned} />
+        </div>
+      )}
+    </>
+  );
+
+  return (
+    <div ref={areaRef} className={`hrq-blocks${rail ? " is-rail" : ""}`}>
+      {rail && (
+        <TotalHeader
+          scope={display.totalScope}
+          computer={computer}
+          runs={live}
+          usageByRunId={usageByRun}
+          layered={layeredTotals}
+        />
+      )}
+      {mode === "room" && renderRoom()}
+      {mode === "tiles" && renderTiles()}
+      {mode === "timeline" && renderTimeline()}
       {displayFinished && (
         <FinishedTip
           tipRef={tipRef}
@@ -1341,11 +1355,6 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
           point={point}
           askHost={askHost}
         />
-      )}
-      {activeRest && computer && (
-        <div ref={tipRef} className={`hrq-tip${pinned ? " pin" : ""}${rail ? "" : " wide"}`} role={pinned ? "dialog" : "status"}>
-          <RestDetails kind={activeRest} layout={activeRest === "cpu" ? cpuRunning : memRunning} computer={computer} pinned={pinned} />
-        </div>
       )}
     </div>
   );
