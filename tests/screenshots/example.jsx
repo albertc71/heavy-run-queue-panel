@@ -43,7 +43,8 @@ const closed = task("UI-5", "Compare the layouts", "Layout check", 2, "done");
 const uneven = window.unevenAsks;
 // capture.mjs sets this to check that a running run of a task that also waits still offers no request.
 const mixed = window.runningBesideWait;
-// capture.mjs sets these to draw memory room beside a computer that is nearly full, and without a run's memory reading.
+// capture.mjs sets these to draw memory room beside a computer that is nearly full, without a run's memory reading,
+// and with a total that is not a whole number of GB, which prints the longest headings.
 const memoryUsedGb = window.memoryUsedGb ?? 11.4;
 const missingReading = window.missingReading;
 const line = {
@@ -79,7 +80,7 @@ if (longKeys) {
 }
 const observation = uneven
   ? { cpu: { logicalCpus: 20, idleFraction: 0.9 }, memory: { totalBytes: 31 * GB } }
-  : { cpu: { logicalCpus: 12, idleFraction: 0.35 }, memory: { totalBytes: 16 * GB } };
+  : { cpu: { logicalCpus: 12, idleFraction: 0.35 }, memory: { totalBytes: (window.totalGb ?? 16) * GB } };
 const resourceReading = (memoryUsedGb, idleFraction, status = "fresh") => ({
   computers: [{
     computerId: null,

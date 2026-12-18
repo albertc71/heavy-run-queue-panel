@@ -140,7 +140,7 @@ try {
     const short = !/fits now/.test(heading);
     assert.equal(await mem.locator(".hrq-mem-h b").evaluate((el) => getComputedStyle(el).color === "rgb(255, 107, 82)"), short, `${name} danger colour`);
     assert.match(await mem.locator(".hrq-mem-key").innerText(), key, name);
-    assert.match(await tip.innerText(), /safety margin and checks processors/, `${name} says memory is not the only check`);
+    assert.match(await tip.innerText(), /safety margin, checks processors and starts runs in line order/, `${name} says memory is not the only check`);
     assert.doesNotMatch(await tip.innerText(), /will start|starts (in|at|soon|next)|start now/i, `${name} promises no start`);
     const box = await tip.boundingBox();
     const over = mem.locator(".hrq-mem-over");
@@ -288,6 +288,24 @@ try {
     assert.match(await mem.locator(".hrq-mem-h").innerText(), /^Memory now\s+4 GB short$/);
     assert.equal(await mem.locator(".hrq-mem-over").count(), 1);
     await crowded.keyboard.press("Escape");
+  }
+
+  // A total that is not a whole number of GB prints two decimals on both sides of "free of", the longest heading; it
+  // must stay inside the lane's last column whatever the free figure's width.
+  const odd = await variant({ totalGb: 15.38 });
+  for (const [id, frame] of [["rail", odd.locator("#rail")], ["list", odd.locator("#list")]]) {
+    await frame.locator(".hrq-seg.other").waitFor();
+    const lane = frame.locator(".hrq-lane").nth(1);
+    const summary = lane.locator(".hrq-lane-s");
+    assert.equal(await summary.innerText(), "1.58 GB free of 15.38 GB", `odd ${id} heading`);
+    const fits = () => summary.evaluate((el) => {
+      const own = el.getBoundingClientRect();
+      const box = el.parentElement.getBoundingClientRect();
+      return el.scrollWidth <= el.clientWidth && own.right <= box.right + 0.5 && own.left >= box.left - 0.5;
+    });
+    assert.ok(await fits(), `odd ${id} heading fits its column`);
+    await summary.evaluate((el) => { el.textContent = "10.52 GB free of 15.38 GB"; });
+    assert.ok(await fits(), `odd ${id} longest heading fits its column`);
   }
 
   // A run without a resident reading leaves other apps unknown, so the bar and the details draw no memory room.

@@ -109,7 +109,8 @@ const OVERHANG_MAX = 0.4;
 const OVERHANG_MIN = 0.06;
 
 /**
- * Memory only, so it never says a run will start: Infinitary also keeps a safety margin and checks processors.
+ * Memory only, so it never says a run will start: Infinitary also keeps a safety margin, checks processors and
+ * starts runs in line order, so a run that fits can still wait behind one ahead of it.
  * The bar is this computer's memory; the dashed box is this run's ask laid after what is taken, and what does not
  * fit hangs past the bar's end.
  */
@@ -130,7 +131,7 @@ function MemoryNow({ room, run, name }: { room: MemoryRoom; run: Run; name: stri
     <div
       className="hrq-mem"
       role="img"
-      aria-label={`Memory now: ${heading}. Runs asked ${asked}, other apps ${other}, ${name} needs ${needs}. Memory only; a safety margin and processors also decide a start.`}
+      aria-label={`Memory now: ${heading}. Runs asked ${asked}, other apps ${other}, ${name} needs ${needs}. Memory only; a safety margin, processors and the line's order also decide a start.`}
     >
       <div className="hrq-mem-h">
         <span>Memory now</span>
@@ -149,7 +150,7 @@ function MemoryNow({ room, run, name }: { room: MemoryRoom; run: Run; name: stri
         <span><i className="other" />other apps {other}</span>
         <span><i className="need" />{name} needs {needs}</span>
       </p>
-      <p className="hrq-tip-nt">Memory only: Infinitary also keeps a safety margin and checks processors.</p>
+      <p className="hrq-tip-nt">Memory only: Infinitary also keeps a safety margin, checks processors and starts runs in line order, so a run that fits can still wait.</p>
     </div>
   );
 }
@@ -331,7 +332,7 @@ function RoomDetails({ kind, room, pinned }: { kind: RoomKind; room: MemoryRoom;
       <p className="hrq-tip-nt">
         {other
           ? "Memory in use on this computer beyond what the running heavy runs hold."
-          : "What is left after the running runs' requests, or their use when larger, and other apps. Infinitary also keeps a safety margin and checks processors, so a waiting run may still wait."}
+          : "What is left after the running runs' requests, or their use when larger, and other apps. Infinitary also keeps a safety margin, checks processors and starts runs in line order, so a waiting run may still wait."}
       </p>
       {!pinned && <p className="hrq-tip-nt">Click to keep this open.</p>}
     </>
@@ -887,7 +888,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
           <p>
             Each bar is this computer: {processorsLabel(computer.cpu)} and {memoryLabel(computer.memoryBytes)}.
             {" "}A block’s length is what its run asked for{supported ? ", and the line inside shows current use" : ""}.
-            {room && " Free is what is left after the runs’ asks (or their use, when larger) and other apps. Infinitary also keeps a safety margin and checks processors, so free memory is not a promise to start."}
+            {room && " Free is what is left after the runs’ asks (or their use, when larger) and other apps. Infinitary also keeps a safety margin, checks processors and starts runs in line order, so free memory is not a promise to start."}
           </p>
         )}
         {!computer && running.length > 0 && display.showGuide && (

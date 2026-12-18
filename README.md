@@ -86,7 +86,7 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
   and recorded wait notes. A waiting run's details in Room map, Tiles and Timeline add **Memory now**: a bar of the
   memory the running runs asked for, other apps and a dashed box the size of this run's ask. Its heading reads
   "N GB short", in the danger colour, with a red hatched end past the bar, or "fits now". It looks at memory
-  alone: Infinitary also keeps a safety margin and checks processors, so it never promises a start. Click or press Enter to pin its details. Open tasks can be opened from
+  alone: Infinitary also keeps a safety margin, checks processors and starts runs in line order, so a run that fits can still wait and it never promises a start. Click or press Enter to pin its details. Open tasks can be opened from
   there, and pinned details of a waiting run offer **Ask to start sooner** for eligible
   tasks, on the rail and in the full list. A running run's details offer **Open task** alone. On the rail, the panel grows to fit the choices. In the
   full list, details open over the chart inside the card, so the card keeps its size and the
