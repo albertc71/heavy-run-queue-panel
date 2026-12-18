@@ -72,8 +72,8 @@ function lateStore() {
   };
 }
 
-// Showing finished runs is optional and off by default; every other toggle stays on.
-test("defaults use meters, whole-computer total, and every visibility toggle on except finished runs", async () => {
+// Showing finished runs and the reserved room is optional and off by default; every other toggle stays on.
+test("defaults use meters, whole-computer total, and every visibility toggle on except finished runs and reserved room", async () => {
   assert.deepEqual(DEFAULT_SURFACE_DISPLAY, {
     runDisplay: "meters",
     totalScope: "computer",

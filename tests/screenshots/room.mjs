@@ -43,6 +43,17 @@ async function keep(page, frame, name) {
 const saved = (page, surface) => page.evaluate((surface) => window.queueStore.get(`display.${surface}`), surface);
 const lane = (frame, index) => frame.locator(".hrq-lane").nth(index);
 const headings = async (frame) => [await lane(frame, 0).locator(".hrq-lane-s").innerText(), await lane(frame, 1).locator(".hrq-lane-s").innerText()];
+/** The orange end and use line of DOC-2, which uses more than it asked for, on the processors and the memory bar. */
+async function orangeEnds(frame, id) {
+  const colours = await Promise.all([0, 1].map((index) => lane(frame, index).locator(".hrq-seg.run", { hasText: "DOC-2" }).evaluate((el) => ({
+    fill: getComputedStyle(el.querySelector(".hrq-seg-fill")).backgroundColor,
+    end: getComputedStyle(el.querySelector(".hrq-seg-over")).borderLeftColor,
+  }))));
+  const calm = await lane(frame, 0).locator(".hrq-seg.run", { hasText: "APP-7" }).evaluate((el) => getComputedStyle(el.querySelector(".hrq-seg-fill")).backgroundColor);
+  for (const { fill, end } of colours) assert.equal(fill, end, `${id} the use line and the end past the ask are one colour`);
+  assert.equal(colours[0].fill, colours[1].fill, `${id} both bars use the same orange`);
+  assert.notEqual(colours[0].fill, calm, `${id} a block within its ask is not orange`);
+}
 const keyLines = async (frame) => (await frame.locator(".hrq-room-keys span").allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim());
 
 try {
@@ -65,6 +76,8 @@ try {
     assert.ok(Math.abs(parts.overAt / parts.inner - 3 / 3.6) < 0.01, `${id} orange end begins at the ask: ${parts.overAt} of ${parts.inner}px`);
     assert.ok(Math.abs(parts.fill - parts.inner) <= 1 && parts.fillOrange, `${id} use line fills the block and is orange`);
     assert.equal(parts.idle, false, `${id} a memory block draws no hollow end`);
+    // Both bars' orange is the same warning colour: the use line and the end past the ask.
+    await orangeEnds(frame, id);
     // APP-7's memory block keeps its unused part solid: no hollow end and no orange end.
     const solid = await lane(frame, 1).locator(".hrq-seg.run", { hasText: "APP-7" }).evaluate((el) => !el.querySelector(".hrq-seg-idle") && !el.querySelector(".hrq-seg-over"));
     assert.equal(solid, true, `${id} APP-7 memory block is solid`);
@@ -176,7 +189,7 @@ try {
     "Reserved by Infinitary: 0.84 processors, 1.6 GB",
   ]);
   assert.equal(
-    (await list.locator("p", { hasText: "Each bar is this computer" }).innerText()).replace(/\s+/g, " ").includes("Free is what is left after the runs, other apps and the dashed block at the end, which Infinitary keeps back; on the processors bar it counts the hollow ends too. Infinitary also starts runs in line order, so free room is not a promise to start."),
+    (await list.locator("p", { hasText: "Each bar is this computer" }).innerText()).replace(/\s+/g, " ").includes("Free is what is left after the runs, other apps and the dashed block at the end, which Infinitary keeps back; on the processors bar it counts the free part of the hollow ends too. Infinitary also starts runs in line order, so free room is not a promise to start."),
     true,
     "the guide names the dashed block",
   );
@@ -186,11 +199,24 @@ try {
   await list.locator(".hrq-seg.reserved").first().waitFor({ state: "detached" });
   assert.equal((await saved(page, "list")).showReserved, false);
   assert.equal(await rail.locator(".hrq-seg.reserved").count(), 2, "the rail keeps its own setting");
+  // The rail starts off, so Apply to both has a value to copy: its switch, saved setting and bars all have to change.
+  await rail.getByRole("button", { name: "Choose how runs are shown" }).click();
+  await rail.getByRole("tab", { name: "Rail" }).click();
+  await rail.getByRole("checkbox", { name: /Reserved room/ }).uncheck();
+  await rail.locator(".hrq-seg.reserved").first().waitFor({ state: "detached" });
+  assert.equal((await saved(page, "rail")).showReserved, false);
+  await page.keyboard.press("Escape");
   await listSwitch.check();
+  await list.locator(".hrq-seg.reserved").first().waitFor();
+  assert.equal(await rail.locator(".hrq-seg.reserved").count(), 0, "the rail is off before Apply to both");
   await list.getByRole("button", { name: "Apply to both" }).click();
-  assert.equal((await saved(page, "rail")).showReserved, true);
-  await page.evaluate(() => window.queueStore.set("display.list", { showReserved: false }));
+  await rail.locator(".hrq-seg.reserved").first().waitFor();
+  assert.equal((await saved(page, "rail")).showReserved, true, "Apply to both carries the switch on");
+  assert.deepEqual(await headings(rail), ["3.36 free of 12", "1.2 GB free of 16 GB"]);
+  // And off again: the list goes off, and Apply to both takes the rail's reserve away.
+  await listSwitch.uncheck();
   await list.locator(".hrq-seg.reserved").first().waitFor({ state: "detached" });
+  assert.equal(await rail.locator(".hrq-seg.reserved").count(), 2, "the rail keeps its reserve until Apply to both");
   await list.getByRole("button", { name: "Apply to both" }).click();
   await rail.locator(".hrq-seg.reserved").first().waitFor({ state: "detached" });
   assert.equal((await saved(page, "rail")).showReserved, false, "Apply to both carries the switch off too");
@@ -206,8 +232,98 @@ try {
     assert.equal(await lane(frame, 0).locator(".hrq-seg.reserved").count(), 1, `${id} the processors bar still does`);
     // Only the processors reserve is drawn, so the key line names the reserve Infinitary keeps back, still 1.6 GB of memory.
     assert.deepEqual((await keyLines(frame)).slice(-1), ["Reserved by Infinitary: 0.84 processors, 1.6 GB"], id);
+    // Memory now names the whole 1.6 GB Infinitary keeps back, though 0.25 GB is all that is left to draw, and never the
+    // safety margin the switch replaces.
+    await frame.getByRole("button", { name: /^QA-12\..*Waiting for/ }).nth(1).click();
+    const details = frame.getByRole("dialog");
+    await details.locator(".hrq-mem").waitFor();
+    assert.match(await details.locator(".hrq-mem-key").innerText(), /reserved 1\.6 GB/, `${id} Memory now names the whole reserve`);
+    assert.match(await details.locator(".hrq-mem").getAttribute("aria-label"), /Infinitary reserves 1\.6 GB\. Memory only; processors and the line's order also decide a start\./, id);
+    assert.doesNotMatch(await details.innerText(), /safety margin/, id);
+    await crowded.keyboard.press("Escape");
   }
   await crowded.close();
+
+  // Every run uses what it asked for: no hollow end, no key for it, nothing to explain on the run's hover.
+  const used = await open({ appCpu: 4 });
+  for (const [id, frame] of [["rail", used.locator("#rail")], ["list", used.locator("#list")]]) {
+    assert.deepEqual(await headings(frame), ["4.2 free of 12", "2.8 GB free of 16 GB"], id);
+    assert.equal(await frame.locator(".hrq-seg-idle").count(), 0, `${id} no hollow end`);
+    assert.equal(await frame.locator(".hrq-room-keys").count(), 0, `${id} no key line without a hollow end or a reserve`);
+    await lane(frame, 0).locator(".hrq-seg.run", { hasText: "APP-7" }).hover();
+    await frame.getByRole("status").waitFor();
+    assert.doesNotMatch(await frame.getByRole("status").innerText(), /asked for are idle/, `${id} APP-7 hover`);
+    assert.equal(await lane(frame, 0).locator(".hrq-seg.rest").getAttribute("aria-label"), "Free processors: 4.2", `${id} free has no hollow to name`);
+    await used.mouse.move(0, 0);
+  }
+  await used.close();
+
+  // The computer fully in use: the hollow end is still drawn, as it comes from asks and uses, but none of it is free.
+  const busy = await open({ idleFraction: 0 });
+  for (const [id, frame] of [["rail", busy.locator("#rail")], ["list", busy.locator("#list")]]) {
+    assert.equal((await headings(frame))[0], "0 free of 12", id);
+    assert.equal(await lane(frame, 0).locator(".hrq-seg-idle").count(), 1, `${id} APP-7 keeps its hollow end`);
+    assert.deepEqual(await keyLines(frame), [id === "rail"
+      ? "Hollow: 0.9 asked but idle, none free"
+      : "Hollow ends: 0.9 processors asked for but idle. Infinitary counts processors from use, but other apps or the reserve take part of them, so it counts none as free."], id);
+    await lane(frame, 0).locator(".hrq-seg.run", { hasText: "APP-7" }).hover();
+    await frame.getByRole("status").waitFor();
+    assert.match((await frame.getByRole("status").innerText()).replace(/\s+/g, " "), /0\.9 of the 4 processors it asked for are idle\. Infinitary counts processors from use, but other apps or the reserve take part of the hollow room now, so the bar counts none of the 0\.9 hollow processors as free\./, id);
+    await busy.mouse.move(0, 0);
+  }
+  await busy.close();
+
+  // Details of a running run hold still above Open task: a reading that crosses the run's ask, or changes how much of the
+  // hollow end is free, changes the sentence and not where the buttons sit or how tall the details are.
+  const heights = [];
+  for (const [flags, idleFraction] of [[{}, 0.35], [{}, 0], [{ appCpu: 4 }, 0.35]]) {
+    const pinned = await open(flags);
+    if (idleFraction !== 0.35) await pinned.evaluate((idle) => window.setResources(11.4, idle), idleFraction);
+    for (const id of ["rail", "list"]) {
+      const frame = pinned.locator(`#${id}`);
+      await lane(frame, 0).locator(".hrq-seg.run", { hasText: "APP-7" }).click();
+      const dialog = frame.getByRole("dialog");
+      await dialog.getByRole("button", { name: "Open task" }).waitFor();
+      const [box, open] = await Promise.all([dialog.boundingBox(), dialog.getByRole("button", { name: "Open task" }).boundingBox()]);
+      heights.push([id, Math.round(box.height), Math.round(open.y - box.y)]);
+    }
+    await pinned.close();
+  }
+  for (const id of ["rail", "list"]) {
+    const mine = heights.filter(([surface]) => surface === id).map(([, height, offset]) => [height, offset]);
+    assert.equal(mine.length, 3);
+    assert.deepEqual(mine[1], mine[0], `${id} details keep their height and Open task its place when none of the hollow is free`);
+    assert.deepEqual(mine[2], mine[0], `${id} details keep their height and Open task its place when the run is at its ask`);
+  }
+
+  // Asks that pass the computer: the processors bar wraps as the memory bar does, and the hollow end that is free is
+  // what the computer leaves idle, not what the asks leave over.
+  const small = await open({ logicalCpus: 6 });
+  for (const [id, frame] of [["rail", small.locator("#rail")], ["list", small.locator("#list")]]) {
+    const bar = lane(frame, 0).locator(".hrq-bar");
+    assert.equal(await bar.evaluate((el) => el.dataset.wrap ?? "none"), "true", `${id} the processors bar wraps`);
+    assert.equal(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), true, `${id} nothing runs past the bar`);
+    assert.equal((await headings(frame))[0], "0.3 free of 6", id);
+    assert.deepEqual((await keyLines(frame)).filter((line) => /^Hollow/.test(line)), [id === "rail"
+      ? "Hollow: 0.9 asked but idle, 0.3 free"
+      : "Hollow ends: 0.9 processors asked for but idle. Infinitary counts processors from use, but other apps or the reserve take part of them, so it counts 0.3 as free."], id);
+  }
+  await small.close();
+
+  // A remainder of less than one processor: 7.4 processors leave 0.8 after the blocks, a 0.28 gap and a 0.52 reserve. The
+  // parts fill their box to its end, so the dashed reserve ends the bar and no part of the box is left blank.
+  const tail = await open({ logicalCpus: 7.4 });
+  await tail.evaluate(async () => { for (const surface of ["rail", "list"]) await window.queueStore.set(`display.${surface}`, { showReserved: true }); });
+  for (const [id, frame] of [["rail", tail.locator("#rail")], ["list", tail.locator("#list")]]) {
+    const bar = lane(frame, 0).locator(".hrq-bar");
+    await bar.locator(".hrq-seg.reserved").waitFor();
+    const box = await bar.locator(".hrq-room").boundingBox();
+    const parts = await Promise.all(["rest", "reserved"].map((kind) => bar.locator(`.hrq-seg.${kind}`).boundingBox()));
+    // The room box puts 2 px between its parts.
+    assert.ok(Math.abs(parts[0].width + parts[1].width + 2 - box.width) <= 1, `${id} gap ${parts[0].width}px and reserve ${parts[1].width}px fill ${box.width}px`);
+    assert.ok(Math.abs(parts[1].x + parts[1].width - (box.x + box.width)) <= 1, `${id} the reserve ends the bar's room`);
+  }
+  await tail.close();
 
   assert.deepEqual(errors, []);
   if (output) {

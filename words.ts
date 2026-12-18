@@ -515,8 +515,10 @@ export type ProcessorRoom = {
   runsHeld: number;
   /** Processors in use on this computer beyond the running runs' use. */
   other: number;
-  /** Idle processors that sit inside the blocks, the hollow ends: asked for by a running run but not in use. */
-  idleInBlocks: number;
+  /** The hollow ends together: what running runs asked for and do not use. Drawn whether or not it is free. */
+  hollow: number;
+  /** The part of the hollow ends the heading counts as free: none while other apps use what the runs leave, and less when the reserve is taken out. */
+  hollowFree: number;
   /** What Infinitary keeps back, whole; zero while the surface does not show reserved room. */
   reserve: number;
   /** The part of the reserve the bar draws at its end: never more than what is left after the blocks and other apps. */
@@ -524,8 +526,8 @@ export type ProcessorRoom = {
   /** What is left after the blocks, other apps and the drawn reserve: the free part outside the blocks. */
   gap: number;
   /**
-   * The idle processors less the reserve, never below zero: the heading's number. It is the gap plus the hollow ends,
-   * less any reserve the gap was too small to draw, which then comes out of the hollow ends.
+   * The idle processors less the reserve, never below zero: the heading's number. It is the gap plus the free part of
+   * the hollow ends, and the whole reserve comes out of it even where the gap was too small to draw it all.
    */
   free: number;
 };
@@ -568,7 +570,8 @@ export function processorRoom(
     runsUsed: round(runsUsed),
     runsHeld: round(runsHeld),
     other: round(other),
-    idleInBlocks: round(Math.max(0, idle - left)),
+    hollow: round(Math.max(0, runsHeld - runsUsed)),
+    hollowFree: round(Math.max(0, Math.max(0, idle - reserve) - Math.max(0, left - reserve))),
     reserve: round(reserve),
     reserved: round(reserved),
     gap: round(left - reserved),

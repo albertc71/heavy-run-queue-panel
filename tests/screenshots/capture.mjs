@@ -318,7 +318,7 @@ try {
   const guideOf = (frame) => frame.locator("p", { hasText: "Each bar is this computer" }).innerText();
   assert.equal(
     await guideOf(list),
-    "Each bar is this computer: 12 processors and 16 GB. On both bars a block is its run’s ask, or its use when larger, or only its use once its program ended; the line inside shows current use, and an orange end shows use past the ask. On the processors bar a hollow end is asked for but idle, which Infinitary counts as free. Free is what is left after the runs and other apps; on the processors bar it counts the hollow ends too. Infinitary also keeps some back and starts runs in line order, so free room is not a promise to start.",
+    "Each bar is this computer: 12 processors and 16 GB. On both bars a block is its run’s ask, or its use when larger, or only its use once its program ended; the line inside shows current use, and an orange end shows use past the ask. On the processors bar a hollow end is asked for but idle, which Infinitary counts as free unless other apps use it or it is reserved. Free is what is left after the runs and other apps; on the processors bar it counts the free part of the hollow ends too. Infinitary also keeps some back and starts runs in line order, so free room is not a promise to start.",
     "the guide covers both bars",
   );
   // Room map lists each wait, even when two requests belong to the same task.

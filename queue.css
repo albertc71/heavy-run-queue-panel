@@ -634,6 +634,10 @@
 .hrq-tip-use b.excess { color: var(--warn); }
 .hrq-tip-use b.gap { color: var(--fg-3); }
 .hrq-tip-live > span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* Sentences that take one place and show one at a time, so the actions below never move with a reading. */
+.hrq-tip-stack { display: grid; }
+.hrq-tip-stack > span { grid-area: 1 / 1; }
+.hrq-tip-stack > span[aria-hidden] { visibility: hidden; }
 
 .hrq-tip {
   position: absolute;

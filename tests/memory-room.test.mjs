@@ -9,8 +9,9 @@ import { barSegments, footprintBytes, homeComputerResources, memoryFit, memoryRo
 const GB = 2 ** 30;
 const joined = Date.parse("2026-01-15T11:48:00.000Z");
 
-// A 16 GB computer reading 11.5 GB in use, as the app's computers.resources reply shapes it. Every size below is a
-// multiple of a quarter GB, so the sums are exact in binary and no check needs a tolerance.
+// A computer of 16 GB unless a test says otherwise, with the memory in use each test gives (most use 11.5 GB), as the
+// app's computers.resources reply shapes it. Sizes are multiples of a quarter GB, so their sums are exact in binary;
+// only the reserve tests, whose tenth of 16 GB is 1.6 GB, compare with a tolerance of a byte.
 const resources = (usedGb, totalGb = 16) => homeComputerResources({
   computers: [{
     computerId: null,

@@ -164,14 +164,15 @@ function MemoryNow({ room, run, name }: { room: MemoryRoom; run: Run; name: stri
   const asked = memoryLabel(room.heldBytes);
   const other = memoryLabel(room.otherBytes);
   const needs = memoryLabel(ask);
-  // With Reserved room on, the bar draws and counts what Infinitary keeps back, so the safety margin is no longer a
-  // part the note has to name.
-  const reservedNow = room.reservedBytes > 0;
+  // With Reserved room on, free already has what Infinitary keeps back taken out, so the safety margin is no longer a
+  // part the note has to name. The whole reserve is named even where less than that is left to draw.
+  const reservedNow = room.reserveBytes > 0;
+  const reserveLabel = memoryLabel(room.reserveBytes);
   return (
     <div
       className="hrq-mem"
       role="img"
-      aria-label={`Memory now: ${heading}. Runs hold ${asked}, other apps ${other}, ${name} needs ${needs}${reservedNow ? `, Infinitary reserves ${memoryLabel(room.reservedBytes)}` : ""}. Memory only; ${reservedNow ? "" : "a safety margin, "}processors and the line's order also decide a start.`}
+      aria-label={`Memory now: ${heading}. Runs hold ${asked}, other apps ${other}, ${name} needs ${needs}${reservedNow ? `, Infinitary reserves ${reserveLabel}` : ""}. Memory only; ${reservedNow ? "" : "a safety margin, "}processors and the line's order also decide a start.`}
     >
       <div className="hrq-mem-h">
         <span>Memory now</span>
@@ -190,7 +191,7 @@ function MemoryNow({ room, run, name }: { room: MemoryRoom; run: Run; name: stri
         <span><i className="held" />runs hold {asked}</span>
         <span><i className="other" />other apps {other}</span>
         <span><i className="need" />{name} needs {needs}</span>
-        {reservedNow && <span><i className="reserved" />reserved {memoryLabel(room.reservedBytes)}</span>}
+        {reservedNow && <span><i className="reserved" />reserved {reserveLabel}</span>}
       </p>
       <p className="hrq-tip-nt">
         {reservedNow
@@ -201,7 +202,7 @@ function MemoryNow({ room, run, name }: { room: MemoryRoom; run: Run; name: stri
   );
 }
 
-export function RunDetails({ run, task, now, computer, room, idleFree = false, usage, supported, pinned, point, target, askHost }: {
+export function RunDetails({ run, task, now, computer, room, processors = null, usage, supported, pinned, point, target, askHost }: {
   run: Run;
   task?: TaskInfo;
   now: number;
@@ -211,8 +212,8 @@ export function RunDetails({ run, task, now, computer, room, idleFree = false, u
    * reading it needs is missing; the bar is then left out instead of guessed.
    */
   room?: MemoryRoom | null;
-  /** Whether the processors bar beside these details draws this run's idle ask as free. */
-  idleFree?: boolean;
+  /** The processors bar beside these details, when it draws this run's idle ask as hollow. */
+  processors?: ProcessorRoom | null;
   usage?: RunUsage;
   supported: boolean;
   pinned: boolean;
@@ -318,10 +319,21 @@ export function RunDetails({ run, task, now, computer, room, idleFree = false, u
           <span>{ramMeasured}</span>
         </p>
       ) : <p className="hrq-tip-nt">Per-run CPU and memory readings require Linux.</p>)}
-      {idleFree && running && supported && run.exitedAt === undefined && cpuNow !== null && cpuNow < run.demand.cpu && (
-        <p className="hrq-tip-nt">
-          {qtyDetail(run.demand.cpu - cpuNow)} of the {round2(run.demand.cpu)} processors it asked for are idle. Infinitary
-          counts processors from use, so the bar shows them as free.
+      {processors && running && supported && run.exitedAt === undefined && cpuNow !== null && (
+        // Both sentences take the same place and only one is seen, so a reading that crosses the ask, or one that changes
+        // how much of the hollow is free, never changes the height above the actions.
+        <p className="hrq-tip-nt hrq-tip-stack">
+          {[true, false].map((everyFree) => {
+            const shown = cpuNow < run.demand.cpu && (processors.hollowFree >= processors.hollow) === everyFree;
+            return (
+              <span key={String(everyFree)} aria-hidden={shown ? undefined : true}>
+                {qtyDetail(Math.max(0, run.demand.cpu - cpuNow))} of the {round2(run.demand.cpu)} processors it asked for are idle.
+                {everyFree
+                  ? " Infinitary counts processors from use, so the bar shows them as free."
+                  : ` Infinitary counts processors from use, but other apps or the reserve take part of the hollow room now, so the bar counts ${processors.hollowFree > 0 ? `only ${round2(processors.hollowFree)} of the ${round2(processors.hollow)}` : `none of the ${round2(processors.hollow)}`} hollow processors as free.`}
+              </span>
+            );
+          })}
         </p>
       )}
       {notes(run).map((line) => (
@@ -456,6 +468,15 @@ function RestDetails({ kind, layout, computer, pinned }: {
   );
 }
 
+/** What the free hover says of the hollow ends: all of them counted, only part of them, or none while other apps use them. */
+function hollowInFree(room: ProcessorRoom | null): string {
+  if (!room || room.hollow <= 0) return "";
+  if (room.hollowFree >= room.hollow) return ` and the hollow ends inside them, where ${round2(room.hollowFree)} asked for are idle`;
+  return room.hollowFree > 0
+    ? ` and part of the hollow ends inside them: ${round2(room.hollowFree)} of the ${round2(room.hollow)} asked for are idle and free, and other apps or the reserve take the rest`
+    : `. The ${round2(room.hollow)} in the hollow ends are not counted, because other apps or the reserve take them now`;
+}
+
 type RoomKind = "memoryOther" | "memoryFree" | "cpuOther" | "cpuFree" | "memoryReserved" | "cpuReserved";
 
 /** What the striped other-apps block and the free gap of the processors or memory bar stand for, in words. */
@@ -487,7 +508,7 @@ function RoomDetails({ kind, memory, processors, pinned }: {
           : other
             ? `${cpu ? "Processors" : "Memory"} in use on this computer beyond what the running heavy runs use.`
             : cpu
-              ? `Idle processors: the gap after the blocks${processors && processors.idleInBlocks > 0 ? ` and the hollow ends inside them, where ${round2(processors.idleInBlocks)} asked for are idle` : ""}. Infinitary counts processors from use, so it counts these as free.${processors && processors.reserve > 0 ? " The reserve is already taken out." : ""} It starts runs from these, keeping a share back, and also checks memory and the line’s order, so a waiting run may still wait.`
+              ? `Idle processors: the gap after the blocks${hollowInFree(processors)}. Infinitary counts processors from use, so it counts ${processors && processors.hollow > processors.hollowFree ? "the idle ones" : "these"} as free.${processors && processors.reserve > 0 ? " The reserve is already taken out." : ""} It starts runs from these, keeping a share back, and also checks memory and the line’s order, so a waiting run may still wait.`
               : `What is left after what the running runs hold and other apps${memory && memory.reserveBytes > 0 ? " and the reserved block" : ""}. A run holds its request, or its use when larger, or only its use once its program ended. Infinitary also ${memory && memory.reserveBytes > 0 ? "" : "keeps a safety margin, "}checks processors and starts runs in line order, so a waiting run may still wait.`}
       </p>
       {!pinned && <p className="hrq-tip-nt">Click to keep this open.</p>}
@@ -990,8 +1011,12 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
           ? `${round2(layout.totalAsked)} asked`
           : `${memoryLabel(layout.totalAsked)} asked`;
       const restKey = `rest:${field}`;
-      // A new computer reading moves other apps and free, and on a long list only their layers may paint again.
+      // A new computer reading moves other apps, free and, with Reserved room on, the processors reserve, and on a long list
+      // only their layers may paint again.
       const layered = !!roomShown && !!layeredTotals;
+      // The three parts share the room box by weights that add to one. Flex grows a row only by the share its weights
+      // add up to, so weights that sum to less (a fraction of a processor) would leave part of the box blank.
+      const roomSum = roomShown ? roomShown.other + roomShown.free + roomShown.reserved : 0;
       return (
         <div className="hrq-lane" key={`${label}-${field}`}>
           <span className="hrq-lane-l">{label}</span>
@@ -1053,14 +1078,14 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
                 {display.showGuide && <span className="hrq-seg-txt">not asked for</span>}
               </button>
             )}
-            {roomShown && roomShown.other + roomShown.free + roomShown.reserved > 0 && (
-              // Other apps and free trade room with each reading but together hold the same room, so they share one
+            {roomShown && roomSum > 0 && (
+              // Other apps, free and the reserve trade room with each reading but together hold the same room, so they share one
               // box of a fixed length. Beside the run blocks, a block that grew would change how the flex row shares out
               // its overflow, and every run block would paint again at each reading.
               <div
                 className="hrq-room"
                 style={{
-                  width: `${((roomShown.other + roomShown.free + roomShown.reserved) / layout.scale) * 100}%`,
+                  width: `${(roomSum / layout.scale) * 100}%`,
                   flexShrink: layout.overflows ? 0 : 1,
                 }}
               >
@@ -1068,7 +1093,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
                   <button
                     type="button"
                     className={`hrq-seg other${layered ? " is-layered" : ""}${activeKey === roomShown.otherKey ? " lit" : ""}`}
-                    style={{ flex: `${roomShown.other} 1 0` }}
+                    style={{ flex: `${roomShown.other / roomSum} 1 0` }}
                     aria-label={roomShown.otherAria}
                     {...blockHandlers(roomShown.otherKey)}
                   >
@@ -1084,7 +1109,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
                   <button
                     type="button"
                     className={`hrq-seg rest${layered ? " is-layered" : ""}${activeKey === roomShown.freeKey ? " lit" : ""}`}
-                    style={{ flex: `${roomShown.free} 1 0` }}
+                    style={{ flex: `${roomShown.free / roomSum} 1 0` }}
                     aria-label={roomShown.freeAria}
                     {...blockHandlers(roomShown.freeKey)}
                   >
@@ -1095,7 +1120,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
                   <button
                     type="button"
                     className={`hrq-seg reserved${layered ? " is-layered" : ""}${activeKey === roomShown.reservedKey ? " lit" : ""}`}
-                    style={{ flex: `${roomShown.reserved} 1 0` }}
+                    style={{ flex: `${roomShown.reserved / roomSum} 1 0` }}
                     aria-label={roomShown.reservedAria}
                     {...blockHandlers(roomShown.reservedKey)}
                   >
@@ -1119,7 +1144,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       freeKey: "rest:cpuFree",
       reservedKey: "rest:cpuReserved",
       otherAria: `Other apps: ${processorsLabel(cpuRoom.other)} in use outside the running heavy runs`,
-      freeAria: `Free processors: ${round2(cpuRoom.free)}${cpuRoom.idleInBlocks > 0 ? `, ${round2(cpuRoom.idleInBlocks)} of them asked for by running runs but idle` : ""}`,
+      freeAria: `Free processors: ${round2(cpuRoom.free)}${cpuRoom.hollowFree > 0 ? `, ${round2(cpuRoom.hollowFree)} of them asked for by running runs but idle` : ""}${cpuRoom.hollow > cpuRoom.hollowFree ? `; ${round2(cpuRoom.hollow - cpuRoom.hollowFree)} asked for but idle are not counted, because other apps or the reserve take them` : ""}`,
       reservedAria: `Reserved by Infinitary: ${processorsLabel(cpuRoom.reserve)}`,
       sizeOf: processorBlock,
     };
@@ -1146,7 +1171,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
 
   // Says on the panel why free counts part of the asks, the question a reader asks first, and what is reserved. Drawn
   // after the lanes, so a new reading only changes its numbers.
-  const hollowNow = cpuRoom?.idleInBlocks ?? 0;
+  const hollowNow = cpuRoom?.hollow ?? 0;
+  const hollowFreeNow = cpuRoom?.hollowFree ?? 0;
   const reservedKey = withReserved
     ? [
       cpuRoom && cpuRoom.reserve > 0 ? processorsLabel(cpuRoom.reserve) : null,
@@ -1158,9 +1184,13 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       {hollowNow > 0 && cpuRoom && (
         <span className="hrq-idle-key">
           <i />
-          {rail
-            ? `Hollow: ${round2(hollowNow)} asked but idle, free to Infinitary`
-            : `Hollow ends: ${processorsLabel(hollowNow)} asked for but idle. Infinitary counts processors from use, so it counts these as free.`}
+          {hollowFreeNow >= hollowNow
+            ? rail
+              ? `Hollow: ${round2(hollowNow)} asked but idle, free to Infinitary`
+              : `Hollow ends: ${processorsLabel(hollowNow)} asked for but idle. Infinitary counts processors from use, so it counts these as free.`
+            : rail
+              ? `Hollow: ${round2(hollowNow)} asked but idle, ${hollowFreeNow > 0 ? `${round2(hollowFreeNow)} free` : "none free"}`
+              : `Hollow ends: ${processorsLabel(hollowNow)} asked for but idle. Infinitary counts processors from use, but other apps or the reserve take part of them, so it counts ${hollowFreeNow > 0 ? round2(hollowFreeNow) : "none"} as free.`}
         </span>
       )}
       {reservedKey && (
@@ -1195,10 +1225,10 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
                         : ` On the memory bar a block’s length is what its run asked for${supported ? ", and the line inside shows current use" : ""}.`}
                     </>
                   )}
-                {cpuRoom && " On the processors bar a hollow end is asked for but idle, which Infinitary counts as free."}
+                {cpuRoom && " On the processors bar a hollow end is asked for but idle, which Infinitary counts as free unless other apps use it or it is reserved."}
                 {withReserved
-                  ? ` Free is what is left after the runs, other apps and the dashed block at the end, which Infinitary keeps back${cpuRoom ? "; on the processors bar it counts the hollow ends too" : ""}. Infinitary also starts runs in line order, so free room is not a promise to start.`
-                  : ` Free is what is left after the runs and other apps${cpuRoom ? "; on the processors bar it counts the hollow ends too" : ""}. Infinitary also keeps some back and starts runs in line order, so free room is not a promise to start.`}
+                  ? ` Free is what is left after the runs, other apps and the dashed block at the end, which Infinitary keeps back${cpuRoom ? "; on the processors bar it counts the free part of the hollow ends too" : ""}. Infinitary also starts runs in line order, so free room is not a promise to start.`
+                  : ` Free is what is left after the runs and other apps${cpuRoom ? "; on the processors bar it counts the free part of the hollow ends too" : ""}. Infinitary also keeps some back and starts runs in line order, so free room is not a promise to start.`}
               </>
             ) : (
               <>
@@ -1517,7 +1547,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
             now={now}
             computer={computer}
             room={room}
-            idleFree={mode === "room" && !!cpuRoom}
+            processors={mode === "room" ? cpuRoom : null}
             usage={usageFor(displayRun)}
             supported={supported}
             pinned={pinned}

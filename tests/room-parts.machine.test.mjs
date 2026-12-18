@@ -5,14 +5,19 @@ import { homeComputerResources, memoryRoom, processorRoom } from "../words.ts";
 // The rules, written before the check (HERQ-130, processors blocks as asks):
 //   1. No part of the processors bar or the memory bar is ever below zero.
 //   2. Whenever the run blocks and other apps fit in the computer, the parts add up to the computer: the blocks, other
-//      apps, the gap, the reserve drawn, and on the memory bar free.
-//   3. On the processors bar, free is the gap plus the hollow ends, the idle part of each running run's ask, less any
-//      reserve the gap was too small to draw.
-//   4. Reserved room off draws and takes out nothing.
+//      apps, the gap, the reserve drawn, and on the memory bar free. When they do not fit there is no gap and no reserve
+//      drawn.
+//   3. On the processors bar, free is the computer's idle processors less the reserve, never below zero, fitting or not:
+//      the idle processors are the computer less the runs' use less other apps, with other apps the computer's CPU in
+//      use less the runs' use. It is also the gap plus the part of the hollow ends that is free.
+//   4. The hollow ends are what the running runs asked for and do not use, whether or not any of it is free.
+//   5. Reserved room off draws and takes out nothing.
 //
-// Method: a bounded check. The inputs are whole computers with runs, too many to run every one; each case is drawn from
-// a fixed seed over the shapes real readings take (2 to 64 processors, 1 to 8 runs, asks above and below use, ended
-// runs, a computer that is idle or full). The expected hollow is worked out run by run from the asks and uses the
+// Method: a property test with a fixed seed, not a proof or an exhaustive or bounded check. The inputs are real-number
+// readings (a computer's CPU and memory in use, each run's use and resident memory) that no finite bound lists, and the
+// code is TypeScript arithmetic with rounding, which no spec checker or prover available here reads, so CASES computers
+// are generated from the shapes real readings take (2 to 64 processors, 0 to 8 runs, asks above and below use, ended
+// runs, a computer that is idle or full). The expected free, hollow and reserve are worked out from the readings the
 // generator wrote, never from the room's own sums. CASES widens the run.
 
 const CASES = Number(process.env.ROOM_CASES ?? 4000);
@@ -42,6 +47,7 @@ function generate(random) {
   const runs = [];
   const usage = {};
   const hollow = [];
+  let runsUse = 0;
   for (let index = 0; index < count; index++) {
     const id = `r${index}`;
     const ended = random() < 0.2;
@@ -56,6 +62,7 @@ function generate(random) {
     });
     usage[id] = { cpu: use, windowMs: 2000, memoryBytes: residentGb * GB, at: joined };
     hollow.push(ended ? 0 : Math.max(0, ask - use));
+    runsUse += use;
   }
   const idleFraction = pick([0, 0.05, 0.35, 0.7, 1]);
   const usedGb = Math.round(totalGb * pick([0.05, 0.3, 0.7, 0.95, 1]) * 100) / 100;
@@ -75,47 +82,57 @@ function generate(random) {
       },
     }],
   });
-  return { runs, usage, computer, hollow };
+  return { runs, usage, computer, hollow, runsUse, cpuUsed: cpu * (1 - idleFraction), cpu };
 }
 
-function check(room, hollowTotal, reserveOn, label) {
-  const parts = ["runsUsed", "runsHeld", "other", "idleInBlocks", "reserve", "reserved", "gap", "free"];
+function check(room, expected, reserveOn, label) {
+  const parts = ["runsUsed", "runsHeld", "other", "hollow", "hollowFree", "reserve", "reserved", "gap", "free"];
   for (const part of parts) assert.ok(room[part] >= 0 && Number.isFinite(room[part]), `${label}: ${part} is ${room[part]}`);
   assert.ok(room.reserved <= room.reserve + 1e-9, `${label}: the reserve drawn is within the reserve`);
+  assert.ok(room.hollowFree <= room.hollow + CPU_TOLERANCE, `${label}: more of the hollow ends are free than there are`);
   if (!reserveOn) assert.deepEqual([room.reserve, room.reserved], [0, 0], `${label}: off draws nothing`);
+  // Rule 3 and 4, worked out from the readings alone, on crowded bars as on fitting ones.
+  const other = Math.max(0, expected.cpuUsed - expected.runsUse);
+  const idle = Math.max(0, expected.cpu - expected.runsUse - other);
+  const reserve = reserveOn ? 0.2 * Math.max(0, expected.cpu - expected.cpuUsed) : 0;
+  assert.ok(Math.abs(room.free - Math.max(0, idle - reserve)) <= CPU_TOLERANCE, `${label}: free is ${room.free}, idle ${idle} less reserve ${reserve}`);
+  assert.ok(Math.abs(room.hollow - expected.hollowTotal) <= CPU_TOLERANCE, `${label}: hollow ends are ${room.hollow}, runs leave ${expected.hollowTotal} unused`);
+  assert.ok(Math.abs(room.free - (room.gap + room.hollowFree)) <= CPU_TOLERANCE, `${label}: free ${room.free} is not gap ${room.gap} plus free hollow ${room.hollowFree}`);
   const fits = room.runsHeld + room.other <= room.total;
   if (fits) {
     const added = room.runsHeld + room.other + room.gap + room.reserved;
     assert.ok(Math.abs(added - room.total) <= CPU_TOLERANCE, `${label}: blocks, other apps, gap and reserve add to ${added}, not ${room.total}`);
-    assert.ok(Math.abs(room.idleInBlocks - hollowTotal) <= CPU_TOLERANCE, `${label}: hollow ends are ${room.idleInBlocks}, runs leave ${hollowTotal} idle`);
-    const expectedFree = Math.max(0, room.gap + room.idleInBlocks - (room.reserve - room.reserved));
-    assert.ok(Math.abs(room.free - expectedFree) <= CPU_TOLERANCE, `${label}: free ${room.free} is not gap plus hollow, ${expectedFree}`);
   } else {
     assert.equal(room.gap, 0, `${label}: a full bar has no gap`);
     assert.equal(room.reserved, 0, `${label}: and no room to draw a reserve`);
   }
 }
 
-test("the processors bar's parts never go below zero, add to the computer when the blocks fit, and free is the gap plus the hollow ends", () => {
+test("the processors bar's parts never go below zero, add to the computer when the blocks fit, and free is the idle processors less the reserve", () => {
   const random = mulberry32(SEED);
   let fitted = 0;
   let hollowCases = 0;
   let cappedReserve = 0;
+  let crowdedBars = 0;
+  let hollowNotFree = 0;
   for (let index = 0; index < CASES; index++) {
-    const { runs, usage, computer, hollow } = generate(random);
+    const { runs, usage, computer, hollow, runsUse, cpuUsed, cpu } = generate(random);
     const hollowTotal = hollow.reduce((sum, value) => sum + value, 0);
     for (const reserveOn of [false, true]) {
       const room = processorRoom(runs, usage, computer, reserveOn);
       assert.ok(room, `case ${index}: every reading is here`);
-      check(room, hollowTotal, reserveOn, `case ${index} reserve ${reserveOn ? "on" : "off"}`);
+      check(room, { hollowTotal, runsUse, cpuUsed, cpu }, reserveOn, `case ${index} reserve ${reserveOn ? "on" : "off"}`);
       if (room.runsHeld + room.other <= room.total) fitted++;
-      if (room.idleInBlocks > 0) hollowCases++;
+      if (room.hollow > 0) hollowCases++;
+      if (room.runsHeld + room.other > room.total) crowdedBars++;
+      if (room.hollowFree < room.hollow - CPU_TOLERANCE) hollowNotFree++;
       if (room.reserve > room.reserved) cappedReserve++;
     }
   }
   // The generator reaches what the rules are about, so a pass is not an empty one.
   assert.ok(fitted > CASES / 2, `${fitted} fitting readings`);
   assert.ok(hollowCases > CASES / 4, `${hollowCases} readings with a hollow end`);
+  assert.ok(crowdedBars > 20 && hollowNotFree > 20, `${crowdedBars} crowded bars and ${hollowNotFree} readings with hollow ends that are not all free`);
   assert.ok(cappedReserve > 20, `${cappedReserve} readings with a reserve too big for the gap`);
 });
 

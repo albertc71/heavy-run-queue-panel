@@ -39,7 +39,7 @@ test("with the sample readings 4.2 of 12 processors are free: a 3.3 gap after th
   const room = processorRoom(runs, usage, resources());
   // Blocks are APP-7's ask of 4, DOC-2's 2.5 in use past its ask of 2, and UI-5's 0.1 in use after it ended.
   assert.deepEqual(room, {
-    total: 12, runsUsed: 5.7, runsHeld: 6.6, other: 2.1, idleInBlocks: 0.9, reserve: 0, reserved: 0, gap: 3.3, free: 4.2,
+    total: 12, runsUsed: 5.7, runsHeld: 6.6, other: 2.1, hollow: 0.9, hollowFree: 0.9, reserve: 0, reserved: 0, gap: 3.3, free: 4.2,
   });
   assert.equal(processorHeading(room), "4.2 free of 12");
 });
@@ -55,7 +55,7 @@ test("free is the idle processors: what the runs use does not change it, only wh
   // The same 7.8 in use, with APP-7 down to 0.4: other apps grow and its hollow end with them, so free stays 4.2.
   const room = processorRoom(runs, { ...usage, a: reading(0.4) }, resources());
   assert.deepEqual(room, {
-    total: 12, runsUsed: 3, runsHeld: 6.6, other: 4.8, idleInBlocks: 3.6, reserve: 0, reserved: 0, gap: 0.6, free: 4.2,
+    total: 12, runsUsed: 3, runsHeld: 6.6, other: 4.8, hollow: 3.6, hollowFree: 3.6, reserve: 0, reserved: 0, gap: 0.6, free: 4.2,
   });
 });
 
@@ -63,17 +63,17 @@ test("other apps, the gap and free never go below zero", () => {
   // Sampled over different windows, the runs can add up to more than the computer reports in use.
   const skewed = processorRoom(runs, { ...usage, a: reading(5.5) }, resources());
   assert.deepEqual(skewed, {
-    total: 12, runsUsed: 8.1, runsHeld: 8.1, other: 0, idleInBlocks: 0, reserve: 0, reserved: 0, gap: 3.9, free: 3.9,
+    total: 12, runsUsed: 8.1, runsHeld: 8.1, other: 0, hollow: 0, hollowFree: 0, reserve: 0, reserved: 0, gap: 3.9, free: 3.9,
   });
   const full = processorRoom(runs, { ...usage, a: reading(10) }, resources());
   assert.deepEqual(full, {
-    total: 12, runsUsed: 12.6, runsHeld: 12.6, other: 0, idleInBlocks: 0, reserve: 0, reserved: 0, gap: 0, free: 0,
+    total: 12, runsUsed: 12.6, runsHeld: 12.6, other: 0, hollow: 0, hollowFree: 0, reserve: 0, reserved: 0, gap: 0, free: 0,
   });
 });
 
 test("with no run going, everything in use is other apps and the gap is all that is free", () => {
   assert.deepEqual(processorRoom([], {}, resources()), {
-    total: 12, runsUsed: 0, runsHeld: 0, other: 7.8, idleInBlocks: 0, reserve: 0, reserved: 0, gap: 4.2, free: 4.2,
+    total: 12, runsUsed: 0, runsHeld: 0, other: 7.8, hollow: 0, hollowFree: 0, reserve: 0, reserved: 0, gap: 4.2, free: 4.2,
   });
 });
 
@@ -81,7 +81,7 @@ test("an ended run left out of the shown runs counts among other apps and free d
   const shown = processorRoom(runs, usage, resources());
   const hidden = processorRoom([runs[0], runs[1]], usage, resources());
   assert.deepEqual(hidden, {
-    total: 12, runsUsed: 5.6, runsHeld: 6.5, other: 2.2, idleInBlocks: 0.9, reserve: 0, reserved: 0, gap: 3.3, free: 4.2,
+    total: 12, runsUsed: 5.6, runsHeld: 6.5, other: 2.2, hollow: 0.9, hollowFree: 0.9, reserve: 0, reserved: 0, gap: 3.3, free: 4.2,
   });
   assert.equal(hidden.free, shown.free);
 });
@@ -107,7 +107,7 @@ test("Reserved room is off unless asked for", () => {
 test("with Reserved room on, a fifth of the 4.2 idle processors, 0.84, is kept back and free reads 3.36", () => {
   const room = processorRoom(runs, usage, resources(), true);
   assert.deepEqual(room, {
-    total: 12, runsUsed: 5.7, runsHeld: 6.6, other: 2.1, idleInBlocks: 0.9, reserve: 0.84, reserved: 0.84, gap: 2.46, free: 3.36,
+    total: 12, runsUsed: 5.7, runsHeld: 6.6, other: 2.1, hollow: 0.9, hollowFree: 0.9, reserve: 0.84, reserved: 0.84, gap: 2.46, free: 3.36,
   });
   assert.equal(processorHeading(room), "3.36 free of 12");
 });
@@ -116,7 +116,24 @@ test("the reserve drawn is never more than the gap, but free still takes the who
   // APP-7 at 0.4 leaves a 0.6 gap, less than the 0.84 reserve: 0.6 is drawn, and free is 4.2 less the whole 0.84.
   const room = processorRoom(runs, { ...usage, a: reading(0.4) }, resources(), true);
   assert.deepEqual(room, {
-    total: 12, runsUsed: 3, runsHeld: 6.6, other: 4.8, idleInBlocks: 3.6, reserve: 0.84, reserved: 0.6, gap: 0, free: 3.36,
+    total: 12, runsUsed: 3, runsHeld: 6.6, other: 4.8, hollow: 3.6, hollowFree: 3.36, reserve: 0.84, reserved: 0.6, gap: 0, free: 3.36,
+  });
+});
+
+// HERQ-132 review: a hollow end is drawn from asks and uses alone, so it stays when other apps leave nothing idle, and
+// then none of it is free. The heading is still the idle processors.
+test("with the computer fully in use the 0.9 hollow end is still drawn but none of it is free", () => {
+  const room = processorRoom(runs, usage, resources(0));
+  assert.deepEqual(room, {
+    total: 12, runsUsed: 5.7, runsHeld: 6.6, other: 6.3, hollow: 0.9, hollowFree: 0, reserve: 0, reserved: 0, gap: 0, free: 0,
+  });
+});
+
+test("with other apps using most of what is left, only the idle part of the hollow end is free", () => {
+  // 11.4 in use: the runs 5.7 and other apps 5.7 leave 0.6 idle, so 0.6 of the 0.9 hollow end is free.
+  const room = processorRoom(runs, usage, resources(0.05));
+  assert.deepEqual(room, {
+    total: 12, runsUsed: 5.7, runsHeld: 6.6, other: 5.7, hollow: 0.9, hollowFree: 0.6, reserve: 0, reserved: 0, gap: 0, free: 0.6,
   });
 });
 

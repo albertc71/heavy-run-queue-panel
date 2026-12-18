@@ -143,7 +143,7 @@ if (longKeys) {
 }
 const observation = uneven
   ? { cpu: { logicalCpus: 20, idleFraction: 0.9 }, memory: { totalBytes: 31 * GB } }
-  : { cpu: { logicalCpus: 12, idleFraction: 0.35 }, memory: { totalBytes: (window.totalGb ?? 16) * GB } };
+  : { cpu: { logicalCpus: window.logicalCpus ?? 12, idleFraction: 0.35 }, memory: { totalBytes: (window.totalGb ?? 16) * GB } };
 const resourceReading = (memoryUsedGb, idleFraction, status = "fresh") => ({
   computers: [{
     computerId: null,
@@ -185,7 +185,8 @@ const liveUsage = longKeys ? {
   at: nowAt,
   supported: true,
   runs: {
-    a: { cpu: 3.1, windowMs: 2000, memoryBytes: Math.round(4.8 * GB), at: nowAt },
+    // room.mjs sets appCpu to put APP-7 at its ask or below it, and logicalCpus to size the computer under the asks.
+    a: { cpu: window.appCpu ?? 3.1, windowMs: 2000, memoryBytes: Math.round(4.8 * GB), at: nowAt },
     // room.mjs sets docMemoryGb to 3.6 to draw DOC-2 using more memory than its 3 GB ask, as it already does for CPU.
     b: { cpu: 2.5, windowMs: 2000, memoryBytes: Math.round((window.docMemoryGb ?? 2.4) * GB), at: nowAt },
     // UI-5's program ended but its processes still use a little, so the processors bar can split.

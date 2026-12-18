@@ -8,8 +8,10 @@ import { chromium } from "playwright";
 // Asked for (memory room, HERQ-94): the memory bar's other-apps and free blocks and its heading change with the same
 // reading, so on those long Room maps they take a layer each as well, three a surface, and the page still paints nothing.
 // Asked for (processors room, HERQ-114): the processors bar's heading, other-apps and free blocks change with the same
-// reading, so they take a layer each too, six a surface in all. A run's block there is its live CPU, which a computer reading
-// leaves alone, so the run blocks paint only when the runs' own readings change.
+// reading, so they take a layer each too, six a surface in all. A run's block there is its ask, or its live CPU when larger,
+// which a computer reading leaves alone, so the run blocks paint only when the runs' own readings change.
+// Asked for (reserved room, HERQ-130): with Reserved room on, each bar's reserved block takes a layer as well, and a run
+// block that paints again with a reading fails the check.
 // A surface put away and brought back holds its layers from its first frame, so none has to be added by painting again.
 // Chosen: today's spacing stays, so a number that gains or loses a digit may also repaint the text it moves.
 // Chosen: a surface scrolled away keeps the hint, so Chromium can keep its nearby layers; it may drop distant ones.
@@ -282,7 +284,8 @@ try {
   }
 
   // Reserved room on: each bar's reserved block is one more layer that follows the reading like the free block. The key
-  // line under the bars is not a total, so it takes no layer and the page repaints for it alone.
+  // line under the bars is plain text that no layer holds, and its reserved amount changes with a reading, so the page
+  // repaints for it: it is left off while the readings are checked, and the run blocks are then held to paint nothing.
   await page.evaluate(() => lab.waits(50));
   await page.evaluate(() => lab.draw("list"));
   await page.waitForFunction(() => ["rail", "list"].every((id) => document.querySelectorAll(`#${id} .hrq-wait-row`).length === 50));
@@ -291,17 +294,31 @@ try {
   const reserved = (id) => ["memory", "processors"].map((bar) => `${id} ${bar} button.hrq-seg.reserved.is-layered`);
   const withReserved = [...both, ...reserved("rail"), ...reserved("list")];
   await expectLayers(withReserved, "50 waiting, Reserved room on");
-  const painted = [];
+  const keyed = await repaintedBy(readings[sent++ % 2]);
+  assert.ok(keyed.names.includes("page"), `the key line is the page's own painting: ${keyed.names}`);
+  const hideKeys = await page.addStyleTag({ content: ".hrq-room-keys { display: none !important; }" });
+  await settle();
+  await expectLayers(withReserved, "50 waiting, Reserved room on, key line out of the way");
   await page.mouse.move(0, 0);
-  for (let i = 0; i < 4; i++) painted.push((await repaintedBy(readings[sent++ % 2])).names.filter((name) => name !== "page"));
+  const painted = [];
+  for (let i = 0; i < 4; i++) painted.push((await repaintedBy(readings[sent++ % 2])).names);
   // The memory reserve is a share of the computer's memory, which no reading changes, so only the processors one repaints.
   const repainted = withReserved.filter((name) => !name.includes("memory button.hrq-seg.reserved"));
-  assert.deepEqual(painted, painted.map(() => [...repainted].sort()), "Reserved room on: each reading repaints the layers and no other panel layer");
+  assert.deepEqual(painted, painted.map(() => [...repainted].sort()), "Reserved room on: each reading repaints those layers and no run block or other part of the page");
+  // The reading sees an unlayered block repaint: one run block redrawn on its own is the page painting again.
+  step = { counts: new Map(layers.map((layer) => [layer.layerId, layer.paintCount])), seen: new Map() };
+  await page.evaluate(() => { document.querySelector("#rail .hrq-seg.run .hrq-seg-txt").style.opacity = "0.9"; });
+  await settle();
+  const touched = [...new Set(await Promise.all([...step.seen.values()].map(layerName)))];
+  step = undefined;
+  assert.ok(touched.includes("page"), `a repainted run block is read as the page painting: ${touched}`);
+  await page.evaluate(() => { document.querySelector("#rail .hrq-seg.run .hrq-seg-txt").style.opacity = ""; });
+  await hideKeys.evaluate((style) => style.remove());
   await page.evaluate(() => Promise.all(["rail", "list"].map((id) => lab.display(id, {}))));
   await page.evaluate(() => lab.close("list"));
   await settle();
   await expectLayers(rail, "Reserved room off again, list closed");
-  console.log(`Reserved room on added ${withReserved.length - both.length} layers (${reserved("rail").length} per surface), repainted with each reading except the memory reserve, and went away when off.`);
+  console.log(`Reserved room on added ${withReserved.length - both.length} layers (${reserved("rail").length} per surface), repainted with each reading except the memory reserve and nothing else, and went away when off.`);
 
   // Short lists keep the page's own painting and take no layer.
   await page.evaluate(() => lab.draw("list"));

@@ -102,7 +102,7 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
   idle ones are free because Infinitary counts processors from use. A waiting run's details in Room map, Tiles and Timeline add **Memory now**: a bar of the
   memory the running runs hold, other apps and a dashed box the size of this run's ask. Its heading reads
   "N GB short", in the danger colour, with a red hatched end past the bar, or "fits now". It looks at memory
-  alone: Infinitary also keeps a share back (this card draws it, and **Memory now** counts it, when **Reserved room** is on, and otherwise says nothing of it), checks processors and starts runs in line order, so a run that fits can still wait and it never promises a start. Click or press Enter to pin its details. Open tasks can be opened from
+  alone: Infinitary also keeps a share back, which **Memory now** takes out of free when **Reserved room** is on (and names as a safety margin when it is off), checks processors and starts runs in line order, so a run that fits can still wait and it never promises a start. Click or press Enter to pin its details. Open tasks can be opened from
   there, and pinned details of a waiting run offer **Ask to start sooner** for eligible
   tasks, on the rail and in the full list. A running run's details offer **Open task** alone. On the rail, the panel grows to fit the choices. In the
   full list, details open over the chart inside the card, so the card keeps its size and the
@@ -165,7 +165,7 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
   either skip choice shows a box with a bar for memory and one for processors: what this computer is using now
   plus what those waiting runs ask for, against its size, with a tick at the size. Memory counts what the running
   runs hold plus other apps, as **Memory now** does, in every view, taking the computer's reading when the choices
-  open; the box covers all of the task's waiting runs, so it can read over where one run's **Memory now** reads
+  open; it never takes the reserve out, so with **Reserved room** on it can say **Fits in what is free now** where **Memory now**, which does, reads short; the box covers all of the task's waiting runs, so it can read over where one run's **Memory now** reads
   **fits now**. With no fresh reading of every shown run it counts what is in use. The box turns red and
   says **More than this computer has** when either passes it, and says **Fits in what is free now** when both
   fit. Without a fresh reading of what is in use, it keeps the general warning. **Write the message**
@@ -187,7 +187,9 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
 - **How processor room is counted.** Other apps are the computer's CPU in use less the running runs' live CPU, never
   below zero. A running run's block is the larger of its ask and its use, and an ended run's is its use. The heading's
   free is the computer's processors less the runs' use less other apps, never below zero, which is the idle
-  processors: "4.2 free of 12" with 3.3 left as a gap after the blocks and 0.9 idle inside them, drawn hollow.
+  processors: "4.2 free of 12" with 3.3 left as a gap after the blocks and 0.9 idle inside them, drawn hollow. A hollow
+  end is drawn from asks and use alone, so when other apps use what the runs leave idle it stays and the key line and
+  hovers say how much of it, or none, counts as free.
   Infinitary's line counts processors from what is idle and charges a run's ask only until its first full sample, so
   the hollow part is free to it. A block's use line is drawn from the left, and a run past its ask is orange from the
   ask on; memory blocks keep their unused part solid. Without a reading for the computer's CPU in use or for every
