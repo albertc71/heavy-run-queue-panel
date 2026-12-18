@@ -114,6 +114,11 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
   says **More than this computer has** when either passes it, and says **Fits in what is free now** when both
   fit. Without a fresh reading of what is in use, it keeps the general warning. **Write the message**
   puts an editable request in the message box; nothing is sent until you send it. The panel checks the queue and task again before writing.
+- **Folded rail.** While the panel is folded on the rail, its header reads **N running · M waiting**, with
+  **longest Xm** added while any run waits. **M waiting** turns strong once the longest wait passes 10 minutes.
+  For two minutes after a run starts having waited at least a minute, a line led by its task key,
+  such as **started after waiting 13m**, comes first; a newer start replaces it. An unreadable queue says
+  **Can't read runs**. Nothing changes while the panel is open.
 - **Check interval.** The panel groups queue file notifications for 25 milliseconds before
   checking. If the queue is saved again while the panel reads it, that reading is dropped and the
   panel reads once more straight away, unless it accepted a reading in the last 100 milliseconds.
@@ -137,7 +142,7 @@ The **Show heavy-run details** command opens the full list.
 
 The panel is TypeScript and CSS. `panel.tsx` draws the rail, `blocks.tsx` draws the block views,
 `usage-views.tsx` draws totals, meters, sparklines and display editors, `cards/` holds the full list and request choices, and `server.ts` with `proc-usage.ts` reads the saved queue and Linux process counters.
-`manifest.json` declares the panel and its permissions. The [screenshot renderer](tests/screenshots/README.md)
+`folded.ts` and `folded.tsx` say what the folded rail holds. `manifest.json` declares the panel and its permissions. The [screenshot renderer](tests/screenshots/README.md)
 uses fictional data and an offline browser.
 
 Run the checks with `node --test tests/*.test.mjs` on Node 24 or later.

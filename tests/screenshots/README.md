@@ -67,3 +67,10 @@ list: no box before a choice or for **Make this task urgent**, the figures and w
 only the computer's reading changes to leave room, and when what is in use cannot be read, that a changing reading
 leaves keyboard focus alone, that **Write the message** drafts the same text, and that closing the choices stops
 reading the computer. Pass a new folder name to keep a picture of each state.
+
+Run `node folded.mjs` from this directory to check what the panel says on its folded rail. It drives the real
+panel with a recording `rail.summarize` on a paused clock, and checks the counts, the longest wait, the strong
+waiting part after 10 minutes, the start line for two minutes, a newer start replacing it and the unreadable
+words. Pass a new directory to keep a picture of each state, drawn from the recorded parts by a stand-in for the
+host's header. Set `BASELINE` to a copy of the panel from before a change to also check that the open panel
+draws the same HTML.
