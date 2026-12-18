@@ -104,11 +104,8 @@ test("the last task viewed counts only while a project is focused and under the 
   assert.equal(lastViewedUnder(null, null), null);
 });
 
-// Bounded check of the focus/edge rule across every combination of focused project, saved last-viewed record, and shown task.
+// Two projects and two tasks beside null cover every match/mismatch pair without duplicating equivalent ids.
 test("for every combination of focused project, saved last-viewed record, and shown task, no task stays edged at All projects without being on screen", () => {
-  const projectIds = [null, "p-a", "p-b"];
-  const savedRecords = [null, ...projectIds.map((focus) => ({ taskId: "t0", focus }))];
-  const shownIds = [null, "t0", "t1"];
   const pairTasks = new Map([
     ["t0", { key: "A-0", projectId: "p-a" }],
     ["t1", { key: "B-1", projectId: "p-b" }],
@@ -116,44 +113,61 @@ test("for every combination of focused project, saved last-viewed record, and sh
   const pairRuns = [{ taskId: "t0" }, { taskId: "t1" }];
   const pairRows = new Set(["t0", "t1"]);
   const pairKeys = new Map([["p-a", "A"], ["p-b", "B"]]);
-  for (const focusedProjectId of projectIds) {
-    for (const saved of savedRecords) {
-      const remembered = lastViewedUnder(saved, focusedProjectId);
-      const expectedRemembered = focusedProjectId !== null && saved !== null && saved.focus === focusedProjectId ? saved.taskId : null;
-      assert.equal(remembered, expectedRemembered, `remembered ${focusedProjectId} ${JSON.stringify(saved)}`);
-      for (const shownTaskId of shownIds) {
-        const focus = focusOf({
-          focusedProjectId,
-          projectKeys: pairKeys,
-          tasks: pairTasks,
-          runs: pairRuns,
-          rowTaskIds: pairRows,
-          shownTaskId,
-          lastViewedTaskId: saved?.taskId ?? null,
-          showAll: false,
-        });
-        const expectedEdge = shownTaskId ?? (focusedProjectId !== null ? (saved?.taskId ?? null) : null);
-        for (const id of ["t0", "t1"]) {
-          assert.equal(focus.edge(id), id === expectedEdge, `focusOf ${focusedProjectId} ${JSON.stringify(saved)} ${shownTaskId} ${id}`);
-          if (focusedProjectId === null && shownTaskId === null) {
-            assert.equal(focus.edge(id), false, `no edge at All projects ${JSON.stringify(saved)} ${id}`);
-            assert.equal(focus.dim(id), false, `no dim at All projects ${JSON.stringify(saved)} ${id}`);
-          }
-        }
-        const wired = focusOf({
-          focusedProjectId,
-          projectKeys: pairKeys,
-          tasks: pairTasks,
-          runs: pairRuns,
-          rowTaskIds: pairRows,
-          shownTaskId,
-          lastViewedTaskId: remembered,
-          showAll: false,
-        });
-        const expectedWired = shownTaskId ?? expectedRemembered;
-        for (const id of ["t0", "t1"]) {
-          assert.equal(wired.edge(id), id === expectedWired, `wired ${focusedProjectId} ${JSON.stringify(saved)} ${shownTaskId} ${id}`);
-        }
+
+  const savedCases = [
+    [null, null, null],
+    [null, { taskId: "t0", focus: null }, null],
+    [null, { taskId: "t0", focus: "p-a" }, null],
+    [null, { taskId: "t0", focus: "p-b" }, null],
+    ["p-a", null, null],
+    ["p-a", { taskId: "t0", focus: null }, null],
+    ["p-a", { taskId: "t0", focus: "p-a" }, "t0"],
+    ["p-a", { taskId: "t0", focus: "p-b" }, null],
+    ["p-b", null, null],
+    ["p-b", { taskId: "t0", focus: null }, null],
+    ["p-b", { taskId: "t0", focus: "p-a" }, null],
+    ["p-b", { taskId: "t0", focus: "p-b" }, "t0"],
+  ];
+  for (const [focusedProjectId, saved, expected] of savedCases) {
+    assert.equal(lastViewedUnder(saved, focusedProjectId), expected, `remembered ${focusedProjectId} ${JSON.stringify(saved)}`);
+  }
+
+  const edgeCases = [
+    [null, null, null, null],
+    [null, null, "t0", null],
+    [null, "t0", null, "t0"],
+    [null, "t0", "t0", "t0"],
+    [null, "t1", null, "t1"],
+    [null, "t1", "t0", "t1"],
+    ["p-a", null, null, null],
+    ["p-a", null, "t0", "t0"],
+    ["p-a", "t0", null, "t0"],
+    ["p-a", "t0", "t0", "t0"],
+    ["p-a", "t1", null, "t1"],
+    ["p-a", "t1", "t0", "t1"],
+    ["p-b", null, null, null],
+    ["p-b", null, "t0", "t0"],
+    ["p-b", "t0", null, "t0"],
+    ["p-b", "t0", "t0", "t0"],
+    ["p-b", "t1", null, "t1"],
+    ["p-b", "t1", "t0", "t1"],
+  ];
+  for (const [focusedProjectId, shownTaskId, lastViewedTaskId, expectedEdge] of edgeCases) {
+    const focus = focusOf({
+      focusedProjectId,
+      projectKeys: pairKeys,
+      tasks: pairTasks,
+      runs: pairRuns,
+      rowTaskIds: pairRows,
+      shownTaskId,
+      lastViewedTaskId,
+      showAll: false,
+    });
+    for (const id of ["t0", "t1"]) {
+      assert.equal(focus.edge(id), id === expectedEdge, `focusOf ${focusedProjectId} ${shownTaskId} ${lastViewedTaskId} ${id}`);
+      if (focusedProjectId === null && shownTaskId === null) {
+        assert.equal(focus.edge(id), false, `no edge at All projects ${lastViewedTaskId} ${id}`);
+        assert.equal(focus.dim(id), false, `no dim at All projects ${lastViewedTaskId} ${id}`);
       }
     }
   }
@@ -175,7 +189,8 @@ test("over 2000 generated queues, exactly the runs of other known projects dim, 
   let seed = 20261218;
   const next = (n) => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return seed % n;
+    // Use the upper bits so even moduli do not lock onto the LCG's alternating low bit.
+    return (seed >>> 16) % n;
   };
   const projectIds = ["p-a", "p-b", "p-c", "p-d"];
   for (let round = 0; round < 2000; round++) {

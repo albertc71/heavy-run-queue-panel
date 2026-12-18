@@ -226,9 +226,22 @@ try {
   await setApp(page, { focusedProjectId: QA });
   await rail.getByText("Focused on").filter({ hasText: "QA" }).waitFor();
   assert.equal(await rail.locator(".hrq-edge").count(), 0, "the saved task did not come back");
+  // Switching from a focused project with a saved lastViewed record to All projects deletes it, both with no task shown
+  // and while a task stays on screen.
+  await setApp(page, { focusedProjectId: QA, shownTaskId: "QA-12" });
+  await page.waitForFunction(() => window.queueStore.get("lastViewed").then((value) => value?.taskId === "QA-12" && value.focus === "project-QA"));
+  await setApp(page, { focusedProjectId: null, shownTaskId: null });
+  await page.waitForFunction(() => window.queueStore.get("lastViewed").then((value) => value === undefined));
+  for (const [name, frame] of [["rail", rail], ["list", list]]) {
+    await expectEdged(frame, [], `left QA for All projects with no task ${name}`);
+    assert.equal(await frame.locator(".hrq-focus").count(), 0, `${name}: no box`);
+  }
+  await setApp(page, { focusedProjectId: QA, shownTaskId: "QA-12" });
+  await page.waitForFunction(() => window.queueStore.get("lastViewed").then((value) => value?.taskId === "QA-12" && value.focus === "project-QA"));
+  await setApp(page, { focusedProjectId: null });
+  await page.waitForFunction(() => window.queueStore.get("lastViewed").then((value) => value === undefined));
   // With no project focused (All projects), the task on screen is still edged and no box is drawn, so Running comes
   // first. Nothing is saved for All projects, so once it leaves the screen nothing stays edged.
-  await setApp(page, { focusedProjectId: null, shownTaskId: "QA-12" });
   for (const [name, frame] of [["rail", rail], ["list", list]]) {
     const where = `task-only ${name}`;
     await expectEdged(frame, ["QA-12"], where);
@@ -249,23 +262,18 @@ try {
     assert.equal(first, "running", `${where}: Running comes first`);
     await keep(page, frame, `${name}-last-viewed-no-focus`);
   }
-  // A legacy lastViewed record saved with focus: null (from an older version) must not edge a Finished row at All projects,
-  // and the next task or focus change clears it.
-  await page.evaluate(() => window.queueStore.set("lastViewed", { taskId: "OPS-4", focus: null }));
-  await page.waitForFunction(() => window.queueStore.get("lastViewed").then((value) => value?.taskId === "OPS-4" && value.focus === null));
-  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  // Viewing and closing a task that sits in the rail's three Finished rows (OPS-4) at All projects edges it only while open.
+  await setApp(page, { shownTaskId: "OPS-4" });
   for (const [name, frame] of [["rail", rail], ["list", list]]) {
-    const where = `legacy-null-focus ${name}`;
-    await expectEdged(frame, [], where);
-    assert.equal(await frame.locator(".hrq-fin-row.hrq-edge").count(), 0, `${where}: Finished row OPS-4 stays unhighlighted`);
-    assert.equal(await frame.locator(".hrq-focus").count(), 0, `${where}: no box`);
-    assert.equal(await frame.locator(".hrq-other").count(), 0, `${where}: nothing dims`);
+    await expectEdged(frame, ["OPS-4"], `rail finished OPS-4 shown ${name}`);
+    assert.ok(await frame.locator(".hrq-fin-row.hrq-edge").count() > 0, `${name}: OPS-4 Finished row edged while shown`);
   }
-  await setApp(page, { shownTaskId: "QA-12" });
-  await page.waitForFunction(() => window.queueStore.get("lastViewed").then((value) => value === undefined));
-  await expectEdged(rail, ["QA-12"], "shown task still edged while clearing legacy record");
+  assert.equal(await lastViewed(page), undefined, "OPS-4 is not saved at All projects");
   await setApp(page, { shownTaskId: null });
-  await expectEdged(rail, [], "nothing edged after closing task");
+  for (const [name, frame] of [["rail", rail], ["list", list]]) {
+    await expectEdged(frame, [], `rail finished OPS-4 closed ${name}`);
+    assert.equal(await frame.locator(".hrq-fin-row.hrq-edge").count(), 0, `${name}: OPS-4 Finished row cleared after close`);
+  }
   // A task with no row in the line edges nothing and draws no box.
   await setApp(page, { shownTaskId: "DOC-2" });
   for (const frame of [rail, list]) {
@@ -273,6 +281,33 @@ try {
     assert.equal(await frame.locator(".hrq-focus").count(), 0);
   }
   await page.close();
+
+  // Mounting a fresh page with a legacy focus: null record already in the store must ignore it without writing on mount,
+  // leave the rail's Finished row OPS-4 unhighlighted, and clear the stale record on the first own task change.
+  const legacy = await open({ focusDemo: true, finishedRuns: "all", initialStore: { lastViewed: { taskId: "OPS-4", focus: null } } });
+  const legacyRail = legacy.locator("#rail");
+  const legacyList = legacy.locator("#list");
+  const legacyWrites = () => legacy.evaluate(() => window.storeWrites.filter(([, key]) => key === "lastViewed").map(([op]) => op));
+  await legacy.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.deepEqual(await legacyWrites(), [], "no lastViewed write on mount");
+  assert.deepEqual(await lastViewed(legacy), { taskId: "OPS-4", focus: null }, "legacy record untouched on mount");
+  for (const [name, frame] of [["rail", legacyRail], ["list", legacyList]]) {
+    const where = `legacy-mount ${name}`;
+    await expectEdged(frame, [], where);
+    assert.equal(await frame.locator(".hrq-fin-row.hrq-edge").count(), 0, `${where}: Finished row OPS-4 stays unhighlighted`);
+    assert.equal(await frame.locator(".hrq-focus").count(), 0, `${where}: no box`);
+    assert.equal(await frame.locator(".hrq-other").count(), 0, `${where}: nothing dims`);
+  }
+  await keep(legacy, legacyRail, "rail-legacy-null-focus");
+  await keep(legacy, legacyList, "list-legacy-null-focus");
+  await setApp(legacy, { shownTaskId: "OPS-4" });
+  await legacy.waitForFunction(() => window.queueStore.get("lastViewed").then((value) => value === undefined));
+  assert.deepEqual(await legacyWrites(), ["delete"], "first task change deletes the stale legacy record");
+  await expectEdged(legacyRail, ["OPS-4"], "shown task still edged while clearing legacy record");
+  await setApp(legacy, { shownTaskId: null });
+  await expectEdged(legacyRail, [], "nothing edged after closing task");
+  assert.equal(await legacyRail.locator(".hrq-fin-row.hrq-edge").count(), 0, "OPS-4 Finished row unhighlighted after close");
+  await legacy.close();
 
   // The full list's task rows, and the runs under one, dim with their task like every other row, and QA-12 is edged.
   const reach = await open({ focusDemo: true, finishedRuns: "reach" });

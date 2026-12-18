@@ -205,7 +205,11 @@ if (missingCpu) liveUsage.runs.a = { ...liveUsage.runs.a, cpu: null, windowMs: n
 
 // focus.mjs counts the writes two surfaces on one store make.
 window.storeWrites = [];
-const saved = new Map([[LINE_KEY, line], ...(recorded ? [[FINISHED_KEY, packFinished(recorded).value]] : [])]);
+const saved = new Map([
+  [LINE_KEY, line],
+  ...(recorded ? [[FINISHED_KEY, packFinished(recorded).value]] : []),
+  ...(window.initialStore ? Object.entries(window.initialStore) : []),
+]);
 const listeners = new Set();
 const store = {
   async get(key) { return saved.get(key); },
