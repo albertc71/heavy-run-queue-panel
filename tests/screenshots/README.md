@@ -17,7 +17,7 @@ tests do not need these tools.
 The command writes 13 lossless WebPs at twice display size:
 
 - `rail-{room,tiles,timeline,table}.webp` and `list-{room,tiles,timeline,table}.webp`
-- `rail-ask.webp` with a running run pinned on the rail and its request choices open
+- `rail-ask.webp` with a waiting run pinned on the rail and its request choices open
 - `pace.webp` and `view-menu.webp` with the two header menus open
 - `details.webp` with a waiting run pinned, and `ask-sooner.webp` with the request choices open
 
