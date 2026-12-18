@@ -1,9 +1,10 @@
 import type { PanelProps } from "@infinitary/contracts";
 import { Button, Empty, MicroLabel, StatusDot } from "@infinitary/ui";
-import { Fragment, type FocusEvent, type PointerEvent as ReactPointerEvent, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type FocusEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAsk } from "./cards/ask.tsx";
 import type { Target } from "./cards/requests.ts";
 import { type FinishedView, peakShare, ranLabel } from "./finished.ts";
+import { type Focus, NO_FOCUS, focusClass } from "./focus.ts";
 import { FinishedSection, finishedKey, shownFinished } from "./finished-view.tsx";
 import { type Ended, type LiveUsage, type Run, type RunUsage, type UsagePoint, openSince, sections, skippedWait, totalDemand } from "./line.ts";
 import { PriorityMark } from "./priority-mark.tsx";
@@ -671,7 +672,7 @@ export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validK
   return { activeKey, pinned, tipRef, blockHandlers };
 }
 
-export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, display, liveUsage, supported, computer: parentComputer, asks, askHost, menuOpen = false, rootRef, layeredTotals, finished = null, onShowAllFinished }: {
+export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, display, liveUsage, supported, computer: parentComputer, asks, askHost, menuOpen = false, rootRef, layeredTotals, finished = null, onShowAllFinished, focus = NO_FOCUS, focusBox = null }: {
   mode: BlockMode;
   rail: boolean;
   runs: Run[];
@@ -692,6 +693,10 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   /** The Finished section this surface draws; null while its option is off or nothing ended in the hour. */
   finished?: FinishedView | null;
   onShowAllFinished?: () => void;
+  /** Which runs to dim and which task to edge; only classes, never what a row or bar shows or how long it is. */
+  focus?: Focus;
+  /** The box above Running, drawn by the surface because it owns Show all. */
+  focusBox?: ReactNode;
 }) {
   const { live, ended, waiting } = useMemo(() => sections(runs), [runs]);
   const finishedByKey = useMemo(
@@ -742,8 +747,9 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       activeKey={activeKey}
       blockHandlers={blockHandlers}
       onShowAll={onShowAllFinished}
+      focus={focus}
     />
-  ), [finished, tasks, rail, display.showNames, activeKey, blockHandlers, onShowAllFinished]);
+  ), [finished, tasks, rail, display.showNames, activeKey, blockHandlers, onShowAllFinished, focus]);
   const waitingKey = displayRun?.state === "waiting" ? activeKey : null;
   const cpu = computer?.cpu ?? null;
   const memory = computer?.memoryBytes ?? null;
@@ -848,6 +854,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
           const cls = [
             compact ? "hrq-rrow is-compact" : "hrq-rrow",
             endedRun && "hrq-ended",
+            focusClass(focus, run.taskId),
             lit && "lit",
           ].filter(Boolean).join(" ");
           return (
@@ -882,7 +889,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       </div>
     );
   }, [mode, running, keysByRun, tasks, now, readAt, liveUsage, supported, activeKey, display.showNowAsk,
-    display.showNames, display.runDisplay, blockHandlers]);
+    display.showNames, display.runDisplay, blockHandlers, focus]);
 
   const roomWaiting = useMemo(() => {
     if (mode !== "room" || !display.showWaiting) return null;
@@ -905,7 +912,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
             <button
               key={blockKey}
               type="button"
-              className={`hrq-wait-row${waitingKey === blockKey ? " lit" : ""}`}
+              className={`hrq-wait-row${waitingKey === blockKey ? " lit" : ""} ${focusClass(focus, run.taskId)}`.trimEnd()}
               aria-label={`${runAriaLabel(run, task, now)}. ${reason}`}
               {...blockHandlers(blockKey)}
             >
@@ -929,7 +936,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
         </div>
       </div>
     );
-  }, [mode, waiting, keysByRun, tasks, now, waitingKey, display.showNames, display.showWaiting, blockHandlers]);
+  }, [mode, waiting, keysByRun, tasks, now, waitingKey, display.showNames, display.showWaiting, blockHandlers, focus]);
 
   const roomLanes = useMemo(() => {
     if (mode !== "room" || !running.length) return null;
@@ -962,9 +969,11 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
               const size = roomShown ? roomShown.sizeOf(run, usage) : asked;
               const fillPct = used !== null && size > 0 ? Math.min(100, Math.max(0, (used / size) * 100)) : 0;
               const fillCls = used === null ? "hrq-seg-fill gap" : used > asked ? "hrq-seg-fill excess" : "hrq-seg-fill";
+              // A bar block only dims: its length is the run's ask, and the edge is drawn on rows.
               const cls = [
                 "hrq-seg run",
                 endedRun && "hrq-ended",
+                focus.dim(run.taskId) && "hrq-other",
                 lit && "lit",
               ].filter(Boolean).join(" ");
               return (
@@ -1067,7 +1076,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       {lane("memory", memRunning, "memoryBytes", hasMemRest, memoryDrawn)}
     </>;
   }, [mode, running, cpuRunning, memRunning, cpuRoom, room, layeredTotals, hasCpuRest, hasMemRest, keysByRun, tasks, now, liveUsage,
-    supported, activeKey, display.showGuide, blockHandlers]);
+    supported, activeKey, display.showGuide, blockHandlers, focus]);
 
   const renderRoom = () => {
     // Trend and compact guidance describe the table's live cells, so it shows only when they are drawn.
@@ -1102,6 +1111,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
               : "This computer’s size can’t be read right now, so bars scale to what the runs asked for."}
           </p>
         )}
+        {focusBox}
         <SectionHeading name="Running" count={live.length} />
         {running.length === 0 ? <Empty>{NOTHING_RUNNING}</Empty> : (
           <>
@@ -1157,6 +1167,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       isRunning && supported && "has-use",
       display.runDisplay === "compact" && "is-compact",
       endedRun && "hrq-ended",
+      focusClass(focus, run.taskId),
       lit && "lit",
     ].filter(Boolean).join(" ");
     return (
@@ -1196,7 +1207,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
         )}
       </button>
     );
-  }, [keysByRun, tasks, now, supported, display.showNames, display.runDisplay, blockHandlers]);
+  }, [keysByRun, tasks, now, supported, display.showNames, display.runDisplay, blockHandlers, focus]);
   const waitingTiles = useMemo(() => mode === "tiles" && display.showWaiting
     ? waiting.map((run) => tile(run, waitingKey === keysByRun.get(run))) : null,
   [mode, waiting, keysByRun, waitingKey, display.showWaiting, tile]);
@@ -1209,6 +1220,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     return (
       <>
         {!rail && display.showGuide && <p>One block per run. A block grows with the memory its run asked for.</p>}
+        {focusBox}
         <SectionHeading name="Running" count={live.length} />
         {running.length === 0 ? <Empty>{NOTHING_RUNNING}</Empty> : (
           <div className="hrq-tiles">{runningTiles}</div>
@@ -1260,9 +1272,12 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     const runEnd = run.exitedAt ?? end;
     const isRunning = run.state === "running";
     const label = runAriaLabel(run, task, now, sample?.usage, supported);
+    const marked = focusClass(focus, run.taskId);
+    // The lane is three cells of the timeline's grid, so each carries the class; only the label draws the edge's bar.
+    const cell = marked === "hrq-edge" ? "hrq-edge hrq-edge-cont" : marked;
     return (
       <div className="hrq-tl-row" key={blockKey}>
-        <span className={`hrq-tl-lab${endedRun ? " hrq-ended" : ""}`}>
+        <span className={`hrq-tl-lab${endedRun ? " hrq-ended" : ""}${marked ? ` ${marked}` : ""}`}>
           <StatusDot tone={runTone(run)} label={runStatusWord(run)} />
           <span className="hrq-key">{task?.key || CLOSED_TASK}</span>
           {task && <PriorityMark task={task} focusable={false} quiet />}
@@ -1270,7 +1285,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
             <span className="hrq-tl-name">{task ? shortName(task) : CLOSED_TASK}</span>
           )}
         </span>
-        <div className="hrq-trk">
+        <div className={`hrq-trk${cell ? ` ${cell}` : ""}`}>
           {isRunning ? (
             <>
               {startedAt - run.joined >= 30_000 && startedAt > from && (
@@ -1309,7 +1324,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
         {isRunning && supported && sample && (
           <button
             type="button"
-            className={`hrq-tl-couple${endedRun ? " hrq-ended" : ""}${lit ? " lit" : ""}`}
+            className={`hrq-tl-couple${endedRun ? " hrq-ended" : ""}${cell ? ` ${cell}` : ""}${lit ? " lit" : ""}`}
             aria-label={label}
             {...blockHandlers(blockKey)}
           >
@@ -1324,7 +1339,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
         )}
       </div>
     );
-  }, [keysByRun, tasks, now, supported, display.showNames, display.runDisplay, end, from, rangeStyle, xPct, blockHandlers]);
+  }, [keysByRun, tasks, now, supported, display.showNames, display.runDisplay, end, from, rangeStyle, xPct, blockHandlers, focus]);
 
   const waitingLanes = useMemo(() => mode === "timeline" && display.showWaiting
     ? waiting.map((run) => timelineLane(run, waitingKey === keysByRun.get(run))) : null,
@@ -1347,6 +1362,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
             is time running; a lane that fades in started earlier.
           </p>
         )}
+        {focusBox}
         <div className="hrq-tl" style={numberColumns(running, usageByRun)}>
           <div className="hrq-tl-sec"><SectionHeading name="Running" count={live.length} /></div>
           {running.length === 0 ? <div className="hrq-tl-sec"><Empty>{NOTHING_RUNNING}</Empty></div> : runningLanes}

@@ -11,8 +11,10 @@ import styles from "./frame.css";
 const GB = 2 ** 30;
 const ago = (minutes) => Date.now() - minutes * 60_000;
 const demand = (cpu, gb) => ({ cpu, memoryBytes: gb * GB });
+// A task's project is its key's prefix, as Infinitary builds keys.
+const projectOf = (key) => `project-${key.split("-")[0]}`;
 const task = (key, title, shortTitle, priority, status = "active") =>
-  ({ id: key, key, title, shortTitle, priority, status });
+  ({ id: key, key, projectId: projectOf(key), title, shortTitle, priority, status });
 
 const tasks = [
   task("APP-7", "Build the desktop app", "Desktop build", 1),
@@ -38,6 +40,12 @@ if (skipped) {
     ? task("REL-1", "Build and sign the release installers for every desktop platform", "Build and sign the release installers for every desktop platform", 0)
     : task("REL-1", "Build the release installers", "Release build", 1));
 }
+// focus.mjs and capture.mjs set this to draw the plan's queue for following the app's focus: three QA tasks among others.
+const focusDemo = window.focusDemo;
+if (focusDemo) {
+  tasks.push(task("QA-9", "Run the unit tests", "Unit tests", 2), task("QA-15", "Check the import screens", "Import screens", 2));
+}
+const swap = focusDemo ? { "DOC-2": "QA-9", "API-8": "QA-15" } : {};
 const closed = task("UI-5", "Compare the layouts", "Layout check", 2, "done");
 // capture.mjs sets this to check meter lengths beside running asks that print to different lengths.
 const uneven = window.unevenAsks;
@@ -51,7 +59,7 @@ const missingReading = window.missingReading;
 // the hour), "cut" (a journal whose first record is 25 minutes ago), "old" (none within the hour), "few" (two runs without a peak or a wait).
 const finishedMode = window.finishedRuns;
 const ended = (id, taskId, gb, peak, ran, waited, left) => ({
-  id, taskId, demand: demand(2, gb), joined: ago(left + ran + waited), admitted: ago(left + ran), stopped: ago(left),
+  id, taskId: swap[taskId] ?? taskId, demand: demand(2, gb), joined: ago(left + ran + waited), admitted: ago(left + ran), stopped: ago(left),
   left: ago(left), peakBytes: Math.round(peak * GB),
 });
 // The first six are the HERQ-94 mock-up's rows. The rest make 23, with 37% for the median share of the ask.
@@ -87,13 +95,13 @@ const line = {
     { id: "d", taskId: "DOC-2", state: "running", joined: ago(3), admitted: ago(2), demand: demand(2, 2) },
   ] : [
     { id: "a", taskId: "APP-7", state: "running", joined: ago(19), admitted: ago(17), demand: demand(4, 6), ...(skipped ? { basis: "installed" } : {}) },
-    { id: "b", taskId: "DOC-2", state: "running", joined: ago(10), admitted: ago(7), demand: demand(2, 3), ...(skipped ? { basis: "capacity" } : {}) },
+    { id: "b", taskId: swap["DOC-2"] ?? "DOC-2", state: "running", joined: ago(10), admitted: ago(7), demand: demand(2, 3), ...(skipped ? { basis: "capacity" } : {}) },
     { id: "c", taskId: "UI-5", state: "running", joined: ago(14), admitted: ago(12), exitedAt: ago(3), demand: demand(1, 1) },
     { id: "d", taskId: "QA-12", state: "waiting", joined: ago(13), demand: demand(3, 4),
       block: { at: ago(10), free: demand(1, 2) }, tries: 3, firstAsked: ago(24) },
     { id: "e", taskId: "QA-12", state: "waiting", joined: ago(9), demand: demand(2, 2), aheadAtJoin: 1 },
     { id: "f", taskId: "WEB-3", state: "waiting", joined: ago(6), demand: demand(3, 4) },
-    { id: "g", taskId: "API-8", state: "waiting", joined: ago(4), demand: demand(1, 2), aheadAtJoin: 3 },
+    { id: "g", taskId: swap["API-8"] ?? "API-8", state: "waiting", joined: ago(4), demand: demand(1, 2), aheadAtJoin: 3 },
     { id: "h", taskId: "OPS-4", state: "waiting", joined: ago(2), demand: demand(2, 3) },
     ...(skipped ? [{ id: "r", taskId: "REL-1", state: "running", joined: ago(5), admitted: ago(4), demand: demand(4, window.skippedAsk ?? 8), basis: "override" }] : []),
     ...(mixed ? [{ id: "i", taskId: "QA-12", state: "running", joined: ago(20), admitted: ago(18), demand: demand(2, 2) }] : []),
@@ -177,10 +185,24 @@ const store = {
     saved.set(key, value);
     for (const notify of listeners) notify(key);
   },
+  async delete(key) {
+    saved.delete(key);
+    for (const notify of listeners) notify(key);
+  },
   subscribe(notify) {
     listeners.add(notify);
     return () => listeners.delete(notify);
   },
+};
+const boardListeners = new Set();
+const board = () => ({
+  tasks,
+  projects: [...new Set(tasks.map((entry) => entry.projectId))].map((id) => ({ id, key: id.replace("project-", ""), name: id })),
+});
+window.setBoard = (next) => {
+  tasks.length = 0;
+  tasks.push(...next.map((entry) => task(entry.key, entry.title ?? entry.key, entry.shortTitle ?? entry.key, entry.priority ?? 2, entry.status)));
+  for (const send of boardListeners) send();
 };
 const reads = {
   subscribe(name, args, receive) {
@@ -188,8 +210,15 @@ const reads = {
       watchers.add(args);
       args(resources);
       return () => watchers.delete(args);
-    } else if (name === "tasks.board") receive({ tasks });
-    else if (name === "tasks.detail" && args.id === closed.id) receive(closed);
+    } else if (name === "tasks.board") {
+      // focus.mjs swaps the board and the focus; the board answers again, as the app's does on a change.
+      const send = () => receive(board());
+      boardListeners.add(send);
+      send();
+      return () => boardListeners.delete(send);
+    }
+    // A task that is not there is a read that fails: the listener is never called.
+    else if (name === "tasks.detail") { if (args.id === closed.id) receive(closed); }
     else throw new Error(`Unexpected read: ${name}`);
     return () => {};
   },
@@ -228,7 +257,10 @@ function Icon({ name }) {
 
 function Example() {
   const [card, show] = useState(null);
-  const props = { store, reads, invoke, point, asks, cards: { emit: show } };
+  // focus.mjs sets what the app says is focused and on screen. Phones send the project and no task.
+  const [view, setView] = useState({ openTaskIds: [], shownTaskId: window.shownTask ?? null, litTaskId: null, focusedProjectId: window.focusedProject ?? null });
+  window.setView = (patch) => setView((current) => ({ ...current, ...patch }));
+  const props = { store, reads, invoke, point, asks, ...(window.noView ? {} : { view }), cards: { emit: show } };
   return <>
     <style>{styles}</style>
     <aside id="rail">

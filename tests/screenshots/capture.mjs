@@ -565,6 +565,31 @@ try {
     await capture(frame, `${name.replace(" ", "-")}-skipped-urgent-long`, edge);
   }
 
+  // HERQ-108 follow-focus. QA is the focused project and QA-12 is on screen: other projects' runs are grey and faint, the box
+  // above Running counts the project's runs, and QA-12's rows carry the edge, Finished rows included.
+  const following = await browser.newPage({ viewport: { width: 1200, height: 1200 }, deviceScaleFactor: 2, locale: "en-US", timezoneId: "UTC", offline: true });
+  following.setDefaultTimeout(5000);
+  following.on("pageerror", (error) => errors.push(error.message));
+  await following.clock.setFixedTime(new Date("2025-01-01T17:15:00Z"));
+  await following.setContent('<main id="root"></main>');
+  await following.evaluate(() => Object.assign(window, { focusDemo: true, finishedRuns: "all", focusedProject: "project-QA", shownTask: "QA-12" }));
+  await following.addScriptTag({ content: bundle.outputFiles[0].text });
+  const followRail = following.locator("#rail");
+  const followList = following.locator("#list");
+  await followRail.getByRole("button", { name: "Show details" }).click();
+  await following.evaluate(async () => {
+    for (const surface of ["rail", "list"]) await window.queueStore.set(`display.${surface}`, { showFinished: true });
+  });
+  await followRail.locator(".hrq-focus").waitFor();
+  await followList.locator(".hrq-focus").waitFor();
+  assert.equal((await followRail.locator(".hrq-focus").innerText()).replace(/\s+/g, " "), "Focused on QA · 4 of 8 runs Show all QA-12 is the task on screen");
+  await capture(followRail, "rail-focus", following);
+  // The full list's Finished section holds 23 rows, so its picture ends after the first eight.
+  const card = await followList.boundingBox();
+  await following.mouse.move(0, 0);
+  const top = await following.screenshot({ animations: "disabled", omitBackground: true, clip: { ...card, height: Math.min(card.height, 1000) } });
+  pictures.set("list-focus.webp", execFileSync("magick", ["png:-", "-strip", "-define", "webp:lossless=true", "webp:-"], { input: top }));
+
   assert.deepEqual(errors, []);
   assert.deepEqual(uneven, [], "Meters in one column differ in length");
   assert.deepEqual(unaligned, [], "Numbers in one column print other than one decimal or do not line up");

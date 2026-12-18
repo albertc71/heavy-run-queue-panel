@@ -1,0 +1,405 @@
+import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { build } from "esbuild-wasm";
+import { chromium } from "playwright";
+import { LINE_KEY } from "../../line.ts";
+
+// Asked for (HERQ-108 part follow-focus): the rail and the full list follow the app's focused project and the task on
+// screen. Other projects' runs dim in every view, a box above Running says how many runs are the project's, the task on
+// screen is edged, and focus never changes totals, bar lengths or counts.
+// Pass a new folder to keep a picture of each state: node focus.mjs <new-directory>
+const output = process.argv[2];
+const bundle = await build({
+  absWorkingDir: import.meta.dirname,
+  entryPoints: ["example.jsx"],
+  bundle: true,
+  write: false,
+  jsx: "automatic",
+  loader: { ".css": "text", ".woff2": "dataurl" },
+  alias: { "@infinitary/ui": "./ui.jsx", react: "./node_modules/react" },
+  define: { "process.env.NODE_ENV": '"production"' },
+});
+
+const VIEWS = ["room", "tiles", "timeline", "table"];
+const QA = "project-QA";
+const browser = await chromium.launch();
+const errors = [];
+const pictures = new Map();
+
+async function open(flags = {}, { drawsFinished = true } = {}) {
+  const page = await browser.newPage({ viewport: { width: 1200, height: 1700 }, deviceScaleFactor: 2, locale: "en-US", timezoneId: "UTC", offline: true });
+  page.setDefaultTimeout(8000);
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.clock.setFixedTime(new Date("2025-01-01T17:15:00Z"));
+  await page.setContent('<main id="root"></main>');
+  await page.evaluate((flags) => Object.assign(window, flags), flags);
+  await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  await page.locator("#rail").getByRole("button", { name: "Show details" }).click();
+  await page.evaluate(async () => {
+    for (const surface of ["rail", "list"]) await window.queueStore.set(`display.${surface}`, { showFinished: true });
+  });
+  if (drawsFinished) {
+    await page.locator("#rail .hrq-fin").waitFor();
+    await page.locator("#list .hrq-fin").waitFor();
+  }
+  return page;
+}
+const setMode = (page, view) => page.evaluate((view) => window.queueStore.set("view", { view, where: "both" }), view);
+const setApp = (page, patch) => page.evaluate((patch) => window.setView(patch), patch);
+const lastViewed = (page) => page.evaluate(() => window.queueStore.get("lastViewed"));
+const norm = (text) => text.replace(/\s+/g, " ").trim();
+async function keep(page, frame, name) {
+  if (!output) return;
+  await page.mouse.move(0, 0);
+  pictures.set(`${name}.png`, await frame.screenshot({ animations: "disabled" }));
+}
+
+/** Every task key drawn on a surface, with whether the row it sits in is dimmed or edged. */
+const readRows = (frame) => frame.evaluate((root) => {
+  const found = [];
+  for (const el of root.querySelectorAll(".hrq-key, .hrq-seg-txt")) {
+    if (el.closest(".hrq-focus, .hrq-tip, .hrq-legend, .hrq-skip-note")) continue;
+    const text = el.textContent.trim();
+    if (!/^[A-Z]+-\d+$/.test(text)) continue;
+    found.push({ key: text, dim: !!el.closest(".hrq-other"), edge: !!el.closest(".hrq-edge") });
+  }
+  return found;
+});
+const projectOf = (key) => key.split("-")[0];
+const expectBox = async (frame, text, where = "") => {
+  const id = await frame.evaluate((root) => root.id);
+  await frame.page().waitForFunction(([id, text]) => document.querySelector(`#${id} .hrq-focus`)?.innerText.replace(/\s+/g, " ").trim() === text, [id, text])
+    .catch(() => undefined);
+  assert.equal(await boxText(frame), text, where);
+};
+const boxText = async (frame) => (await frame.locator(".hrq-focus").count()) ? norm(await frame.locator(".hrq-focus").innerText()) : null;
+
+try {
+  // The plan's queue: eight runs, four of them QA's, QA-12 on screen, QA focused.
+  const page = await open({ focusDemo: true, finishedRuns: "all" });
+  const rail = page.locator("#rail");
+  const list = page.locator("#list");
+  await rail.locator(".hrq-seg.rest").first().waitFor();
+
+  // With nothing focused and nothing on screen the panel draws as it always did.
+  for (const frame of [rail, list]) {
+    assert.equal(await frame.locator(".hrq-focus, .hrq-other, .hrq-edge").count(), 0, "no focus, no marks");
+  }
+  assert.equal(await lastViewed(page), undefined, "nothing is saved until a task is shown");
+
+  await setApp(page, { focusedProjectId: QA, shownTaskId: "QA-12" });
+  for (const view of VIEWS) {
+    await setMode(page, view);
+    for (const [name, frame] of [["rail", rail], ["list", list]]) {
+      const where = `${view} ${name}`;
+      await frame.locator(".hrq-focus").waitFor();
+      await expectBox(frame, "Focused on QA · 4 of 8 runs Show all QA-12 is the task on screen", where);
+      const rows = await readRows(frame);
+      assert.ok(rows.length >= 8, `${where}: rows drawn (${rows.length})`);
+      for (const { key, dim, edge } of rows) {
+        assert.equal(dim, projectOf(key) !== "QA", `${where}: ${key} dim`);
+        assert.equal(edge, key === "QA-12", `${where}: ${key} edge`);
+      }
+      assert.ok(rows.some((row) => row.edge), `${where}: the task on screen is edged`);
+      assert.ok(rows.some((row) => row.dim), `${where}: other projects dim`);
+      // The box sits above Running.
+      const order = await frame.evaluate((root) => [...root.querySelectorAll(".hrq-focus, .hrq-sec-head, .micro, .hrq-heading-live h3")].map((node) => node.classList.contains("hrq-focus") ? "box" : node.textContent.trim().split(/\s/)[0].toLowerCase()));
+      assert.deepEqual(order.slice(0, 2), ["box", "running"], `${where}: ${order.join(",")}`);
+    }
+    await keep(page, rail, `rail-focus-${view}`);
+    await keep(page, list, `list-focus-${view}`);
+  }
+
+  // The edge is a 3 px accent bar and a faint fill, unlike the hover fill and the ended runs' fade.
+  await setMode(page, "room");
+  const edged = rail.locator(".hrq-wait-row.hrq-edge").first();
+  const style = await edged.evaluate((el) => {
+    const css = getComputedStyle(el);
+    return { shadow: css.boxShadow, fill: css.backgroundColor, opacity: css.opacity };
+  });
+  assert.match(style.shadow, /inset/);
+  assert.match(style.shadow, /3px/);
+  assert.match(style.fill, /^color\(srgb|^rgba\(/, `a fill that is not solid: ${style.fill}`);
+  assert.equal(style.opacity, "1");
+  const ended = await rail.locator(".hrq-rrow.hrq-ended").first().evaluate((el) => getComputedStyle(el).opacity);
+  assert.notEqual(ended, style.opacity, "an ended row's fade is not the edge");
+  const dimmed = await rail.locator(".hrq-wait-row.hrq-other").first().evaluate((el) => {
+    const css = getComputedStyle(el);
+    return { opacity: Number(css.opacity), filter: css.filter };
+  });
+  assert.ok(dimmed.opacity < 0.5 && /grayscale/.test(dimmed.filter), `faint and grey: ${JSON.stringify(dimmed)}`);
+
+  // Show all is each surface's own, and leaves every saved setting alone.
+  const savedSettings = () => page.evaluate(async () => JSON.stringify(await Promise.all(["display.rail", "display.list", "view"].map((key) => window.queueStore.get(key)))));
+  const savedBefore = await savedSettings();
+  await rail.getByRole("button", { name: "Show all", exact: true }).click();
+  assert.equal(await rail.locator(".hrq-other").count(), 0, "Show all on the rail");
+  await expectBox(rail, "Focused on QA · 4 of 8 runs Dim others QA-12 is the task on screen");
+  assert.ok(await list.locator(".hrq-other").count() > 0, "the full list still dims");
+  assert.equal(await list.getByRole("button", { name: "Show all", exact: true }).count(), 1);
+  assert.equal(await savedSettings(), savedBefore, "Show all saves nothing");
+  await keep(page, rail, "rail-show-all");
+  await rail.getByRole("button", { name: "Dim others" }).click();
+  assert.ok(await rail.locator(".hrq-other").count() > 0, "Dim others dims again");
+
+  // Show all lasts until the focus changes; coming back to the project dims again.
+  await rail.getByRole("button", { name: "Show all", exact: true }).click();
+  await setApp(page, { focusedProjectId: "project-APP" });
+  await rail.getByText("Focused on").waitFor();
+  await expectBox(rail, "Focused on APP · 1 of 8 runs Show all QA-12 is the task on screen");
+  assert.ok(await rail.locator(".hrq-other").count() > 0, "a new focus dims again");
+  await setApp(page, { focusedProjectId: QA });
+  await expectBox(rail, "Focused on QA · 4 of 8 runs Show all QA-12 is the task on screen", "Show all did not survive a change of focus");
+  assert.ok(await rail.locator(".hrq-other").count() > 0);
+
+  // With no run of the project in the line, nothing dims and the box says so. DOC has a task and no run.
+  await setApp(page, { focusedProjectId: "project-DOC", shownTaskId: null });
+  await rail.getByText("No DOC runs").waitFor();
+  for (const frame of [rail, list]) {
+    assert.equal(await frame.locator(".hrq-other").count(), 0);
+    await expectBox(frame, "No DOC runs");
+    assert.equal(await frame.locator(".hrq-focus-btn").count(), 0, "nothing to show");
+  }
+  await keep(page, rail, "rail-no-runs");
+  // A project the board does not list has no key to name, so the box is not drawn at all.
+  await setApp(page, { focusedProjectId: "project-NONE" });
+  await page.waitForFunction(() => !document.querySelector("#rail .hrq-focus"));
+  assert.equal(await list.locator(".hrq-focus, .hrq-other").count(), 0);
+
+  // A phone is told the project and no task: rows dim, nothing is edged, the box has its first line only.
+  await setApp(page, { focusedProjectId: QA, shownTaskId: null });
+  for (const frame of [rail, list]) {
+    await frame.getByText("Focused on").waitFor();
+    await expectBox(frame, "Focused on QA · 4 of 8 runs Show all");
+    assert.equal(await frame.locator(".hrq-edge").count(), 0);
+    assert.ok(await frame.locator(".hrq-other").count() > 0);
+  }
+
+  // The rail saves the last task shown, under the focus it was shown under.
+  await setApp(page, { shownTaskId: "QA-12" });
+  await page.waitForFunction(() => window.queueStore.get("lastViewed").then((value) => value?.taskId === "QA-12"));
+  assert.deepEqual(await lastViewed(page), { taskId: "QA-12", focus: QA });
+  // Opening the full list takes the task off the screen; both surfaces keep it edged and say so.
+  await setApp(page, { shownTaskId: null });
+  for (const frame of [rail, list]) {
+    await frame.getByText("is the last task you viewed").waitFor();
+    await expectBox(frame, "Focused on QA · 4 of 8 runs Show all QA-12 is the last task you viewed");
+    assert.deepEqual([...new Set((await readRows(frame)).filter((row) => row.edge).map((row) => row.key))], ["QA-12"]);
+  }
+  await keep(page, rail, "rail-last-viewed");
+  await keep(page, list, "list-last-viewed");
+  // Another task shown replaces it.
+  await setApp(page, { shownTaskId: "WEB-3" });
+  await page.waitForFunction(() => window.queueStore.get("lastViewed").then((value) => value?.taskId === "WEB-3"));
+  assert.deepEqual([...new Set((await readRows(rail)).filter((row) => row.edge).map((row) => row.key))], ["WEB-3"]);
+  assert.equal(await rail.locator(".hrq-other").filter({ hasText: "WEB-3" }).count(), 0, "the task on screen is not faded");
+  await setApp(page, { shownTaskId: null });
+  await rail.getByText("WEB-3 is the last task you viewed").waitFor();
+  // A change of focus ends it: nothing is edged, the saved task is removed, and coming back does not bring it back.
+  await setApp(page, { focusedProjectId: "project-APP" });
+  await rail.getByText("Focused on").filter({ hasText: "APP" }).waitFor();
+  await page.waitForFunction(() => window.queueStore.get("lastViewed").then((value) => value === undefined));
+  for (const frame of [rail, list]) {
+    await expectBox(frame, "Focused on APP · 1 of 8 runs Show all");
+    assert.equal(await frame.locator(".hrq-edge").count(), 0);
+  }
+  await setApp(page, { focusedProjectId: QA });
+  await rail.getByText("Focused on").filter({ hasText: "QA" }).waitFor();
+  assert.equal(await rail.locator(".hrq-edge").count(), 0, "the saved task did not come back");
+  // With no project focused, the task on screen is still edged, and the box keeps its second line.
+  await setApp(page, { focusedProjectId: null, shownTaskId: "QA-12" });
+  for (const frame of [rail, list]) {
+    await frame.getByText("is the task on screen").waitFor();
+    await expectBox(frame, "QA-12 is the task on screen");
+    assert.equal(await frame.locator(".hrq-other").count(), 0);
+  }
+  // A task with no row in the line adds nothing.
+  await setApp(page, { shownTaskId: "DOC-2" });
+  await page.waitForFunction(() => !document.querySelector("#rail .hrq-focus"));
+  await page.close();
+
+  // A host that sends no view at all, as an older one, draws no focus and nothing breaks.
+  const bare = await open({ focusDemo: true, finishedRuns: "all", noView: true });
+  assert.equal(await bare.locator("#rail .hrq-focus, #rail .hrq-other, #rail .hrq-edge, #list .hrq-focus").count(), 0);
+  await bare.close();
+
+  // The machine check. Over generated queues of every shape, focus changes only classes and the box: totals, section
+  // counts, row counts, bar lengths and every other drawn value stay what they are with no focus.
+  const generated = await open({}, { drawsFinished: false });
+  const cases = await checkGeneratedQueues(generated);
+  await generated.close();
+  console.log(`focus never changed totals, bar lengths or counts across ${cases.queues} queues, ${cases.snapshots} drawings`);
+
+  assert.deepEqual(errors, []);
+  if (output) {
+    await mkdir(output);
+    for (const [name, bytes] of pictures) await writeFile(join(output, name), bytes);
+    console.log(`${pictures.size} pictures kept in ${output}`);
+  }
+  console.log("focus journey passed");
+} finally {
+  await browser.close();
+}
+
+/** No focus, no task on screen, and no last task viewed, which would otherwise stay edged from the case before. */
+async function resetApp(page) {
+  await setApp(page, { focusedProjectId: null, shownTaskId: null });
+  await page.evaluate(() => window.queueStore.delete("lastViewed"));
+  await page.waitForFunction(() => !document.querySelector("#rail .hrq-focus") && !document.querySelector("#list .hrq-focus"));
+}
+
+/** Two drawings are the same, or the error names where they first differ. */
+function same(actual, expected, message) {
+  if (actual === expected) return;
+  let at = 0;
+  while (actual[at] === expected[at]) at++;
+  assert.fail(`${message}\nfirst difference at ${at}:\n  with focus: ${actual.slice(Math.max(0, at - 120), at + 160)}\n  without:    ${expected.slice(Math.max(0, at - 120), at + 160)}`);
+}
+
+function generator(seed) {
+  return (n) => {
+    seed = (Math.imul(seed ^ (seed >>> 15), 2246822519) + 0x9e3779b9) >>> 0;
+    seed = (seed ^ (seed >>> 13)) >>> 0;
+    return seed % n;
+  };
+}
+
+async function checkGeneratedQueues(page) {
+  const GB = 2 ** 30;
+  const next = generator(20261218);
+  const PROJECTS = ["QA", "APP", "WEB", "OPS"];
+  const now = Date.parse("2025-01-01T17:15:00Z");
+  const ago = (minutes) => now - minutes * 60_000;
+  const QUEUES = 60;
+  let snapshots = 0;
+
+  for (let round = 0; round < QUEUES; round++) {
+    // Tasks across one to four projects, some closed, one with a project of its own and no run.
+    const projects = PROJECTS.slice(0, 1 + next(4));
+    const tasks = Array.from({ length: 2 + next(8) }, (_, index) => ({
+      key: `${projects[next(projects.length)]}-${index + 1}`,
+      status: next(6) === 0 ? "done" : "active",
+      priority: next(4),
+    }));
+    const unknown = next(4) === 0 ? "GONE-9" : null;
+    const runs = [];
+    const count = next(11);
+    for (let index = 0; index < count; index++) {
+      const taskId = unknown && next(5) === 0 ? unknown : tasks[next(tasks.length)].key;
+      const demand = { cpu: 1 + next(6), memoryBytes: Math.round((0.5 + next(24) / 2) * GB) };
+      const state = next(3) === 0 ? "running" : "waiting";
+      runs.push(state === "running"
+        ? { id: `r${index}`, taskId, state, joined: ago(20), admitted: ago(15 - next(10)), demand, ...(next(4) === 0 ? { exitedAt: ago(1 + next(4)) } : {}) }
+        : { id: `r${index}`, taskId, state, joined: ago(1 + next(15)), demand });
+    }
+    const ended = Array.from({ length: next(8) }, (_, index) => {
+      const demand = { cpu: 2, memoryBytes: Math.round((1 + next(8)) * GB) };
+      return {
+        id: `f${index}`, taskId: tasks[next(tasks.length)].key, demand, joined: ago(50), admitted: ago(45), stopped: ago(20 + index),
+        left: ago(20 + index), peakBytes: Math.round(demand.memoryBytes * (next(12) / 10)),
+      };
+    });
+    const line = { at: now, runs, ...(ended.length ? { finished: { from: ago(90), runs: ended } } : {}) };
+    await page.evaluate(async ({ tasks, line, key }) => {
+      window.setBoard(tasks);
+      await window.queueStore.set(key, line);
+    }, { tasks, line, key: LINE_KEY });
+
+    // The focus a case takes: a project of the line, a project with no run, or none; a task shown or not.
+    const focusId = next(5) === 0 ? null : `project-${projects[next(projects.length)]}`;
+    const shown = next(2) === 0 ? tasks[next(tasks.length)].key : null;
+    const listedProjects = new Set(tasks.map((task) => projectOf(task.key)));
+    const rowKeys = new Set([...runs, ...ended].map((run) => run.taskId));
+    const known = new Map(tasks.map((task) => [task.key, projectOf(task.key)]));
+    const own = runs.filter((run) => known.get(run.taskId) === (focusId ?? "").replace("project-", "")).length;
+    // The rail draws only its newest three finished rows, so a task with just an older one has no row there.
+    const rowsOn = {
+      rail: new Set([...runs, ...ended.slice(0, 3)].map((run) => run.taskId)),
+      list: rowKeys,
+    };
+    // The full list draws only "No heavy runs right now" for an empty line, with no views to focus.
+    const boxExpected = (surface) => !(surface === "list" && !runs.length && !ended.length) && (focusId !== null && listedProjects.has(focusId.replace("project-", ""))) || (shown !== null && rowsOn[surface].has(shown));
+
+    for (const view of VIEWS) {
+      await resetApp(page);
+      await setMode(page, view);
+      const bare = await drawings(page);
+      await setApp(page, { focusedProjectId: focusId, shownTaskId: shown });
+      await page.waitForFunction(
+        (expected) => !!document.querySelector("#rail .hrq-focus") === expected.rail && !!document.querySelector("#list .hrq-focus") === expected.list,
+        { rail: boxExpected("rail"), list: boxExpected("list") },
+      ).catch(async (error) => {
+        const boxes = await page.evaluate(() => [...document.querySelectorAll(".hrq-focus")].map((box) => `${box.closest("#rail, #list").id}: ${box.innerText}`));
+        throw new Error(`queue ${round} ${view}: focus ${focusId}, shown ${shown}, expected box ${boxExpected("rail")}/${boxExpected("list")}, drawn ${JSON.stringify(boxes)}, tasks ${JSON.stringify(tasks.map((task) => task.key))}, runs ${JSON.stringify(runs.map((run) => run.taskId))}`, { cause: error });
+      });
+      const focused = await drawings(page);
+      // Show all, where the box offers it.
+      for (const frame of ["#rail", "#list"]) {
+        const button = page.locator(`${frame} .hrq-focus-btn`);
+        if (await button.count()) await button.click();
+      }
+      const all = await drawings(page);
+      for (const frame of ["#rail", "#list"]) {
+        const button = page.locator(`${frame} .hrq-focus-btn`);
+        if (await button.count()) await button.click();
+      }
+      await resetApp(page);
+
+      for (const surface of ["rail", "list"]) {
+        const where = `queue ${round} ${view} ${surface}`;
+        same(focused[surface].plain, bare[surface].plain, `${where}: focus changed what is drawn`);
+        same(all[surface].plain, bare[surface].plain, `${where}: Show all changed what is drawn`);
+        assert.deepEqual(focused[surface].sizes, bare[surface].sizes, `${where}: focus changed a length`);
+        assert.deepEqual(all[surface].sizes, bare[surface].sizes, `${where}: Show all changed a length`);
+        assert.deepEqual(focused[surface].counts, bare[surface].counts, `${where}: focus changed a count`);
+        assert.equal(all[surface].dimmed, 0, `${where}: Show all left a row dimmed`);
+        // The marks themselves follow the focus: a row dims exactly when its task is of a known other project.
+        for (const { key, dim } of focused[surface].rows) {
+          const project = known.get(key);
+          const expectDim = focusId !== null && own > 0 && project !== undefined && `project-${project}` !== focusId && key !== (shown !== null && rowsOn[surface].has(shown) ? shown : null);
+          assert.equal(dim, expectDim, `${where}: ${key}`);
+        }
+      }
+      snapshots += 6;
+    }
+  }
+  return { queues: QUEUES, snapshots };
+}
+
+/**
+ * What a surface draws, with the focus's own additions removed: its html without the box or the marks, every drawn
+ * length, and the count of each kind of row, section and total.
+ */
+async function drawings(page) {
+  const out = {};
+  for (const surface of ["rail", "list"]) {
+    out[surface] = await page.locator(`#${surface}`).evaluate((root) => {
+      const clone = root.cloneNode(true);
+      // The box moves everything below it down, so a details box open under the pointer sits lower; it is not a length.
+      clone.querySelectorAll(".hrq-focus, .hrq-tip").forEach((box) => box.remove());
+      clone.querySelectorAll(".hrq-other, .hrq-edge").forEach((el) => el.classList.remove("hrq-other", "hrq-edge", "hrq-edge-cont"));
+      const rows = [];
+      for (const el of root.querySelectorAll(".hrq-key, .hrq-seg-txt")) {
+        if (el.closest(".hrq-focus, .hrq-tip, .hrq-legend, .hrq-skip-note")) continue;
+        const text = el.textContent.trim();
+        if (/^[A-Z]+-\d+$/.test(text)) rows.push({ key: text, dim: !!el.closest(".hrq-other") });
+      }
+      const sizeOf = (el) => { const rect = el.getBoundingClientRect(); return [Math.round(rect.width * 100) / 100, Math.round(rect.height * 100) / 100]; };
+      const sizes = [...root.querySelectorAll(".hrq-seg, .hrq-tile, .hrq-sg, .hrq-trk, .hrq-meter, .hrq-fin-bar, .hrq-rrow, .hrq-wait-row, .hrq-fin-row, .hrq-tbl-use")].map(sizeOf);
+      const counts = {};
+      for (const selector of [".hrq-seg.run", ".hrq-rrow", ".hrq-wait-row", ".hrq-tile", ".hrq-tl-row", ".hrq-tbl-use", ".hrq-row", ".hrq-fin-row", "li.hrq-task", ".hrq-tot", ".hrq-wait-total", ".hrq-sec-head", ".micro"]) {
+        counts[selector] = root.querySelectorAll(selector).length;
+      }
+      const totals = [...root.querySelectorAll(".hrq-tot, .hrq-wait-total, .hrq-lane-s, .hrq-sec-head, .micro, .hrq-fin-sum")].map((el) => el.textContent.replace(/\s+/g, " ").trim());
+      return {
+        plain: clone.innerHTML,
+        sizes,
+        counts: { ...counts, totals },
+        rows,
+        dimmed: root.querySelectorAll(".hrq-other").length,
+      };
+    });
+  }
+  return out;
+}

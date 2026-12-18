@@ -1,10 +1,12 @@
 import type { PanelProps } from "@infinitary/contracts";
 import { Button, Empty, PanelTaskKeyText, useMinute } from "@infinitary/ui";
-import { Fragment, type RefObject, useCallback, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, type RefObject, useCallback, useMemo, useRef, useState } from "react";
 import { BlockView, FinishedTip, RunDetails, mapRunKeys, runAriaLabel, useRunPopover } from "../blocks.tsx";
 import type { FinishedView } from "../finished.ts";
+import { type Focus, focusClass } from "../focus.ts";
+import { FocusBoxView } from "../focus-box.tsx";
 import { FinishedSection, finishedKey, shownFinished } from "../finished-view.tsx";
-import { type Group, type LiveUsage, type Run, byTask, openSince, sections } from "../line.ts";
+import { type Ended, type Group, type LiveUsage, type Run, byTask, openSince, sections } from "../line.ts";
 import { PriorityMark } from "../priority-mark.tsx";
 import styles from "../queue.css";
 import { RunPair, SurfaceDisplayEditor, TotalHeader, numberColumns } from "../usage-views.tsx";
@@ -14,6 +16,7 @@ import {
   useComputerResources,
   useDisplaySettings,
   useFinishedView,
+  useFocus,
   useLine,
   useLiveUsage,
   useReadOnEnable,
@@ -53,8 +56,9 @@ import { useAsk } from "./ask.tsx";
 import { type Target, taskRequests } from "./requests.ts";
 
 type Host = Pick<PanelProps, "invoke" | "reads" | "point">;
+const NO_FINISHED: Ended[] = [];
 
-function TaskBlock({ group, task, target, roomFor, now, showName, host }: {
+function TaskBlock({ group, task, target, roomFor, now, showName, host, mark }: {
   group: Group;
   task?: TaskInfo;
   target?: Target;
@@ -62,11 +66,12 @@ function TaskBlock({ group, task, target, roomFor, now, showName, host }: {
   now: number;
   showName: boolean;
   host: Host;
+  mark: string;
 }) {
   const { button, review } = useAsk(target, host, roomFor);
   const closed = task?.status === "done" || task?.status === "dropped";
   return (
-    <li className={group.runs[0].exitedAt === undefined ? "hrq-task" : "hrq-task hrq-ended"}>
+    <li className={[group.runs[0].exitedAt === undefined ? "hrq-task" : "hrq-task hrq-ended", mark].filter(Boolean).join(" ")}>
       <span className="hrq-slot">{task && <PriorityMark task={task} />}</span>
       <span className="hrq-name">
         <span className="hrq-key">
@@ -110,7 +115,7 @@ function Heading({ name, count, order, time }: { name: string; count: number; or
   );
 }
 
-function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, display, liveUsage, supported, host, rootRef, finished }: {
+function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, display, liveUsage, supported, host, rootRef, finished, focus, focusBox }: {
   runs: Run[];
   tasks: Map<string, TaskInfo>;
   asks: Map<string, Target>;
@@ -123,6 +128,8 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
   host: Host;
   rootRef: RefObject<HTMLDivElement | null>;
   finished: FinishedView | null;
+  focus: Focus;
+  focusBox: ReactNode;
 }) {
   const { live, ended, waiting } = useMemo(() => sections(runs), [runs]);
   const finishedByKey = useMemo(() => new Map(shownFinished(finished, true).map((run) => [finishedKey(run), run])), [finished]);
@@ -162,7 +169,10 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
           const task = tasks.get(group.taskId);
           const closed = task?.status === "done" || task?.status === "dropped";
           return (
-            <li key={group.taskId} className={group.runs[0].exitedAt === undefined ? "hrq-task hrq-task-live" : "hrq-task hrq-task-live hrq-ended"}>
+            <li
+              key={group.taskId}
+              className={[group.runs[0].exitedAt === undefined ? "hrq-task hrq-task-live" : "hrq-task hrq-task-live hrq-ended", focusClass(focus, group.taskId)].filter(Boolean).join(" ")}
+            >
               <span className="hrq-slot">{task && <PriorityMark task={task} />}</span>
               <span className="hrq-name">
                 <span className="hrq-key">
@@ -223,7 +233,7 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
       {display.showEnded && endedGroups.length > 0 && renderRunningList(endedGroups)}
     </>;
   }, [liveGroups, endedGroups, keysByRun, tasks, now, readAt, liveUsage, supported, activeKey,
-    display.showNames, display.showEnded, display.runDisplay, compact, host, blockHandlers]);
+    display.showNames, display.showEnded, display.runDisplay, compact, host, blockHandlers, focus]);
 
   const waitingList = useMemo(() => !display.showWaiting ? null : waiting.length ? (
     <ul>
@@ -237,10 +247,11 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
           now={now}
           showName={display.showNames}
           host={host}
+          mark={focusClass(focus, group.taskId)}
         />
       ))}
     </ul>
-  ) : <Empty>{NOTHING_WAITING}</Empty>, [waiting, tasks, asks, roomFor, now, display.showNames, display.showWaiting, host]);
+  ) : <Empty>{NOTHING_WAITING}</Empty>, [waiting, tasks, asks, roomFor, now, display.showNames, display.showWaiting, host, focus]);
 
   const displayRun = activeKey ? runsByKey.get(activeKey) : undefined;
   const displayFinished = activeKey ? finishedByKey.get(activeKey) : undefined;
@@ -250,6 +261,7 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
       {display.showGuide && (
         <p>Heavy runs, such as builds and test suites, take turns so this computer keeps enough processors and memory free. When there is room, urgent tasks go first, then tasks using the least memory, then the longest wait.</p>
       )}
+      {focusBox}
       <div className={`hrq-task hrq-heading hrq-heading-live${compact ? " is-compact" : ""}`}>
         <h3>Running <b>{live.length}</b></h3>
         {supported ? (
@@ -299,6 +311,7 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
           showNames={display.showNames}
           activeKey={activeKey}
           blockHandlers={blockHandlers}
+          focus={focus}
         />
       )}
       {displayFinished && (
@@ -317,7 +330,7 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
   );
 }
 
-export default function LineCard({ store, invoke, reads, point }: PanelProps) {
+export default function LineCard({ store, invoke, reads, point, view }: PanelProps) {
   const line = useLine({ store, invoke });
   const { runs, live, waiting } = useRunSections(line);
   const now = useMinute();
@@ -327,6 +340,8 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
   const finished = useFinishedView(line, display.showFinished, now);
   const tasks = useTasks(reads, runs, finished?.runs);
   useReadOnEnable(invoke, display.showFinished);
+  const { focus, toggleShowAll } = useFocus({ reads, store, view, runs, tasks, finishedRows: finished?.runs ?? NO_FINISHED, saveLastViewed: false });
+  const focusBox = focus.box && <FocusBoxView box={focus.box} onToggleShowAll={toggleShowAll} />;
   const mode = activeViewFor(viewSetting, "list");
   const unreadable = !!line && "unreadable" in line;
 
@@ -492,6 +507,8 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
           host={host}
           rootRef={cardRoot}
           finished={finished}
+          focus={focus}
+          focusBox={focusBox}
         />
       ) : (
         <BlockView
@@ -512,6 +529,8 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
           rootRef={cardRoot}
           layeredTotals={layersTotals(mode, display, waiting.length, pageShown)}
           finished={finished}
+          focus={focus}
+          focusBox={focusBox}
         />
       )}
       {stale && <p className="hrq-note">{stale}</p>}

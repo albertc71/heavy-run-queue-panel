@@ -11,6 +11,7 @@ import {
   showAllFinished,
   waitedLabel,
 } from "./finished.ts";
+import { type Focus, NO_FOCUS, focusClass } from "./focus.ts";
 import type { Ended } from "./line.ts";
 import type { TaskInfo } from "./use-line.ts";
 import { CLOSED_TASK, shortName } from "./words.ts";
@@ -34,7 +35,7 @@ export function finishedAriaLabel(run: Ended, task: TaskInfo | undefined): strin
  * The last hour's ended runs, after Waiting. The rail shows the newest few and a link to the full list; the full list
  * shows every one with its name and wait. Rows open the same details as other runs, without any request to start sooner.
  */
-export function FinishedSection({ view, tasks, wide, showNames, activeKey, blockHandlers, onShowAll }: {
+export function FinishedSection({ view, tasks, wide, showNames, activeKey, blockHandlers, onShowAll, focus = NO_FOCUS }: {
   view: FinishedView;
   tasks: Map<string, TaskInfo>;
   wide: boolean;
@@ -42,6 +43,7 @@ export function FinishedSection({ view, tasks, wide, showNames, activeKey, block
   activeKey: string | null;
   blockHandlers: ReturnType<typeof useRunPopover>["blockHandlers"];
   onShowAll?: () => void;
+  focus?: Focus;
 }) {
   const rows = shownFinished(view, wide);
   const peak = view.medianPeakPercent === undefined ? undefined : peakSentence(view.medianPeakPercent);
@@ -73,7 +75,7 @@ export function FinishedSection({ view, tasks, wide, showNames, activeKey, block
             <button
               key={key}
               type="button"
-              className={`hrq-fin-row${activeKey === key ? " lit" : ""}`}
+              className={`hrq-fin-row${activeKey === key ? " lit" : ""} ${focusClass(focus, run.taskId)}`.trimEnd()}
               aria-label={finishedAriaLabel(run, task)}
               {...blockHandlers(key)}
             >

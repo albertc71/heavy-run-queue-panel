@@ -1,11 +1,13 @@
 import type { PanelProps } from "@infinitary/contracts";
 import { Empty, MicroLabel, StatusDot, useMinute, useRestLabel } from "@infinitary/ui";
-import { type RefObject, useEffect, useMemo, useRef } from "react";
+import { type ReactNode, type RefObject, useEffect, useMemo, useRef } from "react";
 import { BlockView, FinishedTip, RunDetails, mapRunKeys, runAriaLabel, useRunPopover } from "./blocks.tsx";
 import { type Target, taskRequests } from "./cards/requests.ts";
 import { type FinishedView } from "./finished.ts";
+import { type Focus, focusClass } from "./focus.ts";
+import { FocusBoxView } from "./focus-box.tsx";
 import { FinishedSection, finishedKey, shownFinished } from "./finished-view.tsx";
-import { type Group, type LiveUsage, type Run, byTask, openSince, sections } from "./line.ts";
+import { type Ended, type Group, type LiveUsage, type Run, byTask, openSince, sections } from "./line.ts";
 import { FoldedNews } from "./folded-news.tsx";
 import { useHeaderMenus } from "./menu-popover.tsx";
 import { PaceMenu } from "./pace.tsx";
@@ -19,6 +21,7 @@ import {
   useComputerResources,
   useDisplaySettings,
   useFinishedView,
+  useFocus,
   useLine,
   useLiveUsage,
   useReadOnEnable,
@@ -55,15 +58,18 @@ import {
 } from "./words.ts";
 
 const ROWS = 3;
+const NO_FINISHED: Ended[] = [];
 const LINGER = 2 * 60_000;
 
-function TaskRow({ group, task, tone, now, showName, open }: {
+function TaskRow({ group, task, tone, now, showName, open, mark }: {
   group: Group;
   task?: TaskInfo;
   tone: "ok" | "ring" | "idle";
   now: number;
   showName: boolean;
   open?: () => void;
+  /** The focus class of the task: dimmed, or edged as the one on screen. */
+  mark?: string;
 }) {
   const key = task?.key || CLOSED_TASK;
   const title = shortName(task);
@@ -76,7 +82,7 @@ function TaskRow({ group, task, tone, now, showName, open }: {
     : notes(lead);
   const hint = useRestLabel([task?.title, ...details].filter(Boolean).join(" · "), { fact: true });
   return (
-    <div className={tone === "idle" ? "hrq-row hrq-ended" : "hrq-row"}>
+    <div className={[tone === "idle" ? "hrq-row hrq-ended" : "hrq-row", mark].filter(Boolean).join(" ")}>
       <span className="hrq-mark" onClick={open}>{task && <PriorityMark task={task} />}</span>
       <button
         {...hint}
@@ -96,7 +102,7 @@ function TaskRow({ group, task, tone, now, showName, open }: {
   );
 }
 
-function RailTable({ runs, tasks, asks, now, readAt, computer: headerComputer, display, liveUsage, supported, host, menuOpen, rootRef, finished, openLine }: {
+function RailTable({ runs, tasks, asks, now, readAt, computer: headerComputer, display, liveUsage, supported, host, menuOpen, rootRef, finished, openLine, focus, focusBox }: {
   runs: Run[];
   tasks: Map<string, TaskInfo>;
   asks: Map<string, Target>;
@@ -111,6 +117,8 @@ function RailTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
   rootRef: RefObject<HTMLDivElement | null>;
   finished: FinishedView | null;
   openLine: () => void;
+  focus: Focus;
+  focusBox: ReactNode;
 }) {
   const { reads, point } = host;
   const finishedByKey = useMemo(() => new Map(shownFinished(finished, false).map((run) => [finishedKey(run), run])), [finished]);
@@ -149,9 +157,10 @@ function RailTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
         now={now}
         showName={display.showNames}
         open={task && (() => void point.openTask(task.id))}
+        mark={focusClass(focus, group.taskId)}
       />
     );
-  }) : null, [queue, tasks, now, display.showNames, display.showWaiting, point]);
+  }) : null, [queue, tasks, now, display.showNames, display.showWaiting, point, focus]);
   // A task's own row already gives the age of its only run.
   const runAge = (group: Group, run: Run) => {
     if (group.runs.length < 2) return "";
@@ -168,7 +177,7 @@ function RailTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
     const renderRunningGroups = (groups: Group[], tone: "ok" | "idle") => groups.map((group) => {
       const task = tasks.get(group.taskId);
       return (
-        <div key={`${tone}-${group.taskId}`} className="hrq-tbl-grp">
+        <div key={`${tone}-${group.taskId}`} className={`hrq-tbl-grp ${focusClass(focus, group.taskId)}`.trimEnd()}>
           <TaskRow
             group={group}
             task={task}
@@ -208,7 +217,7 @@ function RailTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
       {display.showEnded && renderRunningGroups(endedGroups, "idle")}
     </>;
   }, [liveGroups, endedGroups, keysByRun, tasks, now, readAt, liveUsage, supported, activeKey,
-    display.showNames, display.showEnded, display.runDisplay, point, blockHandlers]);
+    display.showNames, display.showEnded, display.runDisplay, point, blockHandlers, focus]);
 
   const displayRun = activeKey ? runsByKey.get(activeKey) : undefined;
   const displayFinished = activeKey ? finishedByKey.get(activeKey) : undefined;
@@ -221,6 +230,7 @@ function RailTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
         runs={live}
         usageByRunId={usageByRun}
       />
+      {focusBox}
       <MicroLabel count={live.length}>Running</MicroLabel>
       {!hasRunning ? <Empty>{NOTHING_RUNNING}</Empty> : runningRows}
       {display.showWaiting ? (
@@ -261,6 +271,7 @@ function RailTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
           activeKey={activeKey}
           blockHandlers={blockHandlers}
           onShowAll={openLine}
+          focus={focus}
         />
       )}
       {displayFinished && (
@@ -279,7 +290,7 @@ function RailTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
   );
 }
 
-export default function Panel({ store, invoke, reads, asks, rail, cards, point }: PanelProps) {
+export default function Panel({ store, invoke, reads, asks, rail, cards, point, view }: PanelProps) {
   const line = useLine({ store, invoke });
   const { runs, live, waiting } = useRunSections(line);
   const now = useMinute();
@@ -291,6 +302,9 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point }
   const finishedShown = useMemo(() => finished ? shownFinished(finished, false) : undefined, [finished]);
   const tasks = useTasks(reads, runs, finishedShown);
   useReadOnEnable(invoke, display.showFinished);
+  // Only the rail saves the last task shown, for the full list to edge.
+  const { focus, toggleShowAll } = useFocus({ reads, store, view, runs, tasks, finishedRows: finishedShown ?? NO_FINISHED, saveLastViewed: true });
+  const focusBox = focus.box && <FocusBoxView box={focus.box} onToggleShowAll={toggleShowAll} />;
   const mode = activeViewFor(viewSetting, "rail");
   const unreadable = !!line && "unreadable" in line;
 
@@ -379,6 +393,8 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point }
             rootRef={root}
             finished={finished}
             openLine={openLine}
+            focus={focus}
+            focusBox={focusBox}
           />
           {stale && <div className="hrq-note">{stale}</div>}
         </>
@@ -404,6 +420,8 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point }
             layeredTotals={layeredTotals}
             finished={finished}
             onShowAllFinished={openLine}
+            focus={focus}
+            focusBox={focusBox}
           />
           {stale && <div className="hrq-note">{stale}</div>}
         </>

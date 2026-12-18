@@ -14,11 +14,12 @@ capture, run just the last command with a **new** directory name. Its parent mus
 the results before copying the pictures you want into `docs/`. The panel and the ordinary Node
 tests do not need these tools.
 
-The command writes 19 lossless WebPs at twice display size:
+The command writes 21 lossless WebPs at twice display size:
 
 - `rail-{room,tiles,timeline,table}.webp` and `list-{room,tiles,timeline,table}.webp`
 - `rail-ask.webp` with a waiting run pinned on the rail and its request choices open
 - `rail-skipped.webp`, `list-skipped.webp` and `skipped-details.webp` with a run that started by skipping the wait, and `rail-`, `list-` and `narrow-list-skipped-urgent-long.webp` with that run urgent and its task name too long for its row
+- `rail-focus.webp` and `list-focus.webp` with a project focused and a task on screen
 - `pace.webp` and `view-menu.webp` with the two header menus open
 - `details.webp` with a waiting run pinned, and `ask-sooner.webp` with the request choices open
 
@@ -94,3 +95,11 @@ Run `node finished.mjs` from this directory to check the **Finished runs** optio
 switched on in the rail's menu or the full list's **Customize**, then shows the section after Waiting in each view with the
 newest three runs on the rail, the full list's rows and longest wait, run details with **Open task** and no request, and a
 **since** time when the journal starts inside the hour. Pass a new directory name to keep a picture of each state.
+
+Run `node focus.mjs` from this directory to check how the panel follows the focused project and the task on screen, in the same
+offline Chromium. It draws a queue of eight runs across the four views on the rail and in the full list and checks the box's words
+and place above Running, that exactly the other projects' runs are dimmed, the accent bar on the shown task alone (computed styles
+included), **Show all** and **Dim others** on each surface and their reset when the focus changes, the **No KEY runs** box, a project the
+board does not list, a phone with no shown task, the last viewed task saved, edged, replaced and cleared, and a host that sends no
+view. It then draws 60 generated queues in every view, on both surfaces, with no focus, a focus and **Show all**, and fails when
+the focus changes any total, bar length, count or row place. Pass a new directory name to keep pictures.
