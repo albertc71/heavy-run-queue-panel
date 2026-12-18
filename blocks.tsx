@@ -789,9 +789,11 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
         {...blockHandlers(blockKey)}
       >
         <span className="hrq-tile-top">
-          <StatusDot tone={runTone(run)} label={runStatusWord(run)} />
-          <span className="hrq-key">{task?.key || CLOSED_TASK}</span>
-          {task && <PriorityMark task={task} focusable={false} quiet />}
+          <span className="hrq-tile-id">
+            <StatusDot tone={runTone(run)} label={runStatusWord(run)} />
+            <span className="hrq-key">{task?.key || CLOSED_TASK}</span>
+            {task && <PriorityMark task={task} focusable={false} quiet />}
+          </span>
           <span className="hrq-tile-age">{endedRun ? ENDED : age(now - openSince(run))}</span>
         </span>
         {display.showNames && (

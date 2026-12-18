@@ -22,6 +22,14 @@ const tasks = [
   task("API-8", "Check the import service", "Imports", 2),
   task("OPS-4", "Package the sample project", "Packaging", 3),
 ];
+// long-keys.mjs sets this to draw urgent waiting runs, one normal run and one running urgent run with the given keys.
+const longKeys = window.longKeys;
+if (longKeys) {
+  tasks.length = 0;
+  longKeys.urgent.forEach((key, index) => tasks.push(task(key, `Long key ${index + 1}`, `Long ${index + 1}`, 0)));
+  tasks.push(task(longKeys.normal, "Ordinary task", "Ordinary", 2));
+  tasks.push(task(longKeys.running, "Running long key", "Running long", 0));
+}
 const closed = task("UI-5", "Compare the layouts", "Layout check", 2, "done");
 // capture.mjs sets this to check meter lengths beside running asks that print to different lengths.
 const uneven = window.unevenAsks;
@@ -47,6 +55,16 @@ const line = {
     ...(mixed ? [{ id: "i", taskId: "QA-12", state: "running", joined: ago(20), admitted: ago(18), demand: demand(2, 2) }] : []),
   ],
 };
+if (longKeys) {
+  // The middle request asks for 2 GB, so its tile is the narrowest.
+  line.runs = [
+    { id: "r", taskId: longKeys.running, state: "running", joined: ago(19), admitted: ago(17), demand: demand(2, 3) },
+    { id: "f", taskId: longKeys.urgent[0], state: "waiting", joined: ago(6), demand: demand(3, 4) },
+    { id: "g", taskId: longKeys.urgent[1], state: "waiting", joined: ago(4), demand: demand(1, 2), aheadAtJoin: 3 },
+    { id: "h", taskId: longKeys.urgent[2], state: "waiting", joined: ago(2), demand: demand(2, 3) },
+    { id: "n", taskId: longKeys.normal, state: "waiting", joined: ago(1), demand: demand(1, 2) },
+  ];
+}
 const observation = uneven
   ? { cpu: { logicalCpus: 20, idleFraction: 0.9 }, memory: { totalBytes: 31 * GB } }
   : { cpu: { logicalCpus: 12, idleFraction: 0.35 }, memory: { totalBytes: 16 * GB } };
@@ -61,7 +79,12 @@ const trend = (cpuSeries, ramSeries) => cpuSeries.map((cpu, idx) => ({
   memoryBytes: ramSeries[idx] == null ? null : Math.round(ramSeries[idx] * GB),
 }));
 const use = (cpu, gb) => ({ cpu, windowMs: 2000, memoryBytes: Math.round(gb * GB), at: nowAt });
-const liveUsage = uneven ? {
+const liveUsage = longKeys ? {
+  at: nowAt,
+  supported: true,
+  runs: { r: use(1.5, 2.1) },
+  history: {},
+} : uneven ? {
   at: nowAt,
   supported: true,
   runs: { a: use(0, 0.02), b: use(0, 0.01), c: use(0.1, 0.4), d: use(0, 0.8) },
