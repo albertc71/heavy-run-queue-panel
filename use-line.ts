@@ -465,9 +465,10 @@ export function useProjectKeys(reads: PanelProps["reads"], active: boolean): Rea
  * on screen belong to each of them. So a surface writes only when its own task or focus changes, never because the
  * record differs from what it would write: two surfaces that disagree would otherwise rewrite each other forever.
  * A task shown while a project is focused saves itself. At All projects nothing is saved, so closing a task leaves no
- * edge behind. A change of this surface's own focus with none shown (or to All projects) removes a record saved under
- * another focus, so coming back to that focus does not edge it again; any own focus or task change also clears a stale
- * record saved with `focus: null` by an older version.
+ * edge behind; showing or closing a task at All projects deletes any existing record so a previously focused task does
+ * not return when its project is focused again. A change of this surface's own focus with none shown (or to All
+ * projects) removes a record saved under another focus, so coming back to that focus does not edge it again; any own
+ * focus or task change also clears a stale record saved with `focus: null` by an older version.
  */
 export function useLastViewed(store: PanelStore, focusedProjectId: string | null, shownTaskId: string | null, save: boolean): string | null {
   const [saved, setSaved] = useState<LastViewed | null>(null);
@@ -506,8 +507,8 @@ export function useLastViewed(store: PanelStore, focusedProjectId: string | null
         void store.set(LAST_VIEWED_KEY, { taskId: shownTaskId, focus: focusedProjectId }).catch(() => undefined);
       }
     } else if (prior && record && (
-      (prior.focus !== focusedProjectId && record.focus !== focusedProjectId)
-      || ((prior.shown !== shownTaskId || prior.focus !== focusedProjectId) && record.focus === null)
+      (prior.focus !== focusedProjectId && (record.focus !== focusedProjectId || record.focus === null))
+      || (prior.shown !== shownTaskId && (focusedProjectId === null || prior.focus === null || record.focus === null))
     )) {
       void store.delete(LAST_VIEWED_KEY).catch(() => undefined);
     }
