@@ -286,7 +286,9 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point }
   const displaySettings = useDisplaySettings(store);
   const display = displaySettings.rail;
   const finished = useFinishedView(line, display.showFinished, now);
-  const tasks = useTasks(reads, runs, finished?.runs);
+  // Only the rows the rail draws need their tasks; the rest are in the full list.
+  const finishedShown = useMemo(() => finished ? shownFinished(finished, false) : undefined, [finished]);
+  const tasks = useTasks(reads, runs, finishedShown);
   useReadOnEnable(invoke, display.showFinished);
   const mode = activeViewFor(viewSetting, "rail");
   const unreadable = !!line && "unreadable" in line;

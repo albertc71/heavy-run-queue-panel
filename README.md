@@ -111,7 +111,7 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
   with their run time, wait time and peak memory against what they asked for, and the median peak
   as a share of the ask. The rail shows the newest three and **Show all N finished runs** opens the full list, which
   shows every run, task names, waits and the longest wait. A run's details open like any other row's, with **Open
-  task** and never **Ask to start sooner**. The history comes from the same 1 MiB read of the journal; when that tail
+  task** and never **Ask to start sooner**. The history comes from the same 1 MiB read of the journal; when the journal
   covers less than an hour the heading says **since** a time instead of **last hour**, and runs whose start was cut off are left out. A run that never
   started is not listed. With the option off, the panel does not read the journal for this, so nothing extra is parsed.
 - **Full list.** The list button in the panel header or the **Show heavy-run details** command

@@ -33,15 +33,11 @@ export function useLine({ store, invoke }: Pick<PanelProps, "store" | "invoke">)
         if (next && "runs" in next) {
           const serialized = JSON.stringify(next.runs);
           const finished = JSON.stringify(next.finished);
-          if (prior && "runs" in prior && serialized === savedRuns) {
-            // Keeping the old objects keeps every memoized drawing of them.
-            if (finished === savedFinished) {
-              if (next.at === prior.at) return;
-              next.runs = prior.runs;
-              next.finished = prior.finished;
-            } else {
-              next.runs = prior.runs;
-            }
+          if (prior && "runs" in prior) {
+            if (serialized === savedRuns && finished === savedFinished && next.at === prior.at) return;
+            // Keeping the old objects keeps every memoized drawing of them, whichever of the two changed.
+            if (serialized === savedRuns) next.runs = prior.runs;
+            if (finished === savedFinished) next.finished = prior.finished;
           }
           savedRuns = serialized;
           savedFinished = finished;
@@ -80,8 +76,8 @@ export function useFinishedView(line: Shown | null, on: boolean, now: number): F
 
 /**
  * Asks the server for a reading when a surface turns the Finished option on, because server.ts reads the journal for it
- * only while an option is on and would otherwise wait out its check interval. It asks nothing at mount: the line's own
- * first read already does.
+ * only while an option is on and would otherwise wait out its check interval. Settings load after mount from their
+ * defaults (off), so a surface mounted with the option saved on also asks once beside the line's own first read.
  */
 export function useReadOnEnable(invoke: PanelProps["invoke"], on: boolean) {
   const before = useRef(on);

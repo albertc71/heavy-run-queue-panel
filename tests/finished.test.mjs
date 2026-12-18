@@ -17,16 +17,16 @@ import {
   waitedLabel,
 } from "../finished.ts";
 
-// Asked for (HERQ-94 part finished-runs): keep the last hour's ended runs from the journal read already made, with
-// task, run time (admit to exited), wait (joined to admit), memory ask and peak memory (release.peakBytes, else
-// exited.peakBytes). The captain's words: showing them is optional and off by default.
+// Requirement: keep the last hour's ended runs from the journal read already made, with task, run time (admit to
+// exited), wait (joined to admit), memory ask and peak memory (release.peakBytes, else exited.peakBytes). Showing them
+// is optional and off by default.
 
 const GB = 2 ** 30;
 const MIN = 60_000;
 const readAt = Date.parse("2026-01-15T12:30:00.000Z");
 const demand = (gb) => ({ cpu: 2, memoryBytes: gb * GB });
 
-// Records shaped as Infinitary's own journal writes them (checked against load/journal.jsonl on this computer).
+// Records shaped as Infinitary's own journal writes them (event names and fields match the journal Infinitary writes).
 const iso = (at) => new Date(at).toISOString();
 const wait = (hold, taskId, at, gb = 4) => ({ at: iso(at), event: "wait", taskId, hold, demand: demand(gb), ahead: 0 });
 const admit = (hold, taskId, at, gb = 4) => ({
@@ -41,7 +41,7 @@ const release = (hold, taskId, at, peakBytes, gb = 4) => ({
   ...(peakBytes === undefined ? {} : { peakBytes, readings: 12 }), why: "its process group ended",
 });
 const text = (...lines) => lines.map((line) => JSON.stringify(line)).join("\n") + "\n";
-const finishedOf = (body, runs = [], options = { cut: false }) => withJournal(runs, body, readAt, options).finished;
+const finishedOf = (body, runs = [], wanted = true) => withJournal(runs, body, readAt, wanted).finished;
 
 const T = readAt - 30 * MIN;
 
@@ -52,6 +52,7 @@ test("a run that waited, ran and was released keeps its wait, run time, ask and 
     release("h1", "t1", T + 10 * MIN, 1.5 * GB, 4),
   ));
   assert.deepEqual(found, {
+    from: T,
     runs: [{
       id: "h1", taskId: "t1", demand: demand(4), joined: T, admitted: T + 90_000,
       stopped: T + 10 * MIN, left: T + 10 * MIN, peakBytes: 1.5 * GB,
@@ -114,12 +115,22 @@ test("runs are only collected when asked for, so the journal reads as before oth
   assert.equal("finished" in withJournal([], body, readAt), false);
 });
 
-test("a journal cut to its last MiB says where it starts; a whole one does not", () => {
-  const body = text(wait("h1", "t1", T), admit("h1", "t1", T), release("h1", "t1", T + MIN, GB));
-  assert.equal(withJournal([], body, readAt, { cut: false }).finished.from, undefined);
-  // The cut lands inside a record: its tail is not a record, so the first complete one gives the start.
-  const partial = body.slice(30);
-  assert.equal(withJournal([], partial, readAt, { cut: true }).finished.from, T);
+test("the first complete record says where the journal starts, whether or not the file was cut there", () => {
+  const body = text(wait("h1", "t1", T), admit("h1", "t1", T + MIN), release("h1", "t1", T + 2 * MIN, GB));
+  assert.equal(withJournal([], body, readAt, true).finished.from, T);
+  // A cut can land inside a record: that tail is not a record, so the first complete one gives the start.
+  assert.equal(withJournal([], body.slice(30), readAt, true).finished.from, T + MIN);
+});
+
+test("an admission that lapsed goes back to waiting, so it is not listed when it leaves the line without starting", () => {
+  const lapse = (hold, taskId, at) => ({ at: iso(at), event: "lapse", taskId, hold });
+  const found = finishedOf(text(
+    wait("h1", "t1", T), admit("h1", "t1", T + MIN), exited("h1", "t1", T + 2 * MIN, GB), lapse("h1", "t1", T + 3 * MIN),
+    release("h1", "t1", T + 4 * MIN),
+    wait("h2", "t2", T), admit("h2", "t2", T + MIN), lapse("h2", "t2", T + 2 * MIN), admit("h2", "t2", T + 3 * MIN),
+    release("h2", "t2", T + 5 * MIN, GB),
+  ));
+  assert.deepEqual(found.runs.map((run) => [run.id, run.admitted]), [["h2", T + 3 * MIN]]);
 });
 
 test("the saved list ages: a run more than an hour past drops out without another read", () => {
@@ -219,10 +230,14 @@ async function serverOn(t, settings = {}) {
     if (previous === undefined) delete process.env.INFINITARY_DATA;
     else process.env.INFINITARY_DATA = previous;
   }
+  const hooks = {};
   const store = new Map(Object.entries(settings).map(([key, value]) => [key, structuredClone(value)]));
   const context = {
     db: {
-      async get(key) { return structuredClone(store.get(key)); },
+      async get(key) {
+        if (key === LINE_KEY) hooks.onLineGet?.();
+        return structuredClone(store.get(key));
+      },
       async set(key, value) { store.set(key, structuredClone(value)); },
     },
     log: () => {},
@@ -241,7 +256,7 @@ async function serverOn(t, settings = {}) {
     await files.rm(data, { recursive: true, force: true });
   });
   return {
-    store, journal, context,
+    store, journal, context, hooks,
     journalReads: () => opened.filter((path) => path === journal).length,
     holds: (runs) => fs.writeFileSync(join(load, "holds.json"), JSON.stringify(runs)),
     write: (body) => fs.writeFileSync(journal, body),
@@ -302,7 +317,7 @@ test("one tail read of the journal gives the finished runs, even with nothing in
   assert.equal(s.journalReads(), 1);
   // The newest first: the last one written left the line last.
   assert.equal(reading.finished.runs[0].id, "h39");
-  assert.equal(reading.finished.from, undefined);
+  assert.equal(reading.finished.from, base, "the first record the journal holds");
 });
 
 test("with the option off and nothing in the line the journal is not opened at all", async (t) => {
@@ -362,4 +377,26 @@ test("finished runs are kept in the saved reading under the line's own key", asy
   s.write(crowd());
   await s.read();
   assert.equal(s.store.get(LINE_KEY).finished.runs.length, 40);
+});
+
+test("a journal append while a read is being saved keeps the finished runs that read found", async (t) => {
+  t.mock.method(Date, "now", () => wall);
+  const s = await serverOn(t, rail(true));
+  s.holds([]);
+  s.write(crowd());
+  // Infinitary appends to the journal all the time while runs are active; the saved reading is checked after that.
+  s.hooks.onLineGet = () => fs.appendFileSync(s.journal, text(wait("later", "tl", wall - MIN)));
+  const reading = await s.read();
+  assert.equal(reading.finished.runs.length, 40);
+  assert.equal(s.store.get(LINE_KEY).finished.runs.length, 40);
+});
+
+test("a journal Infinitary has already trimmed, starting inside the hour, says where it starts", async (t) => {
+  t.mock.method(Date, "now", () => wall);
+  const s = await serverOn(t, rail(true));
+  s.holds([]);
+  s.write(text(wait("a", "ta", wall - 20 * MIN), admit("a", "ta", wall - 20 * MIN), release("a", "ta", wall - 18 * MIN, GB)));
+  const reading = await s.read();
+  assert.equal(reading.finished.from, wall - 20 * MIN);
+  assert.equal(reading.finished.runs.length, 1);
 });

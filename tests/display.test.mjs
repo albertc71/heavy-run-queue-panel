@@ -64,7 +64,7 @@ function lateStore() {
   };
 }
 
-// Showing finished runs is optional and off by default (the captain's words); every other toggle stays on.
+// Showing finished runs is optional and off by default; every other toggle stays on.
 test("defaults use meters, whole-computer total, and every visibility toggle on except finished runs", async () => {
   assert.deepEqual(DEFAULT_SURFACE_DISPLAY, {
     runDisplay: "meters",

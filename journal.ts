@@ -159,7 +159,7 @@ export function finishedRuns(lines: Entry[], current: Set<string>, readAt: numbe
   const drafts = new Map<string, Draft>();
   for (const line of lines) {
     if (!line.hold || !line.taskId) continue;
-    if (line.event !== "wait" && line.event !== "admit" && line.event !== "exited" && line.event !== "release") continue;
+    if (line.event !== "wait" && line.event !== "admit" && line.event !== "lapse" && line.event !== "exited" && line.event !== "release") continue;
     let draft = drafts.get(line.hold);
     if (!draft) drafts.set(line.hold, draft = { taskId: line.taskId });
     if (line.event === "wait") draft.joined ??= line.at;
@@ -167,7 +167,11 @@ export function finishedRuns(lines: Entry[], current: Set<string>, readAt: numbe
       draft.admitted = line.at;
       if (line.demand) draft.demand = line.demand;
     } else if (line.event === "exited") draft.exited = { at: line.at, peakBytes: line.peakBytes };
-    else draft.released = { at: line.at, peakBytes: line.peakBytes };
+    else if (line.event === "lapse") {
+      // An admission its wrapper never collected goes back to waiting, so that run has not started.
+      draft.admitted = undefined;
+      draft.exited = undefined;
+    } else draft.released = { at: line.at, peakBytes: line.peakBytes };
   }
   const from = readAt - FINISHED_WINDOW_MS;
   const ended: Ended[] = [];
@@ -199,11 +203,11 @@ export function withinHour(finished: Finished, at: number): Finished {
 
 /**
  * Reuse is safe only from the newest event time and only if the scan found no ambiguous lines.
- * `finished` is given only while a surface shows the Finished section; `cut` says the text is the end of a longer file.
+ * `finished` is true only while a surface shows the Finished section.
  */
-export function withJournal(runs: Run[], text: string, readAt: number, finished?: { cut: boolean }):
+export function withJournal(runs: Run[], text: string, readAt: number, finished = false):
 { runs: Run[]; lines: number; stableFrom?: number; finished?: Finished } {
-  const { entries: lines, skipped, stableFrom } = parse(text, runs, !!finished);
+  const { entries: lines, skipped, stableFrom } = parse(text, runs, finished);
   const last = new Map<string, Entry>();
   const exited = new Map<string, number>();
   // A hold's start is its newest admit with no lapse after it, so a run admitted again after a lapse shows its own
@@ -220,8 +224,8 @@ export function withJournal(runs: Run[], text: string, readAt: number, finished?
     }
   }
   const kept = finished && {
-    // A cut file says where it starts, so the panel can say how far back its hour really reaches.
-    ...(finished.cut ? { from: lines.find((entry) => entry.event !== "invalid")?.at ?? readAt } : {}),
+    // Infinitary trims the journal itself, so its first record, not the file's size, says how far back the hour reaches.
+    from: lines.find((entry) => entry.event !== "invalid")?.at ?? readAt,
     runs: finishedRuns(lines, new Set(runs.flatMap((run) => run.id ? [run.id] : [])), readAt),
   };
   return {

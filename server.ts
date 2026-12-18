@@ -177,7 +177,7 @@ async function readLine(mine: number, context: ServerContext): Promise<Read> {
       };
     }
     invalidate();
-    const detailed = withJournal(runs, bytes.toString("utf8"), at, wantFinished ? { cut: !sample.uncut } : undefined);
+    const detailed = withJournal(runs, bytes.toString("utf8"), at, wantFinished);
     if (mine === ticket && digest && isUtf8(bytes) && detailed.lines
       && detailed.stableFrom !== undefined && detailed.stableFrom <= at && continuous(time, clock())) {
       enrichment = {
@@ -229,6 +229,8 @@ function publish(context: ServerContext, mine: number, outcome: Read, moved?: ()
         // A journal append must not prevent a new holds snapshot or the saved-reading heartbeat.
         if (mine === ticket) enrichment = undefined;
         journalWords = "heavy-run journal changed during the read";
+        // A run that left the line stays finished whatever is appended after this read.
+        if (history.finished) reading = { ...reading, finished: history.finished };
       }
     }
     latestPublished = mine;

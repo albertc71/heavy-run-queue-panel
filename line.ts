@@ -88,9 +88,9 @@ export type Ended = {
 /** How long a run stays in the Finished section after it leaves the line. */
 export const FINISHED_WINDOW_MS = 60 * 60_000;
 
-/** Runs that ended in the last hour before the read, newest first, and where the journal tail starts when it is cut. */
+/** Runs that ended in the last hour before the read, newest first, and where the journal the panel read starts. */
 export type Finished = {
-  /** The first time the journal tail holds, only when the file was cut to its last MiB. Absent: the whole journal was read. */
+  /** The first time the journal holds. A start inside the hour means the hour is only partly covered. */
   from?: number;
   runs: Ended[];
 };

@@ -86,4 +86,4 @@ host's header at a 300 px and a 335 px rail, with the host's whole-parts rule an
 Run `node finished.mjs` from this directory to check the **Finished runs** option in the same offline Chromium: it is off until
 switched on in the rail's menu or the full list's **Customize**, then shows the section after Waiting in each view with the
 newest three runs on the rail, the full list's rows and longest wait, run details with **Open task** and no request, and a
-**since** time when the journal is cut. Pass a new directory name to keep a picture of each state.
+**since** time when the journal starts inside the hour. Pass a new directory name to keep a picture of each state.
