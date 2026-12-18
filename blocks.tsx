@@ -354,6 +354,7 @@ function FinishedDetails({ run, task, now, pinned, point, askHost }: {
         <RunAsk
           target={undefined}
           host={askHost}
+          room={null}
           canOpen={canOpen}
           openTask={() => { if (canOpen && task) void point.openTask(task.id); }}
         />
