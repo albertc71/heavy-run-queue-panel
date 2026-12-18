@@ -182,8 +182,9 @@ function MemoryNow({ room, run, name }: { room: MemoryRoom; run: Run; name: stri
         <div className="hrq-mem-bar">
           <i className="held" style={{ width: `${heldShare}%` }} />
           <i className="other" style={{ width: `${otherShare}%` }} />
-          <i className="need" style={{ width: `${needShare}%` }} />
-          {reservedNow && <i className="reserved" style={{ marginLeft: "auto", width: `${reservedShare}%` }} />}
+          {/* A part with no room is left out: its borders do not shrink, and would hang past a full bar. */}
+          {needShare > 0 && <i className="need" style={{ width: `${needShare}%` }} />}
+          {reservedShare > 0 && <i className="reserved" style={{ marginLeft: "auto", width: `${reservedShare}%` }} />}
         </div>
         {overhang > 0 && <i className="hrq-mem-over" style={{ flexBasis: `${overhang * 100}%` }} />}
       </div>
@@ -202,7 +203,7 @@ function MemoryNow({ room, run, name }: { room: MemoryRoom; run: Run; name: stri
   );
 }
 
-export function RunDetails({ run, task, now, computer, room, processors = null, usage, supported, pinned, point, target, askHost }: {
+export function RunDetails({ run, task, now, computer, room, processors = null, roomMode = false, usage, supported, pinned, point, target, askHost }: {
   run: Run;
   task?: TaskInfo;
   now: number;
@@ -212,8 +213,10 @@ export function RunDetails({ run, task, now, computer, room, processors = null, 
    * reading it needs is missing; the bar is then left out instead of guessed.
    */
   room?: MemoryRoom | null;
-  /** The processors bar beside these details, when it draws this run's idle ask as hollow. */
+  /** The processors bar beside these details; null while a reading it needs is missing. */
   processors?: ProcessorRoom | null;
+  /** Whether these details sit beside the Room map, which is where the idle sentence has its place. */
+  roomMode?: boolean;
   usage?: RunUsage;
   supported: boolean;
   pinned: boolean;
@@ -319,18 +322,22 @@ export function RunDetails({ run, task, now, computer, room, processors = null, 
           <span>{ramMeasured}</span>
         </p>
       ) : <p className="hrq-tip-nt">Per-run CPU and memory readings require Linux.</p>)}
-      {processors && running && supported && run.exitedAt === undefined && cpuNow !== null && (
-        // Both sentences take the same place and only one is seen, so a reading that crosses the ask, or one that changes
-        // how much of the hollow is free, never changes the height above the actions.
+      {roomMode && running && supported && run.exitedAt === undefined && (
+        // The place is held whatever the readings are, even while one is missing: both sentences sit in one cell and at
+        // most one is seen, so a reading that crosses the ask, changes how much of the hollow is free or drops out never
+        // changes the height above the actions.
         <p className="hrq-tip-nt hrq-tip-stack">
           {[true, false].map((everyFree) => {
-            const shown = cpuNow < run.demand.cpu && (processors.hollowFree >= processors.hollow) === everyFree;
+            const hollow = processors?.hollow ?? 0;
+            const hollowFree = processors?.hollowFree ?? 0;
+            const idle = cpuNow === null ? 0 : Math.max(0, run.demand.cpu - cpuNow);
+            const shown = !!processors && idle > 0 && (hollowFree >= hollow) === everyFree;
             return (
               <span key={String(everyFree)} aria-hidden={shown ? undefined : true}>
-                {qtyDetail(Math.max(0, run.demand.cpu - cpuNow))} of the {round2(run.demand.cpu)} processors it asked for are idle.
+                {qtyDetail(idle)} of the {round2(run.demand.cpu)} processors it asked for are idle.
                 {everyFree
                   ? " Infinitary counts processors from use, so the bar shows them as free."
-                  : ` Infinitary counts processors from use, but other apps or the reserve take part of the hollow room now, so the bar counts ${processors.hollowFree > 0 ? `only ${round2(processors.hollowFree)} of the ${round2(processors.hollow)}` : `none of the ${round2(processors.hollow)}`} hollow processors as free.`}
+                  : ` Infinitary counts processors from use, so the bar counts ${hollowFree > 0 ? `only ${round2(hollowFree)} of the ${round2(hollow)}` : `none of the ${round2(hollow)}`} hollow processors as free now.`}
               </span>
             );
           })}
@@ -473,8 +480,8 @@ function hollowInFree(room: ProcessorRoom | null): string {
   if (!room || room.hollow <= 0) return "";
   if (room.hollowFree >= room.hollow) return ` and the hollow ends inside them, where ${round2(room.hollowFree)} asked for are idle`;
   return room.hollowFree > 0
-    ? ` and part of the hollow ends inside them: ${round2(room.hollowFree)} of the ${round2(room.hollow)} asked for are idle and free, and other apps or the reserve take the rest`
-    : `. The ${round2(room.hollow)} in the hollow ends are not counted, because other apps or the reserve take them now`;
+    ? ` and part of the hollow ends inside them: ${round2(room.hollowFree)} of the ${round2(room.hollow)} asked for are idle and free now`
+    : `. None of the ${round2(room.hollow)} in the hollow ends is free now`;
 }
 
 type RoomKind = "memoryOther" | "memoryFree" | "cpuOther" | "cpuFree" | "memoryReserved" | "cpuReserved";
@@ -818,7 +825,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   const cpuAsks = useMemo(() => barSegments(running, "cpu", cpu), [running, cpu]);
   const withReserved = display.showReserved;
   // As the memory bar, the processors bar draws each run's ask, or its use when larger, once every reading is here, and
-  // counts the idle part of an ask as free. Otherwise it keeps the asks and the block of processors nobody asked for.
+  // counts the idle part of an ask as free only as far as the computer is idle. Otherwise it keeps the asks and the block of processors nobody asked for.
   const cpuRoom = useMemo(() => processorRoom(running, usageByRun, computer, withReserved), [running, liveUsage, computer, withReserved]);
   const cpuRunning = useMemo(() => {
     if (!cpuRoom) return cpuAsks;
@@ -1036,7 +1043,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
               const fillPct = used !== null && size > 0 ? Math.min(100, Math.max(0, (used / size) * 100)) : 0;
               const fillCls = used === null ? "hrq-seg-fill gap" : used > asked ? "hrq-seg-fill excess" : "hrq-seg-fill";
               // Past its ask a block grows by an orange end. On the processors bar the idle part of a running run's ask
-              // is hollow, because Infinitary counts processors from use and so counts it as free.
+              // is hollow, because Infinitary counts processors from use and so counts it free as far as the computer is idle.
               const live = !!roomShown && !endedRun && used !== null;
               const parts = live ? blockParts(asked, used, size, field === "cpu") : null;
               const overPct = parts?.overFrom ?? null;
@@ -1144,7 +1151,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       freeKey: "rest:cpuFree",
       reservedKey: "rest:cpuReserved",
       otherAria: `Other apps: ${processorsLabel(cpuRoom.other)} in use outside the running heavy runs`,
-      freeAria: `Free processors: ${round2(cpuRoom.free)}${cpuRoom.hollowFree > 0 ? `, ${round2(cpuRoom.hollowFree)} of them asked for by running runs but idle` : ""}${cpuRoom.hollow > cpuRoom.hollowFree ? `; ${round2(cpuRoom.hollow - cpuRoom.hollowFree)} asked for but idle are not counted, because other apps or the reserve take them` : ""}`,
+      freeAria: `Free processors: ${round2(cpuRoom.free)}${cpuRoom.hollowFree > 0 ? `, ${round2(cpuRoom.hollowFree)} of them asked for by running runs but idle` : ""}${cpuRoom.hollow > cpuRoom.hollowFree ? `; ${round2(cpuRoom.hollow - cpuRoom.hollowFree)} asked for but idle are not free now` : ""}`,
       reservedAria: `Reserved by Infinitary: ${processorsLabel(cpuRoom.reserve)}`,
       sizeOf: processorBlock,
     };
@@ -1190,7 +1197,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
               : `Hollow ends: ${processorsLabel(hollowNow)} asked for but idle. Infinitary counts processors from use, so it counts these as free.`
             : rail
               ? `Hollow: ${round2(hollowNow)} asked but idle, ${hollowFreeNow > 0 ? `${round2(hollowFreeNow)} free` : "none free"}`
-              : `Hollow ends: ${processorsLabel(hollowNow)} asked for but idle. Infinitary counts processors from use, but other apps or the reserve take part of them, so it counts ${hollowFreeNow > 0 ? round2(hollowFreeNow) : "none"} as free.`}
+              : `Hollow ends: ${processorsLabel(hollowNow)} asked for but idle. Infinitary counts processors from use, and ${hollowFreeNow > 0 ? `${round2(hollowFreeNow)} of these are` : "none of these is"} free now.`}
         </span>
       )}
       {reservedKey && (
@@ -1225,7 +1232,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
                         : ` On the memory bar a block’s length is what its run asked for${supported ? ", and the line inside shows current use" : ""}.`}
                     </>
                   )}
-                {cpuRoom && " On the processors bar a hollow end is asked for but idle, which Infinitary counts as free unless other apps use it or it is reserved."}
+                {cpuRoom && " On the processors bar a hollow end is asked for but idle, which Infinitary counts as free as far as the computer has those processors idle."}
                 {withReserved
                   ? ` Free is what is left after the runs, other apps and the dashed block at the end, which Infinitary keeps back${cpuRoom ? "; on the processors bar it counts the free part of the hollow ends too" : ""}. Infinitary also starts runs in line order, so free room is not a promise to start.`
                   : ` Free is what is left after the runs and other apps${cpuRoom ? "; on the processors bar it counts the free part of the hollow ends too" : ""}. Infinitary also keeps some back and starts runs in line order, so free room is not a promise to start.`}
@@ -1547,7 +1554,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
             now={now}
             computer={computer}
             room={room}
-            processors={mode === "room" ? cpuRoom : null}
+            processors={cpuRoom}
+            roomMode={mode === "room"}
             usage={usageFor(displayRun)}
             supported={supported}
             pinned={pinned}

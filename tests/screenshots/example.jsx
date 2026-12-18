@@ -171,7 +171,7 @@ const trend = (cpuSeries, ramSeries) => cpuSeries.map((cpu, idx) => ({
   memoryBytes: ramSeries[idx] == null ? null : Math.round(ramSeries[idx] * GB),
 }));
 const use = (cpu, gb) => ({ cpu, windowMs: 2000, memoryBytes: Math.round(gb * GB), at: nowAt });
-const liveUsage = longKeys ? {
+let liveUsage = longKeys ? {
   at: nowAt,
   supported: true,
   runs: { r: use(1.5, 2.1) },
@@ -276,6 +276,13 @@ const reads = {
     return release();
   },
 };
+// room.mjs answers the panel's next poll with new readings. A reading is shown only when it is no later than the clock and
+// later than the one before, so the caller moves the clock to `at` first. `patch` maps run ids to fields to change.
+window.setUsage = (at, patch) => {
+  const runs = Object.fromEntries(Object.entries(liveUsage.runs).map(([id, reading]) => [id, { ...reading, ...patch[id], at }]));
+  liveUsage = { ...liveUsage, at, runs };
+};
+window.usageAsked = () => window.invoked.filter((name) => name === "usage").length;
 // finished.mjs reads which commands the panel sent.
 window.invoked = [];
 async function invoke(name) {

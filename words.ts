@@ -504,7 +504,8 @@ export const roomHeading = (room: MemoryRoom) => `${memoryLabel(room.freeBytes)}
  * The processors' share of this computer, from readings the panel already has. A block is its run's ask, or its use
  * when larger, as the memory bar draws memory; the part of an ask a running run leaves idle is hollow inside its block.
  * Infinitary's line counts processors from what is idle and charges a run's ask only until its first full sample, so
- * that hollow part is free: free is the idle processors, whatever the blocks cover. It says nothing of memory or the
+ * that hollow part is free as far as the computer has those processors idle: free is the idle processors, whatever the
+ * blocks cover, so `hollowFree` can be less than `hollow`. It says nothing of memory or the
  * line's order, so it is never a promise that a waiting run starts.
  */
 export type ProcessorRoom = {

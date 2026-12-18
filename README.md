@@ -79,8 +79,8 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
   optional **Now / ask** table below. Each bar splits what no run takes into a striped **other apps** block
   and a **free** gap, and heads it "X free of Y": "2.8 GB free of 16 GB" for memory, "4.2 free of 12" for
   processors. A processors block is its run's ask, or its use when that is larger, as a memory block is; a block's
-  idle part, where the run uses less than it asked for, is drawn hollow with a dashed edge and counted free, because
-  Infinitary counts processors from use. A run past its ask turns orange from the ask on, on both bars. A narrow
+  idle part, where the run uses less than it asked for, is drawn hollow with a dashed edge and counted free as far as the
+  computer has those processors idle, because Infinitary counts processors from use. A run past its ask turns orange from the ask on, on both bars. A narrow
   other-apps block reads "other". **Waiting** lists each run's processor and memory request,
   time in line and recorded reason, if available. The totals below can exceed the computer's
   capacity because the runs don't all need to start at once. Tiles sizes each run by its
@@ -99,7 +99,7 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
   on, a second line names what Infinitary keeps back.
 - **Run details.** Hover or focus a block or waiting row to see its task, priority, live use versus request, timing
   and recorded wait notes. A running run that uses fewer processors than it asked for adds a sentence saying the
-  idle ones are free because Infinitary counts processors from use. A waiting run's details in Room map, Tiles and Timeline add **Memory now**: a bar of the
+  idle ones are free because Infinitary counts processors from use, and says so only in Room map, naming how much of the hollow is free now when the computer leaves less. A waiting run's details in Room map, Tiles and Timeline add **Memory now**: a bar of the
   memory the running runs hold, other apps and a dashed box the size of this run's ask. Its heading reads
   "N GB short", in the danger colour, with a red hatched end past the bar, or "fits now". It looks at memory
   alone: Infinitary also keeps a share back, which **Memory now** takes out of free when **Reserved room** is on (and names as a safety margin when it is off), checks processors and starts runs in line order, so a run that fits can still wait and it never promises a start. Click or press Enter to pin its details. Open tasks can be opened from
@@ -188,10 +188,10 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
   below zero. A running run's block is the larger of its ask and its use, and an ended run's is its use. The heading's
   free is the computer's processors less the runs' use less other apps, never below zero, which is the idle
   processors: "4.2 free of 12" with 3.3 left as a gap after the blocks and 0.9 idle inside them, drawn hollow. A hollow
-  end is drawn from asks and use alone, so when other apps use what the runs leave idle it stays and the key line and
-  hovers say how much of it, or none, counts as free.
+  end is drawn from asks and use alone, so when the computer has fewer idle processors than the hollow ends it stays and
+  the key line and hovers say how much of it, or none, is free now.
   Infinitary's line counts processors from what is idle and charges a run's ask only until its first full sample, so
-  the hollow part is free to it. A block's use line is drawn from the left, and a run past its ask is orange from the
+  the hollow part is free to it as far as the computer is idle. A block's use line is drawn from the left, and a run past its ask is orange from the
   ask on; memory blocks keep their unused part solid. Without a reading for the computer's CPU in use or for every
   shown run's CPU, such as on systems other than Linux or after a missed sample, the bar keeps its asks and its **not
   asked for** block. A hidden ended run counts as other apps. Free is not a promise to start: Infinitary keeps a
