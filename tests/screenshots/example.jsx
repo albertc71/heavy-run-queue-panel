@@ -47,8 +47,8 @@ const mixed = window.runningBesideWait;
 // and with a total that is not a whole number of GB, which prints the longest headings.
 const memoryUsedGb = window.memoryUsedGb ?? 11.4;
 const missingReading = window.missingReading;
-// finished.mjs sets this to show the last hour's ended runs as server.ts saves them while the option is on:
-// "all" (a whole journal), "cut" (a journal cut to its last MiB, which starts 25 minutes ago), "old" (none within the hour).
+// finished.mjs sets this to show the last hour's ended runs while the option is on: "all" (a journal that reaches back past
+// the hour, so no start time is given), "cut" (a journal whose first record is 25 minutes ago), "old" (none within the hour).
 const finishedMode = window.finishedRuns;
 const ended = (id, taskId, gb, peak, ran, waited, left) => ({
   id, taskId, demand: demand(2, gb), joined: ago(left + ran + waited), admitted: ago(left + ran), stopped: ago(left),
