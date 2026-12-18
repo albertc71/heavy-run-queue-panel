@@ -1,5 +1,4 @@
-import { type AdmitBasis, type Block, type Demand, type Run, asBasis, asDemand, isTime } from "./line.ts";
-import { type Block, type Demand, type Ended, FINISHED_WINDOW_MS, type Finished, type Run, asDemand, isTime } from "./line.ts";
+import { type AdmitBasis, type Block, type Demand, type Ended, FINISHED_WINDOW_MS, type Finished, type Run, asBasis, asDemand, isTime } from "./line.ts";
 
 type Entry = {
   at: number;
