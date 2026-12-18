@@ -127,6 +127,17 @@ try {
       const [o, f] = await Promise.all([bar.locator(".hrq-seg.other"), bar.locator(".hrq-seg.rest")].map(async (seg) => (await seg.boundingBox()).width));
       assert.ok(Math.abs(o / f - Number(other) / Number(free)) < 0.08 * (Number(other) / Number(free)), `${name} other ${o}px, free ${f}px`);
     }
+    // The ended run's block is sized by the memory it still uses, so its use line fills the block instead of
+    // covering the 40% that its use is of its ask.
+    if (free !== null) {
+      const ended = bar.locator(".hrq-seg.run.hrq-ended");
+      // The fill is placed inside the block's border, so it is measured against the block's padding box.
+      const { fill, inner } = await ended.evaluate((el) => ({
+        fill: el.querySelector(".hrq-seg-fill").getBoundingClientRect().width,
+        inner: el.clientWidth,
+      }));
+      assert.ok(Math.abs(fill - inner) <= 1, `${name} ended use line ${fill}px of a ${inner}px block`);
+    }
     assert.equal(await bar.evaluate((el) => el.dataset.wrap ?? "none"), wrapped ? "true" : "none", `${name} bar wrap`);
     assert.equal(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth + 1 || el.dataset.wrap === "true"), true);
   }
@@ -160,9 +171,9 @@ try {
   }
 
   async function memoryNowBoth(frame, name) {
-    await memoryNow(frame, `${name} short`, { index: 0, heading: "1\\.2 GB short", key: /runs asked 9.4 GB\s+other apps 3\.8 GB\s+QA-12 needs 4 GB/ });
+    await memoryNow(frame, `${name} short`, { index: 0, heading: "1\\.2 GB short", key: /runs hold 9.4 GB\s+other apps 3\.8 GB\s+QA-12 needs 4 GB/ });
     await page.keyboard.press("Escape");
-    await memoryNow(frame, `${name} fits`, { index: 1, heading: "fits now", key: /runs asked 9.4 GB\s+other apps 3\.8 GB\s+QA-12 needs 2 GB/ });
+    await memoryNow(frame, `${name} fits`, { index: 1, heading: "fits now", key: /runs hold 9.4 GB\s+other apps 3\.8 GB\s+QA-12 needs 2 GB/ });
     await page.keyboard.press("Escape");
     assert.equal(await frame.getByRole("dialog").count(), 0);
   }

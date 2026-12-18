@@ -84,7 +84,7 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
   **Waiting runs**, **Ended runs**, **Task names**, and **Labels and legend** separately for each surface.
 - **Run details.** Hover or focus a block or waiting row to see its task, priority, live use versus request, timing
   and recorded wait notes. A waiting run's details in Room map, Tiles and Timeline add **Memory now**: a bar of the
-  memory the running runs asked for, other apps and a dashed box the size of this run's ask. Its heading reads
+  memory the running runs hold, other apps and a dashed box the size of this run's ask. Its heading reads
   "N GB short", in the danger colour, with a red hatched end past the bar, or "fits now". It looks at memory
   alone: Infinitary also keeps a safety margin, checks processors and starts runs in line order, so a run that fits can still wait and it never promises a start. Click or press Enter to pin its details. Open tasks can be opened from
   there, and pinned details of a waiting run offer **Ask to start sooner** for eligible
