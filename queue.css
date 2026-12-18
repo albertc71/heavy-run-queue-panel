@@ -234,7 +234,7 @@
 .hrq-sec-head { display: flex; align-items: baseline; gap: 6px; }
 .hrq-sec-order { font-size: var(--text-xs); color: var(--fg-3); }
 
-.hrq-lane { display: grid; grid-template-columns: 78px minmax(0, 1fr) 118px; align-items: center; gap: 8px; margin: 2px 0; }
+.hrq-lane { display: grid; grid-template-columns: 78px minmax(0, 1fr) 150px; align-items: center; gap: 8px; margin: 2px 0; }
 .hrq-lane-l, .hrq-lane-s { font-size: var(--text-xs); color: var(--fg-3); }
 .hrq-lane-s { font-family: var(--font-mono); text-align: end; white-space: nowrap; }
 .is-rail .hrq-lane { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 6px; }
@@ -669,3 +669,41 @@
 /* A popup is narrow enough to wrap the question, and a fieldset draws its top edge through a wrapped legend.
    A floated legend is laid out inside the box instead. */
 .hrq-tip .hrq-ask legend { float: left; }
+
+/* Memory room: the Room map's other-apps stripes and free gap, and the waiting details' Memory now bar. */
+.hrq-room { display: flex; gap: 2px; height: 100%; min-width: 4px; }
+.hrq-bar[data-wrap="true"] .hrq-room { height: 18px; flex-shrink: 0; }
+.hrq-seg.other .hrq-seg-txt { padding: 0 2px; }
+/* A layer each for the numbers a computer reading changes, as for the totals; layersTotals says when. */
+.hrq-lane-s.is-layered, .hrq-seg.is-layered { will-change: transform; }
+.hrq-seg.other {
+  color: var(--fg-2);
+  font-family: var(--font-ui);
+  justify-content: center;
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  background: repeating-linear-gradient(135deg, var(--bg-3) 0 4px, var(--bg-2) 4px 8px);
+}
+.hrq-mem { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line-1); }
+.hrq-mem-h { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; color: var(--fg-3); font-size: var(--text-xs); }
+.hrq-mem-h b { font: 500 var(--text-sm)/1.3 var(--font-mono); }
+.hrq-mem-h b.short { color: var(--danger); }
+.hrq-mem-h b.fits { color: var(--fg-1); }
+.hrq-mem-row { display: flex; gap: 2px; align-items: stretch; margin-top: 5px; }
+.hrq-mem-bar { display: flex; flex: 1 1 0; min-width: 0; height: 12px; border-radius: var(--radius-xs); border: 1px solid var(--line-2); background: var(--bg-3); }
+.hrq-mem i { display: block; flex: none; }
+.hrq-mem-bar i { height: 100%; }
+.hrq-mem-bar i.held, .hrq-mem-key i.held { background: var(--accent-dim); border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); }
+.hrq-mem-bar i.held { border-width: 0 1px 0 0; }
+.hrq-mem-bar i.other, .hrq-mem-key i.other { background: repeating-linear-gradient(135deg, var(--bg-3) 0 3px, var(--line-2) 3px 5px); }
+/* The ask is a box laid after what is taken, so the eye reads where it would sit, not a filled share. */
+.hrq-mem-bar i.need, .hrq-mem-key i.need { border: 1px dashed var(--accent); }
+.hrq-mem .hrq-mem-over {
+  flex: none;
+  height: auto;
+  border: 1px dashed var(--danger);
+  border-radius: var(--radius-xs);
+  background: repeating-linear-gradient(135deg, var(--danger-dim) 0 3px, var(--danger) 3px 5px);
+}
+.hrq-mem-key { display: flex; flex-wrap: wrap; gap: 2px 10px; margin: 6px 0 0; font-size: var(--text-xs); color: var(--fg-2); }
+.hrq-mem-key span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.hrq-mem-key i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }

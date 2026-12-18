@@ -5,6 +5,8 @@ import { chromium } from "playwright";
 
 // Asked for: on long Room maps a new computer reading repaints only the changing CPU and RAM numbers, two on the rail
 // and four while the full list is open too, with no layers on short, hidden, turned-off or closed states.
+// Asked for (memory room, HERQ-94): the memory bar's other-apps and free blocks and its heading change with the same
+// reading, so on those long Room maps they take a layer each as well, three a surface, and the page still paints nothing.
 // A surface put away and brought back holds its layers from its first frame, so none has to be added by painting again.
 // Chosen: today's spacing stays, so a number that gains or loses a digit may also repaint the text it moves.
 // Chosen: a surface scrolled away keeps the hint, so Chromium can keep its nearby layers; it may drop distant ones.
@@ -50,7 +52,9 @@ const bundle = await build({
       },
     };
     const use = (cpu, gb) => ({ cpu, windowMs: 2000, memoryBytes: gb * GB, at: start });
-    const usage = { at: start, supported: true, runs: { a: use(3.1, 4.8), b: use(1.5, 2.4) }, history: {} };
+    // With 9 GB asked and 7.3 GB resident, free memory is 7 - used + 7.3 GB, so every reading below, and the widths test's, heads the
+    // memory bar with one decimal and the heading never changes width.
+    const usage = { at: start, supported: true, runs: { a: use(3.1, 4.9), b: use(1.5, 2.4) }, history: {} };
     const invoke = async (name) => name === "supported" ? true : name === "usage" ? usage : saved.get(LINE_KEY);
     const props = { store, reads, invoke, point: {}, asks: { subscribe: () => () => {} }, cards: { emit: () => {} } };
     const rail = (collapsed) => ({ collapsed, show: () => {}, summarize: () => {} });
@@ -183,7 +187,7 @@ try {
   /** The panels hold exactly these layers, and the hint adds no layer anywhere else. */
   async function expectLayers(names, state) {
     await settle();
-    assert.deepEqual(await panelLayers(), names, `${state}: one layer per total on screen`);
+    assert.deepEqual(await panelLayers(), [...names].sort(), `${state}: one layer per total on screen`);
     if (!names.length) return;
     const hinted = layers.length;
     await page.evaluate(() => lab.unhinted(true));
@@ -194,13 +198,15 @@ try {
     await settle();
   }
 
-  const rail = ["rail CPU", "rail RAM"];
-  const both = ["list CPU", "list RAM", ...rail];
+  // The memory bar's heading, other apps and free, as layerName names them.
+  const room = (id) => [`${id} button.hrq-seg.other.is-layered`, `${id} button.hrq-seg.rest.is-layered`, `${id} span.hrq-lane-s.is-layered`];
+  const rail = ["rail CPU", "rail RAM", ...room("rail")];
+  const both = ["list CPU", "list RAM", ...room("list"), ...rail];
   async function expectTotalsOnly(names, state) {
     const each = await repaintedByReadings();
-    assert.deepEqual(each, each.map(() => names), `${state}: each reading repaints those layers only`);
+    assert.deepEqual(each, each.map(() => [...names].sort()), `${state}: each reading repaints those layers only`);
     await expectLayers(names, state);
-    console.log(`${state}: each reading repainted ${names.length} numbers and nothing else (${names.join(", ")}).`);
+    console.log(`${state}: each reading repainted ${names.length} layers and nothing else (${names.join(", ")}).`);
   }
 
   // 9.6 processors and 9.9 GB against 10.2 and 10.0: every number gains a digit one way and loses it the other.
@@ -212,8 +218,8 @@ try {
     for (const reading of [wide, narrow]) {
       const painted = await repaintedBy(reading);
       assert.ok(painted.after.every((text, i) => text.length !== painted.before[i].length), `every width changes: ${painted.after}`);
-      assert.deepEqual(painted.names.filter((name) => name !== "page"), names, `${state}: a new width repaints no other layer`);
-      assert.deepEqual(await panelLayers(), names, `${state}: a new width keeps the same layers`);
+      assert.deepEqual(painted.names.filter((name) => name !== "page"), [...names].sort(), `${state}: a new width repaints no other layer`);
+      assert.deepEqual(await panelLayers(), [...names].sort(), `${state}: a new width keeps the same layers`);
     }
     const same = await repaintedBy({ idle: 0.25, used: 8.8 * 2 ** 30 });
     assert.deepEqual(same.names, names, `${state}: the next reading of the same width repaints the numbers alone`);
@@ -289,9 +295,13 @@ try {
             await restore();
             await visible.apply();
             const state = `${waits} waiting, ${view}, ${totalScope} total, waiting ${railWaiting}/${listWaiting}, ${place}`;
-            const totals = (id, showWaiting) =>
-              view === "room" && totalScope === "computer" && showWaiting && long && visible[id] ? [`${id} CPU`, `${id} RAM`] : [];
-            await expectLayers([...totals("list", listWaiting), ...totals("rail", railWaiting)], state);
+            const layered = (id, showWaiting) => view === "room" && showWaiting && long && visible[id];
+            const totals = (id, showWaiting) => layered(id, showWaiting) && totalScope === "computer" ? [`${id} CPU`, `${id} RAM`] : [];
+            // The memory bar follows the computer reading whatever the total shows, so it is layered on every long Room map.
+            const memory = (id, showWaiting) => layered(id, showWaiting) ? room(id) : [];
+            const expected = [...totals("list", listWaiting), ...totals("rail", railWaiting),
+              ...memory("list", listWaiting), ...memory("rail", railWaiting)];
+            await expectLayers(expected, state);
             if (totalScope === "running") {
               // Running-only totals must be numbers here, or their having no layer would prove nothing.
               for (const id of ["rail", "list"].filter((surface) => visible[surface])) {
@@ -300,7 +310,7 @@ try {
                   return numbers.length === 2 && numbers.every((b) => b.textContent !== "—");
                 }, id);
               }
-              await expectLayers([], `${state}, numeric`);
+              await expectLayers(expected, `${state}, numeric`);
             }
             cases++;
           }
@@ -320,6 +330,7 @@ try {
     await settle();
     assert.ok(await page.evaluate((surface) => document.getElementById(surface).getBoundingClientRect().top >= innerHeight, id),
       `${id} is wholly below the screen`);
+    // A surface that is not seen asks for no per-run readings, so it draws no memory room and has none of its layers.
     await expectLayers([`${id} CPU`, `${id} RAM`], `${id} just below the screen`);
     await page.evaluate((hidden) => lab.hide([hidden], false), other);
     await restore();
@@ -358,7 +369,11 @@ try {
   trees = [];
   await page.evaluate(() => lab.hide(["rail", "list"], false));
   await settle();
-  assert.deepEqual(await panelLayers(trees[0]), both, "a returning surface is layered in its first frame");
+  // The totals come from the computer reading the surface keeps; the memory bar waits for the per-run readings a
+  // surface asks for only once it is seen again, so it takes its layers when they arrive, as its blocks do.
+  assert.deepEqual(await panelLayers(trees[0]), both.filter((name) => !name.includes("is-layered")).sort(),
+    "a returning surface layers its totals in its first frame");
+  await expectLayers(both, "a returning surface layers its memory bar once its readings arrive");
 
   await page.evaluate(() => { lab.close("list"); lab.close("rail"); });
   await expectLayers([], "unmounted");

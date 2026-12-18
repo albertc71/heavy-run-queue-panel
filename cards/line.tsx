@@ -467,6 +467,7 @@ export default function LineCard({ store, invoke, reads, point }: PanelProps) {
           asks={asks}
           askHost={host}
           rootRef={cardRoot}
+          layeredTotals={layersTotals(mode, display, waiting.length, pageShown)}
         />
       )}
       {stale && <p className="hrq-note">{stale}</p>}

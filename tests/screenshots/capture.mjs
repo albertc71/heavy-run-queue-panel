@@ -108,6 +108,64 @@ try {
     pictures.set(`${name}.webp`, webp);
   }
 
+  // HERQ-94 memory-room. The sample computer has 16 GB with 11.4 GB in use; the running runs hold 4.8, 2.4 and 0.4 GB
+  // of it and asked for 6, 3 and 1 GB, so other apps are 3.8 GB, 10 GB are asked for and 2.2 GB are free. A waiting run
+  // that asks for 4 GB is 1.8 GB short; one that asks for 2 GB fits.
+  async function memoryBar(frame, name, { heading, other, free, wrapped = false }) {
+    const lanes = frame.locator(".hrq-lane");
+    assert.equal(await lanes.nth(0).locator(".hrq-lane-s").innerText(), "7 of 12", `${name} processors stay asks`);
+    assert.equal(await lanes.nth(0).locator(".hrq-seg.other").count(), 0);
+    assert.equal(await lanes.nth(1).locator(".hrq-lane-s").innerText(), heading, `${name} memory heading`);
+    const bar = lanes.nth(1).locator(".hrq-bar");
+    assert.equal(await bar.locator(".hrq-seg.rest").count(), free === null ? 0 : 1);
+    assert.equal(await bar.locator(".hrq-seg.other").count(), other === null ? 0 : 1);
+    if (other !== null) assert.match(await bar.locator(".hrq-seg.other").getAttribute("aria-label"), new RegExp(`^Other apps: ${other} GB`));
+    if (free !== null) assert.equal(await bar.locator(".hrq-seg.rest").getAttribute("aria-label"), `Free memory: ${free} GB`);
+    if (other !== null && free !== null) {
+      // Block lengths are the memory they stand for.
+      const [o, f] = await Promise.all([bar.locator(".hrq-seg.other"), bar.locator(".hrq-seg.rest")].map(async (seg) => (await seg.boundingBox()).width));
+      assert.ok(Math.abs(o / f - Number(other) / Number(free)) < 0.08 * (Number(other) / Number(free)), `${name} other ${o}px, free ${f}px`);
+    }
+    assert.equal(await bar.evaluate((el) => el.dataset.wrap ?? "none"), wrapped ? "true" : "none", `${name} bar wrap`);
+    assert.equal(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth + 1 || el.dataset.wrap === "true"), true);
+  }
+
+  // What the waiting run's pinned details say about memory, and that its boxes stay inside the details box.
+  async function memoryNow(frame, name, { index, heading, key }) {
+    await frame.getByRole("button", { name: /^QA-12\..*Waiting for/ }).nth(index).click();
+    const tip = frame.getByRole("dialog");
+    const mem = tip.locator(".hrq-mem");
+    await mem.waitFor();
+    assert.match(await mem.locator(".hrq-mem-h").innerText(), new RegExp(`^Memory now\\s+${heading}$`), name);
+    const short = !/fits now/.test(heading);
+    assert.equal(await mem.locator(".hrq-mem-h b").evaluate((el) => getComputedStyle(el).color === "rgb(255, 107, 82)"), short, `${name} danger colour`);
+    assert.match(await mem.locator(".hrq-mem-key").innerText(), key, name);
+    assert.match(await tip.innerText(), /safety margin and checks processors/, `${name} says memory is not the only check`);
+    assert.doesNotMatch(await tip.innerText(), /will start|starts (in|at|soon|next)|start now/i, `${name} promises no start`);
+    const box = await tip.boundingBox();
+    const over = mem.locator(".hrq-mem-over");
+    assert.equal(await over.count(), short ? 1 : 0, `${name} red end`);
+    for (const part of [".hrq-mem-bar", ".hrq-mem-bar .need", ...(short ? [".hrq-mem-over"] : [])]) {
+      const rect = await mem.locator(part).boundingBox();
+      if (!rect) continue;
+      assert.ok(rect.x >= box.x - 0.5 && rect.x + rect.width <= box.x + box.width + 0.5, `${name} ${part} inside the details`);
+    }
+    if (short) {
+      // The shortfall hangs past the bar's end, level with it.
+      const [bar, end] = await Promise.all([mem.locator(".hrq-mem-bar").boundingBox(), over.boundingBox()]);
+      assert.ok(end.x >= bar.x + bar.width - 0.5 && end.width > 4 && Math.abs(end.height - bar.height) < 1.5, name);
+    }
+    return mem;
+  }
+
+  async function memoryNowBoth(frame, name) {
+    await memoryNow(frame, `${name} short`, { index: 0, heading: "1\\.8 GB short", key: /runs asked 10 GB\s+other apps 3\.8 GB\s+QA-12 needs 4 GB/ });
+    await page.keyboard.press("Escape");
+    await memoryNow(frame, `${name} fits`, { index: 1, heading: "fits now", key: /runs asked 10 GB\s+other apps 3\.8 GB\s+QA-12 needs 2 GB/ });
+    await page.keyboard.press("Escape");
+    assert.equal(await frame.getByRole("dialog").count(), 0);
+  }
+
   async function both(view, selector) {
     for (const [id, frame] of [["rail", rail], ["list", list]]) {
       await frame.locator(selector).first().waitFor();
@@ -118,6 +176,10 @@ try {
       const links = id === "rail" && view === "table" ? ["Show all 4 waiting tasks"] : [];
       assert.deepEqual(await frame.locator(".hrq-more").allInnerTexts(), links);
       await capture(frame, `${id}-${view}`);
+      if (view === "room") await memoryBar(frame, `${id}-room`, { heading: "2.2 GB free of 16 GB", other: "3.8", free: "2.2" });
+      // Only the block views open details of a waiting run; the tables list it with its request beside it.
+      if (view !== "table") await memoryNowBoth(frame, `${id}-${view}`);
+      else assert.equal(await frame.locator(".hrq-mem").count(), 0);
     }
   }
 
@@ -202,6 +264,46 @@ try {
       }
     }
   }
+
+  // Memory room beside a computer that is nearly full: other apps pass what is left, no memory is free, the bar wraps
+  // instead of spilling and the shortfall is the whole ask.
+  async function variant(flags) {
+    const found = await browser.newPage({ viewport: { width: 1200, height: 1200 }, locale: "en-US", timezoneId: "UTC", offline: true });
+    found.setDefaultTimeout(5000);
+    found.on("pageerror", (error) => errors.push(error.message));
+    await found.clock.setFixedTime(new Date("2025-01-01T17:15:00Z"));
+    await found.setContent('<main id="root"></main>');
+    await found.evaluate((flags) => Object.assign(window, flags), flags);
+    await found.addScriptTag({ content: bundle.outputFiles[0].text });
+    await found.locator("#rail").getByRole("button", { name: "Show details" }).click();
+    return found;
+  }
+  const crowded = await variant({ memoryUsedGb: 15.75 });
+  for (const [id, frame] of [["rail", crowded.locator("#rail")], ["list", crowded.locator("#list")]]) {
+    await frame.locator(".hrq-seg.other").waitFor();
+    await memoryBar(frame, `crowded ${id}`, { heading: "0 GB free of 16 GB", other: "8.15", free: null, wrapped: true });
+    await frame.getByRole("button", { name: /^QA-12\..*Waiting for/ }).first().click();
+    const mem = frame.getByRole("dialog").locator(".hrq-mem");
+    await mem.waitFor();
+    assert.match(await mem.locator(".hrq-mem-h").innerText(), /^Memory now\s+4 GB short$/);
+    assert.equal(await mem.locator(".hrq-mem-over").count(), 1);
+    await crowded.keyboard.press("Escape");
+  }
+
+  // A run without a resident reading leaves other apps unknown, so the bar and the details draw no memory room.
+  const unread = await variant({ missingReading: true });
+  for (const [id, frame] of [["rail", unread.locator("#rail")], ["list", unread.locator("#list")]]) {
+    await frame.locator(".hrq-seg.rest").first().waitFor();
+    const lane = frame.locator(".hrq-lane").nth(1);
+    assert.equal(await lane.locator(".hrq-lane-s").innerText(), "10 GB of 16 GB", id);
+    assert.equal(await lane.locator(".hrq-seg.other").count(), 0);
+    assert.equal(await lane.locator(".hrq-seg.rest").innerText(), "not asked for");
+    await frame.getByRole("button", { name: /^QA-12\..*Waiting for/ }).first().click();
+    await frame.getByRole("dialog").waitFor();
+    assert.equal(await frame.locator(".hrq-mem").count(), 0, id);
+    await unread.keyboard.press("Escape");
+  }
+
   // QA-12 asks from its waiting runs, never from a run of it that is already going.
   const beside = await browser.newPage({ viewport: { width: 1200, height: 1200 }, locale: "en-US", timezoneId: "UTC", offline: true });
   beside.setDefaultTimeout(5000);

@@ -1,0 +1,96 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { barSegments, footprintBytes, homeComputerResources, memoryFit, memoryRoom, roomHeading, shortLabel } from "../words.ts";
+
+// HERQ-94 memory-room: the Room map's memory bar splits what no run asked for into other apps and free, and a waiting
+// run's details say how far its ask is from fitting. Memory only; the app also keeps a margin and checks processors.
+
+const GB = 2 ** 30;
+const joined = Date.parse("2026-01-15T11:48:00.000Z");
+
+// A 16 GB computer reading 11.5 GB in use, as the app's computers.resources reply shapes it. Every size below is a
+// multiple of a quarter GB, so the sums are exact in binary and no check needs a tolerance.
+const resources = (usedGb) => homeComputerResources({
+  computers: [{
+    computerId: null,
+    label: "this computer",
+    reading: {
+      status: "fresh",
+      ageMs: 400,
+      ...(usedGb === undefined ? {} : { memoryUsedBytes: usedGb * GB }),
+      observation: {
+        status: "sampled", epoch: "e1", sequence: 1, sampleMs: 1000,
+        cpu: { logicalCpus: 12, idleFraction: 0.35 },
+        memory: { totalBytes: 16 * GB },
+      },
+    },
+  }],
+});
+
+const run = (id, askGb) => ({
+  id, taskId: id, state: "running", joined, admitted: joined, demand: { cpu: 2, memoryBytes: askGb * GB },
+});
+const reading = (gb) => ({ cpu: 1, windowMs: 2000, memoryBytes: gb * GB, at: joined });
+const runs = [run("a", 6), run("b", 3), run("c", 1)];
+const usage = { a: reading(4.75), b: reading(2.5), c: reading(0.5) };
+
+test("other apps are memory in use less the runs' resident memory, and free is what remains after asks and other apps", () => {
+  const room = memoryRoom(runs, usage, resources(11.5));
+  assert.deepEqual(room, { totalBytes: 16 * GB, heldBytes: 10 * GB, otherBytes: 3.75 * GB, freeBytes: 2.25 * GB });
+  assert.equal(roomHeading(room), "2.25 GB free of 16 GB");
+});
+
+test("a run that resides in more than it asked for takes that much room", () => {
+  const room = memoryRoom(runs, { ...usage, b: reading(3.5) }, resources(12.5));
+  // Resident 4.75 + 3.5 + 0.5 = 8.75, so other apps are 12.5 - 8.75; the second run holds 3.5, not its ask of 3.
+  assert.deepEqual(room, { totalBytes: 16 * GB, heldBytes: 10.5 * GB, otherBytes: 3.75 * GB, freeBytes: 1.75 * GB });
+});
+
+test("other apps and free never go below zero", () => {
+  // Shared pages make the runs' resident memory add up to more than the computer reports in use.
+  const shared = memoryRoom(runs, usage, resources(5));
+  assert.equal(shared.otherBytes, 0);
+  assert.equal(shared.freeBytes, 6 * GB);
+  const crowded = memoryRoom(runs, usage, resources(15.75));
+  assert.equal(crowded.otherBytes, 8 * GB);
+  assert.equal(crowded.freeBytes, 0);
+});
+
+test("with no run going, everything in use is other apps", () => {
+  assert.deepEqual(memoryRoom([], {}, resources(5)), { totalBytes: 16 * GB, heldBytes: 0, otherBytes: 5 * GB, freeBytes: 11 * GB });
+});
+
+test("a missing reading gives no room instead of being read as zero", () => {
+  assert.equal(memoryRoom(runs, usage, null), null);
+  assert.equal(memoryRoom(runs, usage, resources(undefined)), null);
+  const { c, ...withoutC } = usage;
+  assert.equal(memoryRoom(runs, withoutC, resources(11.5)), null);
+  assert.equal(memoryRoom(runs, { ...usage, c: { ...usage.c, memoryBytes: null } }, resources(11.5)), null);
+  const { id, ...anonymous } = runs[0];
+  assert.equal(memoryRoom([anonymous, runs[1], runs[2]], usage, resources(11.5)), null);
+});
+
+test("a waiting run's ask is short by what free memory lacks, and fits at exactly what is free", () => {
+  const room = memoryRoom(runs, usage, resources(11.5));
+  assert.deepEqual(memoryFit(room, 4 * GB), { fits: false, shortBytes: 1.75 * GB });
+  assert.equal(shortLabel(1.75 * GB), "1.75 GB short");
+  assert.deepEqual(memoryFit(room, 2.25 * GB), { fits: true, shortBytes: 0 });
+  assert.deepEqual(memoryFit(room, 2 * GB), { fits: true, shortBytes: 0 });
+  assert.deepEqual(memoryFit(memoryRoom(runs, usage, resources(15.75)), GB), { fits: false, shortBytes: GB });
+});
+
+test("a shortfall too small to print is still called short", () => {
+  assert.equal(shortLabel(GB / 1000), "under 0.01 GB short");
+});
+
+test("the memory bar's blocks, other apps and free add up to the whole computer", () => {
+  const over = { ...usage, b: reading(3.5) };
+  const computer = resources(12.5);
+  const room = memoryRoom(runs, over, computer);
+  const bar = barSegments(runs, "memoryBytes", computer.memoryBytes, (run) => footprintBytes(run, over[run.id]));
+  // 6, 3.5 and 1 GB of 16, as the run that resides in 3.5 GB takes that much.
+  assert.deepEqual(bar.segments.map((segment) => segment.fraction), [6 / 16, 3.5 / 16, 1 / 16]);
+  const drawn = bar.totalAsked + room.otherBytes + room.freeBytes;
+  assert.equal(drawn, computer.memoryBytes);
+  assert.equal(bar.overflows, false);
+});

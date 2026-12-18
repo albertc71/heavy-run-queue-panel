@@ -43,6 +43,9 @@ const closed = task("UI-5", "Compare the layouts", "Layout check", 2, "done");
 const uneven = window.unevenAsks;
 // capture.mjs sets this to check that a running run of a task that also waits still offers no request.
 const mixed = window.runningBesideWait;
+// capture.mjs sets these to draw memory room beside a computer that is nearly full, and without a run's memory reading.
+const memoryUsedGb = window.memoryUsedGb ?? 11.4;
+const missingReading = window.missingReading;
 const line = {
   at: Date.now(),
   runs: uneven ? [
@@ -87,7 +90,7 @@ const resourceReading = (memoryUsedGb, idleFraction, status = "fresh") => ({
     },
   }],
 });
-let resources = resourceReading(11.4, observation.cpu.idleFraction);
+let resources = resourceReading(memoryUsedGb, observation.cpu.idleFraction);
 // skip-cost.mjs moves what the computer is doing and counts who is still reading it.
 const watchers = new Set();
 window.resourceReaders = () => watchers.size;
@@ -129,6 +132,8 @@ const liveUsage = longKeys ? {
     c: trend([0.7, 0.5, 0.4, 0.3, 0.2, null, null, null, null, null, null], [0.9, 0.8, 0.7, 0.6, 0.5, 0.5, 0.4, 0.4, 0.4, 0.4, 0.4]),
   },
 };
+
+if (missingReading) delete liveUsage.runs.b;
 
 const saved = new Map([[LINE_KEY, line]]);
 const listeners = new Set();
