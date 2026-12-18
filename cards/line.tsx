@@ -12,6 +12,7 @@ import styles from "../queue.css";
 import { RunPair, SurfaceDisplayEditor, TotalHeader, numberColumns } from "../usage-views.tsx";
 import {
   type ComputerResources,
+  type ResourceSync,
   type TaskInfo,
   useComputerResources,
   useDisplaySettings,
@@ -53,13 +54,13 @@ import {
   size,
   staleLabel,
 } from "../words.ts";
-import { useAsk } from "./ask.tsx";
+import { type SharedComputer, useAsk } from "./ask.tsx";
 import { type Target, taskRequests } from "./requests.ts";
 
 type Host = Pick<PanelProps, "invoke" | "reads" | "point">;
 const NO_FINISHED: Ended[] = [];
 
-function TaskBlock({ group, task, target, roomFor, now, showName, host, mark, paceMs }: {
+function TaskBlock({ group, task, target, roomFor, now, showName, host, mark, paceMs, sharedComputer }: {
   group: Group;
   task?: TaskInfo;
   target?: Target;
@@ -69,8 +70,9 @@ function TaskBlock({ group, task, target, roomFor, now, showName, host, mark, pa
   host: Host;
   mark: string;
   paceMs: number;
+  sharedComputer: SharedComputer;
 }) {
-  const { button, review } = useAsk(target, host, roomFor, paceMs);
+  const { button, review } = useAsk(target, host, roomFor, paceMs, sharedComputer);
   const closed = task?.status === "done" || task?.status === "dropped";
   return (
     <li className={[group.runs[0].exitedAt === undefined ? "hrq-task" : "hrq-task hrq-ended", mark].filter(Boolean).join(" ")}>
@@ -117,13 +119,15 @@ function Heading({ name, count, order, time }: { name: string; count: number; or
   );
 }
 
-function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, display, liveUsage, supported, host, rootRef, finished, focus, focusBox, paceMs }: {
+function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, computerActive, resourceSync, display, liveUsage, supported, host, rootRef, finished, focus, focusBox, paceMs }: {
   runs: Run[];
   tasks: Map<string, TaskInfo>;
   asks: Map<string, Target>;
   now: number;
   readAt: number;
   computer: ComputerResources | null;
+  computerActive: boolean;
+  resourceSync: ResourceSync;
   display: SurfaceDisplaySetting;
   liveUsage: LiveUsage | null;
   supported: boolean;
@@ -162,8 +166,12 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
     deps: [runs, tasks, headerComputer?.cpu, headerComputer?.memoryBytes, display, now, finished],
   });
   // Details give each run's share of this computer, read while they are open if the header total does not.
-  const detailsComputer = useComputerResources(host.reads, display.totalScope !== "computer" && activeKey !== null, paceMs);
-  const computer = headerComputer ?? detailsComputer;
+  const detailsComputer = useComputerResources(host.reads, !computerActive && activeKey !== null, paceMs, resourceSync);
+  const computer = computerActive ? headerComputer : detailsComputer;
+  const sharedComputer = useMemo<SharedComputer>(
+    () => ({ active: computerActive, value: headerComputer, sync: resourceSync }),
+    [computerActive, headerComputer, resourceSync],
+  );
 
   const runningRows = useMemo(() => {
     const renderRunningList = (groups: Group[]) => (
@@ -252,10 +260,11 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
           host={host}
           mark={focusClass(focus, group.taskId)}
           paceMs={paceMs}
+          sharedComputer={sharedComputer}
         />
       ))}
     </ul>
-  ) : <Empty>{NOTHING_WAITING}</Empty>, [waiting, tasks, asks, roomFor, now, display.showNames, display.showWaiting, host, focus, paceMs]);
+  ) : <Empty>{NOTHING_WAITING}</Empty>, [waiting, tasks, asks, roomFor, now, display.showNames, display.showWaiting, host, focus, paceMs, sharedComputer]);
 
   const displayRun = activeKey ? runsByKey.get(activeKey) : undefined;
   const displayFinished = activeKey ? finishedByKey.get(activeKey) : undefined;
@@ -298,6 +307,8 @@ function ListTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
             task={tasks.get(displayRun.taskId)}
             now={now}
             computer={computer}
+            computerActive
+            resourceSync={resourceSync}
             usage={displayRun.id ? usageByRun[displayRun.id] : undefined}
             supported={supported}
             pinned={pinned}
@@ -353,15 +364,16 @@ export default function LineCard({ store, invoke, reads, point, view }: PanelPro
   const unreadable = !!line && "unreadable" in line;
 
   const cardRoot = useRef<HTMLDivElement>(null);
+  const computerActive = !unreadable && runs.length > 0 && (mode === "room" || display.totalScope === "computer");
   // Readings are asked for while the card can be seen and shows a live run. The server measures every run still
   // holding its place, so ended runs get readings while a live one is shown beside them, and none without one.
   const { pageShown, seen } = useSurfaceVisible(cardRoot);
-  const { paceMs, liveUsage, computer } = useSurfaceReadings({
+  const { paceMs, liveUsage, computer, resourceSync } = useSurfaceReadings({
     reads,
     invoke,
     store,
     usageActive: !unreadable && live.length > 0 && seen,
-    computerActive: !unreadable && runs.length > 0 && (mode === "room" || display.totalScope === "computer"),
+    computerActive,
   });
   const supported = useReadingsSupported(invoke, liveUsage);
 
@@ -510,6 +522,8 @@ export default function LineCard({ store, invoke, reads, point, view }: PanelPro
           now={now}
           readAt={line.at ?? now}
           computer={computer}
+          computerActive={computerActive}
+          resourceSync={resourceSync}
           display={display}
           liveUsage={liveUsage}
           supported={supported}
@@ -534,6 +548,8 @@ export default function LineCard({ store, invoke, reads, point, view }: PanelPro
           liveUsage={liveUsage}
           supported={supported}
           computer={computer}
+          computerActive={computerActive}
+          resourceSync={resourceSync}
           asks={asks}
           askHost={host}
           rootRef={cardRoot}

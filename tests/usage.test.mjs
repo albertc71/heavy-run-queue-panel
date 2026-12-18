@@ -866,11 +866,11 @@ test("isolated real Linux child workload produces live resident memory and CPU v
   const shared = await server.actions.usage(null, context);
   assert.equal(shared.at, first.at, "at default 5 s pace, a call at 1.65 s shares the scan instead of rescanning /proc");
 
-  // Wait past the 3.75 s shared-reading gap of the 5 s pace (and past the old 3.5 s cap) to verify a ~4 s real CPU delta.
-  await new Promise((r) => setTimeout(r, 2350));
+  // Wait across the 5 s check interval (past the 3.75 s shared-reading gap and the old 3.5 s cap) for a ~5 s real CPU delta.
+  await new Promise((r) => setTimeout(r, 3350));
   const second = await server.actions.usage(null, context);
   assert.ok(second.runs[runId].cpu !== null && second.runs[runId].cpu > 0, `expected positive CPU delta at 5 s pace, got ${second.runs[runId].cpu}`);
-  assert.ok(second.runs[runId].windowMs >= 3750 && second.runs[runId].windowMs <= 6500, `window ${second.runs[runId].windowMs}`);
+  assert.ok(second.runs[runId].windowMs >= 4500 && second.runs[runId].windowMs <= 6500, `window ${second.runs[runId].windowMs}`);
   assert.equal(second.history[runId]?.length, 2);
 
   // Switching pace to 2 s via actions.pace shortens the shared-reading gap so a 1.65 s call measures a real CPU delta.

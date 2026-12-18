@@ -90,7 +90,7 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
 - **Live CPU, memory and totals.** On Linux, running runs show live processor equivalents and
   resident memory against their requests in three styles (**Meters**, **Recent trends** over the last
   ten check intervals, at least 20 seconds, or **On hover**), and a header total (**This computer**, **Running only**, or **No total**).
-  Readings refresh at the chosen check interval on both the rail and the full list. A number shows a dash instead of a guess when two check intervals pass without a fresh reading or the scan could
+  Readings refresh at the chosen check interval on both the rail and the full list. A number shows a dash instead of a guess when two check intervals plus the 1.5-second scan deadline pass without a fresh reading or the scan could
   not read every process, and CPU does after a missed sample. Other systems keep requests and available computer totals at the same interval.
 - **Flexible per-surface options.** The **Rail** and **Full list** tabs in **How runs are shown**
   and **Customize** in the full list configure display style, total scope, the **Now / ask table**,

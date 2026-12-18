@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  SCAN_DEADLINE_MS,
-  TREND_SAMPLES,
-  TREND_WINDOW_MS,
   createPaceGate,
   minSampleGapMs,
   paceToMs,
@@ -20,175 +17,198 @@ import { buildTrendShapes } from "../words.ts";
 //      redraw the surface before the chosen check interval has elapsed (or the interval is shortened past elapsed time,
 //      or a synced check tick runs), and when the interval elapses the newest reading is shown; an unavailable reading
 //      clears at once and the first fresh reading after none shows at once.
-//   2. Property test on pace-derived timing bounds: for every positive check interval in seconds,
-//      0 <= minSampleGapMs < intervalMs < sampleGapMs < usageFreshMs and trendWindowMs >= max(20_000, 10 * intervalMs),
-//      so consecutive on-pace samples keep valid CPU and connected trends, missed samples withhold CPU and break
-//      trends, and the server never forgets state before the next scheduled sample.
+//   2. Property test on pace-derived timing bounds: for every positive check interval whose millisecond value fits in
+//      safe integer arithmetic (up to ~285,000 years), 0 <= minSampleGapMs < intervalMs < sampleGapMs < usageFreshMs
+//      and trendWindowMs >= max(20_000, 10 * intervalMs), so consecutive on-pace samples keep valid CPU and connected
+//      trends, missed samples withhold CPU and break trends, and the server never forgets state before the next poll.
 
 const A = { cpu: 12, memoryBytes: 16, cpuUsed: 4, memoryUsedBytes: 8 };
 const B = { cpu: 12, memoryBytes: 16, cpuUsed: 7, memoryUsedBytes: 11 };
 const same = (x, y) =>
   x.cpu === y.cpu && x.memoryBytes === y.memoryBytes && x.cpuUsed === y.cpuUsed && x.memoryUsedBytes === y.memoryUsedBytes;
 
-function runSequence(steps, initialInterval = 5_000) {
+/**
+ * Drives createPaceGate as a black box with a simulated screen and host timer, asserting only Rule 1's observable
+ * user-facing guarantees (never duplicating the gate's internal scheduling or exact effect tags).
+ */
+function runBlackBox(steps, initialInterval = 5_000) {
   const gate = createPaceGate({ intervalMs: initialInterval, same, synced: false });
-  // Independent oracle built directly from Rule 1, separate from createPaceGate.
   let interval = initialInterval;
   let synced = false;
-  let shown = null;
-  let shownAt = null;
-  let pending = null;
-  let hasPending = false;
+  let screen = null;
+  let windowStart = null;
+  let latest = null;
   let timerDueAt = null;
   let now = 100_000;
-  const stats = { blocked: 0, timerFlushes: 0, syncedFlushes: 0, staleClears: 0, recoveries: 0, bounceBacks: 0, shortenedEmits: 0, lengthenedWaits: 0 };
-
-  const applyEffect = (effect, expected, label) => {
-    assert.deepEqual(effect, expected, label);
-    if (effect.kind === "cancel" || effect.kind === "emit") timerDueAt = null;
-    else if (effect.kind === "wait") timerDueAt = now + effect.delayMs;
+  const stats = {
+    blocked: 0,
+    timerFlushes: 0,
+    syncedFlushes: 0,
+    staleClears: 0,
+    recoveries: 0,
+    bounceBacks: 0,
+    shortenedEmits: 0,
+    lengthenedWaits: 0,
   };
 
-  const oracleSchedule = () => {
-    if (!hasPending || pending === null || synced) return { kind: "cancel" };
-    const elapsed = shownAt === null ? interval : now - shownAt;
-    if (elapsed < 0 || elapsed >= interval) {
-      shown = pending;
-      shownAt = now;
-      hasPending = false;
-      pending = null;
-      return { kind: "emit", value: shown };
+  const apply = (effect, label) => {
+    let emitted = false;
+    if (effect.kind === "emit") {
+      screen = effect.value;
+      windowStart = screen === null ? null : now;
+      timerDueAt = null;
+      emitted = true;
+    } else if (effect.kind === "wait") {
+      assert.ok(Number.isFinite(effect.delayMs) && effect.delayMs > 0, `${label}: wait delay is positive`);
+      timerDueAt = now + effect.delayMs;
+    } else if (effect.kind === "cancel") {
+      timerDueAt = null;
     }
-    stats.blocked++;
-    return { kind: "wait", delayMs: Math.max(1, interval - elapsed) };
+    return emitted;
   };
 
   for (let i = 0; i < steps.length; i++) {
     const step = steps[i];
     const label = `step ${i} (${steps.slice(0, i + 1).join(" -> ")})`;
+    const prevScreen = screen;
+    const prevWindowStart = windowStart;
+
     if (step === "recvA" || step === "recvB") {
       const value = step === "recvA" ? A : B;
-      let expected;
-      if (shown === null) {
-        shown = value;
-        shownAt = now;
-        hasPending = false;
-        pending = null;
+      const hadPendingDiff = prevScreen !== null && latest !== null && !same(prevScreen, latest);
+      latest = value;
+      const emitted = apply(gate.receive(value, now), label);
+
+      if (prevScreen === null) {
+        assert.equal(emitted, true, `${label}: first fresh reading after none shows at once`);
+        assert.deepEqual(screen, value, `${label}: screen shows first fresh reading`);
         stats.recoveries++;
-        expected = { kind: "emit", value };
-      } else if (same(shown, value)) {
-        if (hasPending) stats.bounceBacks++;
-        hasPending = false;
-        pending = null;
-        expected = { kind: "cancel" };
+      } else if (same(prevScreen, value)) {
+        assert.equal(emitted, false, `${label}: duplicate reading never redraws`);
+        assert.equal(timerDueAt, null, `${label}: bounce-back cancels wait timer`);
+        if (hadPendingDiff) stats.bounceBacks++;
+      } else if (synced) {
+        assert.equal(emitted, false, `${label}: receive never redraws while synced`);
+        assert.deepEqual(screen, prevScreen, `${label}: screen holds while synced`);
+        stats.blocked++;
+      } else if (now - prevWindowStart < interval) {
+        assert.equal(emitted, false, `${label}: receive never redraws before interval elapsed`);
+        assert.deepEqual(screen, prevScreen, `${label}: screen holds before interval`);
+        assert.ok(timerDueAt !== null && timerDueAt >= prevWindowStart + interval, `${label}: timer waits until interval boundary`);
+        stats.blocked++;
       } else {
-        hasPending = true;
-        pending = value;
-        expected = oracleSchedule();
+        assert.equal(emitted, true, `${label}: overdue receive redraws at once`);
+        assert.deepEqual(screen, value, `${label}: screen shows overdue reading`);
       }
-      applyEffect(gate.receive(value, now), expected, label);
     } else if (step === "stale") {
-      hasPending = false;
-      pending = null;
-      let expected;
-      if (shown === null) {
-        expected = { kind: "cancel" };
-      } else {
-        shown = null;
-        shownAt = null;
-        stats.staleClears++;
-        expected = { kind: "emit", value: null };
-      }
-      applyEffect(gate.receive(null, now), expected, label);
+      latest = null;
+      const emitted = apply(gate.receive(null, now), label);
+      assert.equal(screen, null, `${label}: unavailable reading clears screen at once`);
+      assert.equal(timerDueAt, null, `${label}: unavailable reading clears wait timer`);
+      assert.equal(emitted, prevScreen !== null, `${label}: stale emits only when clearing a shown value`);
+      if (prevScreen !== null) stats.staleClears++;
     } else if (step === "stepShort" || step === "stepLong") {
       now += step === "stepShort" ? 2_000 : 5_000;
       if (timerDueAt !== null && now >= timerDueAt) {
-        assert.equal(synced, false, `${label}: timer never runs while synced`);
-        assert.ok(shownAt !== null && now - shownAt >= interval, `${label}: timer never fires early`);
-        const expected = hasPending && pending !== null && (shown === null || !same(shown, pending))
-          ? (() => {
-            shown = pending;
-            shownAt = now;
-            hasPending = false;
-            pending = null;
-            stats.timerFlushes++;
-            return { kind: "emit", value: shown };
-          })()
-          : (() => {
-            if (shown !== null) shownAt = now;
-            hasPending = false;
-            pending = null;
-            return { kind: "none" };
-          })();
-        applyEffect(gate.flush(now), expected, label);
+        assert.equal(synced, false, `${label}: standalone timer never fires while synced`);
+        assert.ok(windowStart !== null && now - windowStart >= interval, `${label}: standalone timer never fires early`);
+        const emitted = apply(gate.flush(now), label);
+        assert.deepEqual(screen, latest, `${label}: timer flush displays newest reading`);
+        if (emitted) stats.timerFlushes++;
       }
-    } else if (step === "flush") {
-      let expected;
-      if (shown !== null) shownAt = now;
-      if (!hasPending || pending === null || (shown !== null && same(shown, pending))) {
-        hasPending = false;
-        pending = null;
-        expected = { kind: "none" };
-      } else {
-        shown = pending;
-        shownAt = now;
-        hasPending = false;
-        pending = null;
-        stats.syncedFlushes++;
-        expected = { kind: "emit", value: shown };
+      if (!synced && latest !== null && windowStart !== null && now - windowStart >= interval) {
+        assert.deepEqual(screen, latest, `${label}: no buffered reading remains stuck past the interval`);
       }
-      applyEffect(gate.flush(now), expected, label);
+    } else if (step === "syncTick") {
+      if (synced) {
+        const emitted = apply(gate.flush(now), label);
+        if (screen !== null) windowStart = now;
+        assert.deepEqual(screen, latest, `${label}: synced check tick displays newest reading`);
+        if (emitted) stats.syncedFlushes++;
+        if (prevScreen !== null && latest !== null && same(prevScreen, latest)) {
+          assert.equal(emitted, false, `${label}: synced tick with unchanged reading causes no redraw`);
+        }
+      }
     } else if (step === "toggleSync") {
       synced = !synced;
-      const expected = oracleSchedule();
-      applyEffect(gate.setSynced(synced, now), expected, label);
+      const emitted = apply(gate.setSynced(synced, now), label);
+      if (synced) {
+        assert.equal(emitted, false, `${label}: entering synced mode never redraws`);
+        assert.equal(timerDueAt, null, `${label}: entering synced mode cancels standalone timer`);
+      } else if (prevScreen !== null && latest !== null && !same(prevScreen, latest)) {
+        if (now - prevWindowStart >= interval) {
+          assert.equal(emitted, true, `${label}: leaving synced mode flushes overdue reading`);
+          assert.deepEqual(screen, latest, `${label}: overdue reading shown on unsync`);
+        } else {
+          assert.equal(emitted, false, `${label}: leaving synced mode holds before interval`);
+          assert.ok(timerDueAt !== null && timerDueAt >= prevWindowStart + interval, `${label}: unsync schedules remaining interval`);
+        }
+      }
     } else if (step === "paceShort" || step === "paceLong") {
       const nextMs = step === "paceShort" ? 2_000 : 10_000;
-      const wasPending = hasPending && !synced;
       interval = nextMs;
-      const expected = oracleSchedule();
-      if (wasPending && expected.kind === "emit") stats.shortenedEmits++;
-      if (wasPending && expected.kind === "wait" && nextMs === 10_000) stats.lengthenedWaits++;
-      applyEffect(gate.setInterval(nextMs, now), expected, label);
+      const emitted = apply(gate.setInterval(nextMs, now), label);
+      if (synced) {
+        assert.equal(emitted, false, `${label}: pace change never redraws while synced`);
+        assert.equal(timerDueAt, null, `${label}: pace change arms no standalone timer while synced`);
+      } else if (prevScreen !== null && latest !== null && !same(prevScreen, latest)) {
+        if (now - prevWindowStart >= nextMs) {
+          assert.equal(emitted, true, `${label}: shortening pace past elapsed flushes at once`);
+          assert.deepEqual(screen, latest, `${label}: shortened pace shows latest reading`);
+          stats.shortenedEmits++;
+        } else {
+          assert.equal(emitted, false, `${label}: pace change within new interval keeps screen steady`);
+          assert.ok(timerDueAt !== null && timerDueAt >= prevWindowStart + nextMs, `${label}: timer respects new interval`);
+          if (nextMs === 10_000) stats.lengthenedWaits++;
+        }
+      }
     }
-    assert.deepEqual(gate.shown(), shown, `${label}: shown state`);
+
+    if (synced) assert.equal(timerDueAt, null, `${label}: no standalone timer armed while synced`);
+    assert.deepEqual(gate.shown(), screen, `${label}: gate.shown matches visible screen`);
   }
+
+  // Liveness check: if a newer reading is buffered in standalone mode, advancing to the interval boundary delivers it.
+  if (!synced && screen !== null && latest !== null && !same(screen, latest)) {
+    assert.ok(timerDueAt !== null, `final drain (${steps.join(" -> ")}): buffered value must have a timer`);
+    now = timerDueAt;
+    assert.ok(now - windowStart >= interval, `final drain (${steps.join(" -> ")}): timer waits full interval`);
+    apply(gate.flush(now), `final drain (${steps.join(" -> ")})`);
+    assert.deepEqual(screen, latest, `final drain (${steps.join(" -> ")}): newest reading delivered at boundary`);
+  }
+
   return stats;
 }
 
-test("bounded check: createPaceGate never emits early across every 5-step order of receives, advances, flushes, stale clears and sync toggles", () => {
-  const actions = ["recvA", "recvB", "stale", "stepShort", "stepLong", "flush", "toggleSync"];
+test("bounded check: createPaceGate upholds Rule 1 across every 5-step order of receives, stale clears, advances, synced ticks, sync toggles and live pace changes", () => {
+  const actions = ["recvA", "recvB", "stale", "stepShort", "stepLong", "syncTick", "paceShort", "paceLong", "toggleSync"];
   const length = 5;
   const total = actions.length ** length;
-  const totals = { blocked: 0, timerFlushes: 0, syncedFlushes: 0, staleClears: 0, recoveries: 0, bounceBacks: 0 };
+  const totals = {
+    blocked: 0,
+    timerFlushes: 0,
+    syncedFlushes: 0,
+    staleClears: 0,
+    recoveries: 0,
+    bounceBacks: 0,
+    shortenedEmits: 0,
+    lengthenedWaits: 0,
+  };
   for (let n = 0; n < total; n++) {
     const seq = Array.from({ length }, (_, i) => actions[Math.floor(n / actions.length ** i) % actions.length]);
-    const stats = runSequence(seq);
+    const stats = runBlackBox(seq);
     for (const key of Object.keys(totals)) totals[key] += stats[key];
   }
-  assert.equal(total, 16_807);
-  assert.ok(totals.blocked > 1000 && totals.timerFlushes > 100 && totals.syncedFlushes > 100, `exercised pacing: ${JSON.stringify(totals)}`);
-  assert.ok(totals.staleClears > 1000 && totals.recoveries > 1000 && totals.bounceBacks > 50, `exercised edge states: ${JSON.stringify(totals)}`);
-});
-
-test("bounded check: createPaceGate handles live pace changes across every 5-step order", () => {
-  const actions = ["recvA", "recvB", "stale", "stepShort", "stepLong", "paceShort", "paceLong", "toggleSync"];
-  const length = 5;
-  const total = actions.length ** length;
-  let shortenedEmits = 0;
-  let lengthenedWaits = 0;
-  for (let n = 0; n < total; n++) {
-    const seq = Array.from({ length }, (_, i) => actions[Math.floor(n / actions.length ** i) % actions.length]);
-    const stats = runSequence(seq);
-    shortenedEmits += stats.shortenedEmits;
-    lengthenedWaits += stats.lengthenedWaits;
-  }
-  assert.equal(total, 32_768);
-  assert.ok(shortenedEmits > 50 && lengthenedWaits > 200, `exercised live pace changes: shortened=${shortenedEmits}, lengthened=${lengthenedWaits}`);
+  assert.equal(total, 59_049);
+  assert.ok(totals.blocked > 5000 && totals.timerFlushes > 200 && totals.syncedFlushes >= 100, `exercised pacing: ${JSON.stringify(totals)}`);
+  assert.ok(totals.staleClears > 5000 && totals.recoveries > 5000 && totals.bounceBacks > 200, `exercised edge states: ${JSON.stringify(totals)}`);
+  assert.ok(totals.shortenedEmits > 50 && totals.lengthenedWaits > 200, `exercised live pace changes: ${JSON.stringify(totals)}`);
 });
 
 const CASES = Number(process.env.PACE_CASES ?? 4_000);
 const SEED = 20261218;
+// Largest check interval in seconds whose millisecond value still separates intervalMs < sampleGapMs < usageFreshMs in IEEE-754.
+const MAX_EXACT_SECONDS = Math.floor((Number.MAX_SAFE_INTEGER - 2_000) / 2_000);
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -203,9 +223,12 @@ function mulberry32(seed) {
 
 test("property check: pace-derived timing bounds preserve ordering, freshness, trend continuity and sampler cadence across positive intervals", async () => {
   const random = mulberry32(SEED);
-  const edges = [Number.MIN_VALUE, 0.0001, 0.001, 0.05, 0.5, 1, 2, 5, 10, 15, 30, 60, 300, 3600, 2_147_484, Number.MAX_VALUE];
-  let finiteChecked = 0;
-  let infiniteChecked = 0;
+  const edges = [
+    Number.MIN_VALUE, 0.0001, 0.001, 0.05, 0.5, 1, 2, 5, 10, 15, 30, 60, 300, 3600, 2_147_484,
+    MAX_EXACT_SECONDS, Number.MAX_VALUE,
+  ];
+  let exactChecked = 0;
+  let overflowChecked = 0;
 
   for (let i = 0; i < CASES; i++) {
     const seconds = i < edges.length
@@ -218,15 +241,13 @@ test("property check: pace-derived timing bounds preserve ordering, freshness, t
     const fresh = usageFreshMs(ms);
     const window = trendWindowMs(ms);
 
-    if (Number.isFinite(ms)) {
-      finiteChecked++;
+    if (seconds <= MAX_EXACT_SECONDS) {
+      exactChecked++;
       assert.ok(reuse >= 0 && reuse < ms, `case ${i} (${ms}ms): 0 <= reuse(${reuse}) < interval(${ms})`);
-      assert.equal(gap, ms + SCAN_DEADLINE_MS, `case ${i}: sampleGapMs`);
-      assert.equal(fresh, 2 * ms + SCAN_DEADLINE_MS, `case ${i}: usageFreshMs`);
-      assert.ok(ms < gap && gap < fresh, `case ${i}: interval(${ms}) < gap(${gap}) < fresh(${fresh})`);
-      assert.ok(window >= TREND_WINDOW_MS && window >= TREND_SAMPLES * ms, `case ${i}: trendWindow(${window})`);
+      assert.ok(ms < gap && gap < fresh, `case ${i} (${ms}ms): interval(${ms}) < gap(${gap}) < fresh(${fresh})`);
+      assert.ok(window >= 20_000 && window >= 10 * ms, `case ${i}: trendWindow(${window}) >= max(20s, 10*interval)`);
 
-      // parseLiveUsage enforces exact freshness and windowMs boundaries for this interval.
+      // Real parseLiveUsage behavior at exact freshness and CPU window boundaries for this interval.
       const now = 10_000_000_000_000;
       const at = now - fresh;
       const validReply = {
@@ -246,14 +267,14 @@ test("property check: pace-derived timing bounds preserve ordering, freshness, t
       }
       assert.equal(parseLiveUsage({ ...validReply, at: now + 1 }, now, ms), null, `case ${i}: drops future`);
     } else {
-      infiniteChecked++;
+      overflowChecked++;
       assert.equal(ms, Number.POSITIVE_INFINITY);
       assert.equal(gap, Number.POSITIVE_INFINITY);
       assert.equal(fresh, Number.POSITIVE_INFINITY);
       assert.equal(window, Number.POSITIVE_INFINITY);
     }
   }
-  assert.ok(finiteChecked >= CASES - 5 && infiniteChecked >= 1);
+  assert.ok(exactChecked >= CASES - 5 && overflowChecked >= 1);
 
   // Exercise the real sampler and trend builder across realistic check intervals from 0.5 s to 60 s.
   for (const seconds of [0.5, 1, 2, 5, 10, 15, 30, 60]) {
@@ -296,7 +317,7 @@ test("property check: pace-derived timing bounds preserve ordering, freshness, t
     assert.equal(onPace.runs.h1.cpu, 0.5, `${seconds}s: on-pace CPU`);
     assert.equal(onPace.runs.h1.windowMs, ms, `${seconds}s: on-pace windowMs`);
 
-    // A poll slowed by 1 s (within SCAN_DEADLINE_MS) still computes valid CPU and joins the trend.
+    // A poll slowed by 1 s still computes valid CPU and joins the trend.
     clock += ms + 1_000;
     const slow = await sampler.sample();
     assert.equal(slow.runs.h1.cpu, 0.5, `${seconds}s: slow on-pace CPU`);

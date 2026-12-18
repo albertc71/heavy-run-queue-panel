@@ -86,6 +86,7 @@ const bundle = await build({
       };
 
       window.usageCalls = [];
+      window.inFlightUsage = 0;
       async function invoke(name, input) {
         if (name === "read") return saved.get(LINE_KEY);
         if (name === "supported") return true;
@@ -98,7 +99,12 @@ const bundle = await build({
           const now = Date.now();
           window.usageCalls.push(now - start);
           const running = (saved.get(LINE_KEY)?.runs ?? []).filter((r) => r.state === "running").map((r) => r.id);
-          return window.hostUsage(now, saved.get(PACE_KEY) ?? null, running);
+          window.inFlightUsage++;
+          try {
+            return await window.hostUsage(now, saved.get(PACE_KEY) ?? null, running);
+          } finally {
+            window.inFlightUsage--;
+          }
         }
         throw new Error("unexpected " + name);
       }
@@ -211,9 +217,19 @@ try {
   await page.setContent('<main id="root"></main>');
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
 
+  // Wait for any in-flight Node bridge usage call and flush React's MessageChannel commit queue without advancing fake time.
   const settle = async () => {
-    await page.clock.runFor(5);
-    await page.evaluate(() => new Promise((r) => queueMicrotask(r)));
+    await page.clock.runFor(0);
+    await page.waitForFunction(() => window.inFlightUsage === 0);
+    await page.evaluate(async () => {
+      for (let i = 0; i < 3; i++) {
+        await new Promise((resolve) => {
+          const channel = new MessageChannel();
+          channel.port1.onmessage = () => resolve();
+          channel.port2.postMessage(null);
+        });
+      }
+    });
   };
   await settle();
   await page.locator("#rail .hrq-tot-pair b").first().waitFor();
@@ -290,6 +306,28 @@ try {
   assert.equal(at5.list.lanes[1].heading, "0 GB free of 16 GB", "list memory bar updated at 5 s");
   assert.deepEqual(at5.rail.rows, [["3.5", "5.0"], ["2.5", "2.8"]], "rail run rows updated at 5 s");
   assert.deepEqual(at5.list.rows, [["3.5", "5.0"], ["2.5", "2.8"]], "list run rows updated at 5 s");
+
+  // Push changing host resources across 5-10 s as well: nothing moves before 10 s, then both refresh together at 10 s.
+  await page.evaluate(() => lab.clearLog());
+  profile = { rateA: 2.4, gbA: 4.2, rateB: 1.4, gbB: 2.2 };
+  for (const [step, idle, used] of [[1500, 0.45, 11.2], [1500, 0.30, 12.6], [1500, 0.55, 10.4]]) {
+    await page.clock.runFor(step);
+    await page.evaluate(([i, u]) => lab.pushResource(i, u), [idle, used]);
+    await settle();
+    const duringSecond = await snapshot();
+    assert.deepEqual(duringSecond.rail, at5.rail, `rail must hold between 5 s and 10 s (idle=${idle})`);
+    assert.deepEqual(duringSecond.list, at5.list, `list must hold between 5 s and 10 s (idle=${idle})`);
+    assert.equal(duringSecond.scans, at5.scans, "no extra /proc scan between 5 s and 10 s");
+    assert.deepEqual(duringSecond.calls, [], "no usage invoke between 5 s and 10 s");
+  }
+  await page.clock.runFor(500);
+  await settle();
+  const at10Default = await snapshot();
+  assert.equal(at10Default.scans, at5.scans + 1, "two surfaces share one /proc scan at 10 s");
+  assert.deepEqual(at10Default.rail.totals, ["5.4", "10.4"], "rail header totals updated at 10 s");
+  assert.deepEqual(at10Default.list.totals, ["5.4", "10.4"], "list header totals updated at 10 s");
+  assert.deepEqual(at10Default.rail.rows, [["2.4", "4.2"], ["1.4", "2.2"]], "rail run rows updated at 10 s");
+  assert.deepEqual(at10Default.list.rows, [["2.4", "4.2"], ["1.4", "2.2"]], "list run rows updated at 10 s");
 
   // 2. Open the clock dropdown, save custom "10" seconds, and verify 10 s cadence + valid CPU + connected trends:
   await page.locator("#rail").getByRole("button", { name: "Choose how often to check" }).click();
@@ -401,11 +439,80 @@ try {
     await settle();
   }
 
-  // 4. Ask to start sooner CostBox + stale clear/recovery on both rail and full list:
+  // 3b. Details and Ask under non-"computer" totalScope (detailsComputer in Table, ownComputer in Tiles, inline CostBox):
+  await page.evaluate(() => Promise.all([
+    lab.setView("table"),
+    lab.setDisplay("rail", { totalScope: "running" }),
+    lab.setDisplay("list", { totalScope: "running" }),
+  ]));
+  await settle();
+  // Table view inline Ask-to-start-sooner CostBox opens its own synced subscription when totalScope is "running".
+  await page.locator("#list").getByRole("button", { name: "Ask to start QA-12 sooner" }).click();
+  await page.locator("#list").getByRole("radio", { name: /Skip the wait for this version only/ }).check();
+  const tableCost = page.locator("#list .hrq-cost");
+  await tableCost.waitFor();
+  const tableCostBefore = await tableCost.innerText();
+  assert.match(tableCostBefore, /8\.4 busy/, "Table CostBox renders initial computer reading immediately on open");
+  await page.clock.runFor(2000);
+  await page.evaluate(() => lab.pushResource(0.80, 7.0));
+  await settle();
+  assert.equal(await tableCost.innerText(), tableCostBefore, "Table CostBox (totalScope=running) holds before 5 s");
+  await page.clock.runFor(3000);
+  await settle();
+  assert.match(await tableCost.innerText(), /2\.4 busy/, "Table CostBox updates in sync at 5 s");
+  await page.locator("#list").getByRole("button", { name: "Cancel" }).click();
+
+  // Table view RunDetails on both rail and full list (detailsComputer under totalScope "running") shows computer Share immediately.
+  for (const [id, sel] of [["rail", ".hrq-tbl-use"], ["list", ".hrq-live-runs .hrq-rrow"]]) {
+    const frame = page.locator(`#${id}`);
+    await frame.locator(sel).first().click();
+    assert.match(await frame.getByRole("dialog").innerText(), /33% of processors, 38% of memory/, `${id} Table detailsComputer renders Share`);
+    await page.keyboard.press("Escape");
+  }
+
+  // Tiles view with totalScope "off" (ownComputer in BlockView): waiting run MemoryNow renders on open and holds until 5 s.
+  await page.evaluate(() => Promise.all([
+    lab.setView("tiles"),
+    lab.setDisplay("rail", { totalScope: "off" }),
+    lab.setDisplay("list", { totalScope: "off" }),
+  ]));
+  await settle();
+  for (const id of ["rail", "list"]) {
+    const frame = page.locator(`#${id}`);
+    await page.evaluate(() => lab.pushResource(0.30, 12.0));
+    await page.clock.runFor(5000);
+    await settle();
+    await frame.locator(".hrq-tile.wait").first().click();
+    const tilesMem = frame.locator(".hrq-mem");
+    await tilesMem.waitFor();
+    const tilesMemBefore = await tilesMem.innerText();
+    await page.clock.runFor(2000);
+    await page.evaluate(() => lab.pushResource(0.80, 7.0));
+    await settle();
+    assert.equal(await tilesMem.innerText(), tilesMemBefore, `${id} Tiles ownComputer MemoryNow holds before 5 s`);
+    await page.clock.runFor(3000);
+    await settle();
+    assert.notEqual(await tilesMem.innerText(), tilesMemBefore, `${id} Tiles ownComputer MemoryNow updates at 5 s`);
+    await page.keyboard.press("Escape");
+  }
+  await page.evaluate(() => Promise.all(["rail", "list"].map((s) => lab.setDisplay(s, {}))));
+
+  // 4. Ask to start sooner CostBox opened MID-INTERVAL keeps the same paced reading as MemoryNow and the bars:
   await page.evaluate(() => lab.setView("room"));
   await settle();
   for (const id of ["rail", "list"]) {
     const frame = page.locator(`#${id}`);
+    // Establish a known paced reading on a 5 s boundary: 8.4 busy CPUs (idle 0.30), 12.0 GB RAM.
+    await page.evaluate(() => lab.pushResource(0.30, 12.0));
+    await page.clock.runFor(5000);
+    await settle();
+    assert.deepEqual((await snapshot())[id].totals, ["8.4", "12.0"], `${id} baseline before mid-interval ask`);
+    // Advance 2 s mid-interval and push a very different host reading (2.4 busy, 7.0 GB) BEFORE opening CostBox.
+    await page.clock.runFor(2000);
+    await page.evaluate(() => lab.pushResource(0.80, 7.0));
+    await settle();
+    assert.deepEqual((await snapshot())[id].totals, ["8.4", "12.0"], `${id} bars still hold 8.4 / 12.0 at 2 s`);
+    // Open Ask to start sooner mid-interval: CostBox MUST show the same paced 8.4 busy reading (matching MemoryNow), NOT 2.4 busy!
     await frame.getByRole("region", { name: "Waiting requests" }).getByRole("button").first().click();
     await frame.getByRole("button", { name: "Ask to start QA-12 sooner" }).click();
     await frame.getByRole("radio", { name: /Skip the wait for this version only/ }).check();
@@ -414,19 +521,20 @@ try {
     await cost.waitFor();
     const costBefore = await cost.innerText();
     const memBefore = await memNow.innerText();
-    await page.evaluate(() => lab.pushResource(0.80, 7.0));
-    await page.clock.runFor(2000);
+    assert.match(costBefore, /8\.4 busy/, `${id} mid-interval CostBox shares the surface's paced reading instead of mixing in unpaced 2.4 busy`);
+    // Advance 1 more s (to 3 s) with another push: both CostBox and MemoryNow still hold.
+    await page.clock.runFor(1000);
+    await page.evaluate(() => lab.pushResource(0.85, 6.5));
     await settle();
     assert.equal(await cost.innerText(), costBefore, `${id} CostBox holds before 5 s`);
     assert.equal(await memNow.innerText(), memBefore, `${id} MemoryNow holds before 5 s`);
-    await page.clock.runFor(3000);
+    // At 5 s: CostBox, MemoryNow, and the Room map bars all refresh together to 1.8 busy / 6.5 GB!
+    await page.clock.runFor(2000);
     await settle();
-    assert.notEqual(await cost.innerText(), costBefore, `${id} CostBox updates at 5 s`);
-    assert.notEqual(await memNow.innerText(), memBefore, `${id} MemoryNow updates at 5 s`);
+    assert.match(await cost.innerText(), /1\.8 busy/, `${id} CostBox updates in sync at 5 s`);
+    assert.notEqual(await memNow.innerText(), memBefore, `${id} MemoryNow updates in sync at 5 s`);
+    assert.deepEqual((await snapshot())[id].totals, ["1.8", "6.5"], `${id} bars update in sync with CostBox at 5 s`);
     await page.keyboard.press("Escape");
-    await page.evaluate(() => lab.pushResource(0.30, 12.0));
-    await page.clock.runFor(5000);
-    await settle();
   }
 
   // Stale computer reading clears immediately (never held for 5 s), and fresh recovers immediately.

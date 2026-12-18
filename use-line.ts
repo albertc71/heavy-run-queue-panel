@@ -282,7 +282,7 @@ export function usePaceMs(store: PanelStore): number | null {
 
 export type ResourceSync = {
   active: boolean;
-  register: (flush: ((at: number) => void) | null) => void;
+  register: (flush: (at: number) => void) => () => void;
 };
 
 /**
@@ -302,8 +302,6 @@ export function useComputerResources(
   intervalRef.current = intervalMs;
   const syncActiveRef = useRef(!!sync?.active);
   syncActiveRef.current = !!sync?.active;
-  const syncRegisterRef = useRef(sync?.register);
-  syncRegisterRef.current = sync?.register;
   const controllerRef = useRef<{
     gate: ReturnType<typeof createPaceGate<ComputerResources>>;
     apply: (effect: PaceGateEffect<ComputerResources>) => void;
@@ -340,16 +338,12 @@ export function useComputerResources(
       }, effect.delayMs);
     };
     controllerRef.current = { gate, apply };
-    if (syncActiveRef.current) {
-      syncRegisterRef.current?.((at) => apply(gate.flush(at)));
-    }
     const stop = reads.subscribe("computers.resources", (value: PanelComputerResources) => {
       if (live) apply(gate.receive(homeComputerResources(value), Date.now()));
     });
     return () => {
       live = false;
       clearWait();
-      syncRegisterRef.current?.(null);
       controllerRef.current = null;
       stop();
       setResources(null);
@@ -367,10 +361,8 @@ export function useComputerResources(
     const controller = controllerRef.current;
     if (!active || !controller) return;
     controller.apply(controller.gate.setSynced(synced, Date.now()));
-    register?.(synced ? (at) => controller.apply(controller.gate.flush(at)) : null);
-    return () => {
-      register?.(null);
-    };
+    if (!synced || !register) return;
+    return register((at) => controller.apply(controller.gate.flush(at)));
   }, [active, synced, register]);
 
   return active ? resources : null;
@@ -614,18 +606,23 @@ export function useSurfaceReadings({ reads, invoke, store, usageActive, computer
   store: PanelStore;
   usageActive: boolean;
   computerActive: boolean;
-}): { paceMs: number; liveUsage: LiveUsage | null; computer: ComputerResources | null } {
+}): { paceMs: number; liveUsage: LiveUsage | null; computer: ComputerResources | null; resourceSync: ResourceSync } {
   const loadedPaceMs = usePaceMs(store);
   const paceMs = loadedPaceMs ?? DEFAULT_PACE_MS;
-  const flushComputer = useRef<((at: number) => void) | null>(null);
-  const onUsageTick = useCallback((at: number) => flushComputer.current?.(at), []);
-  const registerFlush = useCallback((fn: ((at: number) => void) | null) => {
-    flushComputer.current = fn;
+  const flushersRef = useRef(new Set<(at: number) => void>());
+  const onUsageTick = useCallback((at: number) => {
+    for (const flush of flushersRef.current) flush(at);
+  }, []);
+  const registerFlush = useCallback((fn: (at: number) => void) => {
+    flushersRef.current.add(fn);
+    return () => {
+      flushersRef.current.delete(fn);
+    };
   }, []);
   const liveUsage = useLiveUsage(invoke, usageActive, loadedPaceMs, onUsageTick);
-  const sync = useMemo<ResourceSync>(() => ({ active: usageActive, register: registerFlush }), [usageActive, registerFlush]);
-  const computer = useComputerResources(reads, computerActive, paceMs, sync);
-  return { paceMs, liveUsage, computer };
+  const resourceSync = useMemo<ResourceSync>(() => ({ active: usageActive, register: registerFlush }), [usageActive, registerFlush]);
+  const computer = useComputerResources(reads, computerActive, paceMs, resourceSync);
+  return { paceMs, liveUsage, computer, resourceSync };
 }
 
 /**

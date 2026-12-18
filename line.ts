@@ -135,8 +135,8 @@ export function createPaceGate<T>({
   };
 
   const schedulePending = (at: number): PaceGateEffect<T> => {
-    if (!hasPending || pending === null || isSynced) return { kind: "cancel" };
-    const elapsed = shownAt === null ? interval : at - shownAt;
+    if (!hasPending || pending === null || isSynced || shownAt === null) return { kind: "cancel" };
+    const elapsed = at - shownAt;
     if (elapsed < 0 || elapsed >= interval) return commit(pending, at);
     return { kind: "wait", delayMs: Math.max(1, interval - elapsed) };
   };
@@ -181,13 +181,6 @@ export function createPaceGate<T>({
       if (isSynced === nextSynced) return { kind: "none" };
       isSynced = nextSynced;
       return schedulePending(at);
-    },
-    reset(): PaceGateEffect<T> {
-      shown = null;
-      shownAt = null;
-      hasPending = false;
-      pending = null;
-      return { kind: "cancel" };
     },
   };
 }

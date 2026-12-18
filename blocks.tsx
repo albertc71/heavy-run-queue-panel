@@ -1,7 +1,7 @@
 import type { PanelProps } from "@infinitary/contracts";
 import { Button, Empty, MicroLabel, StatusDot } from "@infinitary/ui";
 import { Fragment, type FocusEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useAsk } from "./cards/ask.tsx";
+import { type SharedComputer, useAsk } from "./cards/ask.tsx";
 import type { Target } from "./cards/requests.ts";
 import { type FinishedView, peakShare, ranLabel } from "./finished.ts";
 import { type Focus, NO_FOCUS, focusClass } from "./focus.ts";
@@ -10,7 +10,7 @@ import { DEFAULT_PACE_MS, type Ended, type LiveUsage, type Run, type RunUsage, t
 import { PriorityMark } from "./priority-mark.tsx";
 import { SkipMark } from "./skip-mark.tsx";
 import { RunPair, TotalHeader, numberColumns, pairColumns } from "./usage-views.tsx";
-import { type ComputerResources, type ComputerSize, type TaskInfo, priorityOf, useComputerResources } from "./use-line.ts";
+import { type ComputerResources, type ResourceSync, type TaskInfo, priorityOf, useComputerResources } from "./use-line.ts";
 import {
   CLOSED_TASK,
   ENDED,
@@ -118,15 +118,16 @@ function inLineText(run: Run): string {
     : `${age(wait)}, from ${clock(run.joined)}`;
 }
 
-function RunAsk({ target, host, room, canOpen, openTask, paceMs = DEFAULT_PACE_MS }: {
+function RunAsk({ target, host, room, canOpen, openTask, paceMs = DEFAULT_PACE_MS, sharedComputer }: {
   target?: Target;
   host: Host;
   room: MemoryRoom | null;
   canOpen: boolean;
   openTask: () => void;
   paceMs?: number;
+  sharedComputer?: SharedComputer;
 }) {
-  const { button, review } = useAsk(target, host, () => room, paceMs);
+  const { button, review } = useAsk(target, host, () => room, paceMs, sharedComputer);
   return (
     <>
       {(canOpen || button) && (
@@ -204,11 +205,13 @@ function MemoryNow({ room, run, name }: { room: MemoryRoom; run: Run; name: stri
   );
 }
 
-export function RunDetails({ run, task, now, computer, room, processors = null, roomMode = false, usage, supported, pinned, point, target, askHost, paceMs = DEFAULT_PACE_MS }: {
+export function RunDetails({ run, task, now, computer, computerActive = false, resourceSync, room, processors = null, roomMode = false, usage, supported, pinned, point, target, askHost, paceMs = DEFAULT_PACE_MS }: {
   run: Run;
   task?: TaskInfo;
   now: number;
-  computer: ComputerSize | null;
+  computer: ComputerResources | null;
+  computerActive?: boolean;
+  resourceSync?: ResourceSync;
   /**
    * Only the block views (Room map, Tiles, Timeline) open details of a waiting run, so the tables pass none. Null when a
    * reading it needs is missing; the bar is then left out instead of guessed.
@@ -362,6 +365,7 @@ export function RunDetails({ run, task, now, computer, room, processors = null, 
           canOpen={canOpen}
           openTask={() => { if (canOpen && task) void point.openTask(task.id); }}
           paceMs={paceMs}
+          sharedComputer={{ active: computerActive, value: computer, sync: resourceSync }}
         />
       ) : (
         <p className="hrq-tip-nt">Click to keep this open.</p>
@@ -743,7 +747,7 @@ export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validK
   return { activeKey, pinned, tipRef, blockHandlers, dismiss };
 }
 
-export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, display, liveUsage, supported, computer: parentComputer, asks, askHost, menuOpen = false, rootRef, layeredTotals, finished = null, onShowAllFinished, focus = NO_FOCUS, focusBox = null, paceMs = DEFAULT_PACE_MS }: {
+export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, display, liveUsage, supported, computer: parentComputer, computerActive, resourceSync, asks, askHost, menuOpen = false, rootRef, layeredTotals, finished = null, onShowAllFinished, focus = NO_FOCUS, focusBox = null, paceMs = DEFAULT_PACE_MS }: {
   mode: BlockMode;
   rail: boolean;
   runs: Run[];
@@ -756,6 +760,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   liveUsage: LiveUsage | null;
   supported: boolean;
   computer?: ComputerResources | null;
+  computerActive?: boolean;
+  resourceSync?: ResourceSync;
   asks: Map<string, Target>;
   askHost: Host;
   menuOpen?: boolean;
@@ -803,8 +809,9 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   });
 
   // The surface already reads capacity for Room map or the computer total, even before a reading arrives.
-  const ownComputer = useComputerResources(reads, mode !== "room" && display.totalScope !== "computer" && activeKey !== null, paceMs);
-  const computer = parentComputer ?? ownComputer;
+  const hasParentComputer = computerActive ?? (mode === "room" || display.totalScope === "computer");
+  const ownComputer = useComputerResources(reads, !hasParentComputer && activeKey !== null, paceMs, resourceSync);
+  const computer = hasParentComputer ? (parentComputer ?? null) : ownComputer;
 
   const displayRun = activeKey && !activeKey.startsWith("rest:") ? runsByKey.get(activeKey) : undefined;
   const displayFinished = activeKey ? finishedByKey.get(activeKey) : undefined;
@@ -1559,6 +1566,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
             task={tasks.get(displayRun.taskId)}
             now={now}
             computer={computer}
+            computerActive
+            resourceSync={resourceSync}
             room={room}
             processors={cpuRoom}
             roomMode={mode === "room"}
