@@ -165,7 +165,7 @@ The **Show heavy-run details** command opens the full list.
 
 The panel is TypeScript and CSS. `panel.tsx` draws the rail, `blocks.tsx` draws the block views,
 `usage-views.tsx` draws totals, meters, sparklines and display editors, `cards/` holds the full list and request choices, `finished.ts` and `finished-view.tsx` work out and draw the Finished section, and `server.ts` with `proc-usage.ts` reads the saved queue and Linux process counters.
-`folded.ts` and `folded.tsx` say what the folded rail holds. `manifest.json` declares the panel and its permissions. The [screenshot renderer](tests/screenshots/README.md)
+`folded.ts` and `folded-news.tsx` say what the folded rail holds. `manifest.json` declares the panel and its permissions. The [screenshot renderer](tests/screenshots/README.md)
 uses fictional data and an offline browser.
 
 Run the checks with `node --test tests/*.test.mjs` on Node 24 or later.
