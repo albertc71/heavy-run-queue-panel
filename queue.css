@@ -251,7 +251,6 @@
   cursor: pointer;
 }
 .hrq-seg.run { background: var(--accent-dim); border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); }
-.hrq-seg.urgent { border-color: var(--warn); }
 .hrq-seg.rest { color: var(--fg-3); font-family: var(--font-ui); justify-content: center; }
 .hrq-seg-txt { flex: none; padding: 0 5px; white-space: nowrap; }
 .hrq-bar .hrq-seg[data-mute="true"] { color: transparent; }
@@ -285,7 +284,6 @@
   cursor: pointer;
 }
 .hrq-wait-row:hover { background: var(--bg-3); }
-.hrq-wait-row.urgent { box-shadow: inset 0 0 0 1px var(--warn); }
 .hrq-wait-row, .hrq-wait-total { font: var(--text-xs)/1.4 var(--font-mono); }
 .hrq-waits > * > span:first-child { text-align: start; overflow-wrap: anywhere; }
 .hrq-wait-task { display: flex; align-items: center; gap: 4px; min-width: 0; }
@@ -331,7 +329,6 @@
 .is-rail .hrq-tile.has-use { min-width: min(132px, 100%); height: auto; min-height: 58px; }
 .hrq-tile.run { background: var(--accent-dim); border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); }
 .hrq-tile.wait { border: 1px dashed var(--fg-3); }
-.hrq-tile.urgent { border-color: var(--warn); }
 .hrq-tile-top, .hrq-tile-bot { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .hrq-tile-top .hrq-key { color: var(--fg-1); }
 .hrq-tile-age { margin-left: auto; font-family: var(--font-mono); font-size: var(--text-xs); color: var(--fg-3); white-space: nowrap; }
@@ -352,7 +349,6 @@
 .hrq-sg::after { content: ""; position: absolute; inset: -5px -6px; }
 .hrq-sg.wait { border: 1px dashed var(--fg-3); background: var(--bg-1); }
 .hrq-sg.run { background: var(--accent-dim); border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); }
-.hrq-sg.urgent { border-color: var(--warn); }
 .hrq-sg.cut {
   border-inline-start: 0;
   border-start-start-radius: 0;
@@ -370,7 +366,6 @@
 .hrq-legend i { display: inline-block; width: 14px; height: 10px; border-radius: var(--radius-xs); margin-inline-end: 5px; vertical-align: -1px; }
 .hrq-legend i.run { background: var(--accent-dim); border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); }
 .hrq-legend i.wait { border: 1px dashed var(--fg-3); }
-.hrq-legend i.urgent { border: 1px solid var(--warn); }
 .hrq-legend i.blk { width: 8px; height: 8px; transform: rotate(45deg); background: var(--warn); margin-inline: 2px 7px; }
 
 .hrq-blocks .lit, .hrq-tbl-wrap .lit { outline: 2px solid var(--accent); outline-offset: -1px; }
