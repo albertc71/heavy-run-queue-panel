@@ -38,14 +38,32 @@ const usage = { a: reading(4.75), b: reading(2.5), c: reading(0.5) };
 
 test("other apps are memory in use less the runs' resident memory, and free is what remains after asks and other apps", () => {
   const room = memoryRoom(runs, usage, resources(11.5));
-  assert.deepEqual(room, { totalBytes: 16 * GB, heldBytes: 10 * GB, otherBytes: 3.75 * GB, reserveBytes: 0, reservedBytes: 0, freeBytes: 2.25 * GB });
-  assert.equal(roomHeading(room), "2.25 GB free of 16 GB");
+  assert.deepEqual(room, {
+    totalBytes: 16 * GB,
+    heldBytes: 10 * GB,
+    otherBytes: 3.75 * GB,
+    reserveBytes: 0,
+    reservedBytes: 0,
+    freeBytes: 2.25 * GB,
+    ramUnusedBytes: 4.5 * GB,
+    heldUnusedBytes: 2.25 * GB,
+  });
+  assert.equal(roomHeading(room), "2.25 GB free for runs");
 });
 
 test("a run that resides in more than it asked for takes that much room", () => {
   const room = memoryRoom(runs, { ...usage, b: reading(3.5) }, resources(12.5));
   // Resident 4.75 + 3.5 + 0.5 = 8.75, so other apps are 12.5 - 8.75; the second run holds 3.5, not its ask of 3.
-  assert.deepEqual(room, { totalBytes: 16 * GB, heldBytes: 10.5 * GB, otherBytes: 3.75 * GB, reserveBytes: 0, reservedBytes: 0, freeBytes: 1.75 * GB });
+  assert.deepEqual(room, {
+    totalBytes: 16 * GB,
+    heldBytes: 10.5 * GB,
+    otherBytes: 3.75 * GB,
+    reserveBytes: 0,
+    reservedBytes: 0,
+    freeBytes: 1.75 * GB,
+    ramUnusedBytes: 3.5 * GB,
+    heldUnusedBytes: 1.75 * GB,
+  });
 });
 
 test("other apps and free never go below zero", () => {
@@ -59,7 +77,16 @@ test("other apps and free never go below zero", () => {
 });
 
 test("with no run going, everything in use is other apps", () => {
-  assert.deepEqual(memoryRoom([], {}, resources(5)), { totalBytes: 16 * GB, heldBytes: 0, otherBytes: 5 * GB, reserveBytes: 0, reservedBytes: 0, freeBytes: 11 * GB });
+  assert.deepEqual(memoryRoom([], {}, resources(5)), {
+    totalBytes: 16 * GB,
+    heldBytes: 0,
+    otherBytes: 5 * GB,
+    reserveBytes: 0,
+    reservedBytes: 0,
+    freeBytes: 11 * GB,
+    ramUnusedBytes: 11 * GB,
+    heldUnusedBytes: 0,
+  });
 });
 
 test("a missing reading gives no room instead of being read as zero", () => {
@@ -102,8 +129,26 @@ test("an ended run holds what it still uses, so free is the same whether the sur
   const ended = { ...run("c", 1), exitedAt: joined + 60_000 };
   const shown = memoryRoom([runs[0], runs[1], ended], usage, resources(11.5));
   const hidden = memoryRoom([runs[0], runs[1]], usage, resources(11.5));
-  assert.deepEqual(shown, { totalBytes: 16 * GB, heldBytes: 9.5 * GB, otherBytes: 3.75 * GB, reserveBytes: 0, reservedBytes: 0, freeBytes: 2.75 * GB });
-  assert.deepEqual(hidden, { totalBytes: 16 * GB, heldBytes: 9 * GB, otherBytes: 4.25 * GB, reserveBytes: 0, reservedBytes: 0, freeBytes: 2.75 * GB });
+  assert.deepEqual(shown, {
+    totalBytes: 16 * GB,
+    heldBytes: 9.5 * GB,
+    otherBytes: 3.75 * GB,
+    reserveBytes: 0,
+    reservedBytes: 0,
+    freeBytes: 2.75 * GB,
+    ramUnusedBytes: 4.5 * GB,
+    heldUnusedBytes: 1.75 * GB,
+  });
+  assert.deepEqual(hidden, {
+    totalBytes: 16 * GB,
+    heldBytes: 9 * GB,
+    otherBytes: 4.25 * GB,
+    reserveBytes: 0,
+    reservedBytes: 0,
+    freeBytes: 2.75 * GB,
+    ramUnusedBytes: 4.5 * GB,
+    heldUnusedBytes: 1.75 * GB,
+  });
   assert.equal(footprintBytes(ended, usage.c), 0.5 * GB);
 });
 
@@ -153,4 +198,15 @@ test("a run past its ask holds its use, and the bar still adds up with the reser
   const room = memoryRoom(runs, over, computer, true);
   const bar = barSegments(runs, "memoryBytes", computer.memoryBytes, (run) => footprintBytes(run, over[run.id]));
   assert.ok(Math.abs(bar.totalAsked + room.otherBytes + room.reservedBytes + room.freeBytes - computer.memoryBytes) < 1);
+});
+
+// HERQ-149 memory_copy=heading-and-key: unused OS RAM and held-but-unused ask memory explain 0 GB free for runs.
+test("held unused memory and unused OS RAM expose the gap between 7.1 GB unused and 0 GB free for runs", () => {
+  const five = [run("a", 1), run("b", 10.5), run("c", 1.2), run("d", 1), run("e", 2.3)];
+  const fiveUse = { a: reading(0.2), b: reading(7.3), c: reading(0.4), d: reading(0.4), e: reading(1.1) };
+  const room = memoryRoom(five, fiveUse, resources(23.9, 31), true);
+  assert.equal(Math.round(room.ramUnusedBytes / GB * 10) / 10, 7.1);
+  assert.equal(Math.round(room.heldUnusedBytes / GB * 10) / 10, 6.6);
+  assert.equal(room.freeBytes, 0);
+  assert.equal(roomHeading(room), "0 GB free for runs");
 });

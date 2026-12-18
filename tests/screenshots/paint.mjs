@@ -10,8 +10,9 @@ import { chromium } from "playwright";
 // Asked for (processors room, HERQ-114): the processors bar's heading, other-apps and free blocks change with the same
 // reading, so they take a layer each too, six a surface in all. A run's block there is its ask, or its live CPU when larger,
 // which a computer reading leaves alone, so the run blocks paint only when the runs' own readings change.
-// Asked for (reserved room, HERQ-130): with Reserved room on, each bar's reserved block takes a layer as well, and a run
-// block that paints again with a reading fails the check.
+// Asked for (HERQ-149): the Held unused key line updates with every memory reading, so on long Room maps it takes a
+// layer of its own too (nine a surface, eighteen while the full list is open, and twenty-two with Reserved room on),
+// keeping the page layer unrepainted on every default reading.
 // A surface put away and brought back holds its layers from its first frame, so none has to be added by painting again.
 // Chosen: today's spacing stays, so a number that gains or loses a digit may also repaint the text it moves.
 // Chosen: a surface scrolled away keeps the hint, so Chromium can keep its nearby layers; it may drop distant ones.
@@ -180,8 +181,8 @@ try {
           const element = this.closest ? this : this.parentElement;
           const panel = element?.closest("article");
           if (!panel) return "page";
-          // The processors and memory bars draw the same blocks, so a bar's label tells them apart.
-          const bar = element.closest(".hrq-lane")?.querySelector(".hrq-lane-l")?.textContent;
+          // The processors and memory bars draw the same blocks, so a bar's label tells them apart (ignoring conditional " · cap").
+          const bar = element.closest(".hrq-lane")?.querySelector(".hrq-lane-l")?.textContent?.split(" · ")[0];
           return panel.id + " " + (element.matches(".hrq-tot-pair b") ? element.previousElementSibling.textContent
             : (bar ? bar + " " : "") + element.localName + "." + [...element.classList].join("."));
         }` });
@@ -232,9 +233,12 @@ try {
     await settle();
   }
 
-  // Each bar's heading, other apps and free, as layerName names them.
-  const room = (id) => ["memory", "processors"].flatMap((bar) =>
-    [`${id} ${bar} button.hrq-seg.other.is-layered`, `${id} ${bar} button.hrq-seg.rest.is-layered`, `${id} ${bar} span.hrq-lane-s.is-layered`]);
+  // Each bar's heading, other apps, free, and the Held unused key line, as layerName names them.
+  const room = (id) => [
+    ...["memory", "processors"].flatMap((bar) =>
+      [`${id} ${bar} button.hrq-seg.other.is-layered`, `${id} ${bar} button.hrq-seg.rest.is-layered`, `${id} ${bar} span.hrq-lane-s.is-layered`]),
+    `${id} span.hrq-held-key.is-layered`,
+  ];
   const rail = ["rail CPU", "rail RAM", ...room("rail")];
   const both = ["list CPU", "list RAM", ...room("list"), ...rail];
   async function expectTotalsOnly(names, state) {
@@ -304,9 +308,9 @@ try {
     }
   }
 
-  // Reserved room on: each bar's reserved block is one more layer that follows the reading like the free block. The key
-  // line under the bars is plain text that no layer holds, and its reserved amount changes with a reading, so the page
-  // repaints for it: it is left off while the readings are checked, and the run blocks are then held to paint nothing.
+  // Reserved room on: each bar's reserved block is one more layer that follows the reading like the free block. Only the
+  // unlayered Reserved key line changes with a reading and repaints the page, so it alone is hidden while the run blocks
+  // and layered Held unused line are held to paint nothing on the page.
   await page.evaluate(() => lab.waits(50));
   await page.evaluate(() => lab.draw("list"));
   await page.waitForFunction(() => ["rail", "list"].every((id) => document.querySelectorAll(`#${id} .hrq-wait-row`).length === 50));
@@ -317,7 +321,7 @@ try {
   await expectLayers(withReserved, "50 waiting, Reserved room on");
   const keyed = await repaintedBy(readings[sent++ % 2]);
   assert.ok(keyed.names.includes("page"), `the key line is the page's own painting: ${keyed.names}`);
-  const hideKeys = await page.addStyleTag({ content: ".hrq-room-keys { display: none !important; }" });
+  const hideKeys = await page.addStyleTag({ content: ".hrq-reserved-key { display: none !important; }" });
   await settle();
   await expectLayers(withReserved, "50 waiting, Reserved room on, key line out of the way");
   await page.mouse.move(0, 0);

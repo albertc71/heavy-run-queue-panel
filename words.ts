@@ -453,6 +453,10 @@ export type MemoryRoom = {
   /** The part of the reserve the bar draws at its end: never more than what is left after the runs and other apps. */
   reservedBytes: number;
   freeBytes: number;
+  /** Physical memory unused on this computer (total minus memory in use, never below zero). */
+  ramUnusedBytes: number;
+  /** Memory held by running runs above their resident memory (never below zero). */
+  heldUnusedBytes: number;
 };
 
 /**
@@ -499,11 +503,13 @@ export function memoryRoom(
     reserveBytes,
     reservedBytes,
     freeBytes: left - reservedBytes,
+    ramUnusedBytes: Math.max(0, computer.memoryBytes - computer.memoryUsedBytes),
+    heldUnusedBytes: Math.max(0, held - resident),
   };
 }
 
-/** 2.2 GB free of 16 GB */
-export const roomHeading = (room: MemoryRoom) => `${memoryLabel(room.freeBytes)} free of ${memoryLabel(room.totalBytes)}`;
+/** 2.2 GB free for runs */
+export const roomHeading = (room: MemoryRoom) => `${memoryLabel(room.freeBytes)} free for runs`;
 
 /**
  * The processors' share of this computer, from readings the panel already has. A block is its run's ask, or its use
@@ -521,7 +527,7 @@ export type ProcessorRoom = {
   runsHeld: number;
   /** Processors in use on this computer beyond the running runs' use. */
   other: number;
-  /** The hollow ends together: what running runs asked for and do not use. Drawn whether or not it is free. */
+  /** The hollow ends together: what running runs asked for and do not use. The bar trims excess hollow on overflow. */
   hollow: number;
   /** The part of the hollow ends the heading counts as free: none while other apps use what the runs leave, and less when the reserve is taken out. */
   hollowFree: number;
@@ -595,13 +601,54 @@ export function blockParts(asked: number, used: number, size: number, hollowIdle
   if (!(size > 0)) return { usePct: 0, hollowFrom: null, overFrom: null };
   return {
     usePct: Math.min(100, Math.max(0, (used / size) * 100)),
-    hollowFrom: hollowIdle && used < asked ? (used / size) * 100 : null,
+    hollowFrom: hollowIdle && used < asked && used < size - 1e-9 ? (used / size) * 100 : null,
     overFrom: used > asked ? (asked / size) * 100 : null,
   };
 }
 
-/** 4.2 free of 12 */
-export const processorHeading = (room: ProcessorRoom) => `${round(room.free)} free of ${round(room.total)}`;
+export type TrimmedProcessorLayout = {
+  /** Drawn block size per run, in the same order as `running`. */
+  sizes: number[];
+  /** Bar scale: `room.total` when fitting or trimmed to fit, or `drawnSum + room.other` when live use + other exceed capacity. */
+  scale: number;
+  /** True when live CPU use + other apps exceed `room.total`, so the bar scales past capacity and draws edge ticks. */
+  overScale: boolean;
+};
+
+/**
+ * Keeps the processors bar on one line at `room.total` whenever live use plus other apps fit, by trimming only
+ * running runs' hollow idle ends proportionally. Never shrinks a block below live use or grows it past its raw
+ * ask-or-use block. When live use plus other apps exceed `room.total`, every hollow end trims to zero and the bar
+ * scales to `drawnSum + room.other` so edge ticks mark `room.total`.
+ */
+export function trimProcessorBlocks(
+  running: Run[],
+  usageByRunId: Record<string, RunUsage | undefined>,
+  room: ProcessorRoom,
+): TrimmedProcessorLayout {
+  const items = running.map((run) => {
+    const usage = run.id ? usageByRunId[run.id] : undefined;
+    const raw = processorBlock(run, usage);
+    const used = usage?.cpu != null && Number.isFinite(usage.cpu) ? Math.max(0, usage.cpu) : raw;
+    const hollow = run.exitedAt !== undefined ? 0 : Math.max(0, raw - used);
+    return { raw, used, hollow };
+  });
+  const rawSum = items.reduce((sum, item) => sum + item.raw, 0);
+  const hollowTotal = items.reduce((sum, item) => sum + item.hollow, 0);
+  const excess = Math.max(0, rawSum + room.other - room.total);
+  const trimShare = excess > 0 && hollowTotal > 0 ? Math.min(1, excess / hollowTotal) : 0;
+  const sizes = items.map((item) => (trimShare > 0 ? Math.max(item.used, item.raw - item.hollow * trimShare) : item.raw));
+  const drawnSum = sizes.reduce((sum, value) => sum + value, 0);
+  const overScale = drawnSum + room.other > room.total + 1e-9;
+  return {
+    sizes,
+    scale: overScale ? drawnSum + room.other : room.total,
+    overScale,
+  };
+}
+
+/** 4.2 free for runs */
+export const processorHeading = (room: ProcessorRoom) => `${round(room.free)} free for runs`;
 
 export type MemoryFit = { fits: boolean; shortBytes: number };
 
