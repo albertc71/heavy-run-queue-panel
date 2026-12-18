@@ -969,7 +969,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
               const size = roomShown ? roomShown.sizeOf(run, usage) : asked;
               const fillPct = used !== null && size > 0 ? Math.min(100, Math.max(0, (used / size) * 100)) : 0;
               const fillCls = used === null ? "hrq-seg-fill gap" : used > asked ? "hrq-seg-fill excess" : "hrq-seg-fill";
-              // A bar block only dims: its length is the run's ask, and the edge is drawn on rows.
+              // A bar block only dims: its length is what the bar counts (use or ask), which no focus may change; the edge is drawn on rows.
               const cls = [
                 "hrq-seg run",
                 endedRun && "hrq-ended",

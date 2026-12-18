@@ -177,15 +177,19 @@ const liveUsage = longKeys ? {
 if (missingReading) delete liveUsage.runs.b;
 if (missingCpu) liveUsage.runs.a = { ...liveUsage.runs.a, cpu: null, windowMs: null };
 
+// focus.mjs counts the writes two surfaces on one store make.
+window.storeWrites = [];
 const saved = new Map([[LINE_KEY, line]]);
 const listeners = new Set();
 const store = {
   async get(key) { return saved.get(key); },
   async set(key, value) {
+    window.storeWrites.push(["set", key]);
     saved.set(key, value);
     for (const notify of listeners) notify(key);
   },
   async delete(key) {
+    window.storeWrites.push(["delete", key]);
     saved.delete(key);
     for (const notify of listeners) notify(key);
   },
@@ -261,6 +265,9 @@ function Example() {
   const [view, setView] = useState({ openTaskIds: [], shownTaskId: window.shownTask ?? null, litTaskId: null, focusedProjectId: window.focusedProject ?? null });
   window.setView = (patch) => setView((current) => ({ ...current, ...patch }));
   const props = { store, reads, invoke, point, asks, ...(window.noView ? {} : { view }), cards: { emit: show } };
+  // A second window or a phone draws the panel on the same store with a focus and a task of its own.
+  const [otherView, setOtherView] = useState({ openTaskIds: [], shownTaskId: null, litTaskId: null, focusedProjectId: null });
+  window.setOtherView = (patch) => setOtherView((current) => ({ ...current, ...patch }));
   return <>
     <style>{styles}</style>
     <aside id="rail">
@@ -274,6 +281,7 @@ function Example() {
       </header>
       <section><Panel {...props} /></section>
     </aside>
+    {window.twoRails && <aside id="rail2" style={{ width: 320 }}><section><Panel {...props} view={otherView} /></section></aside>}
     {card && <article id="list">
       <header>{card.title}<span>×</span></header>
       <section><LineCard {...props} /></section>

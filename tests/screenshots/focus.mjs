@@ -224,6 +224,35 @@ try {
   assert.equal(await bare.locator("#rail .hrq-focus, #rail .hrq-other, #rail .hrq-edge, #list .hrq-focus").count(), 0);
   await bare.close();
 
+  // One store, two surfaces: a window or a phone with a focus and a task of its own. Each saves only when its own task or
+  // focus changes, so surfaces that disagree settle after a write each instead of rewriting each other for ever.
+  const pair = await open({ focusDemo: true, finishedRuns: "all", twoRails: true });
+  const saves = (page) => page.evaluate(() => window.storeWrites.filter(([, key]) => key === "lastViewed").map(([op]) => op));
+  const quiet = async (page, message) => {
+    const before = (await saves(page)).length;
+    await page.waitForTimeout(1500);
+    assert.equal((await saves(page)).length, before, message);
+  };
+  await pair.evaluate(() => { window.storeWrites.length = 0; });
+  // A computer shows a task under a focus; a phone has another focus and no task.
+  await setApp(pair, { focusedProjectId: QA, shownTaskId: "QA-12" });
+  await pair.evaluate(() => window.setOtherView({ focusedProjectId: "project-APP", shownTaskId: null }));
+  await pair.waitForFunction(() => window.queueStore.get("lastViewed").then((value) => value?.taskId === "QA-12"));
+  await quiet(pair, "a phone with another focus and a computer showing a task settle");
+  assert.deepEqual(await saves(pair), ["set"], "one save, no delete from the phone");
+  assert.deepEqual(await lastViewed(pair), { taskId: "QA-12", focus: QA });
+  // The phone's focus matches the saved one: it edges that task, though it shows none itself.
+  await pair.evaluate(() => window.setOtherView({ focusedProjectId: "project-QA" }));
+  await pair.locator("#rail2").getByText("QA-12 is the last task you viewed").waitFor();
+  await quiet(pair, "a phone whose focus matches the saved one writes nothing");
+  assert.deepEqual(await saves(pair), ["set"]);
+  // Two windows showing different tasks each save once, and then neither rewrites the other.
+  await pair.evaluate(() => window.setOtherView({ shownTaskId: "WEB-3" }));
+  await pair.waitForFunction(() => window.queueStore.get("lastViewed").then((value) => value?.taskId === "WEB-3"));
+  await quiet(pair, "two windows showing different tasks settle");
+  assert.equal((await saves(pair)).length, 2, "one more save, by the window that changed");
+  await pair.close();
+
   // The machine check. Over generated queues of every shape, focus changes only classes and the box: totals, section
   // counts, row counts, bar lengths and every other drawn value stay what they are with no focus.
   const generated = await open({}, { drawsFinished: false });

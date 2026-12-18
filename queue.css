@@ -755,13 +755,20 @@
 .hrq-fin-num { white-space: nowrap; font-variant-numeric: tabular-nums; }
 
 /* Following the app's focus: runs of other projects fade to grey, and the task on screen is edged by a bar and a
-   faint fill that the hover fill, the lit ring and the ended runs' fade do not share. Later than every row rule above,
-   so it wins their background and opacity. */
+   faint fill that the hover fill, the lit ring and the ended runs' fade do not share. Later than the row rules above
+   of equal weight, so it takes their background and opacity. A running tile and a running Timeline segment keep their
+   own accent fill, which already tints them, so on those the edge is the bar alone. */
 .hrq-other { opacity: 0.38; filter: grayscale(1); }
 .hrq-other:hover, .hrq-other.lit, .hrq-other:focus-visible { opacity: 0.75; }
 .hrq-edge { background-color: color-mix(in srgb, var(--accent) 9%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
 /* The Timeline's cells beside the label carry the fill only, so the bar is drawn once per lane. */
 .hrq-edge.hrq-edge-cont { box-shadow: none; }
+/* The list's rows start with a mark centred in a fixed 14px column; the padding moves the mark off the bar without
+   changing the column. */
+.hrq-task.hrq-edge .hrq-slot { padding-inline-start: 4px; }
+/* The Timeline label starts at the edge of its column, where the bar is drawn, so the key and dot keep clear of it. The
+   padding is on every label, edged or not, so that following the focus never moves a lane. */
+.hrq-tl-lab { padding-inline-start: 5px; }
 .hrq-focus {
   display: grid;
   gap: 3px;

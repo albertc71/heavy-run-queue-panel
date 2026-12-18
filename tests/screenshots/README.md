@@ -100,6 +100,6 @@ Run `node focus.mjs` from this directory to check how the panel follows the focu
 offline Chromium. It draws a queue of eight runs across the four views on the rail and in the full list and checks the box's words
 and place above Running, that exactly the other projects' runs are dimmed, the accent bar on the shown task alone (computed styles
 included), **Show all** and **Dim others** on each surface and their reset when the focus changes, the **No KEY runs** box, a project the
-board does not list, a phone with no shown task, the last viewed task saved, edged, replaced and cleared, and a host that sends no
+board does not list, a phone with no shown task, the last viewed task saved, edged, replaced and cleared, a phone and a computer window (or two windows) on one store that must write the saved task once each and then stay quiet, and a host that sends no
 view. It then draws 60 generated queues in every view, on both surfaces, with no focus, a focus and **Show all**, and fails when
 the focus changes any total, bar length, count or row place. Pass a new directory name to keep pictures.
