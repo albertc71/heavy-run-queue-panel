@@ -226,27 +226,46 @@ try {
   await setApp(page, { focusedProjectId: QA });
   await rail.getByText("Focused on").filter({ hasText: "QA" }).waitFor();
   assert.equal(await rail.locator(".hrq-edge").count(), 0, "the saved task did not come back");
-  // With no project focused, the task on screen is still edged and no box is drawn, so Running comes first. Taken off
-  // the screen, it stays edged as the last task viewed, still with no box.
+  // With no project focused (All projects), the task on screen is still edged and no box is drawn, so Running comes
+  // first. Nothing is saved for All projects, so once it leaves the screen nothing stays edged.
   await setApp(page, { focusedProjectId: null, shownTaskId: "QA-12" });
-  await page.waitForFunction(() => window.queueStore.get("lastViewed").then((value) => value?.taskId === "QA-12" && value.focus === null));
-  for (const state of ["task-only", "last-viewed-no-focus"]) {
-    if (state === "last-viewed-no-focus") {
-      await setApp(page, { shownTaskId: null });
-      // The edge stays on QA-12 and nothing visible changes, so nothing marks when the panel has drawn the new view:
-      // two frames give React time to commit it before the box is looked for.
-      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    }
-    for (const [name, frame] of [["rail", rail], ["list", list]]) {
-      const where = `${state} ${name}`;
-      await expectEdged(frame, ["QA-12"], where);
-      assert.equal(await frame.locator(".hrq-focus").count(), 0, `${where}: no box`);
-      assert.equal(await frame.locator(".hrq-other").count(), 0, `${where}: nothing dims`);
-      const first = await frame.evaluate((root) => root.querySelector(".hrq-sec-head, .micro, .hrq-heading-live h3")?.textContent.trim().split(/\s/)[0].toLowerCase());
-      assert.equal(first, "running", `${where}: Running comes first`);
-      await keep(page, frame, `${name}-${state}`);
-    }
+  for (const [name, frame] of [["rail", rail], ["list", list]]) {
+    const where = `task-only ${name}`;
+    await expectEdged(frame, ["QA-12"], where);
+    assert.equal(await frame.locator(".hrq-focus").count(), 0, `${where}: no box`);
+    assert.equal(await frame.locator(".hrq-other").count(), 0, `${where}: nothing dims`);
+    const first = await frame.evaluate((root) => root.querySelector(".hrq-sec-head, .micro, .hrq-heading-live h3")?.textContent.trim().split(/\s/)[0].toLowerCase());
+    assert.equal(first, "running", `${where}: Running comes first`);
+    await keep(page, frame, `${name}-task-only`);
   }
+  assert.equal(await lastViewed(page), undefined, "nothing is saved at All projects");
+  await setApp(page, { shownTaskId: null });
+  for (const [name, frame] of [["rail", rail], ["list", list]]) {
+    const where = `last-viewed-no-focus ${name}`;
+    await expectEdged(frame, [], where);
+    assert.equal(await frame.locator(".hrq-focus").count(), 0, `${where}: no box`);
+    assert.equal(await frame.locator(".hrq-other").count(), 0, `${where}: nothing dims`);
+    const first = await frame.evaluate((root) => root.querySelector(".hrq-sec-head, .micro, .hrq-heading-live h3")?.textContent.trim().split(/\s/)[0].toLowerCase());
+    assert.equal(first, "running", `${where}: Running comes first`);
+    await keep(page, frame, `${name}-last-viewed-no-focus`);
+  }
+  // A legacy lastViewed record saved with focus: null (from an older version) must not edge a Finished row at All projects,
+  // and the next task or focus change clears it.
+  await page.evaluate(() => window.queueStore.set("lastViewed", { taskId: "OPS-4", focus: null }));
+  await page.waitForFunction(() => window.queueStore.get("lastViewed").then((value) => value?.taskId === "OPS-4" && value.focus === null));
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  for (const [name, frame] of [["rail", rail], ["list", list]]) {
+    const where = `legacy-null-focus ${name}`;
+    await expectEdged(frame, [], where);
+    assert.equal(await frame.locator(".hrq-fin-row.hrq-edge").count(), 0, `${where}: Finished row OPS-4 stays unhighlighted`);
+    assert.equal(await frame.locator(".hrq-focus").count(), 0, `${where}: no box`);
+    assert.equal(await frame.locator(".hrq-other").count(), 0, `${where}: nothing dims`);
+  }
+  await setApp(page, { shownTaskId: "QA-12" });
+  await page.waitForFunction(() => window.queueStore.get("lastViewed").then((value) => value === undefined));
+  await expectEdged(rail, ["QA-12"], "shown task still edged while clearing legacy record");
+  await setApp(page, { shownTaskId: null });
+  await expectEdged(rail, [], "nothing edged after closing task");
   // A task with no row in the line edges nothing and draws no box.
   await setApp(page, { shownTaskId: "DOC-2" });
   for (const frame of [rail, list]) {

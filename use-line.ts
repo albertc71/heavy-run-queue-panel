@@ -464,8 +464,10 @@ export function useProjectKeys(reads: PanelProps["reads"], active: boolean): Rea
  * The saved record is one store key shared by every window and phone drawing the panel, while the focus and the task
  * on screen belong to each of them. So a surface writes only when its own task or focus changes, never because the
  * record differs from what it would write: two surfaces that disagree would otherwise rewrite each other forever.
- * A task shown saves itself. A change of this surface's own focus with none shown removes a record saved under
- * another focus, so coming back to that focus does not edge it again.
+ * A task shown while a project is focused saves itself. At All projects nothing is saved, so closing a task leaves no
+ * edge behind. A change of this surface's own focus with none shown (or to All projects) removes a record saved under
+ * another focus, so coming back to that focus does not edge it again; any own focus or task change also clears a stale
+ * record saved with `focus: null` by an older version.
  */
 export function useLastViewed(store: PanelStore, focusedProjectId: string | null, shownTaskId: string | null, save: boolean): string | null {
   const [saved, setSaved] = useState<LastViewed | null>(null);
@@ -499,11 +501,14 @@ export function useLastViewed(store: PanelStore, focusedProjectId: string | null
     const prior = before.current;
     before.current = { shown: shownTaskId, focus: focusedProjectId };
     const record = savedNow.current;
-    if (shownTaskId !== null) {
+    if (shownTaskId !== null && focusedProjectId !== null) {
       if (record?.taskId !== shownTaskId || record.focus !== focusedProjectId) {
         void store.set(LAST_VIEWED_KEY, { taskId: shownTaskId, focus: focusedProjectId }).catch(() => undefined);
       }
-    } else if (prior && prior.focus !== focusedProjectId && record && record.focus !== focusedProjectId) {
+    } else if (prior && record && (
+      (prior.focus !== focusedProjectId && record.focus !== focusedProjectId)
+      || ((prior.shown !== shownTaskId || prior.focus !== focusedProjectId) && record.focus === null)
+    )) {
       void store.delete(LAST_VIEWED_KEY).catch(() => undefined);
     }
   }, [store, save, shownTaskId, focusedProjectId]);

@@ -64,13 +64,15 @@ test("the task on screen is edged whether or not a project is focused, and the b
   }
 });
 
-test("the last task viewed is edged while no task is on screen, and the box names only the project", () => {
-  for (const focusedProjectId of [project("QA"), null]) {
-    const focus = focusOf({ ...base, focusedProjectId, lastViewedTaskId: "QA-12" });
-    assert.equal(focus.edge("QA-12"), true);
-    assert.equal(focus.edge("QA-9"), false);
-    assert.deepEqual(focus.box, focusedProjectId === null ? null : { project: { key: "QA", own: 4, all: 8, showingAll: false } });
-  }
+test("the last task viewed is edged while a project stays focused and no task is on screen, never at All projects", () => {
+  const focused = focusOf({ ...base, focusedProjectId: project("QA"), lastViewedTaskId: "QA-12" });
+  assert.equal(focused.edge("QA-12"), true);
+  assert.equal(focused.edge("QA-9"), false);
+  assert.deepEqual(focused.box, { project: { key: "QA", own: 4, all: 8, showingAll: false } });
+
+  const allProjects = focusOf({ ...base, focusedProjectId: null, lastViewedTaskId: "QA-12" });
+  assert.equal(allProjects.edge("QA-12"), false);
+  assert.equal(allProjects.box, null);
 });
 
 test("a task on screen replaces the last one viewed", () => {
@@ -92,13 +94,69 @@ test("the edge wins over the dim, so the task on screen is never faded", () => {
   assert.equal(focusClass(focus, "QA-9"), "");
 });
 
-test("the last task viewed counts only under the focus it was saved under", () => {
+test("the last task viewed counts only while a project is focused and under the focus it was saved under", () => {
   const saved = { taskId: "QA-12", focus: project("QA") };
   assert.equal(lastViewedUnder(saved, project("QA")), "QA-12");
   assert.equal(lastViewedUnder(saved, project("APP")), null);
   assert.equal(lastViewedUnder(saved, null), null);
-  assert.equal(lastViewedUnder({ taskId: "QA-12", focus: null }, null), "QA-12");
+  assert.equal(lastViewedUnder({ taskId: "QA-12", focus: null }, null), null);
+  assert.equal(lastViewedUnder({ taskId: "QA-12", focus: null }, project("QA")), null);
   assert.equal(lastViewedUnder(null, null), null);
+});
+
+// Bounded check of the focus/edge rule across every combination of focused project, saved last-viewed record, and shown task.
+test("for every combination of focused project, saved last-viewed record, and shown task, no task stays edged at All projects without being on screen", () => {
+  const projectIds = [null, "p-a", "p-b"];
+  const savedRecords = [null, ...projectIds.map((focus) => ({ taskId: "t0", focus }))];
+  const shownIds = [null, "t0", "t1"];
+  const pairTasks = new Map([
+    ["t0", { key: "A-0", projectId: "p-a" }],
+    ["t1", { key: "B-1", projectId: "p-b" }],
+  ]);
+  const pairRuns = [{ taskId: "t0" }, { taskId: "t1" }];
+  const pairRows = new Set(["t0", "t1"]);
+  const pairKeys = new Map([["p-a", "A"], ["p-b", "B"]]);
+  for (const focusedProjectId of projectIds) {
+    for (const saved of savedRecords) {
+      const remembered = lastViewedUnder(saved, focusedProjectId);
+      const expectedRemembered = focusedProjectId !== null && saved !== null && saved.focus === focusedProjectId ? saved.taskId : null;
+      assert.equal(remembered, expectedRemembered, `remembered ${focusedProjectId} ${JSON.stringify(saved)}`);
+      for (const shownTaskId of shownIds) {
+        const focus = focusOf({
+          focusedProjectId,
+          projectKeys: pairKeys,
+          tasks: pairTasks,
+          runs: pairRuns,
+          rowTaskIds: pairRows,
+          shownTaskId,
+          lastViewedTaskId: saved?.taskId ?? null,
+          showAll: false,
+        });
+        const expectedEdge = shownTaskId ?? (focusedProjectId !== null ? (saved?.taskId ?? null) : null);
+        for (const id of ["t0", "t1"]) {
+          assert.equal(focus.edge(id), id === expectedEdge, `focusOf ${focusedProjectId} ${JSON.stringify(saved)} ${shownTaskId} ${id}`);
+          if (focusedProjectId === null && shownTaskId === null) {
+            assert.equal(focus.edge(id), false, `no edge at All projects ${JSON.stringify(saved)} ${id}`);
+            assert.equal(focus.dim(id), false, `no dim at All projects ${JSON.stringify(saved)} ${id}`);
+          }
+        }
+        const wired = focusOf({
+          focusedProjectId,
+          projectKeys: pairKeys,
+          tasks: pairTasks,
+          runs: pairRuns,
+          rowTaskIds: pairRows,
+          shownTaskId,
+          lastViewedTaskId: remembered,
+          showAll: false,
+        });
+        const expectedWired = shownTaskId ?? expectedRemembered;
+        for (const id of ["t0", "t1"]) {
+          assert.equal(wired.edge(id), id === expectedWired, `wired ${focusedProjectId} ${JSON.stringify(saved)} ${shownTaskId} ${id}`);
+        }
+      }
+    }
+  }
 });
 
 test("what the rail saved reads back, and anything else is no saved task", () => {
@@ -143,8 +201,8 @@ test("over 2000 generated queues, exactly the runs of other known projects dim, 
       showAll,
     });
     const own = queue.filter((run) => known.get(run.taskId)?.projectId === focused).length;
-    // A task on screen takes the edge from the last one viewed; when it has no row here, nothing is edged.
-    const marked = shown ?? last;
+    // A task on screen takes the edge from the last one viewed; with no project focused nothing saved applies; when the marked task has no row here, nothing is edged.
+    const marked = shown ?? (focused !== null ? last : null);
     const edged = marked !== null && known.has(marked) && queue.some((run) => run.taskId === marked) ? marked : null;
     for (let index = 0; index < 8; index++) {
       const id = `t${index}`;

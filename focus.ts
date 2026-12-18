@@ -1,6 +1,6 @@
 import type { Run } from "./line.ts";
 
-/** The panel-store key where the rail keeps the last task shown, so the full list can still edge it. */
+/** The panel-store key where the rail keeps the last task shown under a focused project, so the full list can still edge it. */
 export const LAST_VIEWED_KEY = "lastViewed";
 
 /**
@@ -15,7 +15,7 @@ export type FocusBox = {
 export type Focus = {
   /** True for a run of another project while the focus dims. Never true for the edged task. */
   dim: (taskId: string) => boolean;
-  /** True for the shown task, or the last one viewed while none is shown. */
+  /** True for the shown task, or the last one viewed under the current focused project while none is shown. */
   edge: (taskId: string) => boolean;
   box: FocusBox | null;
 };
@@ -50,7 +50,7 @@ export function focusOf(input: FocusInput): Focus {
   const projectKey = focusedProjectId === null ? undefined : projectKeys.get(focusedProjectId);
   const project = focusedProjectId !== null && projectKey !== undefined ? { id: focusedProjectId, key: projectKey } : undefined;
 
-  const edgeTaskId = shownTaskId ?? lastViewedTaskId;
+  const edgeTaskId = shownTaskId ?? (focusedProjectId !== null ? lastViewedTaskId : null);
   const edgeTask = edgeTaskId !== null && rowTaskIds.has(edgeTaskId) ? tasks.get(edgeTaskId) : undefined;
 
   let own = 0;
@@ -82,9 +82,12 @@ export function parseLastViewed(value: unknown): LastViewed | null {
   return { taskId, focus };
 }
 
-/** The saved task counts only under the focus it was saved under: changing the focus ends it. */
+/**
+ * The saved task counts only while a project is focused and only under the focus it was saved under:
+ * changing the focus ends it, and at All projects nothing saved stays edged.
+ */
 export function lastViewedUnder(saved: LastViewed | null, focusedProjectId: string | null): string | null {
-  return saved && saved.focus === focusedProjectId ? saved.taskId : null;
+  return focusedProjectId !== null && saved !== null && saved.focus === focusedProjectId ? saved.taskId : null;
 }
 
 /** The class names a row of this task takes. */
