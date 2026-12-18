@@ -4,6 +4,7 @@ import { type RefObject, useEffect, useMemo, useRef } from "react";
 import { BlockView, RunDetails, mapRunKeys, runAriaLabel, useRunPopover } from "./blocks.tsx";
 import { type Target, taskRequests } from "./cards/requests.ts";
 import { type Group, type LiveUsage, type Run, byTask, openSince, sections } from "./line.ts";
+import { FoldedNews } from "./folded.tsx";
 import { useHeaderMenus } from "./menu-popover.tsx";
 import { PaceMenu } from "./pace.tsx";
 import { PriorityMark } from "./priority-mark.tsx";
@@ -287,13 +288,6 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point }
     return () => clearTimeout(timer);
   }, [rail, loaded, visible]);
 
-  const summary = unreadable ? "Can't read runs" : `${live.length} running · ${waiting.length} waiting`;
-  const summarize = rail?.summarize;
-  useEffect(() => {
-    summarize?.(visible ? [{ text: summary }] : null);
-  }, [summarize, visible, summary]);
-  useEffect(() => () => summarize?.(null), [summarize]);
-
   const openLine = () => void cards.emit({ id: CARD_ID, view: "line", title: CARD_TITLE, width: "wide" });
   const layeredTotals = layersTotals(mode, display, waiting.length, surface.pageShown && !rail?.collapsed);
   const waitingTasks = useMemo(() => mode === "table" ? byTask(waiting).length : 0, [mode, waiting]);
@@ -304,6 +298,14 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point }
   return (
     <div className="hrq" ref={root}>
       <style>{styles}</style>
+      <FoldedNews
+        summarize={rail?.summarize}
+        runs={runs}
+        tasks={tasks}
+        shown={visible}
+        unreadable={unreadable}
+        collapsed={!!rail?.collapsed}
+      />
       <PaceMenu
         store={store}
         invoke={invoke}
