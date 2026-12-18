@@ -582,7 +582,7 @@ try {
   });
   await followRail.locator(".hrq-focus").waitFor();
   await followList.locator(".hrq-focus").waitFor();
-  assert.equal((await followRail.locator(".hrq-focus").innerText()).replace(/\s+/g, " "), "Focused on QA · 4 of 8 runs Show all QA-12 is the task on screen");
+  assert.equal((await followRail.locator(".hrq-focus").innerText()).replace(/\s+/g, " "), "Focused on QA · 4 of 8 runs Show all");
   await capture(followRail, "rail-focus", following);
   // The full list's Finished section holds 23 rows, so its picture ends after the first eight.
   const card = await followList.boundingBox();

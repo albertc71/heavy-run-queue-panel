@@ -7,7 +7,8 @@ import { LINE_KEY } from "../../line.ts";
 
 // Asked for (HERQ-108 part follow-focus): the rail and the full list follow the app's focused project and the task on
 // screen. Other projects' runs dim in every view, a box above Running says how many runs are the project's, the task on
-// screen is edged, and focus never changes totals, bar lengths or counts.
+// screen is edged, and focus never changes totals, bar lengths or counts. Asked for later: the box names only the
+// project, never the task on screen or the last one viewed, so with no project focused there is no box.
 // Pass a new folder to keep a picture of each state: node focus.mjs <new-directory>
 const output = process.argv[2];
 const bundle = await build({
@@ -74,6 +75,18 @@ const expectBox = async (frame, text, where = "") => {
   assert.equal(await boxText(frame), text, where);
 };
 const boxText = async (frame) => (await frame.locator(".hrq-focus").count()) ? norm(await frame.locator(".hrq-focus").innerText()) : null;
+const edgedKeys = async (frame) => [...new Set((await readRows(frame)).filter((row) => row.edge).map((row) => row.key))];
+/** Waits until exactly these tasks' rows carry the edge on the surface, then checks it. */
+const expectEdged = async (frame, keys, where = "") => {
+  await frame.page().waitForFunction(([id, keys]) => {
+    const edged = new Set();
+    for (const el of document.querySelectorAll(`#${id} .hrq-edge .hrq-key, #${id} .hrq-edge .hrq-seg-txt`)) {
+      if (!el.closest(".hrq-focus, .hrq-tip, .hrq-legend, .hrq-skip-note")) edged.add(el.textContent.trim());
+    }
+    return JSON.stringify([...edged].sort()) === JSON.stringify([...keys].sort());
+  }, [await frame.evaluate((root) => root.id), keys]).catch(() => undefined);
+  assert.deepEqual(await edgedKeys(frame), keys, where);
+};
 
 try {
   // The plan's queue: eight runs, four of them QA's, QA-12 on screen, QA focused.
@@ -94,7 +107,7 @@ try {
     for (const [name, frame] of [["rail", rail], ["list", list]]) {
       const where = `${view} ${name}`;
       await frame.locator(".hrq-focus").waitFor();
-      await expectBox(frame, "Focused on QA · 4 of 8 runs Show all QA-12 is the task on screen", where);
+      await expectBox(frame, "Focused on QA · 4 of 8 runs Show all", where);
       const rows = await readRows(frame);
       assert.ok(rows.length >= 8, `${where}: rows drawn (${rows.length})`);
       for (const { key, dim, edge } of rows) {
@@ -135,7 +148,7 @@ try {
   const savedBefore = await savedSettings();
   await rail.getByRole("button", { name: "Show all", exact: true }).click();
   assert.equal(await rail.locator(".hrq-other").count(), 0, "Show all on the rail");
-  await expectBox(rail, "Focused on QA · 4 of 8 runs Dim others QA-12 is the task on screen");
+  await expectBox(rail, "Focused on QA · 4 of 8 runs Dim others");
   assert.ok(await list.locator(".hrq-other").count() > 0, "the full list still dims");
   assert.equal(await list.getByRole("button", { name: "Show all", exact: true }).count(), 1);
   assert.equal(await savedSettings(), savedBefore, "Show all saves nothing");
@@ -147,10 +160,10 @@ try {
   await rail.getByRole("button", { name: "Show all", exact: true }).click();
   await setApp(page, { focusedProjectId: "project-APP" });
   await rail.getByText("Focused on").waitFor();
-  await expectBox(rail, "Focused on APP · 1 of 8 runs Show all QA-12 is the task on screen");
+  await expectBox(rail, "Focused on APP · 1 of 8 runs Show all");
   assert.ok(await rail.locator(".hrq-other").count() > 0, "a new focus dims again");
   await setApp(page, { focusedProjectId: QA });
-  await expectBox(rail, "Focused on QA · 4 of 8 runs Show all QA-12 is the task on screen", "Show all did not survive a change of focus");
+  await expectBox(rail, "Focused on QA · 4 of 8 runs Show all", "Show all did not survive a change of focus");
   assert.ok(await rail.locator(".hrq-other").count() > 0);
 
   // With no run of the project in the line, nothing dims and the box says so. DOC has a task and no run.
@@ -167,7 +180,7 @@ try {
   await page.waitForFunction(() => !document.querySelector("#rail .hrq-focus"));
   assert.equal(await list.locator(".hrq-focus, .hrq-other").count(), 0);
 
-  // A phone is told the project and no task: rows dim, nothing is edged, the box has its first line only.
+  // A phone is told the project and no task: rows dim, nothing is edged, and the box reads as with a task shown.
   await setApp(page, { focusedProjectId: QA, shownTaskId: null });
   for (const frame of [rail, list]) {
     await frame.getByText("Focused on").waitFor();
@@ -180,22 +193,23 @@ try {
   await setApp(page, { shownTaskId: "QA-12" });
   await page.waitForFunction(() => window.queueStore.get("lastViewed").then((value) => value?.taskId === "QA-12"));
   assert.deepEqual(await lastViewed(page), { taskId: "QA-12", focus: QA });
-  // Opening the full list takes the task off the screen; both surfaces keep it edged and say so.
+  // Opening the full list takes the task off the screen; both surfaces keep it edged, and the box still names only the
+  // project.
   await setApp(page, { shownTaskId: null });
   for (const frame of [rail, list]) {
-    await frame.getByText("is the last task you viewed").waitFor();
-    await expectBox(frame, "Focused on QA · 4 of 8 runs Show all QA-12 is the last task you viewed");
-    assert.deepEqual([...new Set((await readRows(frame)).filter((row) => row.edge).map((row) => row.key))], ["QA-12"]);
+    await expectEdged(frame, ["QA-12"]);
+    await expectBox(frame, "Focused on QA · 4 of 8 runs Show all");
+    assert.equal(await frame.getByText(/is the (task on screen|last task you viewed)/).count(), 0);
   }
   await keep(page, rail, "rail-last-viewed");
   await keep(page, list, "list-last-viewed");
   // Another task shown replaces it.
   await setApp(page, { shownTaskId: "WEB-3" });
   await page.waitForFunction(() => window.queueStore.get("lastViewed").then((value) => value?.taskId === "WEB-3"));
-  assert.deepEqual([...new Set((await readRows(rail)).filter((row) => row.edge).map((row) => row.key))], ["WEB-3"]);
+  await expectEdged(rail, ["WEB-3"]);
   assert.equal(await rail.locator(".hrq-other").filter({ hasText: "WEB-3" }).count(), 0, "the task on screen is not faded");
   await setApp(page, { shownTaskId: null });
-  await rail.getByText("WEB-3 is the last task you viewed").waitFor();
+  await expectEdged(rail, ["WEB-3"], "the last task viewed stays edged");
   // A change of focus ends it: nothing is edged, the saved task is removed, and coming back does not bring it back.
   await setApp(page, { focusedProjectId: "project-APP" });
   await rail.getByText("Focused on").filter({ hasText: "APP" }).waitFor();
@@ -207,16 +221,33 @@ try {
   await setApp(page, { focusedProjectId: QA });
   await rail.getByText("Focused on").filter({ hasText: "QA" }).waitFor();
   assert.equal(await rail.locator(".hrq-edge").count(), 0, "the saved task did not come back");
-  // With no project focused, the task on screen is still edged, and the box keeps its second line.
+  // With no project focused, the task on screen is still edged and no box is drawn, so Running comes first. Taken off
+  // the screen, it stays edged as the last task viewed, still with no box.
   await setApp(page, { focusedProjectId: null, shownTaskId: "QA-12" });
-  for (const frame of [rail, list]) {
-    await frame.getByText("is the task on screen").waitFor();
-    await expectBox(frame, "QA-12 is the task on screen");
-    assert.equal(await frame.locator(".hrq-other").count(), 0);
+  await page.waitForFunction(() => window.queueStore.get("lastViewed").then((value) => value?.taskId === "QA-12" && value.focus === null));
+  for (const state of ["task-only", "last-viewed-no-focus"]) {
+    if (state === "last-viewed-no-focus") {
+      await setApp(page, { shownTaskId: null });
+      // The edge stays on QA-12 and nothing visible changes, so nothing marks when the panel has drawn the new view:
+      // two frames give React time to commit it before the box is looked for.
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    }
+    for (const [name, frame] of [["rail", rail], ["list", list]]) {
+      const where = `${state} ${name}`;
+      await expectEdged(frame, ["QA-12"], where);
+      assert.equal(await frame.locator(".hrq-focus").count(), 0, `${where}: no box`);
+      assert.equal(await frame.locator(".hrq-other").count(), 0, `${where}: nothing dims`);
+      const first = await frame.evaluate((root) => root.querySelector(".hrq-sec-head, .micro, .hrq-heading-live h3")?.textContent.trim().split(/\s/)[0].toLowerCase());
+      assert.equal(first, "running", `${where}: Running comes first`);
+      await keep(page, frame, `${name}-${state}`);
+    }
   }
-  // A task with no row in the line adds nothing.
+  // A task with no row in the line edges nothing and draws no box.
   await setApp(page, { shownTaskId: "DOC-2" });
-  await page.waitForFunction(() => !document.querySelector("#rail .hrq-focus"));
+  for (const frame of [rail, list]) {
+    await expectEdged(frame, [], "a task with no row");
+    assert.equal(await frame.locator(".hrq-focus").count(), 0);
+  }
   await page.close();
 
   // A host that sends no view at all, as an older one, draws no focus and nothing breaks.
@@ -243,7 +274,8 @@ try {
   assert.deepEqual(await lastViewed(pair), { taskId: "QA-12", focus: QA });
   // The phone's focus matches the saved one: it edges that task, though it shows none itself.
   await pair.evaluate(() => window.setOtherView({ focusedProjectId: "project-QA" }));
-  await pair.locator("#rail2").getByText("QA-12 is the last task you viewed").waitFor();
+  await expectEdged(pair.locator("#rail2"), ["QA-12"]);
+  await expectBox(pair.locator("#rail2"), "Focused on QA · 4 of 8 runs Show all");
   await quiet(pair, "a phone whose focus matches the saved one writes nothing");
   assert.deepEqual(await saves(pair), ["set"]);
   // Two windows showing different tasks each save once, and then neither rewrites the other.
@@ -348,7 +380,8 @@ async function checkGeneratedQueues(page) {
       list: rowKeys,
     };
     // The full list draws only "No heavy runs right now" for an empty line, with no views to focus.
-    const boxExpected = (surface) => !(surface === "list" && !runs.length && !ended.length) && (focusId !== null && listedProjects.has(focusId.replace("project-", ""))) || (shown !== null && rowsOn[surface].has(shown));
+    // The box names only the project, so a task shown with no project focused draws none.
+    const boxExpected = (surface) => !(surface === "list" && !runs.length && !ended.length) && focusId !== null && listedProjects.has(focusId.replace("project-", ""));
 
     for (const view of VIEWS) {
       await resetApp(page);

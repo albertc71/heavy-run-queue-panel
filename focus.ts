@@ -3,12 +3,13 @@ import type { Run } from "./line.ts";
 /** The panel-store key where the rail keeps the last task shown, so the full list can still edge it. */
 export const LAST_VIEWED_KEY = "lastViewed";
 
-/** What the box above Running says. Absent parts are not drawn. */
+/**
+ * What the box above Running says. It names only the focused project: the edge on a task's rows says which task is on
+ * screen, or was viewed last, without words.
+ */
 export type FocusBox = {
   /** The focused project: its key, how many of the line's runs are its own, and how many runs the line holds. */
-  project?: { key: string; own: number; all: number; showingAll: boolean };
-  /** The task whose rows carry the edge, and whether the app says it is on screen now. */
-  edge?: { key: string; onScreen: boolean };
+  project: { key: string; own: number; all: number; showingAll: boolean };
 };
 
 export type Focus = {
@@ -66,11 +67,8 @@ export function focusOf(input: FocusInput): Focus {
     return projectId !== undefined && projectId !== project.id;
   };
 
-  const box: FocusBox = {
-    ...(project ? { project: { key: project.key, own, all: runs.length, showingAll: showAll } } : {}),
-    ...(edgeTask ? { edge: { key: edgeTask.key, onScreen: edgeTaskId === shownTaskId } } : {}),
-  };
-  return { dim, edge, box: box.project || box.edge ? box : null };
+  const box: FocusBox | null = project ? { project: { key: project.key, own, all: runs.length, showingAll: showAll } } : null;
+  return { dim, edge, box };
 }
 
 /** What the rail saved: the task, and the focus it was shown under. */

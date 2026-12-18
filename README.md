@@ -127,9 +127,9 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
   and counts still count every run. **Show all** in the box returns every run to full colour on that surface until the
   focus changes, and then offers **Dim others**. With no run of the project in the line nothing is dimmed and the box reads
   **No KEY runs**. The task on screen gets a 3 px accent bar and a faint accent fill on its rows (hover, pinned and ended
-  rows look different), and the box adds **KEY is the task on screen**; Room map's bars only dim. When no task is on screen, the rail
-  keeps the last one you viewed for as long as the same project stays focused, and both surfaces edge it as **the last task you
-  viewed** until another task is shown or the focus changes. A phone has no task on screen, so it follows the project and edges the last task viewed on a computer when its focus is the same as the one that task was viewed under; each window or phone saves only when its own task or focus changes. The folded rail's header is unchanged.
+  rows look different); Room map's bars only dim. The box names only the project, so with no project focused there is no box
+  and the edge alone marks the task. When no task is on screen, the rail keeps the last one you viewed for as long as the same
+  project stays focused, and both surfaces edge it until another task is shown or the focus changes. A phone has no task on screen, so it follows the project and edges the last task viewed on a computer when its focus is the same as the one that task was viewed under; each window or phone saves only when its own task or focus changes. The folded rail's header is unchanged.
   This is not keyboard focus.
 - **Full list.** The list button in the panel header or the **Show heavy-run details** command
   opens the queue in a larger card. When Table view on the rail has more than three waiting tasks,
