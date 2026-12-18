@@ -107,44 +107,74 @@ try {
   }, wanted);
   const said = (page) => page.evaluate(() => lab.calls());
 
-  // A strip like the host's folded header, drawn from the recorded parts only.
-  async function strip(page, name) {
+  // A stand-in for the host's folded header at the narrowest real rail, drawn from the recorded parts only. Like the
+  // host (SaidParts), without a line it draws whole parts in order, never an onRest part, and leaves out the first
+  // part that does not fit with every part after it; with a line, every part not said on rest is drawn whole and the
+  // line takes the cut. The sizes are estimates, not a measurement of the host.
+  async function strip(page, name, width = 300) {
     if (!pictures) return;
-    await page.evaluate(() => {
+    await page.evaluate(() => document.fonts.load("11px 'JetBrains Mono'"));
+    const drawn = await page.evaluate((railWidth) => {
       document.getElementById("strip")?.remove();
       const parts = lab.calls() ?? [];
+      const texts = parts.filter((part) => "text" in part);
+      const line = parts.find((part) => "line" in part);
+      const measure = document.createElement("canvas").getContext("2d");
+      measure.font = "11px 'JetBrains Mono', monospace";
+      const wide = (text) => measure.measureText(text).width;
       const bar = document.createElement("div");
       bar.id = "strip";
-      bar.style.cssText = "font:13px Inter,sans-serif;display:flex;gap:8px;align-items:center;justify-content:space-between;width:720px;height:40px;padding:0 16px;margin:8px 0;box-sizing:border-box;border:1px solid #3a3f4b;border-radius:8px;background:#20242c;color:#b7bdc9";
+      bar.style.cssText = `font:11px 'JetBrains Mono',monospace;display:flex;gap:8px;align-items:center;width:${railWidth}px;height:40px;padding:0 12px;margin:8px 0;box-sizing:border-box;border:1px solid #3a3f4b;border-radius:8px;background:#20242c;color:#b7bdc9`;
       const left = document.createElement("span");
-      left.style.cssText = "display:flex;gap:10px;align-items:center;white-space:nowrap";
-      const title = document.createElement("span");
-      title.style.cssText = "font:11px 'JetBrains Mono',monospace;letter-spacing:1px";
-      title.textContent = "HEAVY-RUN QUEUE";
-      const line = parts.find((part) => "line" in part);
+      left.style.cssText = "display:flex;gap:8px;align-items:center;white-space:nowrap;min-width:0;flex:1 1 0;overflow:hidden";
+      const right = document.createElement("span");
+      right.style.cssText = "white-space:nowrap;flex:none";
+      const dot = wide("·") + 8;
+      let room = railWidth - 24 - 16 - 8;
+      const shown = new Set();
       if (line) {
-        left.innerHTML = '<i style="width:8px;height:8px;border-radius:4px;background:#4cc38a;display:inline-block"></i>';
+        texts.forEach((part, i) => { if (!part.onRest) shown.add(i); });
+      } else {
+        const title = document.createElement("span");
+        title.style.cssText = "letter-spacing:1px";
+        title.textContent = "HEAVY-RUN QUEUE";
+        left.append("› ", title);
+        room -= wide("HEAVY-RUN QUEUE") + 15 + 8;
+        let used = null;
+        for (const [i, part] of texts.entries()) {
+          if (part.onRest) continue;
+          const next = used === null ? wide(part.text) : used + dot + wide(part.text);
+          if (used !== null && next > room + 0.5) break;
+          used = next;
+          shown.add(i);
+        }
+      }
+      if (line) {
+        left.innerHTML = '<i style="width:8px;height:8px;border-radius:4px;background:#4cc38a;display:inline-block;flex:none"></i>';
         const lead = document.createElement("span");
-        lead.style.cssText = "font:12px 'JetBrains Mono',monospace;color:#e6e9ef";
+        lead.style.cssText = "color:#e6e9ef;flex:none";
         lead.textContent = line.lead;
         const words = document.createElement("span");
-        words.style.color = "#e6e9ef";
+        words.style.cssText = "color:#e6e9ef;overflow:hidden;text-overflow:ellipsis";
         words.textContent = line.line;
         left.append(lead, words);
-      } else left.append("› ", title);
-      const right = document.createElement("span");
-      right.style.cssText = "white-space:nowrap";
-      parts.filter((part) => "text" in part).forEach((part, i) => {
-        if (i) right.append(" · ");
+      }
+      let first = true;
+      for (const [i, part] of texts.entries()) {
+        if (!shown.has(i)) continue;
+        if (!first) right.append(" · ");
+        first = false;
         const piece = document.createElement(part.strong ? "b" : "span");
         if (part.strong) piece.style.color = "#6aa7ff";
         piece.textContent = part.text;
         right.append(piece);
-      });
+      }
       bar.append(left, right);
       document.body.prepend(bar);
-    });
+      return texts.filter((_, i) => shown.has(i)).map((part) => part.text);
+    }, width);
     await page.locator("#strip").screenshot({ path: join(pictures, `${name}.png`) });
+    return drawn;
   }
 
   // Folded: counts, longest wait and the strong rule.
@@ -153,34 +183,37 @@ try {
   await runs(page, [["r1", "APP-7", "running", 20 * MIN, 0], ["r2", "DOC-2", "running", 5 * MIN, 0],
     ["w1", "QA-12", "waiting", 9 * MIN + 30_000], ["w2", "QA-12", "waiting", 4 * MIN], ["w3", "WEB-3", "waiting", 1 * MIN]]);
   await settle(page);
-  assert.deepEqual(await said(page), [{ text: "2 running" }, { text: "3 waiting" }, { text: "longest 9m" }]);
-  await strip(page, "folded-waiting");
+  assert.deepEqual(await said(page), [{ text: "3 waiting" }, { text: "longest 9m" }, { text: "2 running" }]);
+  const narrow = await strip(page, "folded-waiting");
+  if (narrow) assert.equal(narrow[0], "3 waiting", "the waiting count is the first part the narrow header draws");
   await settle(page, 29_000);
-  assert.deepEqual(await said(page), [{ text: "2 running" }, { text: "3 waiting" }, { text: "longest 9m" }], "9m59s is still 9m");
+  assert.deepEqual(await said(page), [{ text: "3 waiting" }, { text: "longest 9m" }, { text: "2 running" }], "9m59s is still 9m");
   await settle(page, 1_000);
-  assert.deepEqual(await said(page), [{ text: "2 running" }, { text: "3 waiting" }, { text: "longest 10m" }], "exactly 10m is not strong");
+  assert.deepEqual(await said(page), [{ text: "3 waiting" }, { text: "longest 10m" }, { text: "2 running" }], "exactly 10m is not strong");
   await settle(page, 1_000);
-  assert.deepEqual(await said(page), [{ text: "2 running" }, { text: "3 waiting", strong: true }, { text: "longest 10m" }], "past 10m is strong, with no new reading");
+  assert.deepEqual(await said(page), [{ text: "3 waiting", strong: true }, { text: "longest 10m" }, { text: "2 running" }], "past 10m is strong, with no new reading");
   await strip(page, "folded-strong");
+  await strip(page, "folded-strong-335", 335);
 
   // Folded: a start after a wait leads for two minutes, a newer one replaces it, short waits give none.
   await runs(page, [["r1", "APP-7", "running", 20 * MIN, 0], ["r2", "QA-12", "running", 30_000, 13 * MIN],
     ["w2", "QA-12", "waiting", 9 * MIN]]);
   await settle(page);
   assert.deepEqual(await said(page), [{ line: "started after waiting 13m", lead: "QA-12", tone: "ok" },
-    { text: "2 running" }, { text: "1 waiting" }, { text: "longest 9m" }]);
-  await strip(page, "folded-start");
+    { text: "1 waiting" }, { text: "longest 9m" }, { text: "2 running", onRest: true }]);
+  const beside = await strip(page, "folded-start");
+  if (beside) assert.ok(!beside.includes("2 running"), "the running count is not drawn beside a start line");
   await settle(page, 89_000);
   assert.equal((await said(page))[0].line, "started after waiting 13m", "still there 1m59s after the start");
   await settle(page, 1_000);
-  assert.deepEqual((await said(page)).map((part) => part.text ?? part.line), ["2 running", "1 waiting", "longest 10m"], "gone two minutes after the start, with no new reading");
+  assert.deepEqual((await said(page)).map((part) => part.text ?? part.line), ["1 waiting", "longest 10m", "2 running"], "gone two minutes after the start, with no new reading");
   await runs(page, [["r1", "APP-7", "running", 90_000, 13 * MIN], ["r2", "DOC-2", "running", 10_000, 3 * MIN]]);
   await settle(page);
   assert.deepEqual((await said(page))[0], { line: "started after waiting 3m", lead: "DOC-2", tone: "ok" }, "a newer start replaces the older one");
   await settle(page, 2 * MIN);
   await runs(page, [["r3", "WEB-3", "running", 5_000, 59_000]]);
   await settle(page);
-  assert.deepEqual(await said(page), [{ text: "1 running" }, { text: "0 waiting" }], "a wait under a minute is no news");
+  assert.deepEqual(await said(page), [{ text: "0 waiting" }, { text: "1 running" }], "a wait under a minute is no news");
 
   // Folded: a run that starts after a wait and leaves the line within seconds keeps its line for the two minutes.
   await page.evaluate(() => lab.line([]));
@@ -190,7 +223,8 @@ try {
   assert.equal((await said(page))[0].line, "started after waiting 13m");
   await page.evaluate(() => lab.line([]));
   await settle(page, 20_000);
-  assert.deepEqual(await said(page), [{ line: "started after waiting 13m", lead: "DOC-2", tone: "ok" }, { text: "0 running" }, { text: "0 waiting" }],
+  assert.deepEqual(await said(page), [{ line: "started after waiting 13m", lead: "DOC-2", tone: "ok" },
+    { text: "0 waiting", onRest: true }, { text: "0 running", onRest: true }],
     "the line stays after its run left the line, with the task already off the board");
   await strip(page, "folded-start-run-gone");
   await settle(page, 95_000);
@@ -208,11 +242,11 @@ try {
   const race = await open(root, true);
   await runs(race.page, [["w1", "QA-12", "waiting", 9 * MIN + 30_000]]);
   await settle(race.page);
-  assert.equal((await said(race.page))[1].strong, undefined);
+  assert.equal((await said(race.page))[0].strong, undefined);
   await race.page.clock.setFixedTime(new Date("2026-12-18T09:30:30.500Z"));
   await race.page.evaluate(() => lab.read());
   await settle(race.page);
-  assert.deepEqual(await said(race.page), [{ text: "0 running" }, { text: "1 waiting", strong: true }, { text: "longest 10m" }],
+  assert.deepEqual(await said(race.page), [{ text: "1 waiting", strong: true }, { text: "longest 10m" }, { text: "0 running" }],
     "a redraw at 10m00.5s says so before any timer fires");
   assert.deepEqual(race.errors, []);
   await race.page.close();

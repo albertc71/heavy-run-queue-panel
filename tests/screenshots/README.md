@@ -72,5 +72,5 @@ Run `node folded.mjs` from this directory to check what the panel says on its fo
 panel with a recording `rail.summarize` on a paused clock, and checks the counts, the longest wait, the strong
 waiting part after 10 minutes, the start line for two minutes, a newer start replacing it and the unreadable
 words. Pass a new directory to keep a picture of each state, drawn from the recorded parts by a stand-in for the
-host's header. Set `BASELINE` to a copy of the panel from before a change to also check that the open panel
-draws the same HTML.
+host's header at a 300 px and a 335 px rail, with the host's whole-parts rule and estimated sizes. Set
+`BASELINE` to a copy of the panel from before a change to also check that the open panel draws the same HTML.

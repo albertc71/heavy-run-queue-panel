@@ -48,12 +48,18 @@ export function foldedSummary(
   const { live, waiting } = sections(runs);
   const longest = longestMs(waiting, now);
   const parts: PanelSummaryPart[] = [];
-  if (start && recent(start, now)) {
-    parts.push({ line: `started after waiting ${age(start.waited)}`, lead: fit(keyOf(start.taskId) || CLOSED_TASK), tone: "ok" });
-  }
-  parts.push({ text: `${live.length} running` });
-  parts.push({ text: `${waiting.length} waiting`, ...(longest > STRONG_WAIT_MS ? { strong: true } : {}) });
+  const news = start !== undefined && recent(start, now);
+  if (news) parts.push({ line: `started after waiting ${age(start.waited)}`, lead: fit(keyOf(start.taskId) || CLOSED_TASK), tone: "ok" });
+  // The folded header is about 250 to 335 px, and it draws whole parts in order, leaving out the first that does not
+  // fit and all after it. So the waiting news leads and the running count comes last; while a start line shows, the
+  // running count, and a waiting count of zero, are said on rest only, to leave the line its room.
+  parts.push({
+    text: `${waiting.length} waiting`,
+    ...(longest > STRONG_WAIT_MS ? { strong: true } : {}),
+    ...(news && waiting.length === 0 ? { onRest: true } : {}),
+  });
   if (waiting.length > 0) parts.push({ text: `longest ${longest < 60_000 ? "<1m" : age(longest)}` });
+  parts.push({ text: `${live.length} running`, ...(news ? { onRest: true } : {}) });
   return parts.map((part) => "text" in part ? { ...part, text: fit(part.text) } : part);
 }
 
