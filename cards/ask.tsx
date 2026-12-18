@@ -2,7 +2,8 @@ import type { PanelProps } from "@infinitary/contracts";
 import { Button } from "@infinitary/ui";
 import { useEffect, useId, useRef, useState } from "react";
 import { shownReading } from "../line.ts";
-import { type Choice, type Target, requestText, targets } from "./requests.ts";
+import { useComputerResources } from "../use-line.ts";
+import { type Choice, type SkipCost, type Target, coveredWaits, requestText, skipCost, targets } from "./requests.ts";
 
 type Host = Pick<PanelProps, "invoke" | "reads" | "point">;
 type Step = { for: string; open: boolean; confirmed: boolean; choice: Choice | null; notice: string };
@@ -12,6 +13,34 @@ const CHOICES: [Choice, string, string][] = [
   ["version", "Skip the wait for this version only", "All runs for this version can start even if the computer is full. Later versions wait as usual."],
   ["task", "Skip the wait until the task ends", "All runs for this task can start even if the computer is full, including runs for later versions."],
 ];
+
+const OVER = "More than this computer has: it may slow down or run out of memory.";
+const FITS = "Fits in what is free now.";
+const WARNING = "The computer may slow down or run out of memory.";
+
+/** What a skip would add to what this computer is already doing, against its size. */
+function CostBox({ cost }: { cost: SkipCost }) {
+  const percent = (share: number) => `${Math.min(100, share * 100)}%`;
+  return (
+    <div className={cost.verdict === "over" ? "hrq-cost over" : "hrq-cost"}>
+      {cost.rows.map((row) => (
+        <div key={row.label} className={row.over ? "hrq-cost-row over" : "hrq-cost-row"}>
+          <span className="hrq-cost-name">{row.label}</span>
+          <span className="hrq-cost-bar" aria-hidden="true">
+            <i className="used" style={{ width: percent(row.usedShare) }} />
+            <i className="asked" style={{ left: percent(row.usedShare), width: percent(row.askedShare) }} />
+            <i className="tick" style={{ left: percent(row.tickShare) }} />
+          </span>
+          <span className="hrq-cost-now">{row.now}</span>
+          <small className="hrq-cost-for">{row.caption}</small>
+        </div>
+      ))}
+      <div role="status" className={cost.verdict === "over" ? "hrq-risk" : "hrq-fits"}>
+        {cost.verdict === "over" ? OVER : cost.verdict === "fits" ? FITS : WARNING}
+      </div>
+    </div>
+  );
+}
 
 /** One task's Ask to start sooner button, and the choice that opens under its runs. */
 export function useAsk(target: Target | undefined, { invoke, reads, point }: Host) {
@@ -90,6 +119,9 @@ export function useAsk(target: Target | undefined, { invoke, reads, point }: Hos
       Ask to start sooner
     </Button>
   );
+  // Subscribed from the moment the choices open, so a reading is already here when a skip is picked.
+  const computer = useComputerResources(reads, !!target && step.open);
+  const cost = target && skipCost(computer, coveredWaits(target, step.choice), target.task.key);
   const runs = target?.waits.length === 1 ? "its waiting run" : `all ${target?.waits.length} of its waiting runs`;
   const review = (
     <>
@@ -117,9 +149,9 @@ export function useAsk(target: Target | undefined, { invoke, reads, point }: Hos
               </label>
             );
           })}
-          {(step.choice === "version" || step.choice === "task") && (
-            <div className="hrq-risk">The computer may slow down or run out of memory.</div>
-          )}
+          {cost
+            ? <CostBox cost={cost} />
+            : (step.choice === "version" || step.choice === "task") && <div className="hrq-risk">{WARNING}</div>}
           <div className="hrq-buttons">
             <Button size="sm" disabled={!text} onClick={write}>Write the message</Button>
             <Button size="sm" variant="secondary" onClick={() => close()}>Cancel</Button>

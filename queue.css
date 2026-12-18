@@ -195,6 +195,26 @@
 .hrq-ask legend { padding: 0; }
 .hrq-ask :focus-visible:is(legend) { outline: none; }
 .hrq-risk { color: var(--warn); }
+.hrq-fits { color: var(--fg-2); }
+/* What a skip adds to what the computer is doing now, against its size; it turns red only when a total is passed. */
+.hrq-cost { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--line-2); border-radius: var(--radius-s); }
+.hrq-cost.over { border-color: var(--danger, var(--warn)); }
+.hrq-cost-row { display: grid; grid-template-columns: 4.2em minmax(40px, 1fr) 7em; align-items: center; gap: 2px 8px; }
+.hrq-cost-name { color: var(--fg-2); }
+.hrq-cost-now { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--fg-2); text-align: end; white-space: nowrap; }
+.hrq-cost-row.over .hrq-cost-now { color: var(--warn); }
+.hrq-cost .hrq-cost-for { grid-column: 2 / -1; color: var(--fg-3); font-size: var(--text-xs); }
+/* A popup is too narrow for the bar beside the figures, so each bar takes a line of its own. */
+.hrq-tip .hrq-cost-row { grid-template-columns: minmax(0, 1fr) auto; }
+.hrq-tip .hrq-cost-bar { grid-column: 1 / -1; grid-row: 2; }
+.hrq-tip .hrq-cost .hrq-cost-for { grid-column: 1 / -1; }
+.hrq-cost-bar { position: relative; height: 6px; border-radius: var(--radius-xs); background: var(--line-2); }
+.hrq-cost-bar i { position: absolute; top: 0; height: 100%; }
+.hrq-cost-bar .used { left: 0; border-radius: var(--radius-xs) 0 0 var(--radius-xs); background: var(--accent); }
+.hrq-cost-bar .asked { background: repeating-linear-gradient(135deg, var(--accent) 0 3px, transparent 3px 6px); }
+.hrq-cost-row.over .asked { background: repeating-linear-gradient(135deg, var(--danger, var(--warn)) 0 3px, transparent 3px 6px); }
+/* The tick marks the computer's size; it sits at the bar's end unless the runs pass it. */
+.hrq-cost-bar .tick { width: 2px; margin-left: -2px; top: -3px; height: 12px; background: var(--fg-1); }
 .hrq-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
 
 @container (width < 560px) {

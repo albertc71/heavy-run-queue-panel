@@ -103,7 +103,11 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
 - **Ask to start sooner.** For an eligible task, choose to make it urgent, skip the wait for
   the current version, or skip the wait until the task ends. The request
   covers the task's waiting runs; a run that is already running cannot start sooner, so a task whose
-  runs are all running has none. Skipping the wait can slow the computer or exhaust memory. **Write the message**
+  runs are all running has none. Skipping the wait can slow the computer or exhaust memory, so
+  either skip choice shows a box with a bar for memory and one for processors: what this computer is using now
+  plus what those waiting runs ask for, against its size, with a tick at the size. The box turns red and
+  says **More than this computer has** when either passes it, and says **Fits in what is free now** when both
+  fit. Without a fresh reading of what is in use, it keeps the general warning. **Write the message**
   puts an editable request in the message box; nothing is sent until you send it. The panel checks the queue and task again before writing.
 - **Check interval.** The panel groups queue file notifications for 25 milliseconds before
   checking. If the queue is saved again while the panel reads it, that reading is dropped and the

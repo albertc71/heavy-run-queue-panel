@@ -68,9 +68,25 @@ if (longKeys) {
 const observation = uneven
   ? { cpu: { logicalCpus: 20, idleFraction: 0.9 }, memory: { totalBytes: 31 * GB } }
   : { cpu: { logicalCpus: 12, idleFraction: 0.35 }, memory: { totalBytes: 16 * GB } };
-const resources = {
-  computers: [{ computerId: null, reading: { status: "fresh", ageMs: 400, memoryUsedBytes: Math.round(11.4 * GB), observation } }],
+const resourceReading = (memoryUsedGb, idleFraction, status = "fresh") => ({
+  computers: [{
+    computerId: null,
+    reading: {
+      status, ageMs: 400,
+      ...(memoryUsedGb === null ? {} : { memoryUsedBytes: Math.round(memoryUsedGb * GB) }),
+      observation: { ...observation, cpu: { ...observation.cpu, idleFraction } },
+    },
+  }],
+});
+let resources = resourceReading(11.4, observation.cpu.idleFraction);
+// skip-cost.mjs moves what the computer is doing and counts who is still reading it.
+const watchers = new Set();
+window.resourceReaders = () => watchers.size;
+window.setResources = (memoryUsedGb, idleFraction, status) => {
+  resources = resourceReading(memoryUsedGb, idleFraction, status);
+  for (const receive of watchers) receive(resources);
 };
+window.drafted = [];
 
 const nowAt = Date.now();
 const trend = (cpuSeries, ramSeries) => cpuSeries.map((cpu, idx) => ({
@@ -119,8 +135,11 @@ const store = {
 };
 const reads = {
   subscribe(name, args, receive) {
-    if (name === "computers.resources") args(resources);
-    else if (name === "tasks.board") receive({ tasks });
+    if (name === "computers.resources") {
+      watchers.add(args);
+      args(resources);
+      return () => watchers.delete(args);
+    } else if (name === "tasks.board") receive({ tasks });
     else if (name === "tasks.detail" && args.id === closed.id) receive(closed);
     else throw new Error(`Unexpected read: ${name}`);
     return () => {};
@@ -138,7 +157,10 @@ window.queueStore = store;
 
 // keyboard.mjs reads the tasks opened here.
 window.opened = [];
-const point = { openTask: async (id) => { window.opened.push(id); } };
+const point = {
+  openTask: async (id) => { window.opened.push(id); },
+  draft: async (text) => { window.drafted.push(text); return true; },
+};
 
 let press;
 const asks = { subscribe(listener) { press = listener; return () => { press = undefined; }; } };
