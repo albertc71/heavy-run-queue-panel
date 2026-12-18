@@ -564,13 +564,11 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
           const blockKey = keysByRun.get(run)!;
           const task = tasks.get(run.taskId);
           const endedRun = run.exitedAt !== undefined;
-          const urgent = task?.priority === 0;
           const lit = activeKey === blockKey;
           const usage = usageFor(run);
           const points = historyFor(run);
           const cls = [
             compact ? "hrq-rrow is-compact" : "hrq-rrow",
-            urgent && "urgent",
             endedRun && "hrq-ended",
             lit && "lit",
           ].filter(Boolean).join(" ");
@@ -628,7 +626,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
             <button
               key={blockKey}
               type="button"
-              className={`hrq-wait-row${task?.priority === 0 ? " urgent" : ""}${waitingKey === blockKey ? " lit" : ""}`}
+              className={`hrq-wait-row${waitingKey === blockKey ? " lit" : ""}`}
               aria-label={`${runAriaLabel(run, task, now)}. ${reason}`}
               {...blockHandlers(blockKey)}
             >
@@ -672,7 +670,6 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
             {layout.segments.map(({ run, fraction }) => {
               const blockKey = keysByRun.get(run)!;
               const task = tasks.get(run.taskId);
-              const urgent = task?.priority === 0;
               const endedRun = run.exitedAt !== undefined;
               const lit = activeKey === blockKey;
               const pct = Math.min(100, Math.max(0, fraction * 100));
@@ -683,7 +680,6 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
               const fillCls = used === null ? "hrq-seg-fill gap" : used > asked ? "hrq-seg-fill excess" : "hrq-seg-fill";
               const cls = [
                 "hrq-seg run",
-                urgent && "urgent",
                 endedRun && "hrq-ended",
                 lit && "lit",
               ].filter(Boolean).join(" ");
@@ -764,8 +760,6 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
         ) : null}
         {!rail && display.showGuide && (running.length > 0 || (display.showWaiting && waiting.length > 0)) && (
           <div className="hrq-legend">
-            {running.length > 0 && <span><i className="run" />running</span>}
-            <span><i className="urgent" />urgent task</span>
             <span>
               {liveTable && display.runDisplay === "trends"
                 ? "Dashed line in each trend = request."
@@ -782,7 +776,6 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   const tile = useCallback((run: Run, lit: boolean, sample?: Sample) => {
     const blockKey = keysByRun.get(run)!;
     const task = tasks.get(run.taskId);
-    const urgent = task?.priority === 0;
     const endedRun = run.exitedAt !== undefined;
     const isRunning = run.state === "running";
     const cls = [
@@ -790,7 +783,6 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       isRunning ? "run" : "wait",
       isRunning && supported && "has-use",
       display.runDisplay === "compact" && "is-compact",
-      urgent && "urgent",
       endedRun && "hrq-ended",
       lit && "lit",
     ].filter(Boolean).join(" ");
@@ -886,7 +878,6 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   const timelineLane = useCallback((run: Run, lit: boolean, sample?: Sample) => {
     const blockKey = keysByRun.get(run)!;
     const task = tasks.get(run.taskId);
-    const urgent = task?.priority === 0;
     const endedRun = run.exitedAt !== undefined;
     const startedAt = run.admitted ?? run.joined;
     const runEnd = run.exitedAt ?? end;
@@ -897,6 +888,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
         <span className={`hrq-tl-lab${endedRun ? " hrq-ended" : ""}`}>
           <StatusDot tone={runTone(run)} label={runStatusWord(run)} />
           <span className="hrq-key">{task?.key || CLOSED_TASK}</span>
+          {task && <PriorityMark task={task} focusable={false} quiet />}
           {display.showNames && (
             <span className="hrq-tl-name">{task ? shortName(task) : CLOSED_TASK}</span>
           )}
@@ -925,7 +917,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
             <>
               <button
                 type="button"
-                className={`hrq-sg wait${urgent ? " urgent" : ""}${run.joined < from ? " cut" : ""}${lit ? " lit" : ""}`}
+                className={`hrq-sg wait${run.joined < from ? " cut" : ""}${lit ? " lit" : ""}`}
                 style={rangeStyle(run.joined, end)}
                 aria-label={label}
                 {...blockHandlers(blockKey)}

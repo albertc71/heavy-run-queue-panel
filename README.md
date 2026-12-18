@@ -91,6 +91,8 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
 - **Running and waiting.** Waiting runs appear in arrival order, not predicted start order.
   Infinitary considers priority, memory already held and arrival when scheduling. Ended runs
   appear dimmed. Wait notes describe recorded observations, not current rank or a prediction.
+  Each task key carries its priority mark in every view, including Timeline labels; an urgent task
+  shows a double arrow and no outline.
 - **Full list.** The list button in the panel header or the **Show heavy-run details** command
   opens the queue in a larger card. When Table view on the rail has more than three waiting tasks,
   **Show all N waiting tasks** opens it too. In the card, Table view shows each task's runs and
