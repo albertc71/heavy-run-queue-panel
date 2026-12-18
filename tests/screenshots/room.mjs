@@ -330,8 +330,10 @@ try {
     const dialog = frame.getByRole("dialog");
     const openTask = dialog.getByRole("button", { name: "Open task" });
     await openTask.waitFor();
-    // The full list's card sits centred on the stage, and a run whose reading is missing leaves the processors bar
-    // undrawn (as on main), so the card changes height and the box moves with it: there the button is read from the box.
+    // While a reading is missing the processors bar keeps its ask-sized blocks and reads "not asked for" (as on main), which
+    // changes the height of the card. The rail's fixture top-aligns its card, so its button is read on screen. The full
+    // list's card sits centred in its frame, so its button is read within the dialog, which checks that the idle paragraph
+    // does not move the button inside the card, not a fixed screen position.
     const placed = async () => {
       const box = await openTask.boundingBox();
       const from = id === "list" ? await dialog.boundingBox() : { x: 0, y: 0 };
@@ -355,6 +357,8 @@ try {
       assert.deepEqual(await placed(), home, `${id} Open task stays where it was: ${state}`);
     }
     await step({ idle: 0 }, /so the bar counts none of the 0\.9 hollow processors as free now\.$/, "none of the hollow is free");
+    // A hundredths reading: the idle amount is told to two decimals, as the free amount beside it is.
+    await step({ usage: { a: { cpu: 3.94, windowMs: 2000 } } }, /^0\.06 of the 4 processors it asked for are idle\. Infinitary counts processors from use, so the bar counts none of the 0\.06 hollow processors as free now\.$/, "a hundredths of the hollow is idle");
     await step({ idle: 0.35, usage: { a: { cpu: 4 } } }, /^$/, "the run is at its ask");
     await step({ usage: { a: { cpu: null, windowMs: null } } }, /^$/, "the run's CPU reading drops out");
     await step({ usage: { b: { cpu: null, windowMs: null } } }, /^$/, "another run's CPU reading drops out too");

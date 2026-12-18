@@ -60,7 +60,7 @@ const REST_KEYS = new Set([
 /** What a bar's striped other-apps block and free gap draw, in the unit of the bar. */
 type DrawnRoom = {
   other: number;
-  /** The free part outside the run blocks: the gap, which on the processors bar is less than the heading's free. */
+  /** The free part outside the run blocks: the gap, which on the processors bar is at most the heading's free and equals it when no run has an idle hollow end. */
   free: number;
   /** The part of what Infinitary keeps back that the bar draws at its end; zero while the surface hides it. */
   reserved: number;
@@ -334,7 +334,7 @@ export function RunDetails({ run, task, now, computer, room, processors = null, 
             const shown = !!processors && idle > 0 && (hollowFree >= hollow) === everyFree;
             return (
               <span key={String(everyFree)} aria-hidden={shown ? undefined : true}>
-                {qtyDetail(idle)} of the {round2(run.demand.cpu)} processors it asked for are idle.
+                {round2(idle)} of the {round2(run.demand.cpu)} processors it asked for are idle.
                 {everyFree
                   ? " Infinitary counts processors from use, so the bar shows them as free."
                   : ` Infinitary counts processors from use, so the bar counts ${hollowFree > 0 ? `only ${round2(hollowFree)} of the ${round2(hollow)}` : `none of the ${round2(hollow)}`} hollow processors as free now.`}
@@ -1177,7 +1177,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     supported, activeKey, display.showGuide, blockHandlers, focus]);
 
   // Says on the panel why free counts part of the asks, the question a reader asks first, and what is reserved. Drawn
-  // after the lanes, so a new reading only changes its numbers.
+  // after the lanes, so a new reading changes its text, or removes a line, and never the bars above it.
   const hollowNow = cpuRoom?.hollow ?? 0;
   const hollowFreeNow = cpuRoom?.hollowFree ?? 0;
   const reservedKey = withReserved
