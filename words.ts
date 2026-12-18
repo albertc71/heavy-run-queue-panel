@@ -453,6 +453,52 @@ export function memoryRoom(
 /** 2.2 GB free of 16 GB */
 export const roomHeading = (room: MemoryRoom) => `${memoryLabel(room.freeBytes)} free of ${memoryLabel(room.totalBytes)}`;
 
+/**
+ * The processors' share of this computer, from readings the panel already has. A block is what its run uses now,
+ * because Infinitary's line counts processors from what is idle and charges a run's ask only until its first full
+ * sample; free here is therefore the idle processors. It says nothing of the share Infinitary keeps back, memory or the
+ * line's order, so it is never a promise that a waiting run starts.
+ */
+export type ProcessorRoom = {
+  total: number;
+  /** The running runs' live CPU, summed: what their blocks add up to. */
+  runsUsed: number;
+  /** Processors in use on this computer beyond the running runs' use. */
+  other: number;
+  free: number;
+};
+
+/**
+ * Other apps are the computer's processors in use less the running runs' use, never below zero (the header and each
+ * run are sampled over different windows, so the runs can add up to a little more than the computer). Free is the
+ * processors less the runs' use less other apps, never below zero. Null when the computer's CPU in use or any run's
+ * CPU is missing, so a missing reading is never read as zero. Rounded to two places as the computer's own reading is, so
+ * the three parts print without sampling noise.
+ */
+export function processorRoom(
+  running: Run[],
+  usageByRunId: Record<string, RunUsage | undefined>,
+  computer: ComputerResources | null,
+): ProcessorRoom | null {
+  if (!computer || computer.cpuUsed === null) return null;
+  let runsUsed = 0;
+  for (const run of running) {
+    const cpu = run.id ? usageByRunId[run.id]?.cpu : undefined;
+    if (cpu == null || !Number.isFinite(cpu)) return null;
+    runsUsed += cpu;
+  }
+  const other = Math.max(0, computer.cpuUsed - runsUsed);
+  return {
+    total: computer.cpu,
+    runsUsed: round(runsUsed),
+    other: round(other),
+    free: round(Math.max(0, computer.cpu - runsUsed - other)),
+  };
+}
+
+/** 4.2 free of 12 */
+export const processorHeading = (room: ProcessorRoom) => `${round(room.free)} free of ${round(room.total)}`;
+
 export type MemoryFit = { fits: boolean; shortBytes: number };
 
 /** Whether a waiting run's memory ask is within what is free now, and by how much it is not. */

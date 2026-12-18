@@ -676,6 +676,9 @@
 .hrq-room { display: flex; gap: 2px; height: 100%; min-width: 4px; }
 .hrq-bar[data-wrap="true"] .hrq-room { height: 18px; flex-shrink: 0; }
 .hrq-seg.other .hrq-seg-txt { padding: 0 2px; }
+/* "other" stands in for "other apps" in a block too narrow for it; blocks.tsx sets data-short after measuring. */
+.hrq-seg.other .hrq-seg-short, .hrq-seg.other[data-short="true"] .hrq-seg-txt:not(.hrq-seg-short) { display: none; }
+.hrq-seg.other[data-short="true"] .hrq-seg-short { display: block; }
 /* A layer each for the numbers a computer reading changes, as for the totals; layersTotals says when. */
 .hrq-lane-s.is-layered, .hrq-seg.is-layered { will-change: transform; }
 .hrq-seg.other {

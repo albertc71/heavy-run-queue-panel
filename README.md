@@ -66,9 +66,10 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
 
 - **Four views.** The chart button opens **How runs are shown**. Room map, the default, shows
   running requests against this computer's capacity, with live usage inside each block and an
-  optional **Now / ask** table below. The memory bar also splits what no run asked for into a striped
-  **other apps** block and a **free** gap, and heads the bar "X GB free of Y GB". The processors bar
-  stays as asks. **Waiting** lists each run's processor and memory request,
+  optional **Now / ask** table below. Each bar splits what no run takes into a striped **other apps** block
+  and a **free** gap, and heads it "X free of Y": "2.8 GB free of 16 GB" for memory, "4.2 free of 12" for
+  processors. A processors block is what its run uses now, as Infinitary counts idle processors, not asks; a narrow
+  other-apps block reads "other". **Waiting** lists each run's processor and memory request,
   time in line and recorded reason, if available. The totals below can exceed the computer's
   capacity because the runs don't all need to start at once. Tiles sizes each run by its
   requested memory. Timeline shows waiting and running intervals over the last 15 minutes.
@@ -142,6 +143,13 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
   The clock button opens **How often to check**, which controls the periodic check
   even when a file notification is missed. The default is five seconds; enter any number above
   zero and save to choose another interval.
+- **How processor room is counted.** Other apps are the computer's CPU in use less the running runs' live CPU, never
+  below zero. Free is the computer's processors less the runs' use less other apps, never below zero, which is the
+  idle processors. Infinitary's line counts processors from what is idle and charges a run's ask only until its first
+  full sample, so a block is use rather than the ask. Without a reading for the computer's CPU in use or for every
+  shown run's CPU, such as on systems other than Linux or after a missed sample, the bar keeps its asks and its **not
+  asked for** block. A hidden ended run counts as other apps. Free is not a promise to start: Infinitary keeps a
+  share back, also checks memory and starts runs in line order. It uses only the readings the panel already takes.
 - **How memory room is counted.** Other apps are the computer's memory in use less the summed resident memory
   of the running runs, never below zero. Free is the computer's memory less each running run's larger of ask and
   resident memory, less other apps, never below zero. A run whose program ended counts only its resident memory, as
