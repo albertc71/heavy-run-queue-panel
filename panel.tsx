@@ -6,7 +6,7 @@ import { type Target, taskRequests } from "./cards/requests.ts";
 import { type FinishedView } from "./finished.ts";
 import { FinishedSection, finishedKey, shownFinished } from "./finished-view.tsx";
 import { type Group, type LiveUsage, type Run, byTask, openSince, sections } from "./line.ts";
-import { FoldedNews } from "./folded.tsx";
+import { FoldedNews } from "./folded-news.tsx";
 import { useHeaderMenus } from "./menu-popover.tsx";
 import { PaceMenu } from "./pace.tsx";
 import { PriorityMark } from "./priority-mark.tsx";
