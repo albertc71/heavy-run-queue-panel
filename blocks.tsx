@@ -653,8 +653,11 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       const key = tasks.get(run.taskId)?.key || CLOSED_TASK;
       if (!keys.includes(key)) keys.push(key);
     }
-    return skipNoteParts({ cpu: cpuRunning.overflows, memory: memRunning.overflows }, keys);
-  }, [mode, running, tasks, cpuRunning, memRunning]);
+    // The note blames a skip for asks past the computer, so it reads the asks alone; the memory bar's own flag also
+    // counts other apps and run footprints, which a skip did not cause.
+    const memoryAsksPass = barSegments(running, "memoryBytes", memory).overflows;
+    return skipNoteParts({ cpu: cpuRunning.overflows, memory: memoryAsksPass }, keys);
+  }, [mode, running, tasks, cpuRunning, memory]);
 
   const usageFor = (run: Run): RunUsage | undefined => (run.id ? usageByRun[run.id] : undefined);
   const historyFor = (run: Run): UsagePoint[] | undefined => (run.id ? historyByRun[run.id] : undefined);

@@ -337,6 +337,15 @@ try {
     await hiding.keyboard.press("Escape");
   }
 
+  // The skip note blames asks past the computer. With the skipped run asking for 4 GB the asks total 14 of 16 GB, and
+  // other apps fill the rest of the memory, so no ask passes the computer and no note is drawn.
+  const roomy = await variant({ skippedWait: true, skippedAsk: 4, memoryUsedGb: 15.75 });
+  for (const [id, frame] of [["rail", roomy.locator("#rail")], ["list", roomy.locator("#list")]]) {
+    await frame.locator(".hrq-seg.other").waitFor();
+    assert.equal(await frame.locator(".hrq-lane").nth(1).locator(".hrq-lane-s").innerText(), "0 GB free of 16 GB", `${id} nothing is free`);
+    assert.equal(await frame.locator(".hrq-skip-note").count(), 0, `${id} skip note stays out when only other apps fill memory`);
+  }
+
   // A run without a resident reading leaves other apps unknown, so the bar and the details draw no memory room.
   const unread = await variant({ missingReading: true });
   for (const [id, frame] of [["rail", unread.locator("#rail")], ["list", unread.locator("#list")]]) {
