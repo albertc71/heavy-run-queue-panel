@@ -219,8 +219,9 @@ try {
   await settle(page, 1_000);
   assert.deepEqual(await said(page), [{ text: "2 run" }, { text: "3 wait" }], "exactly 10m is not strong");
   await settle(page, 1_000);
-  assert.deepEqual(await said(page), [{ text: "2 run" }, { text: "3 wait", strong: true }], "past 10m is strong, with no new reading");
-  assert.deepEqual(await strip(page, "folded-strong"), ["2 run", "3 wait"], "the strong waiting count is drawn");
+  assert.deepEqual(await said(page), [{ text: "3 wait", strong: true }, { text: "2 run" }], "past 10m is strong and leads, with no new reading");
+  assert.deepEqual(await strip(page, "folded-strong"), ["3 wait", "2 run"], "the strong waiting count is drawn first");
+  assert.equal((await strip(page, "folded-strong-300", NARROWEST))[0], "3 wait", "on the narrowest rail the strong waiting count leads");
 
   // Folded: two-digit counts still fit side by side.
   await runs(page, [...Array.from({ length: 12 }, (_, i) => ["r" + i, "APP-7", "running", (i + 1) * MIN, 0]),
@@ -239,7 +240,7 @@ try {
   await settle(page, 89_000);
   assert.equal((await said(page))[0].line, "started after waiting 13m", "still there 1m59s after the start");
   await settle(page, 1_000);
-  assert.deepEqual((await said(page)).map((part) => part.text ?? part.line), ["2 run", "1 wait"], "gone two minutes after the start, with no new reading");
+  assert.deepEqual((await said(page)).map((part) => part.text ?? part.line), ["1 wait", "2 run"], "gone two minutes after the start, with no new reading, the wait now past 10m leading");
   await runs(page, [["r1", "APP-7", "running", 90_000, 13 * MIN], ["r2", "DOC-2", "running", 10_000, 3 * MIN]]);
   await settle(page);
   assert.deepEqual((await said(page))[0], { line: "started after waiting 3m", lead: "DOC-2", tone: "ok" }, "a newer start replaces the older one");
@@ -280,7 +281,7 @@ try {
   await race.page.clock.setFixedTime(new Date("2026-12-18T09:30:30.500Z"));
   await race.page.evaluate(() => lab.read());
   await settle(race.page);
-  assert.deepEqual(await said(race.page), [{ text: "0 run" }, { text: "1 wait", strong: true }],
+  assert.deepEqual(await said(race.page), [{ text: "1 wait", strong: true }, { text: "0 run" }],
     "a redraw at 10m00.5s says so before any timer fires");
   assert.deepEqual(race.errors, []);
   await race.page.close();
@@ -304,7 +305,7 @@ try {
     assert.deepEqual(shots[1], shots[0], "the open panel draws the same HTML as before the change");
     console.log("The open panel's HTML matches the baseline at the start and three minutes later.");
   }
-  console.log("Folded summary: both counts fit at a 349 px rail, strong past 10m, start line for two minutes, replacement and unreadable all held.");
+  console.log("Folded summary: both counts fit at a 349 px rail, strong and first past 10m, start line for two minutes, replacement and unreadable all held.");
 } finally {
   await browser.close();
 }

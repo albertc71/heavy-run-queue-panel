@@ -150,8 +150,8 @@ panel still shows an older version. If updating from 1.0.0, remove `request-grou
 - **Folded rail.** While the panel is folded on the rail, its header reads **N run · M wait**,
   as many whole parts as fit; hover it to read them all. The counts use short words so both fit beside the header's
   buttons once the rail is 330 px wide, or 340 px with two-digit counts. The rail is a fifth of the window and at
-  least 300 px, so on a narrower rail the waiting count is left to hover. **M wait**
-  turns strong once the longest wait passes 10 minutes. For two minutes after a run starts having waited at
+  least 300 px, so on a narrower rail the second count is left to hover. **M wait**
+  turns strong and comes first once the longest wait passes 10 minutes, so even the narrowest rail draws it. For two minutes after a run starts having waited at
   least a minute, a line led by its task key, such as **started after waiting 13m**, comes first, and the running
   count (and a waiting count of zero) is left to hover so the line has room; a newer start replaces it. An
   unreadable queue says **Can't read runs**. Nothing changes while the panel is open.

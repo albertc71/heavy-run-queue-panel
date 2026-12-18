@@ -14,14 +14,15 @@ const say = (runs, at = now, kept) => foldedSummary(runs, at, keepStart(kept, ru
 
 // Ask: the folded rail's header reads both running and waiting, running first ("2 running · 0 waiting"), and in short
 // words ("2 run · 0 wait") where both do not fit beside its buttons.
-// Chosen (the captain, on the narrow-rail review): no longest-wait part, the counts alone.
+// Chosen (the captain, on the narrow-rail review): no longest-wait part, the counts alone, and the waiting count first
+// once a wait passes 10 minutes.
 // Chosen (the captain, on the rail-width review): while a start line shows the running count, and a waiting count of
 // zero, are said on rest only.
-test("the folded rail counts running then waiting runs and says no longest wait", () => {
+test("the folded rail counts running and waiting runs, waiting first only once a wait passes ten minutes", () => {
   const runs = [started("r1", "a", 0, 20 * MIN), started("r2", "c", 0, 5 * MIN),
     waiting("w1", "b", 13 * MIN), waiting("w2", "b", 4 * MIN), waiting("w3", "a", 1 * MIN),
     waiting("w4", "c", 90_000), waiting("w5", "c", 2 * MIN)];
-  assert.deepEqual(say(runs), [{ text: "2 run" }, { text: "5 wait", strong: true }]);
+  assert.deepEqual(say(runs), [{ text: "5 wait", strong: true }, { text: "2 run" }]);
   assert.deepEqual(say(runs.slice(0, 5).filter((run) => run.id !== "w1")), [{ text: "2 run" }, { text: "2 wait" }]);
 });
 
@@ -37,7 +38,7 @@ test("waiting is strong only once the longest wait passes ten minutes", () => {
   assert.equal(strong(10 * MIN), false);
   assert.equal(strong(10 * MIN + 1), true);
   // A younger run in the same line does not undo it.
-  assert.deepEqual(say([waiting("old", "a", 11 * MIN), waiting("new", "b", 2 * MIN)])[1], { text: "2 wait", strong: true });
+  assert.deepEqual(say([waiting("old", "a", 11 * MIN), waiting("new", "b", 2 * MIN)])[0], { text: "2 wait", strong: true });
 });
 
 // Ask: "Can't read runs" stays as it is.

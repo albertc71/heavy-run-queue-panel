@@ -53,14 +53,17 @@ export function foldedSummary(
   // The host draws whole parts in order in the room the title, the list button and the collapse button leave, and
   // leaves out the first part that does not fit and every part after it. On a 349 px rail that room is 115 px:
   // "2 running · 0 waiting" needs 141 and "12 run · 10 wait" 106, so the counts use the short words to fit side by
-  // side. While a start line shows, the running count, and a waiting count of zero, are said on rest only, to leave
-  // the line its room.
-  parts.push({ text: `${live.length} run`, ...(news ? { onRest: true } : {}) });
-  parts.push({
+  // side. A rail under about 330 px still fits only the first, so the strong waiting count leads once a wait passes
+  // ten minutes, and the running count leads otherwise. While a start line shows, the running count, and a waiting
+  // count of zero, are said on rest only, to leave the line its room.
+  const strong = longest > STRONG_WAIT_MS;
+  const run: PanelSummaryPart = { text: `${live.length} run`, ...(news ? { onRest: true } : {}) };
+  const wait: PanelSummaryPart = {
     text: `${waiting.length} wait`,
-    ...(longest > STRONG_WAIT_MS ? { strong: true } : {}),
+    ...(strong ? { strong: true } : {}),
     ...(news && waiting.length === 0 ? { onRest: true } : {}),
-  });
+  };
+  parts.push(...(strong ? [wait, run] : [run, wait]));
   return parts.map((part) => "text" in part ? { ...part, text: fit(part.text) } : part);
 }
 
