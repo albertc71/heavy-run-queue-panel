@@ -228,9 +228,6 @@ function RailTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
           <MicroLabel count={waiting.length}>Waiting</MicroLabel>
           {waiting.length === 0 && <Empty>{NOTHING_WAITING}</Empty>}
           {waitingRows}
-          {waitingTasks > ROWS && (
-            <button type="button" className="hrq-more" onClick={openLine}>{`Show all ${waitingTasks} waiting tasks`}</button>
-          )}
         </>
       ) : !hasRunning && waiting.length > 0 ? (
         <Empty>Waiting runs hidden ({waiting.length})</Empty>
@@ -251,6 +248,9 @@ function RailTable({ runs, tasks, asks, now, readAt, computer: headerComputer, d
             askHost={host}
           />
         </div>
+      )}
+      {display.showWaiting && waitingTasks > ROWS && (
+        <button type="button" className="hrq-more" onClick={openLine}>{`Show all ${waitingTasks} waiting tasks`}</button>
       )}
       {finished && (
         <FinishedSection

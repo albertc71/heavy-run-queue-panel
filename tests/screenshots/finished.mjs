@@ -147,6 +147,15 @@ try {
       await pinnedBox.waitFor();
       const before = await pinnedBox.evaluate((box, root) => !!(box.compareDocumentPosition(root.querySelector(".hrq-fin")) & Node.DOCUMENT_POSITION_FOLLOWING), await frame.elementHandle());
       assert.equal(before, true, `${name} ${view}: the pinned run's details come before the Finished section`);
+      if (name === "rail" && view === "table") {
+        // As without Finished: waiting rows, then the pinned details, then the link to the rest of the waiting tasks.
+        const order = await frame.evaluate((root) => {
+          const at = (node) => [...root.querySelectorAll("*")].indexOf(node);
+          return [".hrq-tip.pin", ".hrq-tbl-wrap > .hrq-more", ".hrq-fin"].map((selector) => at(root.querySelector(selector)));
+        });
+        assert.deepEqual(order, [...order].sort((a, b) => a - b), "rail table: details, then the waiting link, then Finished");
+        assert.ok(order.every((index) => index >= 0));
+      }
       await page.keyboard.press("Escape");
     }
   }
