@@ -39,7 +39,7 @@ export function TotalBars({ scope, visible, computer, runs, usageByRunId, layere
     {rows.map(({ label, used, total, unit }) => {
       const meter = smoothMeter(used, total);
       const display = (value: number | null | undefined) => qty1(value == null ? value : unit ? value / 2 ** 30 : value);
-      return <div className="hrq-total-row" key={label}>
+      return <div className={`hrq-total-row${meter.percent === null ? " is-gap" : ""}`} key={label}>
         <span>{label}</span>
         <div className={`hrq-total-track ${meter.tone}`} role="meter" aria-label={`${label} total`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={meter.percent ?? undefined} aria-valuetext={meter.percent === null ? "Unavailable" : `${display(used)} of ${display(total)}${unit}`}>
           {meter.percent !== null && <span style={{ width: `${meter.percent}%` }} />}
