@@ -231,16 +231,9 @@ export function activeViewFor(setting: ViewSetting, surface: "rail" | "list"): V
  */
 const LONG_WAITS = 50;
 
-/**
- * Whether a surface gives its computer totals their own browser layers, so a new reading repaints the two numbers
- * instead of the whole surface. A number that changes width moves the text beside it and repaints that too. Each
- * layer holds graphics memory, so only a Room map with a long waiting list takes them, while its page is shown and the
- * rail is unfolded. Scrolling it away keeps them: dropping them off screen and adding them on the way back painted the
- * whole surface once more, about 10 ms on each return at 500 waits. Just off screen a surface so still holds its two
- * small layers; Chromium itself drops them only several screens away.
- */
+/** Keep long-list graphics isolated while the surface is shown and near the viewport. */
 export function layersTotals(mode: ViewMode, display: SurfaceDisplaySetting, waiting: number, shown: boolean): boolean {
-  return shown && display.showTotalBars && display.totalScope === "computer" && display.showWaiting && waiting >= LONG_WAITS;
+  return shown && display.showWaiting && waiting >= LONG_WAITS && (mode === "room" || (display.showTotalBars && display.totalScope === "computer"));
 }
 
 export function smoothMeter(used: number | null | undefined, total: number | null | undefined): { percent: number | null; tone: "accent" | "warn" | "danger" | "gap" } {

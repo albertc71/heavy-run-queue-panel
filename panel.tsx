@@ -104,7 +104,7 @@ function TaskRow({ group, task, tone, now, showName, open, mark }: {
   );
 }
 
-function RailTable({ runs, tasks, asks, now, readAt, computer: headerComputer, computerActive, resourceSync, display, liveUsage, supported, host, menuOpen, rootRef, finished, openLine, focus, focusBox, paceMs }: {
+function RailTable({ runs, tasks, asks, now, readAt, computer: headerComputer, computerActive, resourceSync, display, liveUsage, supported, host, menuOpen, rootRef, finished, openLine, focus, focusBox, paceMs, layeredTotals }: {
   runs: Run[];
   tasks: Map<string, TaskInfo>;
   asks: Map<string, Target>;
@@ -124,6 +124,7 @@ function RailTable({ runs, tasks, asks, now, readAt, computer: headerComputer, c
   focus: Focus;
   focusBox: ReactNode;
   paceMs: number;
+  layeredTotals: boolean;
 }) {
   const { reads, point } = host;
   const finishedByKey = useMemo(() => new Map(shownFinished(finished, false).map((run) => [finishedKey(run), run])), [finished]);
@@ -231,10 +232,11 @@ function RailTable({ runs, tasks, asks, now, readAt, computer: headerComputer, c
     <div ref={areaRef} className="hrq-tbl-wrap" style={columns}>
       <TotalBars
         scope={display.totalScope}
-          visible={display.showTotalBars}
+        visible={display.showTotalBars}
         computer={computer}
         runs={live}
         usageByRunId={usageByRun}
+        layered={layeredTotals && display.totalScope === "computer"}
       />
       {focusBox}
       <MicroLabel count={live.length}>Running</MicroLabel>
@@ -359,7 +361,7 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
   }, [rail, loaded, visible, viewReady, displayReady]);
 
   const openLine = () => void cards.emit({ id: CARD_ID, view: "line", title: CARD_TITLE, width: "wide" });
-  const layeredTotals = layersTotals(mode, display, waiting.length, surface.pageShown && !rail?.collapsed);
+  const layeredTotals = layersTotals(mode, display, waiting.length, surface.pageShown && surface.near && !rail?.collapsed);
   const stale = line && !unreadable ? staleLabel(line.at, now) : undefined;
   const menus = useHeaderMenus(asks, root);
 
@@ -414,6 +416,7 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
             focus={focus}
             focusBox={focusBox}
             paceMs={paceMs}
+            layeredTotals={layeredTotals}
           />
           {stale && <div className="hrq-note">{stale}</div>}
         </>

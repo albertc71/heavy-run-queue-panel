@@ -423,10 +423,11 @@ export function useDisplaySettings(store: PanelStore, onReady?: (ready: boolean)
  * the viewport. A folded rail, a hidden window or a card scrolled away is not seen. Only the page is known before the
  * surface's first paint: where the root lies arrives after it.
  */
-export function useSurfaceVisible(root: RefObject<HTMLElement | null>): { pageShown: boolean; seen: boolean } {
+export function useSurfaceVisible(root: RefObject<HTMLElement | null>): { pageShown: boolean; seen: boolean; near: boolean } {
   const [pageVisible, setPageVisible] = useState(() => document.visibilityState !== "hidden");
   // Where the frame can say whether the root is on screen, nothing counts as seen until it does.
   const [inView, setInView] = useState(() => typeof IntersectionObserver === "undefined");
+  const [near, setNear] = useState(true);
   useEffect(() => {
     const onChange = () => setPageVisible(document.visibilityState !== "hidden");
     document.addEventListener("visibilitychange", onChange);
@@ -448,7 +449,14 @@ export function useSurfaceVisible(root: RefObject<HTMLElement | null>): { pageSh
     observer.observe(element);
     return () => observer.disconnect();
   }, [root]);
-  return { pageShown: pageVisible, seen: pageVisible && inView };
+  useEffect(() => {
+    const element = root.current;
+    if (!element || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(([entry]) => setNear(entry.isIntersecting), { rootMargin: "2000px" });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [root]);
+  return { pageShown: pageVisible, seen: pageVisible && inView, near };
 }
 
 /**

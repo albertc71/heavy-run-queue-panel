@@ -1728,7 +1728,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
           computer={computer}
           runs={live}
           usageByRunId={usageByRun}
-          layered={layeredTotals}
+          layered={layeredTotals && display.totalScope === "computer"}
         />
       )}
       {mode === "zen" && renderZen()}

@@ -295,6 +295,7 @@ try {
       await frame.locator(selector).first().waitFor();
       await frame.getByText("UI-5", { exact: true }).first().waitFor({ state: "attached" });
       assert.match(await frame.innerText(), /QA-12/);
+      assert.equal(await frame.getByRole("meter").count(), 2, `${id}-${view} total meters`);
       assert.equal(await frame.getByRole("dialog").count(), 0);
       // The rail links to the full list only where its Table view hides waiting tasks.
       const links = id === "rail" && view === "table" ? ["Show all 4 waiting tasks"] : [];
@@ -324,7 +325,37 @@ try {
   }
 
   await rail.getByRole("button", { name: "Show details" }).click();
+  for (const [id, frame] of [["rail", rail], ["list", list]]) {
+    const row = frame.locator(".hrq-zen-row").first();
+    await row.waitFor();
+    assert.equal(await frame.getByRole("meter").count(), 2, `${id} Zen total meters`);
+    await row.hover();
+    await frame.getByRole("status").filter({ hasText: "Click to keep this open" }).waitFor();
+    await row.click();
+    await frame.getByRole("dialog").getByRole("button", { name: "Open task" }).waitFor();
+    await page.keyboard.press("Escape");
+    assert.equal(await frame.getByRole("dialog").count(), 0);
+    const waiting = frame.locator(".hrq-zen-row").filter({ hasText: "QA-12" }).first();
+    await waiting.click();
+    await frame.getByRole("dialog").getByRole("button", { name: /Ask to start QA-12 sooner/ }).waitFor();
+    await page.keyboard.press("Escape");
+    await waiting.evaluate((element) => element.blur());
+    const tracks = await frame.locator(".hrq-total-track").evaluateAll((elements) => elements.map((el) => ({ x: el.getBoundingClientRect().x, width: el.getBoundingClientRect().width })));
+    assert.deepEqual(tracks[0], tracks[1], `${id} total bars align`);
+    await capture(frame, `${id}-zen`);
+  }
+  await page.evaluate(() => window.queueStore.set("display.rail", { showTotalBars: false }));
+  await rail.getByRole("meter").first().waitFor({ state: "detached" });
+  assert.equal(await list.getByRole("meter").count(), 2, "hiding rail bars leaves the full list unchanged");
+  await page.evaluate(() => window.queueStore.set("display.rail", { totalScope: "running" }));
+  await rail.getByRole("region", { name: "Running tasks resource total" }).waitFor();
+  await page.evaluate(() => window.queueStore.set("display.rail", {}));
+  await page.evaluate(() => window.queueStore.set("view", { view: "room", where: "both" }));
   await both("room", ".hrq-seg.rest");
+  await page.evaluate(() => window.queueStore.set("display.rail", { showTotalBars: false }));
+  await rail.getByRole("meter").first().waitFor({ state: "detached" });
+  assert.deepEqual(await rail.locator(".hrq-lane-l").allInnerTexts(), ["processors · 12", "memory · 16 GB"], "Room map shows lane capacities when bars are hidden");
+  await page.evaluate(() => window.queueStore.set("display.rail", {}));
   // The list's guide covers both bars, and the sentence about holds and free keeps its caution against promising a start.
   const guideOf = (frame) => frame.locator("p", { hasText: "Each bar is this computer" }).innerText();
   assert.equal(
@@ -412,6 +443,18 @@ try {
     }
   }
 
+  const presence = await browser.newPage({ viewport: { width: 1200, height: 1200 }, offline: true });
+  presence.on("pageerror", (error) => errors.push(error.message));
+  await presence.setContent('<main id="root"></main>');
+  await presence.evaluate(() => { window.emptyQueue = true; window.deferSettings = true; });
+  await presence.addScriptTag({ content: bundle.outputFiles[0].text });
+  await presence.getByText("Nothing running").first().waitFor();
+  assert.deepEqual(await presence.evaluate(() => window.railVisibility), [], "empty rail waits for stored settings");
+  await presence.evaluate(() => window.releaseSettings());
+  await presence.waitForFunction(() => window.railVisibility.length > 0);
+  assert.deepEqual(await presence.evaluate(() => window.railVisibility), [[false, "No heavy runs"]]);
+  await presence.close();
+
   // Memory room beside a computer that is nearly full: other apps pass what is left, no memory is free, the bar stays on
   // one line with edge ticks marking capacity and an Asks + other legend line, and the shortfall is the whole ask.
   async function variant(flags) {
@@ -422,6 +465,7 @@ try {
     await found.setContent('<main id="root"></main>');
     await found.evaluate((flags) => Object.assign(window, flags), flags);
     await found.addScriptTag({ content: bundle.outputFiles[0].text });
+    await found.evaluate(() => window.queueStore.set("view", { view: "room", where: "both" }));
     await found.locator("#rail").getByRole("button", { name: "Show details" }).click();
     return found;
   }
@@ -593,6 +637,7 @@ try {
   await beside.setContent('<main id="root"></main>');
   await beside.evaluate(() => { window.runningBesideWait = true; });
   await beside.addScriptTag({ content: bundle.outputFiles[0].text });
+  await beside.evaluate(() => window.queueStore.set("view", { view: "room", where: "both" }));
   const side = beside.locator("#rail");
   await side.getByRole("button", { name: "Show details" }).click();
   await side.getByRole("button", { name: /^QA-12\..*Running/ }).last().click();
@@ -610,6 +655,7 @@ try {
   await skipPage.setContent('<main id="root"></main>');
   await skipPage.evaluate(() => { window.skippedWait = true; });
   await skipPage.addScriptTag({ content: bundle.outputFiles[0].text });
+  await skipPage.evaluate(() => window.queueStore.set("view", { view: "room", where: "both" }));
   const skipRail = skipPage.locator("#rail");
   const skipList = skipPage.locator("#list");
   await skipRail.getByRole("button", { name: "Show details" }).click();
@@ -657,6 +703,7 @@ try {
   await edge.setContent('<main id="root"></main>');
   await edge.evaluate(() => { window.skippedWait = "urgent-long"; });
   await edge.addScriptTag({ content: bundle.outputFiles[0].text });
+  await edge.evaluate(() => window.queueStore.set("view", { view: "room", where: "both" }));
   await edge.locator("#rail").getByRole("button", { name: "Show details" }).click();
   for (const [name, id, width] of [["rail", "#rail", 300], ["list", "#list", 800], ["narrow list", "#list", 500]]) {
     const frame = edge.locator(id);
@@ -683,6 +730,7 @@ try {
   await following.setContent('<main id="root"></main>');
   await following.evaluate(() => Object.assign(window, { focusDemo: true, finishedRuns: "all", focusedProject: "project-QA", shownTask: "QA-12" }));
   await following.addScriptTag({ content: bundle.outputFiles[0].text });
+  await following.evaluate(() => window.queueStore.set("view", { view: "room", where: "both" }));
   const followRail = following.locator("#rail");
   const followList = following.locator("#list");
   await followRail.getByRole("button", { name: "Show details" }).click();
@@ -715,6 +763,7 @@ try {
   await reaching.setContent('<main id="root"></main>');
   await reaching.evaluate(() => Object.assign(window, { finishedRuns: "reach" }));
   await reaching.addScriptTag({ content: bundle.outputFiles[0].text });
+  await reaching.evaluate(() => window.queueStore.set("view", { view: "room", where: "both" }));
   const reachRail = reaching.locator("#rail");
   const reachList = reaching.locator("#list");
   await reachRail.getByRole("button", { name: "Show details" }).click();

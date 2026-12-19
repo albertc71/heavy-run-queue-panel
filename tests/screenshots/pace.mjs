@@ -258,8 +258,9 @@ try {
       }
     });
   };
+  await page.evaluate(() => lab.setView("room"));
   await settle();
-  await page.locator("#rail .hrq-tot-pair b").first().waitFor();
+  await page.locator("#rail .hrq-total-value").first().waitFor();
 
   // Advance one 5 s cycle so both runs have their first CPU delta too (first pass only has memory).
   await page.clock.runFor(5000);
@@ -272,7 +273,7 @@ try {
       const read = (id) => {
         const el = document.getElementById(id);
         return {
-          totals: [...el.querySelectorAll(".hrq-tot-pair b")].map((b) => b.textContent),
+          totals: [...el.querySelectorAll(".hrq-total-value")].map((b) => b.textContent.split(" / ")[0]),
           lanes: [...el.querySelectorAll(".hrq-lane")].map((lane) => ({
             label: lane.querySelector(".hrq-lane-l")?.textContent,
             heading: lane.querySelector(".hrq-lane-s")?.textContent,
@@ -500,8 +501,8 @@ try {
   // Tiles view with totalScope "off" (ownComputer in BlockView): waiting run MemoryNow renders on open and holds until 5 s.
   await page.evaluate(() => Promise.all([
     lab.setView("tiles"),
-    lab.setDisplay("rail", { totalScope: "off" }),
-    lab.setDisplay("list", { totalScope: "off" }),
+    lab.setDisplay("rail", { showTotalBars: false }),
+    lab.setDisplay("list", { showTotalBars: false }),
   ]));
   await settle();
   for (const id of ["rail", "list"]) {

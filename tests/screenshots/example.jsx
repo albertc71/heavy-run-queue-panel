@@ -207,13 +207,20 @@ if (missingCpu) liveUsage.runs.a = { ...liveUsage.runs.a, cpu: null, windowMs: n
 // focus.mjs counts the writes two surfaces on one store make.
 window.storeWrites = [];
 const saved = new Map([
-  [LINE_KEY, line],
+  [LINE_KEY, window.emptyQueue ? { ...line, runs: [] } : line],
   ...(recorded ? [[FINISHED_KEY, packFinished(recorded).value]] : []),
   ...(window.initialStore ? Object.entries(window.initialStore) : []),
 ]);
 const listeners = new Set();
+let releaseSettings;
+const settingsGate = window.deferSettings ? new Promise((resolve) => { releaseSettings = resolve; }) : Promise.resolve();
+window.releaseSettings = () => releaseSettings?.();
+window.railVisibility = [];
 const store = {
-  async get(key) { return saved.get(key); },
+  async get(key) {
+    if (window.deferSettings && (key === "view" || key === "display.rail" || key === "display.list")) await settingsGate;
+    return saved.get(key);
+  },
   async set(key, value) {
     window.storeWrites.push(["set", key]);
     saved.set(key, value);
@@ -338,7 +345,7 @@ function Example() {
   // focus.mjs sets what the app says is focused and on screen. Phones send the project and no task.
   const [view, setView] = useState({ openTaskIds: [], shownTaskId: window.shownTask ?? null, litTaskId: null, focusedProjectId: window.focusedProject ?? null });
   window.setView = (patch) => setView((current) => ({ ...current, ...patch }));
-  const props = { store, reads, invoke, point, asks, ...(window.noView ? {} : { view }), cards: { emit: show } };
+  const props = { store, reads, invoke, point, asks, ...(window.noView ? {} : { view }), ...(window.deferSettings ? { rail: { show: (...args) => window.railVisibility.push(args) } } : {}), cards: { emit: show } };
   // A second window or a phone draws the panel on the same store with a focus and a task of its own.
   const [otherView, setOtherView] = useState({ openTaskIds: [], shownTaskId: null, litTaskId: null, focusedProjectId: null });
   window.setOtherView = (patch) => setOtherView((current) => ({ ...current, ...patch }));
