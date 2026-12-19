@@ -34,17 +34,18 @@ export const VIEW_KEY = "view";
 export const VIEW_ASK = "view";
 export const VIEW_MENU = "How runs are shown";
 
-export type ViewMode = "room" | "tiles" | "timeline" | "table";
+export type ViewMode = "zen" | "room" | "tiles" | "timeline" | "table";
 export type ViewWhere = "both" | "list" | "rail";
 export type ViewSetting = { view: ViewMode; where: ViewWhere };
 
 export type RunDisplayMode = "meters" | "trends" | "compact";
-export type TotalScope = "computer" | "running" | "off";
+export type TotalScope = "computer" | "running";
 export type SurfaceName = "rail" | "list";
 
 export type SurfaceDisplaySetting = {
   runDisplay: RunDisplayMode;
   totalScope: TotalScope;
+  showTotalBars: boolean;
   showNowAsk: boolean;
   showWaiting: boolean;
   showEnded: boolean;
@@ -63,7 +64,7 @@ export type DisplaySettings = {
   list: SurfaceDisplaySetting;
 };
 
-export const DEFAULT_VIEW: ViewMode = "room";
+export const DEFAULT_VIEW: ViewMode = "zen";
 export const DEFAULT_WHERE: ViewWhere = "both";
 export const DEFAULT_RUN_DISPLAY: RunDisplayMode = "meters";
 export const DEFAULT_TOTAL_SCOPE: TotalScope = "computer";
@@ -71,6 +72,7 @@ export const DEFAULT_TOTAL_SCOPE: TotalScope = "computer";
 export const DEFAULT_SURFACE_DISPLAY: SurfaceDisplaySetting = {
   runDisplay: DEFAULT_RUN_DISPLAY,
   totalScope: DEFAULT_TOTAL_SCOPE,
+  showTotalBars: true,
   showNowAsk: true,
   showWaiting: true,
   showEnded: true,
@@ -87,7 +89,8 @@ export const DEFAULT_DISPLAY_SETTINGS: DisplaySettings = {
 };
 
 export const VIEW_OPTIONS: { id: ViewMode; label: string; note?: string }[] = [
-  { id: "room", label: "Room map", note: "Default" },
+  { id: "zen", label: "Zen", note: "Default" },
+  { id: "room", label: "Room map" },
   { id: "tiles", label: "Tiles" },
   { id: "timeline", label: "Timeline" },
   { id: "table", label: "Table" },
@@ -108,7 +111,6 @@ export const RUN_DISPLAY_OPTIONS: { id: RunDisplayMode; label: string; note?: st
 export const TOTAL_SCOPE_OPTIONS: { id: TotalScope; label: string; note?: string }[] = [
   { id: "computer", label: "This computer", note: "Default" },
   { id: "running", label: "Running only" },
-  { id: "off", label: "No total" },
 ];
 
 export type SurfaceToggleKey = "showNowAsk" | "showWaiting" | "showEnded" | "showFinished" | "showNames" | "showGuide" | "showReserved";
@@ -151,6 +153,7 @@ export function parseSurfaceDisplay(value: unknown): SurfaceDisplaySetting {
     totalScope: typeof record.totalScope === "string" && TOTAL_SCOPES.has(record.totalScope)
       ? record.totalScope as TotalScope
       : DEFAULT_TOTAL_SCOPE,
+    showTotalBars: record.totalScope === "off" ? false : typeof record.showTotalBars === "boolean" ? record.showTotalBars : true,
     showNowAsk: typeof record.showNowAsk === "boolean" ? record.showNowAsk : DEFAULT_SURFACE_DISPLAY.showNowAsk,
     showWaiting: typeof record.showWaiting === "boolean" ? record.showWaiting : DEFAULT_SURFACE_DISPLAY.showWaiting,
     showEnded: typeof record.showEnded === "boolean" ? record.showEnded : DEFAULT_SURFACE_DISPLAY.showEnded,
@@ -203,6 +206,7 @@ export function isDefaultSurfaceDisplay(setting: SurfaceDisplaySetting): boolean
   return (
     setting.runDisplay === DEFAULT_SURFACE_DISPLAY.runDisplay
     && setting.totalScope === DEFAULT_SURFACE_DISPLAY.totalScope
+    && setting.showTotalBars === DEFAULT_SURFACE_DISPLAY.showTotalBars
     && setting.showNowAsk === DEFAULT_SURFACE_DISPLAY.showNowAsk
     && setting.showWaiting === DEFAULT_SURFACE_DISPLAY.showWaiting
     && setting.showEnded === DEFAULT_SURFACE_DISPLAY.showEnded
@@ -216,8 +220,8 @@ export function isDefaultSurfaceDisplay(setting: SurfaceDisplaySetting): boolean
 
 export function activeViewFor(setting: ViewSetting, surface: "rail" | "list"): ViewMode {
   if (setting.view === "table") return "table";
-  if (setting.where === "list" && surface === "rail") return "table";
-  if (setting.where === "rail" && surface === "list") return "table";
+  if (setting.where === "list" && surface === "rail") return DEFAULT_VIEW;
+  if (setting.where === "rail" && surface === "list") return DEFAULT_VIEW;
   return setting.view;
 }
 
@@ -236,7 +240,15 @@ const LONG_WAITS = 50;
  * small layers; Chromium itself drops them only several screens away.
  */
 export function layersTotals(mode: ViewMode, display: SurfaceDisplaySetting, waiting: number, shown: boolean): boolean {
-  return shown && mode === "room" && display.showWaiting && waiting >= LONG_WAITS;
+  return shown && display.showTotalBars && display.totalScope === "computer" && display.showWaiting && waiting >= LONG_WAITS;
+}
+
+export function smoothMeter(used: number | null | undefined, total: number | null | undefined): { percent: number | null; tone: "accent" | "warn" | "danger" | "gap" } {
+  if (used == null || total == null || !Number.isFinite(used) || !Number.isFinite(total) || total <= 0) {
+    return { percent: null, tone: "gap" };
+  }
+  const percent = Math.max(0, Math.min(100, used / total * 100));
+  return { percent, tone: percent >= 90 ? "danger" : percent >= 75 ? "warn" : "accent" };
 }
 
 /** Earlier clocks saved milliseconds. Keep new values in seconds to avoid rounding or overflowing on save. */
