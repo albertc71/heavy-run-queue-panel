@@ -28,8 +28,8 @@ try {
     // With Finished runs on, its rows come after the waiting rows but the pinned details still come first in Tab order.
     if (withFinished) await page.evaluate(() => { window.finishedRuns = "all"; });
     await page.addScriptTag({ content: bundle.outputFiles[0].text });
-  await page.evaluate(() => window.queueStore.set("view", { view: "room", where: "both" }));
-    // Room map is the first view, and the rail's Show details opens the full list beside it.
+    await page.evaluate(() => window.queueStore.set("view", { view: "room", where: "both" }));
+    // Exercise Room map on both surfaces, with the full list opened from the rail.
     await page.locator("#rail").getByRole("button", { name: "Show details" }).click();
     if (withFinished) {
       await page.evaluate(async () => {
