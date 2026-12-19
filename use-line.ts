@@ -452,7 +452,9 @@ export function useSurfaceVisible(root: RefObject<HTMLElement | null>): { pageSh
   useEffect(() => {
     const element = root.current;
     if (!element || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver(([entry]) => setNear(entry.isIntersecting), { rootMargin: "2000px" });
+    const observer = new IntersectionObserver(([entry]) => {
+      if (element.getClientRects().length) setNear(entry.isIntersecting);
+    }, { rootMargin: "2000px" });
     observer.observe(element);
     return () => observer.disconnect();
   }, [root]);
