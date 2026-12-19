@@ -865,3 +865,13 @@
 .hrq-total-track.danger > span { background: var(--danger); }
 .hrq-total-track.gap { background: none; border: 1px dashed var(--line-2); box-sizing: border-box; }
 .hrq-total-value { font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.hrq-zen-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; width: 100%; gap: 2px 8px; text-align: left; padding: 5px 3px; color: inherit; background: none; border: 0; cursor: pointer; }
+.hrq-zen-main { display: flex; align-items: center; min-width: 0; gap: 6px; }
+.hrq-zen-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hrq-zen-age { color: var(--fg-3); white-space: nowrap; }
+.hrq-zen-use { grid-column: 1 / -1; padding-left: 16px; color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.hrq-zen-over { color: var(--warn); }
+.hrq-blocks:not(.is-rail) .hrq-zen-row { grid-template-columns: minmax(0, 1fr) auto auto; }
+.hrq-blocks:not(.is-rail) .hrq-zen-use { grid-column: 2; grid-row: 1; padding-left: 0; }
+.hrq-blocks:not(.is-rail) .hrq-zen-age { grid-column: 3; grid-row: 1; }

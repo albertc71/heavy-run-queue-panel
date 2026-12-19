@@ -1,6 +1,6 @@
 import type { PanelProps } from "@infinitary/contracts";
 import { Empty, MicroLabel, StatusDot, useMinute, useRestLabel } from "@infinitary/ui";
-import { type ReactNode, type RefObject, useEffect, useMemo, useRef } from "react";
+import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { BlockView, FinishedTip, RunDetails, mapRunKeys, runAriaLabel, useRunPopover } from "./blocks.tsx";
 import { type Target, taskRequests } from "./cards/requests.ts";
 import { type FinishedView } from "./finished.ts";
@@ -304,8 +304,10 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
   const line = useLine({ store, invoke });
   const { runs, live, waiting } = useRunSections(line);
   const now = useMinute();
-  const viewSetting = useViewSetting(store);
-  const displaySettings = useDisplaySettings(store);
+  const [viewReady, setViewReady] = useState(false);
+  const [displayReady, setDisplayReady] = useState(false);
+  const viewSetting = useViewSetting(store, setViewReady);
+  const displaySettings = useDisplaySettings(store, setDisplayReady);
   const display = displaySettings.rail;
   const finishedList = useFinishedList(store, display.showFinished);
   const finished = useFinishedView(finishedList, display.finishedWindow, now);
@@ -344,7 +346,7 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
   const loaded = line !== null;
   // Depend on whether a reading has loaded, not on the reading. A new object arrives on every saved reading, at least once a minute, and would restart the hide timer.
   useEffect(() => {
-    if (!rail || !line) return;
+    if (!rail || !line || !viewReady || !displayReady) return;
     if (visible) {
       shown.current = true;
       rail.show(true);
@@ -354,7 +356,7 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
     if (!shown.current) return hide();
     const timer = setTimeout(hide, LINGER);
     return () => clearTimeout(timer);
-  }, [rail, loaded, visible]);
+  }, [rail, loaded, visible, viewReady, displayReady]);
 
   const openLine = () => void cards.emit({ id: CARD_ID, view: "line", title: CARD_TITLE, width: "wide" });
   const layeredTotals = layersTotals(mode, display, waiting.length, surface.pageShown && !rail?.collapsed);

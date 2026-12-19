@@ -373,15 +373,15 @@ export function useComputerResources(
   return active ? resources : null;
 }
 
-export function useViewSetting(store: PanelStore): ViewSetting {
+export function useViewSetting(store: PanelStore, onReady?: (ready: boolean) => void): ViewSetting {
   const [setting, setSetting] = useState<ViewSetting>({ view: DEFAULT_VIEW, where: DEFAULT_WHERE });
   useEffect(() => {
     let live = true;
     const load = () => {
       void store.get(VIEW_KEY).then((value) => {
-        if (live) setSetting(parseViewSetting(value));
+        if (live) { setSetting(parseViewSetting(value)); onReady?.(true); }
       }).catch(() => {
-        if (live) setSetting({ view: DEFAULT_VIEW, where: DEFAULT_WHERE });
+        if (live) { setSetting({ view: DEFAULT_VIEW, where: DEFAULT_WHERE }); onReady?.(true); }
       });
     };
     load();
@@ -394,7 +394,7 @@ export function useViewSetting(store: PanelStore): ViewSetting {
   return setting;
 }
 
-export function useDisplaySettings(store: PanelStore): DisplaySettings {
+export function useDisplaySettings(store: PanelStore, onReady?: (ready: boolean) => void): DisplaySettings {
   const [settings, setSettings] = useState<DisplaySettings>(DEFAULT_DISPLAY_SETTINGS);
   useEffect(() => {
     let live = true;
@@ -403,9 +403,9 @@ export function useDisplaySettings(store: PanelStore): DisplaySettings {
     const load = () => {
       const mine = ++latest;
       void loadDisplaySettings(store).then((value) => {
-        if (live && mine === latest) setSettings(value);
+        if (live && mine === latest) { setSettings(value); onReady?.(true); }
       }).catch(() => {
-        if (live && mine === latest) setSettings(DEFAULT_DISPLAY_SETTINGS);
+        if (live && mine === latest) { setSettings(DEFAULT_DISPLAY_SETTINGS); onReady?.(true); }
       });
     };
     load();

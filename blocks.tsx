@@ -37,6 +37,7 @@ import {
   processorOverflowKey,
   processorRoom,
   processorsLabel,
+  qty1,
   qtyDetail,
   roomHeading,
   round2,
@@ -50,7 +51,7 @@ import {
   wholePercent,
 } from "./words.ts";
 
-export type BlockMode = "room" | "tiles" | "timeline";
+export type BlockMode = "zen" | "room" | "tiles" | "timeline";
 type Host = Pick<PanelProps, "invoke" | "reads" | "point">;
 type RestKind = "cpu" | "memoryBytes";
 type Sample = { usage?: RunUsage; points?: UsagePoint[]; at: number };
@@ -1239,7 +1240,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       {lane("memory", memRunning, "memoryBytes", hasMemRest, memoryDrawn)}
     </>;
   }, [mode, running, cpu, memory, cpuRunning, memRunning, cpuRoom, cpuTrim, room, layeredTotals, hasCpuRest, hasMemRest, keysByRun, tasks, now, liveUsage,
-    supported, activeKey, display.showGuide, display.totalScope, blockHandlers, focus]);
+    supported, activeKey, display.showGuide, display.showTotalBars, display.totalScope, blockHandlers, focus]);
 
   // Says on the panel why free counts part of the asks, why held memory is not free for new runs, what is reserved,
   // and what edge ticks mark when a bar scales past capacity. Drawn after the lanes, so a new reading changes its text,
@@ -1654,6 +1655,27 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     );
   };
 
+  const zenRow = (run: Run) => {
+    const key = keysByRun.get(run)!;
+    const task = tasks.get(run.taskId);
+    const usage = usageFor(run);
+    const cpuOver = usage?.cpu != null && usage.cpu > run.demand.cpu;
+    const memoryOver = usage?.memoryBytes != null && usage.memoryBytes > run.demand.memoryBytes;
+    return <button key={key} type="button" className={`hrq-zen-row ${focusClass(focus, run.taskId)}${activeKey === key ? " lit" : ""}${run.exitedAt !== undefined ? " hrq-ended" : ""}`} aria-label={runAriaLabel(run, task, now, usage, supported)} {...blockHandlers(key)}>
+      <span className="hrq-zen-main"><StatusDot tone={runTone(run)} label={runStatusWord(run)} /><span className="hrq-key">{task?.key || CLOSED_TASK}</span>{task && <PriorityMark task={task} focusable={false} quiet />}{display.showNames && <span className="hrq-zen-title">{task ? shortName(task) : CLOSED_TASK}</span>}{skippedWait(run) && <SkipMark />}</span>
+      <span className="hrq-zen-age">{run.exitedAt !== undefined ? ENDED : age(now - openSince(run))}</span>
+      <span className="hrq-zen-use">{run.state === "running" && supported ? <><span className={cpuOver ? "hrq-zen-over" : ""}>{qty1(usage?.cpu)} CPU</span> · <span className={memoryOver ? "hrq-zen-over" : ""}>{qty1(usage?.memoryBytes == null ? null : gbValue(usage.memoryBytes))} GB</span></> : <>asks {qty1(run.demand.cpu)} CPU · {qty1(gbValue(run.demand.memoryBytes))} GB</>}</span>
+    </button>;
+  };
+  const renderZen = () => <>
+    {focusBox}
+    <MicroLabel count={live.length}>Running</MicroLabel>
+    {running.length ? running.map(zenRow) : <Empty>{NOTHING_RUNNING}</Empty>}
+    {display.showWaiting && <><MicroLabel count={waiting.length}>Waiting</MicroLabel>{waiting.length ? waiting.map(zenRow) : <Empty>{NOTHING_WAITING}</Empty>}</>}
+    {pinnedTips}
+    {finishedSection}
+  </>;
+
   const activeRest: RestKind | null = activeKey === "rest:cpu" ? "cpu" : activeKey === "rest:memoryBytes" ? "memoryBytes" : null;
   const activeRoom: RoomKind | null = activeKey === "rest:memoryOther" ? "memoryOther" : activeKey === "rest:memoryFree" ? "memoryFree"
     : activeKey === "rest:cpuOther" ? "cpuOther" : activeKey === "rest:cpuFree" ? "cpuFree"
@@ -1709,6 +1731,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
           layered={layeredTotals}
         />
       )}
+      {mode === "zen" && renderZen()}
       {mode === "room" && renderRoom()}
       {mode === "tiles" && renderTiles()}
       {mode === "timeline" && renderTimeline()}
