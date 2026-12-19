@@ -9,7 +9,7 @@ import { FinishedSection, finishedKey, shownFinished } from "../finished-view.ts
 import { type Ended, type Group, type LiveUsage, type Run, byTask, openSince, sections } from "../line.ts";
 import { PriorityMark } from "../priority-mark.tsx";
 import styles from "../queue.css";
-import { RunPair, SurfaceDisplayEditor, TotalHeader, numberColumns } from "../usage-views.tsx";
+import { RunPair, SurfaceDisplayEditor, TotalBars, numberColumns } from "../usage-views.tsx";
 import {
   type ComputerResources,
   type ResourceSync,
@@ -364,10 +364,10 @@ export default function LineCard({ store, invoke, reads, point, view }: PanelPro
   const unreadable = !!line && "unreadable" in line;
 
   const cardRoot = useRef<HTMLDivElement>(null);
-  const computerActive = !unreadable && runs.length > 0 && (mode === "room" || display.totalScope === "computer");
+  const computerActive = !unreadable && runs.length > 0 && (mode === "room" || (display.showTotalBars && display.totalScope === "computer"));
   // Readings are asked for while the card can be seen and shows a live run. The server measures every run still
   // holding its place, so ended runs get readings while a live one is shown beside them, and none without one.
-  const { pageShown, seen } = useSurfaceVisible(cardRoot);
+  const { pageShown, seen, near } = useSurfaceVisible(cardRoot);
   const { paceMs, liveUsage, computer, resourceSync } = useSurfaceReadings({
     reads,
     invoke,
@@ -419,12 +419,13 @@ export default function LineCard({ store, invoke, reads, point, view }: PanelPro
       {line && !unreadable && (
         <div className="hrq-card-top">
           {runs.length > 0 ? (
-            <TotalHeader
+            <TotalBars
               scope={display.totalScope}
+              visible={display.showTotalBars}
               computer={computer}
               runs={live}
               usageByRunId={usageByRun}
-              layered={layersTotals(mode, display, waiting.length, pageShown)}
+              layered={display.totalScope === "computer" && layersTotals(mode, display, waiting.length, pageShown && near)}
             />
           ) : <span />}
           <Button
@@ -553,7 +554,7 @@ export default function LineCard({ store, invoke, reads, point, view }: PanelPro
           asks={asks}
           askHost={host}
           rootRef={cardRoot}
-          layeredTotals={layersTotals(mode, display, waiting.length, pageShown)}
+          layeredTotals={layersTotals(mode, display, waiting.length, pageShown && near)}
           finished={finished}
           focus={focus}
           focusBox={focusBox}

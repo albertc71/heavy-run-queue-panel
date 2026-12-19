@@ -258,8 +258,9 @@ try {
       }
     });
   };
+  await page.evaluate(() => lab.setView("room"));
   await settle();
-  await page.locator("#rail .hrq-tot-pair b").first().waitFor();
+  await page.locator("#rail .hrq-total-value").first().waitFor();
 
   // Advance one 5 s cycle so both runs have their first CPU delta too (first pass only has memory).
   await page.clock.runFor(5000);
@@ -272,7 +273,7 @@ try {
       const read = (id) => {
         const el = document.getElementById(id);
         return {
-          totals: [...el.querySelectorAll(".hrq-tot-pair b")].map((b) => b.textContent),
+          totals: [...el.querySelectorAll(".hrq-total-value")].map((b) => b.textContent.split(" / ")[0]),
           lanes: [...el.querySelectorAll(".hrq-lane")].map((lane) => ({
             label: lane.querySelector(".hrq-lane-l")?.textContent,
             heading: lane.querySelector(".hrq-lane-s")?.textContent,
@@ -281,8 +282,8 @@ try {
             reservedFlex: lane.querySelector(".hrq-seg.reserved")?.style.flex ?? null,
             fills: [...lane.querySelectorAll(".hrq-seg.run .hrq-seg-fill")].map((f) => f.style.width),
           })),
-          rows: [...el.querySelectorAll(".hrq-matrix .hrq-rrow, .hrq-tbl-use, .hrq-live-runs .hrq-rrow, .hrq-tile.run, .hrq-tl-couple")].map((r) =>
-            [...r.querySelectorAll(".hrq-math-num b")].map((b) => b.textContent)
+          rows: [...el.querySelectorAll(".hrq-matrix .hrq-rrow, .hrq-tbl-use, .hrq-live-runs .hrq-rrow, .hrq-tile.run, .hrq-tl-couple, .hrq-zen-row.is-running")].map((r) =>
+            r.classList.contains("hrq-zen-row") ? [...r.querySelectorAll(".hrq-zen-use span")].map((b) => b.textContent.split(" ")[0]) : [...r.querySelectorAll(".hrq-math-num b")].map((b) => b.textContent)
           ),
           keys: [...el.querySelectorAll(".hrq-room-keys span")].map((s) => s.textContent.trim()),
         };
@@ -442,8 +443,8 @@ try {
   await settle();
   assert.deepEqual((await snapshot()).rail.totals, ["6.6", "10.8"], "reset to Default updates at 5 s");
 
-  // 3. Check Table, Tiles, Timeline views on both rail and full list:
-  for (const view of ["table", "tiles", "timeline"]) {
+  // 3. Check Table, Tiles, Timeline and Zen views on both rail and full list:
+  for (const view of ["table", "tiles", "timeline", "zen"]) {
     await page.evaluate((v) => lab.setView(v), view);
     await settle();
     const beforeView = await snapshot();
@@ -497,11 +498,11 @@ try {
     await page.keyboard.press("Escape");
   }
 
-  // Tiles view with totalScope "off" (ownComputer in BlockView): waiting run MemoryNow renders on open and holds until 5 s.
+  // Tiles view with total bars hidden (ownComputer in BlockView): waiting run MemoryNow renders on open and holds until 5 s.
   await page.evaluate(() => Promise.all([
     lab.setView("tiles"),
-    lab.setDisplay("rail", { totalScope: "off" }),
-    lab.setDisplay("list", { totalScope: "off" }),
+    lab.setDisplay("rail", { showTotalBars: false }),
+    lab.setDisplay("list", { showTotalBars: false }),
   ]));
   await settle();
   for (const id of ["rail", "list"]) {

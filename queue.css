@@ -204,7 +204,7 @@
 .hrq-cost-now { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--fg-2); text-align: end; white-space: nowrap; }
 .hrq-cost-row.over .hrq-cost-now { color: var(--warn); }
 .hrq-cost .hrq-cost-for { grid-column: 2 / -1; color: var(--fg-3); font-size: var(--text-xs); }
-/* In a run's details popup, on the rail and in the full list, each bar takes a line of its own; the Table view's box has room for the bar beside its figures. */
+/* Zen, Room map, Tiles and Timeline use a popup: its narrow details put each bar on a separate line. */
 .hrq-tip .hrq-cost-row { grid-template-columns: minmax(0, 1fr) auto; }
 .hrq-tip .hrq-cost-bar { grid-column: 1 / -1; grid-row: 2; }
 .hrq-tip .hrq-cost .hrq-cost-for { grid-column: 1 / -1; }
@@ -227,7 +227,7 @@
   .hrq-heading > span { display: none; }
 }
 
-/* Block views (room map, tiles, timeline) and hover/pinned details */
+/* Block views and hover/pinned details */
 .hrq-blocks { position: relative; display: grid; gap: 2px; font-size: var(--text-sm); color: var(--fg-2); }
 .hrq-blocks * { box-sizing: border-box; }
 .hrq-blocks [data-block-key]:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
@@ -419,32 +419,9 @@
 .hrq-blocks .lit, .hrq-tbl-wrap .lit { outline: 2px solid var(--accent); outline-offset: -1px; }
 
 /* Live resource totals, meters, sparklines, Now/ask table and customize panel */
-.hrq-tot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px 12px;
-  flex-wrap: wrap;
-  border-bottom: 1px solid var(--line-1);
-  padding: 2px 0 8px;
-  margin-bottom: 6px;
-}
-.hrq-tot-label { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; font-size: var(--text-sm); color: var(--fg-1); }
-.hrq-tot-label svg { color: var(--fg-3); flex: none; }
-.hrq-tot-label small { font-weight: 400; font-size: var(--text-xs); color: var(--fg-3); }
-.hrq-tot-pair { display: flex; align-items: baseline; gap: 6px 14px; flex-wrap: wrap; }
-.hrq-tot-pair > span { display: inline-flex; align-items: baseline; gap: 5px; }
-.hrq-tot-pair i { font-style: normal; font-size: var(--text-xs); font-weight: 500; color: var(--fg-3); }
-.hrq-tot-pair b { font: 500 var(--text-base)/1.2 var(--font-mono); color: var(--fg-1); font-variant-numeric: tabular-nums; }
-.hrq-tot-pair b.gap { color: var(--fg-3); }
-/* A layer per changing number. layersTotals says when; a dash has nothing to repaint. */
-.hrq-tot-pair.is-layered b:not(.gap) { will-change: transform; }
-.hrq-tot-pair em { font: 400 var(--text-xs)/1.2 var(--font-mono); color: var(--fg-3); font-variant-numeric: tabular-nums; }
-.is-rail .hrq-tot-pair b, .hrq-tbl-wrap .hrq-tot-pair b { font-size: var(--text-sm); }
-
 .hrq-card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
-.hrq-card-top .hrq-tot { flex: 1; margin-bottom: 0; border-bottom: 0; padding-bottom: 0; }
-.hrq-card-top:has(.hrq-tot) { border-bottom: 1px solid var(--line-1); padding-bottom: 8px; }
+.hrq-card-top .hrq-total-bars { flex: 1; min-width: 0; }
+.hrq-card-top:has(.hrq-total-bars) { border-bottom: 1px solid var(--line-1); padding-bottom: 8px; }
 
 .hrq-customize {
   display: grid;
@@ -817,13 +794,16 @@
 .hrq-fin-reach { display: grid; gap: 3px; padding: 0 8px 4px 28px; }
 .hrq-fin-reach .hrq-menu-label { padding: 0 2px; text-transform: none; letter-spacing: 0; }
 
+.hrq-zen-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; width: 100%; gap: 2px 8px; text-align: left; font: inherit; padding: 5px 3px; color: inherit; background: none; border: 0; border-radius: var(--radius-s); cursor: pointer; }
+.hrq-zen-row:hover { background: var(--bg-3); }
+
 /* Following the app's focus: runs of other projects fade to grey, and the task on screen is edged by a bar and a
    faint fill that the hover fill, the lit ring and the ended runs' fade do not share. Later than the row rules above
    of equal weight, so it takes their background and opacity. A running tile and a running Timeline segment keep their
    own accent fill, which already tints them, so on those the edge is the bar alone. */
 .hrq-other { opacity: 0.38; filter: grayscale(1); }
 .hrq-other:hover, .hrq-other.lit, .hrq-other:focus-visible { opacity: 0.75; }
-.hrq-edge { background-color: color-mix(in srgb, var(--accent) 9%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
+.hrq-edge, .hrq-zen-row.hrq-edge:hover { background-color: color-mix(in srgb, var(--accent) 9%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
 /* The Timeline's cells beside the label carry the fill only, so the bar is drawn once per lane. */
 .hrq-edge.hrq-edge-cont { box-shadow: none; }
 /* The list's rows start with a mark centred in a fixed 14px column; the padding moves the mark off the bar without
@@ -855,3 +835,22 @@
   cursor: pointer;
 }
 .hrq-focus-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+
+.hrq-total-bars { display: grid; grid-template-columns: 3em minmax(0, 1fr) auto; gap: 7px 8px; padding: 4px 0 12px; }
+.hrq-total-bars.is-layered .hrq-total-row:not(.is-gap) { will-change: transform; }
+.hrq-total-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; font-size: 12px; color: var(--fg-2); }
+.hrq-total-track { height: 6px; border-radius: 999px; overflow: hidden; background: var(--bg-3); }
+.hrq-total-track > span { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.hrq-total-track.warn > span { background: var(--warn); }
+.hrq-total-track.danger > span { background: var(--danger); }
+.hrq-total-track.gap { background: none; border: 1px dashed var(--line-2); box-sizing: border-box; }
+.hrq-total-value { font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.hrq-zen-main { display: flex; align-items: center; min-width: 0; gap: 6px; }
+.hrq-zen-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hrq-zen-age { color: var(--fg-3); white-space: nowrap; }
+.hrq-zen-use { grid-column: 1 / -1; padding-left: 16px; color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.hrq-zen-over { color: var(--warn); }
+.hrq-blocks:not(.is-rail) .hrq-zen-row { grid-template-columns: minmax(0, 1fr) auto auto; }
+.hrq-blocks:not(.is-rail) .hrq-zen-use { grid-column: 2; grid-row: 1; padding-left: 0; }
+.hrq-blocks:not(.is-rail) .hrq-zen-age { grid-column: 3; grid-row: 1; }

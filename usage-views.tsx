@@ -17,86 +17,39 @@ import {
   isDefaultSurfaceDisplay,
   qty1,
   round2,
+  smoothMeter,
   runNumbers,
 } from "./words.ts";
 
-function ComputerIcon() {
-  return (
-    <svg width="15" height="15" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M2 3h14v10H2zM9 13v3M6 16h6" />
-    </svg>
-  );
-}
-
-function RunningIcon() {
-  return (
-    <svg width="15" height="15" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M2 9h3l2-6 4 12 2-6h3" />
-    </svg>
-  );
-}
-
-export function TotalHeader({ scope, computer, runs, usageByRunId, layered }: {
+export function TotalBars({ scope, visible, computer, runs, usageByRunId, layered }: {
   scope: TotalScope;
+  visible: boolean;
   computer: ComputerResources | null;
   runs: Run[];
   usageByRunId: Record<string, RunUsage | undefined>;
   layered?: boolean;
 }) {
-  if (scope === "off") return null;
-
-  if (scope === "computer") {
-    const cpuNow = computer ? qty1(computer.cpuUsed) : "—";
-    const cpuCap = computer ? String(round2(computer.cpu)) : "—";
-    const ramNow = computer?.memoryUsedBytes != null ? qty1(gbValue(computer.memoryUsedBytes)) : "—";
-    const ramCap = computer ? `${round2(gbValue(computer.memoryBytes))} GB` : "—";
-    return (
-      <div className="hrq-tot" role="region" aria-label="This computer resource total">
-        <span className="hrq-tot-label">
-          <ComputerIcon />
-          <span>This computer</span>
-          <small>· all apps</small>
-        </span>
-        <span className={`hrq-tot-pair${layered ? " is-layered" : ""}`}>
-          <span>
-            <i>CPU</i>
-            <b className={cpuNow === "—" ? "gap" : undefined}>{cpuNow}</b>
-            <em>/ {cpuCap}</em>
-          </span>
-          <span>
-            <i>RAM</i>
-            <b className={ramNow === "—" ? "gap" : undefined}>{ramNow}</b>
-            <em>/ {ramCap}</em>
-          </span>
-        </span>
-      </div>
-    );
-  }
-
-  const totals = computeRunningTotals(runs, usageByRunId);
-  const cpuNow = qty1(totals.cpuUsed);
-  const ramNow = totals.memoryUsedBytes != null ? qty1(gbValue(totals.memoryUsedBytes)) : "—";
-  return (
-    <div className="hrq-tot" role="region" aria-label="Running tasks resource total">
-      <span className="hrq-tot-label">
-        <RunningIcon />
-        <span>Running only</span>
-        <small>· now / asked</small>
-      </span>
-      <span className="hrq-tot-pair">
-        <span>
-          <i>CPU</i>
-          <b className={totals.cpuUsed === null ? "gap" : undefined}>{cpuNow}</b>
-          <em>/ {round2(totals.cpuAsked)}</em>
-        </span>
-        <span>
-          <i>RAM</i>
-          <b className={totals.memoryUsedBytes === null ? "gap" : undefined}>{ramNow}</b>
-          <em>/ {round2(gbValue(totals.memoryAskedBytes))} GB</em>
-        </span>
-      </span>
-    </div>
-  );
+  if (!visible) return null;
+  const totals = scope === "running" ? computeRunningTotals(runs, usageByRunId) : null;
+  const rows = [
+    { label: "CPU", used: totals ? totals.cpuUsed : computer?.cpuUsed, total: totals ? totals.cpuAsked : computer?.cpu, unit: "" },
+    { label: "RAM", used: totals ? totals.memoryUsedBytes : computer?.memoryUsedBytes, total: totals ? totals.memoryAskedBytes : computer?.memoryBytes, unit: " GB" },
+  ];
+  return <div className={`hrq-total-bars${layered ? " is-layered" : ""}`} role="region" aria-label={scope === "computer" ? "This computer resource total" : "Running tasks resource total"}>
+    {rows.map(({ label, used, total, unit }) => {
+      const meter = smoothMeter(used, total);
+      const display = (value: number | null | undefined) => qty1(value == null ? value : unit ? value / 2 ** 30 : value);
+      const validTotal = total != null && Number.isFinite(total) && total > 0;
+      const text = validTotal ? `${display(used)} / ${display(total)}${unit}` : "—";
+      return <div className={`hrq-total-row${meter.percent === null ? " is-gap" : ""}`} key={label}>
+        <span>{label}</span>
+        <div className={`hrq-total-track ${meter.tone}`} role="meter" aria-label={`${label} total`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={meter.percent ?? undefined} aria-valuetext={meter.percent === null ? (validTotal ? `Unavailable of ${display(total)}${unit}` : "Unavailable") : `${display(used)} of ${display(total)}${unit}`}>
+          {meter.percent !== null && <span style={{ width: `${meter.percent}%` }} />}
+        </div>
+        <span className="hrq-total-value">{text}</span>
+      </div>;
+    })}
+  </div>;
 }
 
 function RunMath({ mode, value, asked, now, ask, points, metric, nowAt, paceMs }: {
@@ -241,20 +194,13 @@ export function SurfaceDisplayEditor({ surface, setting, saving, onChange }: {
       </div>
 
       <div className="hrq-disp-sec">
-        <div className="hrq-menu-label">Total</div>
-        <div className="hrq-seg-pills" role="group" aria-label={`${label} total scope`}>
-          {TOTAL_SCOPE_OPTIONS.map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              aria-pressed={setting.totalScope === opt.id}
-              disabled={saving}
-              onClick={() => onChange({ totalScope: opt.id })}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
+        <label className="hrq-toggle-row">
+          <input type="checkbox" checked={setting.showTotalBars} disabled={saving} onChange={() => onChange({ showTotalBars: !setting.showTotalBars })} />
+          <span><strong>CPU and RAM bars</strong><small>Show resource totals</small></span>
+        </label>
+        {setting.showTotalBars && <div className="hrq-seg-pills" role="group" aria-label={`${label} total scope`}>
+          {TOTAL_SCOPE_OPTIONS.map((opt) => <button key={opt.id} type="button" aria-pressed={setting.totalScope === opt.id} disabled={saving} onClick={() => onChange({ totalScope: opt.id })}>{opt.label}</button>)}
+        </div>}
       </div>
 
       <div className="hrq-disp-sec">

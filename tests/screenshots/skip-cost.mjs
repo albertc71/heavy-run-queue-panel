@@ -34,6 +34,7 @@ try {
     await page.clock.setFixedTime(new Date("2025-01-01T17:15:00Z"));
     await page.setContent('<main id="root"></main>');
     await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  await page.evaluate(() => window.queueStore.set("view", { view: "room", where: "both" }));
     await page.locator("#rail").getByRole("button", { name: "Show details" }).click();
     // Use a fast pace so rapid resource changes below settle without waiting 5 s each.
     await page.evaluate(() => window.queueStore.set("pace", { seconds: 0.02 }));

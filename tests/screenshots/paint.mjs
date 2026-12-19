@@ -15,7 +15,7 @@ import { chromium } from "playwright";
 // keeping the page layer unrepainted on every default reading.
 // A surface put away and brought back holds its layers from its first frame, so none has to be added by painting again.
 // Chosen: today's spacing stays, so a number that gains or loses a digit may also repaint the text it moves.
-// Chosen: a surface scrolled away keeps the hint, so Chromium can keep its nearby layers; it may drop distant ones.
+// Nearby off-screen surfaces keep their hints; distant ones release them.
 // Drives the real rail and full list, and reads from Chromium which layers exist and which of them it repaints.
 const bundle = await build({
   absWorkingDir: import.meta.dirname,
@@ -166,6 +166,8 @@ try {
   await cdp.send("DOM.enable");
   await cdp.send("LayerTree.enable");
 
+  await page.evaluate(() => lab.view("room"));
+
   // Long enough for a saved change to be read and drawn, and for the visibility observer to answer a moved surface.
   const settle = () => page.evaluate(async () => {
     for (let i = 0; i < 6; i++) await new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
@@ -183,7 +185,7 @@ try {
           if (!panel) return "page";
           // The processors and memory bars draw the same blocks, so a bar's label tells them apart (ignoring conditional " · cap").
           const bar = element.closest(".hrq-lane")?.querySelector(".hrq-lane-l")?.textContent?.split(" · ")[0];
-          return panel.id + " " + (element.matches(".hrq-tot-pair b") ? element.previousElementSibling.textContent
+          return panel.id + " " + (element.matches(".hrq-total-row") ? element.firstElementChild.textContent
             : (bar ? bar + " " : "") + element.localName + "." + [...element.classList].join("."));
         }` });
       return result.value;
@@ -194,7 +196,7 @@ try {
   /** Every layer the panels hold, painted or idle. */
   const panelLayers = async (tree = layers) => (await Promise.all(tree.map(layerName))).filter((name) => name !== "page").sort();
 
-  const shown = () => page.evaluate(() => [...document.querySelectorAll(".hrq-tot-pair b")].map((b) => b.textContent));
+  const shown = () => page.evaluate(() => [...document.querySelectorAll(".hrq-total-value")].map((b) => b.textContent));
   // 5.4 and 7.8 of 12 processors in use leave 6.6 and 4.2 free, so each number changes and keeps its width.
   const readings = [{ idle: 0.55, used: 10.2 * 2 ** 30 }, { idle: 0.35, used: 11.4 * 2 ** 30 }];
   let sent = 0;
@@ -356,12 +358,11 @@ try {
     console.log(`${waits} waiting: no layers.`);
   }
 
-  // Bounded check: a number has its own layer exactly when its surface draws Room map, shows the computer total and
-  // the waiting list, that list has 50 or more runs, the page is shown and the rail is unfolded. Scrolled far off screen
-  // it is the browser that makes no layer. Every view, total choice and waiting choice at 0, 49, 50 and 51 waits, on both surfaces, each
+  // Bounded check: a total bar has its own layer exactly when its surface shows the computer total and
+  // the waiting list, that list has 50 or more runs, the page is shown and the rail is unfolded. Far off screen the surface drops its layer hints; nearby surfaces keep them. Every view, total choice and waiting choice at 0, 49, 50 and 51 waits, on both surfaces, each
   // seen, far off screen, on a hidden page and, for the rail, folded. Each state reads the layers Chromium holds.
-  const views = ["room", "tiles", "timeline", "table"];
-  const scopes = ["computer", "running", "off"];
+  const views = ["zen", "room", "tiles", "timeline", "table"];
+  const scopes = ["computer", "running", "hidden"];
   const lengths = [{ waits: 0, long: false }, { waits: 49, long: false }, { waits: 50, long: true }, { waits: 51, long: true }];
   const places = {
     seen: { rail: true, list: true, apply: async () => {} },
@@ -385,15 +386,15 @@ try {
         // The two surfaces take opposite waiting choices too, so neither can borrow the other's.
         for (const [railWaiting, listWaiting] of [[true, true], [false, false], [true, false], [false, true]]) {
           await page.evaluate(({ totalScope, railWaiting, listWaiting }) => Promise.all([
-            lab.display("rail", { totalScope, showWaiting: railWaiting }),
-            lab.display("list", { totalScope, showWaiting: listWaiting }),
+            lab.display("rail", { totalScope: totalScope === "hidden" ? "computer" : totalScope, showTotalBars: totalScope !== "hidden", showWaiting: railWaiting }),
+            lab.display("list", { totalScope: totalScope === "hidden" ? "computer" : totalScope, showTotalBars: totalScope !== "hidden", showWaiting: listWaiting }),
           ]), { totalScope, railWaiting, listWaiting });
           for (const [place, visible] of Object.entries(places)) {
             await restore();
             await visible.apply();
             const state = `${waits} waiting, ${view}, ${totalScope} total, waiting ${railWaiting}/${listWaiting}, ${place}`;
             const layered = (id, showWaiting) => view === "room" && showWaiting && long && visible[id];
-            const totals = (id, showWaiting) => layered(id, showWaiting) && totalScope === "computer" ? [`${id} CPU`, `${id} RAM`] : [];
+            const totals = (id, showWaiting) => showWaiting && long && visible[id] && totalScope === "computer" ? [`${id} CPU`, `${id} RAM`] : [];
             // The bars follow the computer reading whatever the total shows, so they are layered on every long Room map.
             const bars = (id, showWaiting) => layered(id, showWaiting) ? room(id) : [];
             const expected = [...totals("list", listWaiting), ...totals("rail", railWaiting),
@@ -403,8 +404,8 @@ try {
               // Running-only totals must be numbers here, or their having no layer would prove nothing.
               for (const id of ["rail", "list"].filter((surface) => visible[surface])) {
                 await page.waitForFunction((surface) => {
-                  const numbers = [...document.querySelectorAll(`#${surface} .hrq-tot-pair b`)];
-                  return numbers.length === 2 && numbers.every((b) => b.textContent !== "—");
+                  const numbers = [...document.querySelectorAll(`#${surface} .hrq-total-value`)];
+                  return numbers.length === 2 && numbers.every((b) => !b.textContent.startsWith("—"));
                 }, id);
               }
               await expectLayers(expected, `${state}, numeric`);
@@ -417,7 +418,7 @@ try {
   }
   console.log(`${cases} view, total, waiting, length and visibility states on both surfaces held the expected layers.`);
 
-  // Scrolled out of view but near, a surface keeps its layers; only far away, as above, does Chromium drop them.
+  // A nearby off-screen surface keeps its layers; a distant surface releases them.
   await restore();
   await page.evaluate(() => Promise.all([lab.view("room"), lab.display("rail", {}), lab.display("list", {})]));
   await page.evaluate(() => lab.waits(50));

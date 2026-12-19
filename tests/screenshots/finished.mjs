@@ -30,6 +30,7 @@ async function open(mode, at = "2025-01-01T17:15:00Z") {
   await page.setContent('<main id="root"></main>');
   await page.evaluate((mode) => { window.finishedRuns = mode; }, mode);
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  await page.evaluate(() => window.queueStore.set("view", { view: "room", where: "both" }));
   return page;
 }
 async function keep(page, frame, name) {
@@ -37,7 +38,11 @@ async function keep(page, frame, name) {
   await page.mouse.move(0, 0);
   pictures.set(`${name}.png`, await frame.screenshot({ animations: "disabled" }));
 }
-const setView = (page, view) => page.evaluate((view) => window.queueStore.set("view", { view, where: "both" }), view);
+const setView = async (page, view) => {
+  await page.evaluate((view) => window.queueStore.set("view", { view, where: "both" }), view);
+  const marker = { zen: ".hrq-zen-row", room: ".hrq-lane", tiles: ".hrq-tile.run", timeline: ".hrq-tl-couple", table: ".hrq-tbl-wrap" }[view];
+  for (const surface of ["rail", "list"]) await page.locator(`#${surface} ${marker}`).first().waitFor();
+};
 const saved = (page, surface) => page.evaluate((surface) => window.queueStore.get(`display.${surface}`), surface);
 
 try {
@@ -64,7 +69,7 @@ try {
   await page.keyboard.press("Escape");
 
   // Every view of the rail: heading, sentence, the newest three, the link, and the section after Waiting.
-  for (const view of ["room", "tiles", "timeline", "table"]) {
+  for (const view of ["zen", "room", "tiles", "timeline", "table"]) {
     await setView(page, view);
     const section = rail.locator(".hrq-fin");
     await section.waitFor();
@@ -73,7 +78,7 @@ try {
     const rows = section.locator(".hrq-fin-row");
     assert.equal(await rows.count(), 3, view);
     assert.deepEqual(
-      (await rows.allInnerTexts()).map((row) => row.split("\n").filter(Boolean)),
+      await rows.evaluateAll((elements) => elements.map((row) => [row.querySelector(".hrq-key").textContent, row.querySelector(".hrq-fin-time").textContent, row.querySelector(".hrq-fin-num").textContent])),
       [["WEB-3", "3m", "0.9 / 4.0"], ["APP-7", "11m", "5.1 / 6.0"], ["OPS-4", "1m", "0.3 / 3.0"]], view,
     );
     assert.deepEqual(await section.locator(".hrq-more").allInnerTexts(), ["Show all 23 finished runs"], view);
@@ -119,7 +124,7 @@ try {
   assert.equal((await saved(page, "list")).showFinished, true);
   await list.getByRole("button", { name: "Done customizing" }).click();
 
-  for (const view of ["room", "tiles", "timeline", "table"]) {
+  for (const view of ["zen", "room", "tiles", "timeline", "table"]) {
     await setView(page, view);
     const section = list.locator(".hrq-fin");
     await section.waitFor();
@@ -128,7 +133,7 @@ try {
     const rows = section.locator(".hrq-fin-row");
     assert.equal(await rows.count(), 23, view);
     assert.deepEqual(
-      (await rows.first().innerText()).split("\n").filter(Boolean),
+      await rows.first().evaluate((row) => [row.querySelector(".hrq-key").textContent, row.querySelector(".hrq-title").textContent, ...[...row.querySelectorAll(".hrq-fin-time")].map((cell) => cell.textContent), row.querySelector(".hrq-fin-num").textContent]),
       ["WEB-3", "Checkout", "3m", "now", "0.9 / 4.0"], view,
     );
     assert.equal(await section.locator(".hrq-more").count(), 0, `${view}: the full list has no link to itself`);
@@ -138,7 +143,7 @@ try {
 
   // Pinned details of a run come before the Finished section in the page, so Tab reaches them first.
   for (const [frame, name] of [[list, "list"], [rail, "rail"]]) {
-    for (const view of ["room", "tiles", "timeline", "table"]) {
+    for (const view of ["zen", "room", "tiles", "timeline", "table"]) {
       await setView(page, view);
       const target = frame.locator('[data-block-key^="run:"]:visible').first();
       await target.waitFor();

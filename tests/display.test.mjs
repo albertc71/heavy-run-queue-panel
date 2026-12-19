@@ -24,6 +24,7 @@ function allSurfaceConfigs() {
   const windows = FINISHED_WINDOW_OPTIONS.map((option) => option.id);
   for (const runDisplay of RUN_DISPLAY_OPTIONS.map((o) => o.id)) {
     for (const totalScope of TOTAL_SCOPE_OPTIONS.map((o) => o.id)) {
+      for (const showTotalBars of [true, false]) {
       for (const showNowAsk of [true, false]) {
         for (const showWaiting of [true, false]) {
           for (const showEnded of [true, false]) {
@@ -34,12 +35,13 @@ function allSurfaceConfigs() {
                   const finishedWindow = windows[configs.length % windows.length];
                   // The reserved-room switch is taken the same way, one value each, so every other option meets both values.
                   const showReserved = configs.length % 3 === 0;
-                  configs.push({ runDisplay, totalScope, showNowAsk, showWaiting, showEnded, showFinished, finishedWindow, showNames, showGuide, showReserved });
+                  configs.push({ runDisplay, totalScope, showTotalBars, showNowAsk, showWaiting, showEnded, showFinished, finishedWindow, showNames, showGuide, showReserved });
                 }
               }
             }
           }
         }
+      }
       }
     }
   }
@@ -77,6 +79,7 @@ test("defaults use meters, whole-computer total, and every visibility toggle on 
   assert.deepEqual(DEFAULT_SURFACE_DISPLAY, {
     runDisplay: "meters",
     totalScope: "computer",
+    showTotalBars: true,
     showNowAsk: true,
     showWaiting: true,
     showEnded: true,
@@ -88,6 +91,7 @@ test("defaults use meters, whole-computer total, and every visibility toggle on 
   });
   assert.deepEqual(await loadDisplaySettings(lateStore()), { rail: DEFAULT_SURFACE_DISPLAY, list: DEFAULT_SURFACE_DISPLAY });
   assert.equal(isDefaultSurfaceDisplay(DEFAULT_SURFACE_DISPLAY), true);
+  assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, showTotalBars: false }), false);
   assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, showNowAsk: false }), false);
   assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, showFinished: true }), false);
   assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, finishedWindow: "6h" }), false);
@@ -95,13 +99,13 @@ test("defaults use meters, whole-computer total, and every visibility toggle on 
   assert.deepEqual(FINISHED_WINDOW_OPTIONS.map((option) => option.label), ["1 h", "6 h", "12 h", "24 h", "All kept"]);
 });
 
-// Bounded check over every pair of the 576 configurations on the rail and the full list (331,776 pairs), each saved
+// Bounded check over every pair of the 768 configurations on the rail and the full list (589,824 pairs), each saved
 // through the write path both menus use, from two frames whose writes interleave on a store that answers late. Each
 // configuration carries one of the five reach windows, so all 25 window pairs occur across the pairs, but any one
 // configuration is checked with its own window only.
 test("bounded check: saving one surface never changes the other, whatever both hold", async () => {
   const all = allSurfaceConfigs();
-  assert.equal(all.length, 576);
+  assert.equal(all.length, 768);
   // The rail's menu and the full list's Customize run in frames of their own, each with its own copy of words.ts.
   const otherFrame = await import("../words.ts?frame=other");
   let checked = 0;
@@ -116,7 +120,7 @@ test("bounded check: saving one surface never changes the other, whatever both h
       checked++;
     }
   }
-  assert.equal(checked, 331_776);
+  assert.equal(checked, 589_824);
 });
 
 test("quick presses on one surface all land, even before the first save's notification redraws the menu", async () => {
@@ -125,12 +129,12 @@ test("quick presses on one surface all land, even before the first save's notifi
   await Promise.all([
     saveSurfaceDisplay(store, "list", { runDisplay: "trends" }),
     saveSurfaceDisplay(store, "list", { showNowAsk: false }),
-    saveSurfaceDisplay(store, "list", { totalScope: "off" }),
+    saveSurfaceDisplay(store, "list", { showTotalBars: false }),
     saveSurfaceDisplay(store, "rail", { showNames: false }),
   ]);
   assert.deepEqual(await loadDisplaySettings(store), {
     rail: { ...DEFAULT_SURFACE_DISPLAY, showNames: false },
-    list: { ...DEFAULT_SURFACE_DISPLAY, runDisplay: "trends", showNowAsk: false, totalScope: "off" },
+    list: { ...DEFAULT_SURFACE_DISPLAY, runDisplay: "trends", showNowAsk: false, showTotalBars: false },
   });
 
   // Apply to both copies what the chosen surface has stored, including a press still on its way.
@@ -172,6 +176,7 @@ test("invalid or partial display settings fall back per field to defaults", asyn
     parseSurfaceDisplay({
       runDisplay: "sparklines",
       totalScope: "running",
+      showTotalBars: true,
       showNowAsk: false,
       showWaiting: "yes",
       showEnded: 0,
@@ -184,6 +189,7 @@ test("invalid or partial display settings fall back per field to defaults", asyn
     {
       runDisplay: "meters",
       totalScope: "running",
+      showTotalBars: true,
       showNowAsk: false,
       showWaiting: true,
       showEnded: true,
@@ -199,4 +205,10 @@ test("invalid or partial display settings fall back per field to defaults", asyn
   for (const id of ["1h", "6h", "12h", "24h", "all"]) assert.equal(parseSurfaceDisplay({ finishedWindow: id }).finishedWindow, id);
   // A saved value that is not one of the five choices reads as 1 h, including ones another version might write.
   for (const odd of ["3d", "", 6, null, ["6h"]]) assert.equal(parseSurfaceDisplay({ finishedWindow: odd }).finishedWindow, "1h");
+});
+
+test("approved legacy off setting remains hidden and preserves explicit scope choices", () => {
+  assert.equal(parseSurfaceDisplay({ totalScope: "off" }).showTotalBars, false);
+  assert.equal(parseSurfaceDisplay({ totalScope: "off" }).totalScope, "computer");
+  assert.deepEqual(parseSurfaceDisplay({ totalScope: "running", showTotalBars: false }), { ...DEFAULT_SURFACE_DISPLAY, totalScope: "running", showTotalBars: false });
 });

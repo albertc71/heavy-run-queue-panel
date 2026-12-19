@@ -1,6 +1,6 @@
 import type { PanelProps } from "@infinitary/contracts";
 import { Empty, MicroLabel, StatusDot, useMinute, useRestLabel } from "@infinitary/ui";
-import { type ReactNode, type RefObject, useEffect, useMemo, useRef } from "react";
+import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { BlockView, FinishedTip, RunDetails, mapRunKeys, runAriaLabel, useRunPopover } from "./blocks.tsx";
 import { type Target, taskRequests } from "./cards/requests.ts";
 import { type FinishedView } from "./finished.ts";
@@ -13,7 +13,7 @@ import { useHeaderMenus } from "./menu-popover.tsx";
 import { PaceMenu } from "./pace.tsx";
 import { PriorityMark } from "./priority-mark.tsx";
 import styles from "./queue.css";
-import { RunPair, TotalHeader, numberColumns } from "./usage-views.tsx";
+import { RunPair, TotalBars, numberColumns } from "./usage-views.tsx";
 import {
   type ComputerResources,
   type ResourceSync,
@@ -104,7 +104,7 @@ function TaskRow({ group, task, tone, now, showName, open, mark }: {
   );
 }
 
-function RailTable({ runs, tasks, asks, now, readAt, computer: headerComputer, computerActive, resourceSync, display, liveUsage, supported, host, menuOpen, rootRef, finished, openLine, focus, focusBox, paceMs }: {
+function RailTable({ runs, tasks, asks, now, readAt, computer: headerComputer, computerActive, resourceSync, display, liveUsage, supported, host, menuOpen, rootRef, finished, openLine, focus, focusBox, paceMs, layeredTotals }: {
   runs: Run[];
   tasks: Map<string, TaskInfo>;
   asks: Map<string, Target>;
@@ -124,6 +124,7 @@ function RailTable({ runs, tasks, asks, now, readAt, computer: headerComputer, c
   focus: Focus;
   focusBox: ReactNode;
   paceMs: number;
+  layeredTotals: boolean;
 }) {
   const { reads, point } = host;
   const finishedByKey = useMemo(() => new Map(shownFinished(finished, false).map((run) => [finishedKey(run), run])), [finished]);
@@ -229,11 +230,13 @@ function RailTable({ runs, tasks, asks, now, readAt, computer: headerComputer, c
   const waitingTasks = queue.length;
   return (
     <div ref={areaRef} className="hrq-tbl-wrap" style={columns}>
-      <TotalHeader
+      <TotalBars
         scope={display.totalScope}
+        visible={display.showTotalBars}
         computer={computer}
         runs={live}
         usageByRunId={usageByRun}
+        layered={layeredTotals && display.totalScope === "computer"}
       />
       {focusBox}
       <MicroLabel count={live.length}>Running</MicroLabel>
@@ -303,8 +306,10 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
   const line = useLine({ store, invoke });
   const { runs, live, waiting } = useRunSections(line);
   const now = useMinute();
-  const viewSetting = useViewSetting(store);
-  const displaySettings = useDisplaySettings(store);
+  const [viewReady, setViewReady] = useState(false);
+  const [displayReady, setDisplayReady] = useState(false);
+  const viewSetting = useViewSetting(store, setViewReady);
+  const displaySettings = useDisplaySettings(store, setDisplayReady);
   const display = displaySettings.rail;
   const finishedList = useFinishedList(store, display.showFinished);
   const finished = useFinishedView(finishedList, display.finishedWindow, now);
@@ -325,7 +330,7 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
   const root = useRef<HTMLDivElement>(null);
   const surface = useSurfaceVisible(root);
   const seen = surface.seen && !rail?.collapsed;
-  const computerActive = !unreadable && runs.length > 0 && (mode === "room" || display.totalScope === "computer");
+  const computerActive = !unreadable && runs.length > 0 && (mode === "room" || (display.showTotalBars && display.totalScope === "computer"));
   // Readings are asked for while the rail can be seen and shows a live run. The server measures every run still
   // holding its place, so ended runs get readings while a live one is shown beside them, and none without one.
   const { paceMs, liveUsage, computer, resourceSync } = useSurfaceReadings({
@@ -343,7 +348,7 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
   const loaded = line !== null;
   // Depend on whether a reading has loaded, not on the reading. A new object arrives on every saved reading, at least once a minute, and would restart the hide timer.
   useEffect(() => {
-    if (!rail || !line) return;
+    if (!rail || !line || !viewReady || !displayReady) return;
     if (visible) {
       shown.current = true;
       rail.show(true);
@@ -353,10 +358,10 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
     if (!shown.current) return hide();
     const timer = setTimeout(hide, LINGER);
     return () => clearTimeout(timer);
-  }, [rail, loaded, visible]);
+  }, [rail, loaded, visible, viewReady, displayReady]);
 
   const openLine = () => void cards.emit({ id: CARD_ID, view: "line", title: CARD_TITLE, width: "wide" });
-  const layeredTotals = layersTotals(mode, display, waiting.length, surface.pageShown && !rail?.collapsed);
+  const layeredTotals = layersTotals(mode, display, waiting.length, surface.pageShown && surface.near && !rail?.collapsed);
   const stale = line && !unreadable ? staleLabel(line.at, now) : undefined;
   const menus = useHeaderMenus(asks, root);
 
@@ -411,6 +416,7 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
             focus={focus}
             focusBox={focusBox}
             paceMs={paceMs}
+            layeredTotals={layeredTotals}
           />
           {stale && <div className="hrq-note">{stale}</div>}
         </>

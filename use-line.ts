@@ -373,15 +373,15 @@ export function useComputerResources(
   return active ? resources : null;
 }
 
-export function useViewSetting(store: PanelStore): ViewSetting {
+export function useViewSetting(store: PanelStore, onReady?: (ready: boolean) => void): ViewSetting {
   const [setting, setSetting] = useState<ViewSetting>({ view: DEFAULT_VIEW, where: DEFAULT_WHERE });
   useEffect(() => {
     let live = true;
     const load = () => {
       void store.get(VIEW_KEY).then((value) => {
-        if (live) setSetting(parseViewSetting(value));
+        if (live) { setSetting(parseViewSetting(value)); onReady?.(true); }
       }).catch(() => {
-        if (live) setSetting({ view: DEFAULT_VIEW, where: DEFAULT_WHERE });
+        if (live) { setSetting({ view: DEFAULT_VIEW, where: DEFAULT_WHERE }); onReady?.(true); }
       });
     };
     load();
@@ -394,7 +394,7 @@ export function useViewSetting(store: PanelStore): ViewSetting {
   return setting;
 }
 
-export function useDisplaySettings(store: PanelStore): DisplaySettings {
+export function useDisplaySettings(store: PanelStore, onReady?: (ready: boolean) => void): DisplaySettings {
   const [settings, setSettings] = useState<DisplaySettings>(DEFAULT_DISPLAY_SETTINGS);
   useEffect(() => {
     let live = true;
@@ -403,9 +403,9 @@ export function useDisplaySettings(store: PanelStore): DisplaySettings {
     const load = () => {
       const mine = ++latest;
       void loadDisplaySettings(store).then((value) => {
-        if (live && mine === latest) setSettings(value);
+        if (live && mine === latest) { setSettings(value); onReady?.(true); }
       }).catch(() => {
-        if (live && mine === latest) setSettings(DEFAULT_DISPLAY_SETTINGS);
+        if (live && mine === latest) { setSettings(DEFAULT_DISPLAY_SETTINGS); onReady?.(true); }
       });
     };
     load();
@@ -423,10 +423,11 @@ export function useDisplaySettings(store: PanelStore): DisplaySettings {
  * the viewport. A folded rail, a hidden window or a card scrolled away is not seen. Only the page is known before the
  * surface's first paint: where the root lies arrives after it.
  */
-export function useSurfaceVisible(root: RefObject<HTMLElement | null>): { pageShown: boolean; seen: boolean } {
+export function useSurfaceVisible(root: RefObject<HTMLElement | null>): { pageShown: boolean; seen: boolean; near: boolean } {
   const [pageVisible, setPageVisible] = useState(() => document.visibilityState !== "hidden");
   // Where the frame can say whether the root is on screen, nothing counts as seen until it does.
   const [inView, setInView] = useState(() => typeof IntersectionObserver === "undefined");
+  const [near, setNear] = useState(true);
   useEffect(() => {
     const onChange = () => setPageVisible(document.visibilityState !== "hidden");
     document.addEventListener("visibilitychange", onChange);
@@ -448,7 +449,17 @@ export function useSurfaceVisible(root: RefObject<HTMLElement | null>): { pageSh
     observer.observe(element);
     return () => observer.disconnect();
   }, [root]);
-  return { pageShown: pageVisible, seen: pageVisible && inView };
+  useEffect(() => {
+    const element = root.current;
+    if (!element || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver((entries) => {
+      const entry = entries[entries.length - 1];
+      if (entry && entry.boundingClientRect.width > 0 && entry.boundingClientRect.height > 0) setNear(entry.isIntersecting);
+    }, { rootMargin: "2000px" });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [root]);
+  return { pageShown: pageVisible, seen: pageVisible && inView, near };
 }
 
 /**

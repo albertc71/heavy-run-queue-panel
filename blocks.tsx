@@ -9,7 +9,7 @@ import { FinishedSection, finishedKey, shownFinished } from "./finished-view.tsx
 import { DEFAULT_PACE_MS, type Ended, type LiveUsage, type Run, type RunUsage, type UsagePoint, openSince, sections, skippedWait, totalDemand } from "./line.ts";
 import { PriorityMark } from "./priority-mark.tsx";
 import { SkipMark } from "./skip-mark.tsx";
-import { RunPair, TotalHeader, numberColumns, pairColumns } from "./usage-views.tsx";
+import { RunPair, TotalBars, numberColumns, pairColumns } from "./usage-views.tsx";
 import { type ComputerResources, type ResourceSync, type TaskInfo, priorityOf, useComputerResources } from "./use-line.ts";
 import {
   CLOSED_TASK,
@@ -37,6 +37,7 @@ import {
   processorOverflowKey,
   processorRoom,
   processorsLabel,
+  qty1,
   qtyDetail,
   roomHeading,
   round2,
@@ -50,7 +51,7 @@ import {
   wholePercent,
 } from "./words.ts";
 
-export type BlockMode = "room" | "tiles" | "timeline";
+export type BlockMode = "zen" | "room" | "tiles" | "timeline";
 type Host = Pick<PanelProps, "invoke" | "reads" | "point">;
 type RestKind = "cpu" | "memoryBytes";
 type Sample = { usage?: RunUsage; points?: UsagePoint[]; at: number };
@@ -218,7 +219,7 @@ export function RunDetails({ run, task, now, computer, computerActive = false, r
   computerActive?: boolean;
   resourceSync?: ResourceSync;
   /**
-   * Only the block views (Room map, Tiles, Timeline) open details of a waiting run, so the tables pass none. Null when a
+   * Only the block views (Zen, Room map, Tiles, Timeline) open details of a waiting run, so the tables pass none. Null when a
    * reading it needs is missing; the bar is then left out instead of guessed.
    */
   room?: MemoryRoom | null;
@@ -814,7 +815,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   });
 
   // The surface already reads capacity for Room map or the computer total, even before a reading arrives.
-  const hasParentComputer = computerActive ?? (mode === "room" || display.totalScope === "computer");
+  const hasParentComputer = computerActive ?? (mode === "room" || (display.showTotalBars && display.totalScope === "computer"));
   const ownComputer = useComputerResources(reads, !hasParentComputer && activeKey !== null, paceMs, resourceSync);
   const computer = hasParentComputer ? (parentComputer ?? null) : ownComputer;
 
@@ -1061,7 +1062,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
 
   const roomLanes = useMemo(() => {
     if (mode !== "room" || !running.length) return null;
-    const showCap = display.totalScope !== "computer";
+    const showCap = !display.showTotalBars || display.totalScope !== "computer";
     const anyHasCap = showCap && Boolean(cpuRoom || room);
     const lane = (
       label: string,
@@ -1239,7 +1240,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       {lane("memory", memRunning, "memoryBytes", hasMemRest, memoryDrawn)}
     </>;
   }, [mode, running, cpu, memory, cpuRunning, memRunning, cpuRoom, cpuTrim, room, layeredTotals, hasCpuRest, hasMemRest, keysByRun, tasks, now, liveUsage,
-    supported, activeKey, display.showGuide, display.totalScope, blockHandlers, focus]);
+    supported, activeKey, display.showGuide, display.showTotalBars, display.totalScope, blockHandlers, focus]);
 
   // Says on the panel why free counts part of the asks, why held memory is not free for new runs, what is reserved,
   // and what edge ticks mark when a bar scales past capacity. Drawn after the lanes, so a new reading changes its text,
@@ -1654,6 +1655,27 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     );
   };
 
+  const zenRow = (run: Run) => {
+    const key = keysByRun.get(run)!;
+    const task = tasks.get(run.taskId);
+    const usage = usageFor(run);
+    const cpuOver = usage?.cpu != null && usage.cpu > run.demand.cpu;
+    const memoryOver = usage?.memoryBytes != null && usage.memoryBytes > run.demand.memoryBytes;
+    return <button key={key} type="button" className={["hrq-zen-row", run.state === "running" && "is-running", focusClass(focus, run.taskId), activeKey === key && "lit", run.exitedAt !== undefined && "hrq-ended"].filter(Boolean).join(" ")} aria-label={runAriaLabel(run, task, now, usage, supported)} {...blockHandlers(key)}>
+      <span className="hrq-zen-main"><StatusDot tone={runTone(run)} label={runStatusWord(run)} /><span className="hrq-key">{task?.key || CLOSED_TASK}</span>{task && <PriorityMark task={task} focusable={false} quiet />}{display.showNames && <span className="hrq-zen-title">{task ? shortName(task) : CLOSED_TASK}</span>}{skippedWait(run) && <SkipMark />}</span>
+      <span className="hrq-zen-age">{run.exitedAt !== undefined ? ENDED : age(now - openSince(run))}</span>
+      <span className="hrq-zen-use">{run.state === "running" && supported ? <><span className={cpuOver ? "hrq-zen-over" : ""}>{qty1(usage?.cpu)} CPU</span> · <span className={memoryOver ? "hrq-zen-over" : ""}>{qty1(usage?.memoryBytes == null ? null : usage.memoryBytes / 2 ** 30)} GB</span></> : <>asks {ask1(run.demand.cpu)} CPU · {ask1(run.demand.memoryBytes / 2 ** 30)} GB</>}</span>
+    </button>;
+  };
+  const renderZen = () => <>
+    {focusBox}
+    <SectionHeading name="Running" count={live.length} />
+    {running.length ? running.map(zenRow) : <Empty>{NOTHING_RUNNING}</Empty>}
+    {display.showWaiting ? <><SectionHeading name="Waiting" count={waiting.length} />{waiting.length ? waiting.map(zenRow) : <Empty>{NOTHING_WAITING}</Empty>}</> : !running.length && waiting.length > 0 ? <Empty>Waiting runs hidden ({waiting.length})</Empty> : null}
+    {pinnedTips}
+    {finishedSection}
+  </>;
+
   const activeRest: RestKind | null = activeKey === "rest:cpu" ? "cpu" : activeKey === "rest:memoryBytes" ? "memoryBytes" : null;
   const activeRoom: RoomKind | null = activeKey === "rest:memoryOther" ? "memoryOther" : activeKey === "rest:memoryFree" ? "memoryFree"
     : activeKey === "rest:cpuOther" ? "cpuOther" : activeKey === "rest:cpuFree" ? "cpuFree"
@@ -1700,14 +1722,16 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   return (
     <div ref={areaRef} className={`hrq-blocks${rail ? " is-rail" : ""}`}>
       {rail && (
-        <TotalHeader
+        <TotalBars
           scope={display.totalScope}
+          visible={display.showTotalBars}
           computer={computer}
           runs={live}
           usageByRunId={usageByRun}
-          layered={layeredTotals}
+          layered={layeredTotals && display.totalScope === "computer"}
         />
       )}
+      {mode === "zen" && renderZen()}
       {mode === "room" && renderRoom()}
       {mode === "tiles" && renderTiles()}
       {mode === "timeline" && renderTimeline()}

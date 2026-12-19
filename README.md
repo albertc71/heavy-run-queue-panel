@@ -8,7 +8,7 @@ A personal side-rail panel for Infinitary that shows live resource usage, wait r
 
 <br>
 
-<img src="docs/rail-room.webp" alt="Room map on the side rail showing running processor and memory bars, live usage, and waiting runs" width="320">
+<img src="docs/rail-zen.webp" alt="Zen view on the side rail showing smooth CPU and RAM totals, running usage and waiting runs" width="320">
 
 <sub>Screenshots use fictional tasks from an offline renderer.</sub>
 
@@ -16,7 +16,8 @@ A personal side-rail panel for Infinitary that shows live resource usage, wait r
 
 ## What it does
 
-- **Four views** — Switch between **Room map** (default), **Tiles**, **Timeline**, and **Table** using the chart button in the header.
+- **Five views** — Switch between **Zen** (default), **Room map**, **Tiles**, **Timeline**, and **Table** using the chart button in the header.
+- **CPU and RAM totals** — Matching smooth bars show this computer or running runs; hide them separately on the rail and full list.
 - **Live CPU and memory** — On Linux, see real usage against each run's request (checked every 5 seconds by default; adjustable with the clock button). Other systems show requests and computer totals.
 - **Run details & Ask to start sooner** — Hover or click any run for timing, wait notes, and whether its memory fits now. Pinned waiting runs let you draft a request to mark a task urgent or skip the wait (nothing is sent until you send it).
 - **Follows your focus** — When a project is focused in Infinitary, runs from other projects dim and the task on screen is highlighted.

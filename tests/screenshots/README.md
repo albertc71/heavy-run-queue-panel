@@ -14,9 +14,9 @@ capture, run just the last command with a **new** directory name. Its parent mus
 the results before copying the pictures you want into `docs/`. The panel and the ordinary Node
 tests do not need these tools.
 
-The command writes 23 lossless WebPs at twice display size:
+The command writes 25 lossless WebPs at twice display size:
 
-- `rail-{room,tiles,timeline,table}.webp` and `list-{room,tiles,timeline,table}.webp`
+- `rail-{zen,room,tiles,timeline,table}.webp` and `list-{zen,room,tiles,timeline,table}.webp`
 - `rail-ask.webp` with a waiting run pinned on the rail and its request choices open
 - `rail-skipped.webp`, `list-skipped.webp` and `skipped-details.webp` with a run that started by skipping the wait, and `rail-`, `list-` and `narrow-list-skipped-urgent-long.webp` with that run urgent and its task name too long for its row
 - `rail-focus.webp` and `list-focus.webp` with a project focused and a task on screen
@@ -67,8 +67,8 @@ key and missing-CPU asks fallback intact.
 
 Run `node paint.mjs` from this directory after changing what redraws with a new computer reading. It
 opens the rail and the full list in the same offline Chromium and checks which graphics layers exist
-and which each reading paints again. On a long Room map, a reading that keeps each number's width
-paints only the changing CPU and RAM numbers, each bar's heading, other-apps block and free block, and the Held unused
+and which each reading paints again. With long waiting lists, computer totals use two isolated smooth bar rows in every view.
+On Room map, a reading that keeps each number's width paints those rows, each lane's heading, other-apps block and free block, and the Held unused
 key line, nine on the rail and eighteen while the full list is open.
 It also covers every view, total, waiting-list and visibility choice, that closing, hiding or
 shortening a list drops its layers, that Reserved room on adds each bar's reserved block as a layer (the processors
@@ -113,7 +113,7 @@ newest three runs on the rail, the full list's rows and longest wait, run detail
 **since** time when the journal starts inside the hour. Pass a new directory name to keep a picture of each state.
 
 Run `node focus.mjs` from this directory to check how the panel follows the focused project and the task on screen, in the same
-offline Chromium. It draws a queue of eight runs across the four views on the rail and in the full list and checks the box's words
+offline Chromium. It draws a queue of eight runs across the five views on the rail and in the full list and checks the box's words
 and place above Running, that exactly the other projects' runs are dimmed, the accent bar on the shown task alone (computed styles
 included), **Show all** and **Dim others** on each surface and their reset when the focus changes, the **No KEY runs** box, a project the
 board does not list, no box while only a task is shown with no project focused, nothing saved or edged once a task leaves the screen at All projects (and a legacy `focus: null` record ignored and cleared), a phone with no shown task, the last viewed task saved, edged, replaced and cleared, a phone and a computer window (or two windows) on one store that must write the saved task once each and then stay quiet, and a host that sends no
@@ -121,7 +121,7 @@ view. It then draws 60 generated queues in every view, on both surfaces, with no
 the focus changes any total, bar length, count or row place. Pass a new directory name to keep pictures.
 
 Run `node pace.mjs` from this directory to check that every reading and redraw path on the rail and the full list
-(processors bar, memory bar, other apps, free, reserved, totals, run rows across all four views, Recent trends,
+(processors bar, memory bar, other apps, free, reserved, totals, run rows across all five views, Recent trends,
 run/room details, Ask-to-start-sooner CostBox, stale clears and waiting-to-running transitions) follows the check
 interval chosen in the clock dropdown (default 5 s, custom intervals and reset to Default) rather than refreshing every
 1–2 seconds.

@@ -5,30 +5,31 @@ import { DEFAULT_VIEW, DEFAULT_WHERE, activeViewFor, barSegments, homeComputerSi
 const GB = 2 ** 30;
 const joined = Date.parse("2026-12-16T21:00:00.000Z");
 
-test("missing or invalid saved view choices fall back safely to room map on both surfaces", () => {
-  assert.equal(DEFAULT_VIEW, "room");
+test("missing or invalid saved view choices fall back safely to Zen on both surfaces", () => {
+  assert.equal(DEFAULT_VIEW, "zen");
   assert.equal(DEFAULT_WHERE, "both");
 
   for (const invalid of [undefined, null, "", "room", "blocks", 42, [], { view: "blocks", where: "everywhere" }, { view: 123, where: null }]) {
-    assert.deepEqual(parseViewSetting(invalid), { view: "room", where: "both" });
+    assert.deepEqual(parseViewSetting(invalid), { view: "zen", where: "both" });
   }
 
   assert.deepEqual(parseViewSetting({ view: "tiles", where: "invalid" }), { view: "tiles", where: "both" });
-  assert.deepEqual(parseViewSetting({ view: "invalid", where: "rail" }), { view: "room", where: "rail" });
+  assert.deepEqual(parseViewSetting({ view: "invalid", where: "rail" }), { view: "zen", where: "rail" });
 
   const cases = [
+    ["zen", "both", "zen", "zen"],
     ["room", "both", "room", "room"],
-    ["room", "list", "table", "room"],
-    ["room", "rail", "room", "table"],
+    ["room", "list", "zen", "room"],
+    ["room", "rail", "room", "zen"],
     ["tiles", "both", "tiles", "tiles"],
-    ["tiles", "list", "table", "tiles"],
-    ["tiles", "rail", "tiles", "table"],
+    ["tiles", "list", "zen", "tiles"],
+    ["tiles", "rail", "tiles", "zen"],
     ["timeline", "both", "timeline", "timeline"],
-    ["timeline", "list", "table", "timeline"],
-    ["timeline", "rail", "timeline", "table"],
+    ["timeline", "list", "zen", "timeline"],
+    ["timeline", "rail", "timeline", "zen"],
     ["table", "both", "table", "table"],
-    ["table", "list", "table", "table"],
-    ["table", "rail", "table", "table"],
+    ["table", "list", "zen", "table"],
+    ["table", "rail", "table", "zen"],
   ];
 
   for (const [view, where, expectedRail, expectedList] of cases) {
