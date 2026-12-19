@@ -39,12 +39,14 @@ export function TotalBars({ scope, visible, computer, runs, usageByRunId, layere
     {rows.map(({ label, used, total, unit }) => {
       const meter = smoothMeter(used, total);
       const display = (value: number | null | undefined) => qty1(value == null ? value : unit ? value / 2 ** 30 : value);
+      const validTotal = total != null && Number.isFinite(total) && total > 0;
+      const text = validTotal ? `${display(used)} / ${display(total)}${unit}` : "—";
       return <div className={`hrq-total-row${meter.percent === null ? " is-gap" : ""}`} key={label}>
         <span>{label}</span>
-        <div className={`hrq-total-track ${meter.tone}`} role="meter" aria-label={`${label} total`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={meter.percent ?? undefined} aria-valuetext={meter.percent === null ? "Unavailable" : `${display(used)} of ${display(total)}${unit}`}>
+        <div className={`hrq-total-track ${meter.tone}`} role="meter" aria-label={`${label} total`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={meter.percent ?? undefined} aria-valuetext={meter.percent === null ? (validTotal ? `Unavailable of ${display(total)}${unit}` : "Unavailable") : `${display(used)} of ${display(total)}${unit}`}>
           {meter.percent !== null && <span style={{ width: `${meter.percent}%` }} />}
         </div>
-        <span className="hrq-total-value">{meter.percent === null ? "—" : `${display(used)} / ${display(total)}${unit}`}</span>
+        <span className="hrq-total-value">{text}</span>
       </div>;
     })}
   </div>;

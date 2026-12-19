@@ -31,6 +31,7 @@ async function open(flags = {}) {
   await page.setContent('<main id="root"></main>');
   await page.evaluate((flags) => Object.assign(window, flags), flags);
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  await page.evaluate(() => window.queueStore.set("view", { view: "room", where: "both" }));
   await page.locator("#rail").getByRole("button", { name: "Show details" }).click();
   await page.locator("#list .hrq-seg.other").first().waitFor();
   return page;

@@ -231,7 +231,7 @@ export function activeViewFor(setting: ViewSetting, surface: "rail" | "list"): V
  */
 const LONG_WAITS = 50;
 
-/** Keep long-list graphics isolated while the surface is shown and near the viewport. */
+/** Long lists isolate changing graphics; nearby surfaces keep their layers to avoid repainting on small scrolls. */
 export function layersTotals(mode: ViewMode, display: SurfaceDisplaySetting, waiting: number, shown: boolean): boolean {
   return shown && display.showWaiting && waiting >= LONG_WAITS && (mode === "room" || (display.showTotalBars && display.totalScope === "computer"));
 }

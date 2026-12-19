@@ -219,7 +219,7 @@ export function RunDetails({ run, task, now, computer, computerActive = false, r
   computerActive?: boolean;
   resourceSync?: ResourceSync;
   /**
-   * Only the block views (Room map, Tiles, Timeline) open details of a waiting run, so the tables pass none. Null when a
+   * Only the block views (Zen, Room map, Tiles, Timeline) open details of a waiting run, so the tables pass none. Null when a
    * reading it needs is missing; the bar is then left out instead of guessed.
    */
   room?: MemoryRoom | null;
@@ -1661,17 +1661,17 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     const usage = usageFor(run);
     const cpuOver = usage?.cpu != null && usage.cpu > run.demand.cpu;
     const memoryOver = usage?.memoryBytes != null && usage.memoryBytes > run.demand.memoryBytes;
-    return <button key={key} type="button" className={`hrq-zen-row ${focusClass(focus, run.taskId)}${activeKey === key ? " lit" : ""}${run.exitedAt !== undefined ? " hrq-ended" : ""}`} aria-label={runAriaLabel(run, task, now, usage, supported)} {...blockHandlers(key)}>
+    return <button key={key} type="button" className={`hrq-zen-row${run.state === "running" ? " is-running" : ""} ${focusClass(focus, run.taskId)}${activeKey === key ? " lit" : ""}${run.exitedAt !== undefined ? " hrq-ended" : ""}`} aria-label={runAriaLabel(run, task, now, usage, supported)} {...blockHandlers(key)}>
       <span className="hrq-zen-main"><StatusDot tone={runTone(run)} label={runStatusWord(run)} /><span className="hrq-key">{task?.key || CLOSED_TASK}</span>{task && <PriorityMark task={task} focusable={false} quiet />}{display.showNames && <span className="hrq-zen-title">{task ? shortName(task) : CLOSED_TASK}</span>}{skippedWait(run) && <SkipMark />}</span>
       <span className="hrq-zen-age">{run.exitedAt !== undefined ? ENDED : age(now - openSince(run))}</span>
-      <span className="hrq-zen-use">{run.state === "running" && supported ? <><span className={cpuOver ? "hrq-zen-over" : ""}>{qty1(usage?.cpu)} CPU</span> · <span className={memoryOver ? "hrq-zen-over" : ""}>{qty1(usage?.memoryBytes == null ? null : gbValue(usage.memoryBytes))} GB</span></> : <>asks {qty1(run.demand.cpu)} CPU · {qty1(gbValue(run.demand.memoryBytes))} GB</>}</span>
+      <span className="hrq-zen-use">{run.state === "running" && supported ? <><span className={cpuOver ? "hrq-zen-over" : ""}>{qty1(usage?.cpu)} CPU</span> · <span className={memoryOver ? "hrq-zen-over" : ""}>{qty1(usage?.memoryBytes == null ? null : usage.memoryBytes / 2 ** 30)} GB</span></> : <>asks {ask1(run.demand.cpu)} CPU · {ask1(run.demand.memoryBytes / 2 ** 30)} GB</>}</span>
     </button>;
   };
   const renderZen = () => <>
     {focusBox}
-    <MicroLabel count={live.length}>Running</MicroLabel>
+    <SectionHeading name="Running" count={live.length} />
     {running.length ? running.map(zenRow) : <Empty>{NOTHING_RUNNING}</Empty>}
-    {display.showWaiting && <><MicroLabel count={waiting.length}>Waiting</MicroLabel>{waiting.length ? waiting.map(zenRow) : <Empty>{NOTHING_WAITING}</Empty>}</>}
+    {display.showWaiting ? <><SectionHeading name="Waiting" count={waiting.length} />{waiting.length ? waiting.map(zenRow) : <Empty>{NOTHING_WAITING}</Empty>}</> : !running.length && waiting.length > 0 ? <Empty>Waiting runs hidden ({waiting.length})</Empty> : null}
     {pinnedTips}
     {finishedSection}
   </>;

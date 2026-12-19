@@ -91,6 +91,7 @@ test("defaults use meters, whole-computer total, and every visibility toggle on 
   });
   assert.deepEqual(await loadDisplaySettings(lateStore()), { rail: DEFAULT_SURFACE_DISPLAY, list: DEFAULT_SURFACE_DISPLAY });
   assert.equal(isDefaultSurfaceDisplay(DEFAULT_SURFACE_DISPLAY), true);
+  assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, showTotalBars: false }), false);
   assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, showNowAsk: false }), false);
   assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, showFinished: true }), false);
   assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, finishedWindow: "6h" }), false);

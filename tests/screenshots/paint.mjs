@@ -15,7 +15,7 @@ import { chromium } from "playwright";
 // keeping the page layer unrepainted on every default reading.
 // A surface put away and brought back holds its layers from its first frame, so none has to be added by painting again.
 // Chosen: today's spacing stays, so a number that gains or loses a digit may also repaint the text it moves.
-// Chosen: a surface scrolled away keeps the hint, so Chromium can keep its nearby layers; it may drop distant ones.
+// Nearby off-screen surfaces keep their hints; distant ones release them.
 // Drives the real rail and full list, and reads from Chromium which layers exist and which of them it repaints.
 const bundle = await build({
   absWorkingDir: import.meta.dirname,
@@ -359,11 +359,10 @@ try {
   }
 
   // Bounded check: a total bar has its own layer exactly when its surface shows the computer total and
-  // the waiting list, that list has 50 or more runs, the page is shown and the rail is unfolded. Scrolled far off screen
-  // it is the browser that makes no layer. Every view, total choice and waiting choice at 0, 49, 50 and 51 waits, on both surfaces, each
+  // the waiting list, that list has 50 or more runs, the page is shown and the rail is unfolded. Far off screen the surface drops its layer hints; nearby surfaces keep them. Every view, total choice and waiting choice at 0, 49, 50 and 51 waits, on both surfaces, each
   // seen, far off screen, on a hidden page and, for the rail, folded. Each state reads the layers Chromium holds.
   const views = ["zen", "room", "tiles", "timeline", "table"];
-  const scopes = ["computer", "running", "off"];
+  const scopes = ["computer", "running", "hidden"];
   const lengths = [{ waits: 0, long: false }, { waits: 49, long: false }, { waits: 50, long: true }, { waits: 51, long: true }];
   const places = {
     seen: { rail: true, list: true, apply: async () => {} },
@@ -387,8 +386,8 @@ try {
         // The two surfaces take opposite waiting choices too, so neither can borrow the other's.
         for (const [railWaiting, listWaiting] of [[true, true], [false, false], [true, false], [false, true]]) {
           await page.evaluate(({ totalScope, railWaiting, listWaiting }) => Promise.all([
-            lab.display("rail", { totalScope, showWaiting: railWaiting }),
-            lab.display("list", { totalScope, showWaiting: listWaiting }),
+            lab.display("rail", { totalScope: totalScope === "hidden" ? "computer" : totalScope, showTotalBars: totalScope !== "hidden", showWaiting: railWaiting }),
+            lab.display("list", { totalScope: totalScope === "hidden" ? "computer" : totalScope, showTotalBars: totalScope !== "hidden", showWaiting: listWaiting }),
           ]), { totalScope, railWaiting, listWaiting });
           for (const [place, visible] of Object.entries(places)) {
             await restore();
@@ -406,7 +405,7 @@ try {
               for (const id of ["rail", "list"].filter((surface) => visible[surface])) {
                 await page.waitForFunction((surface) => {
                   const numbers = [...document.querySelectorAll(`#${surface} .hrq-total-value`)];
-                  return numbers.length === 2 && numbers.every((b) => b.textContent !== "—");
+                  return numbers.length === 2 && numbers.every((b) => !b.textContent.startsWith("—"));
                 }, id);
               }
               await expectLayers(expected, `${state}, numeric`);
@@ -419,7 +418,7 @@ try {
   }
   console.log(`${cases} view, total, waiting, length and visibility states on both surfaces held the expected layers.`);
 
-  // Scrolled out of view but near, a surface keeps its layers; only far away, as above, does Chromium drop them.
+  // A nearby off-screen surface keeps its layers; a distant surface releases them.
   await restore();
   await page.evaluate(() => Promise.all([lab.view("room"), lab.display("rail", {}), lab.display("list", {})]));
   await page.evaluate(() => lab.waits(50));

@@ -22,7 +22,7 @@ const bundle = await build({
   define: { "process.env.NODE_ENV": '"production"' },
 });
 
-const VIEWS = ["room", "tiles", "timeline", "table"];
+const VIEWS = ["zen", "room", "tiles", "timeline", "table"];
 const QA = "project-QA";
 const browser = await chromium.launch();
 const errors = [];
@@ -36,6 +36,7 @@ async function open(flags = {}, { drawsFinished = true } = {}) {
   await page.setContent('<main id="root"></main>');
   await page.evaluate((flags) => Object.assign(window, flags), flags);
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  await page.evaluate(() => window.queueStore.set("view", { view: "room", where: "both" }));
   await page.locator("#rail").getByRole("button", { name: "Show details" }).click();
   await page.evaluate(async () => {
     for (const surface of ["rail", "list"]) await window.queueStore.set(`display.${surface}`, { showFinished: true });
@@ -564,10 +565,10 @@ async function drawings(page) {
       const sizeOf = (el) => { const rect = el.getBoundingClientRect(); return [Math.round(rect.width * 100) / 100, Math.round(rect.height * 100) / 100]; };
       const sizes = [...root.querySelectorAll(".hrq-seg, .hrq-tile, .hrq-sg, .hrq-trk, .hrq-meter, .hrq-fin-bar, .hrq-rrow, .hrq-wait-row, .hrq-fin-row, .hrq-tbl-use")].map(sizeOf);
       const counts = {};
-      for (const selector of [".hrq-seg.run", ".hrq-rrow", ".hrq-wait-row", ".hrq-tile", ".hrq-tl-row", ".hrq-tbl-use", ".hrq-row", ".hrq-fin-row", "li.hrq-task", ".hrq-tot", ".hrq-wait-total", ".hrq-sec-head", ".micro"]) {
+      for (const selector of [".hrq-zen-row", ".hrq-seg.run", ".hrq-rrow", ".hrq-wait-row", ".hrq-tile", ".hrq-tl-row", ".hrq-tbl-use", ".hrq-row", ".hrq-fin-row", "li.hrq-task", ".hrq-total-bars", ".hrq-wait-total", ".hrq-sec-head", ".micro"]) {
         counts[selector] = root.querySelectorAll(selector).length;
       }
-      const totals = [...root.querySelectorAll(".hrq-tot, .hrq-wait-total, .hrq-lane-s, .hrq-sec-head, .micro, .hrq-fin-sum")].map((el) => el.textContent.replace(/\s+/g, " ").trim());
+      const totals = [...root.querySelectorAll(".hrq-total-bars, .hrq-wait-total, .hrq-lane-s, .hrq-sec-head, .micro, .hrq-fin-sum")].map((el) => el.textContent.replace(/\s+/g, " ").trim());
       return {
         plain: clone.innerHTML,
         sizes,
