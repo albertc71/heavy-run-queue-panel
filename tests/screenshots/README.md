@@ -62,7 +62,8 @@ ask is orange from the ask on and counts the run's use; Reserved room is off by 
 menu draws the dashed reserved blocks, heads "3.36 free for runs" and "1.2 GB free for runs", adds the held-unused and reserved key lines
 and the hover words, and takes "safety margin" out of Memory now; it leaves the list alone until set there; Labels and
 legend off removes the key lines; **Customize**, **Reset** and **Apply to both** carry it; a crowded computer keeps
-the reserve inside the bar.
+the reserve inside the bar; live CPU overflow labels drawn CPU use on both surfaces while keeping the memory overflow
+key and missing-CPU asks fallback intact.
 
 Run `node paint.mjs` from this directory after changing what redraws with a new computer reading. It
 opens the rail and the full list in the same offline Chromium and checks which graphics layers exist

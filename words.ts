@@ -650,6 +650,48 @@ export function trimProcessorBlocks(
 /** 4.2 free for runs */
 export const processorHeading = (room: ProcessorRoom) => `${round(room.free)} free for runs`;
 
+/**
+ * Legend line explaining the processors bar's capacity ticks when the bar scales past capacity. With live readings,
+ * `trimProcessorBlocks` scales past capacity only after trimming every hollow idle end to zero, so the drawn total is
+ * the runs' live CPU use (plus other apps when drawn), not asks. Without live readings, the bar draws running asks.
+ */
+export function processorOverflowKey({
+  rail,
+  scale,
+  capacity,
+  room,
+}: {
+  rail: boolean;
+  scale: number;
+  capacity: number | null;
+  room: ProcessorRoom | null;
+}): string {
+  if (!Number.isFinite(scale)) return "";
+  if (room) {
+    if (!Number.isFinite(room.total) || !(room.total > 0)) return "";
+    const total = round(room.total);
+    const drawn = round(scale);
+    if (!(drawn > total)) return "";
+    if (Number.isFinite(room.other) && round(room.other) > 0) {
+      return rail
+        ? `CPU use + other: ${drawn} · ticks mark ${total}`
+        : `Runs’ CPU use and other apps reach ${drawn}; the ticks mark ${total}.`;
+    }
+    return rail
+      ? `CPU use: ${drawn} · ticks mark ${total}`
+      : `Runs’ CPU use reaches ${drawn}; the ticks mark ${total}.`;
+  }
+  if (capacity !== null && Number.isFinite(capacity) && capacity > 0) {
+    const total = round(capacity);
+    const drawn = round(scale);
+    if (!(drawn > total)) return "";
+    return rail
+      ? `Asks: ${drawn} · ticks mark ${total}`
+      : `Running asks reach ${drawn}; the ticks mark ${total}.`;
+  }
+  return "";
+}
+
 export type MemoryFit = { fits: boolean; shortBytes: number };
 
 /** Whether a waiting run's memory ask is within what is free now, and by how much it is not. */

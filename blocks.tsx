@@ -33,6 +33,7 @@ import {
   notes,
   processorBlock,
   processorHeading,
+  processorOverflowKey,
   processorRoom,
   processorsLabel,
   qtyDetail,
@@ -849,8 +850,9 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   );
   const cpuRunning = useMemo(() => {
     if (!cpuRoom || !cpuTrim) {
-      if (!cpuAsks.overflows) return { ...cpuAsks, capFraction: null as number | null };
-      const capFraction = cpuAsks.totalAsked > 0 && cpu ? cpu / cpuAsks.totalAsked : null;
+      const overScale = cpuAsks.overflows && cpu !== null && round2(cpuAsks.totalAsked) > round2(cpu);
+      if (!overScale) return { ...cpuAsks, overflows: false, capFraction: null as number | null };
+      const capFraction = cpuAsks.totalAsked > 0 ? cpu / cpuAsks.totalAsked : null;
       return {
         ...cpuAsks,
         scale: cpuAsks.totalAsked,
@@ -858,12 +860,14 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
         capFraction,
       };
     }
+    const overScale = cpuTrim.overScale && round2(cpuTrim.scale) > round2(cpuRoom.total);
+    const scale = overScale ? cpuTrim.scale : cpuRoom.total;
     const sizeByRun = new Map(running.map((run, index) => [run, cpuTrim.sizes[index]]));
-    const layout = barSegments(running, "cpu", cpuTrim.scale, (run) => sizeByRun.get(run) ?? processorBlock(run, run.id ? usageByRun[run.id] : undefined));
+    const layout = barSegments(running, "cpu", scale, (run) => sizeByRun.get(run) ?? processorBlock(run, run.id ? usageByRun[run.id] : undefined));
     return {
       ...layout,
-      overflows: cpuTrim.overScale,
-      capFraction: cpuTrim.overScale && cpuTrim.scale > 0 ? cpuRoom.total / cpuTrim.scale : null,
+      overflows: overScale,
+      capFraction: overScale && scale > 0 ? cpuRoom.total / scale : null,
     };
   }, [running, cpu, cpuRoom, cpuTrim, cpuAsks, liveUsage]);
   // What the bar and the waiting details draw is the runs this surface shows as running: a hidden ended run's memory
@@ -1262,15 +1266,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     ].filter(Boolean).join(", ")
     : "";
   const cpuCapNote = cpuRunning.capFraction !== null
-    ? cpuRoom
-      ? rail
-        ? `Asks + other: ${round2(cpuRunning.scale)} · ticks mark ${round2(cpuRoom.total)}`
-        : `Running asks plus other apps reach ${round2(cpuRunning.scale)} (${round2(cpuRoom.runsUsed + cpuRoom.other)} used); the ticks mark ${round2(cpuRoom.total)}.`
-      : cpu
-        ? rail
-          ? `Asks: ${round2(cpuRunning.scale)} · ticks mark ${round2(cpu)}`
-          : `Running asks reach ${round2(cpuRunning.scale)}; the ticks mark ${round2(cpu)}.`
-        : ""
+    ? processorOverflowKey({ rail, scale: cpuRunning.scale, capacity: cpu, room: cpuRoom })
     : "";
   const memCapNote = memRunning.capFraction !== null
     ? room
