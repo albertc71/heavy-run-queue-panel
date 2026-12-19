@@ -555,6 +555,8 @@ async function drawings(page) {
       const clone = root.cloneNode(true);
       // The box moves everything below it down, so a details box open under the pointer sits lower; it is not a length.
       clone.querySelectorAll(".hrq-focus, .hrq-tip").forEach((box) => box.remove());
+      // Clicking Show all can move the pointer over a run as the box changes the layout.
+      clone.querySelectorAll(".lit").forEach((el) => el.classList.remove("lit"));
       clone.querySelectorAll(".hrq-other, .hrq-edge").forEach((el) => el.classList.remove("hrq-other", "hrq-edge", "hrq-edge-cont"));
       const rows = [];
       for (const el of root.querySelectorAll(".hrq-key, .hrq-seg-txt")) {
