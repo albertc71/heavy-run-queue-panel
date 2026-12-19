@@ -611,15 +611,16 @@ export type TrimmedProcessorLayout = {
   sizes: number[];
   /** Bar scale: `room.total` when fitting or trimmed to fit, or `drawnSum + room.other` when live use + other exceed capacity. */
   scale: number;
-  /** True when live CPU use + other apps exceed `room.total`, so the bar scales past capacity and draws edge ticks. */
+  /** True when raw live CPU use + other apps exceed `room.total`; the renderer gates visible ticks and the overflow key on `processorOverCapacity`. */
   overScale: boolean;
 };
 
 /**
  * Keeps the processors bar on one line at `room.total` whenever live use plus other apps fit, by trimming only
  * running runs' hollow idle ends proportionally. Never shrinks a block below live use or grows it past its raw
- * ask-or-use block. When live use plus other apps exceed `room.total`, every hollow end trims to zero and the bar
- * scales to `drawnSum + room.other` so edge ticks mark `room.total`.
+ * ask-or-use block. When raw live use plus other apps exceed `room.total`, every hollow end trims to zero and
+ * `scale` reports `drawnSum + room.other`; the renderer draws edge ticks and the overflow key only when
+ * `processorOverCapacity` holds at two-decimal display precision.
  */
 export function trimProcessorBlocks(
   running: Run[],
@@ -649,6 +650,49 @@ export function trimProcessorBlocks(
 
 /** 4.2 free for runs */
 export const processorHeading = (room: ProcessorRoom) => `${round(room.free)} free for runs`;
+
+/** Whether a processors bar's drawn total exceeds capacity at the two-decimal display precision used for ticks and the overflow key. */
+export function processorOverCapacity(scale: number, capacity: number | null): boolean {
+  if (capacity === null || !Number.isFinite(scale) || !Number.isFinite(capacity) || !(capacity > 0)) return false;
+  return round(scale) > round(capacity);
+}
+
+/**
+ * Legend line explaining the processors bar's capacity ticks when the bar scales past capacity. With live readings,
+ * `trimProcessorBlocks` scales past capacity only after trimming every hollow idle end to zero, so the drawn total is
+ * the runs' live CPU use (plus other apps when drawn), not asks. Without live readings, the bar draws running asks.
+ */
+export function processorOverflowKey({
+  rail,
+  scale,
+  capacity,
+  room,
+}: {
+  rail: boolean;
+  scale: number;
+  capacity: number | null;
+  room: ProcessorRoom | null;
+}): string {
+  if (room) {
+    if (!processorOverCapacity(scale, room.total)) return "";
+    const total = round(room.total);
+    const drawn = round(scale);
+    if (Number.isFinite(room.other) && round(room.other) > 0) {
+      return rail
+        ? `CPU use + other: ${drawn} · ticks mark ${total}`
+        : `Runs’ CPU use and other apps reach ${drawn}; the ticks mark ${total}.`;
+    }
+    return rail
+      ? `CPU use: ${drawn} · ticks mark ${total}`
+      : `Runs’ CPU use reaches ${drawn}; the ticks mark ${total}.`;
+  }
+  if (!processorOverCapacity(scale, capacity)) return "";
+  const total = round(capacity!);
+  const drawn = round(scale);
+  return rail
+    ? `Asks: ${drawn} · ticks mark ${total}`
+    : `Running asks reach ${drawn}; the ticks mark ${total}.`;
+}
 
 export type MemoryFit = { fits: boolean; shortBytes: number };
 

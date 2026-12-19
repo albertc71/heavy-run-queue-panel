@@ -399,6 +399,69 @@ try {
   }
   await small.close();
 
+  // Live CPU overflow alongside memory overflow: 5.7 live CPU use on 5 processors (7 asked, 0 other apps) trims every
+  // hollow end to zero, scales past 5 with edge ticks, and labels the CPU key by drawn live use while leaving the
+  // memory overflow key and 0 free for runs headings intact.
+  const cpuOver = await open({ logicalCpus: 5, memoryUsedGb: 15.75 });
+  await cpuOver.evaluate(async () => {
+    document.querySelector("#rail").style.width = "300px";
+    await document.fonts.ready;
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  });
+  for (const [id, frame] of [["rail", cpuOver.locator("#rail")], ["list", cpuOver.locator("#list")]]) {
+    const cpuBar = lane(frame, 0).locator(".hrq-bar");
+    assert.deepEqual(await headings(frame), ["0 free for runs", "0 GB free for runs"], `${id} live CPU + memory overflow headings`);
+    assert.equal(await cpuBar.evaluate((el) => el.dataset.oneLine ?? "none"), "true", `${id} overflowing processors bar stays on one line`);
+    assert.equal(await cpuBar.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), true, `${id} overflowing processors bar does not spill`);
+    assert.equal(await cpuBar.locator(".hrq-cap-mark").count(), 2, `${id} overflowing processors bar draws two capacity ticks`);
+    assert.equal(await cpuBar.locator(".hrq-seg-idle").count(), 0, `${id} live CPU overflow trims all hollow ends`);
+    assert.equal(await cpuBar.locator(".hrq-seg.other").count(), 0, `${id} live CPU overflow draws no other-apps block`);
+    const capKeys = frame.locator(".hrq-cap-key");
+    assert.equal(await capKeys.count(), 2, `${id} shows separate CPU and memory overflow keys`);
+    assert.deepEqual(
+      (await capKeys.allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim()),
+      id === "rail"
+        ? ["CPU use: 5.7 · ticks mark 5", "Asks + other: 17.55 GB · ticks mark 16 GB"]
+        : [
+            "Runs’ CPU use reaches 5.7; the ticks mark 5.",
+            "Promised asks plus other apps reach 17.55 GB (15.75 GB used); the ticks mark 16 GB.",
+          ],
+      `${id} live CPU overflow key identifies drawn live use and preserves memory key`,
+    );
+    for (const keyEl of await capKeys.all()) {
+      assert.ok((await keyEl.boundingBox()).height < 24, `${id} overflow key stays on one line`);
+    }
+  }
+  await cpuOver.close();
+
+  // Missing live CPU reading with asks past capacity keeps the asks-only overflow key on both surfaces.
+  const cpuFallback = await open({ logicalCpus: 5, missingCpu: true });
+  for (const [id, frame] of [["rail", cpuFallback.locator("#rail")], ["list", cpuFallback.locator("#list")]]) {
+    assert.equal((await headings(frame))[0], "7 of 5", `${id} missing CPU fallback heading`);
+    assert.equal(await lane(frame, 0).locator(".hrq-bar .hrq-cap-mark").count(), 2, `${id} missing CPU fallback draws capacity ticks`);
+    assert.deepEqual(
+      (await frame.locator(".hrq-cap-key").allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim()),
+      id === "rail" ? ["Asks: 7 · ticks mark 5"] : ["Running asks reach 7; the ticks mark 5."],
+      `${id} missing CPU fallback keeps asks wording`,
+    );
+  }
+  await cpuFallback.close();
+
+  // Sub-0.01 raw CPU overflows that tie capacity after two-decimal rounding draw neither ticks nor an overflow key:
+  // live use 5.004 on 5 (2.404 + 2.5 + 0.1) and missing-reading asks 7 on 6.999.
+  for (const [label, flags, expectedHeading] of [
+    ["live rounded tie 5.004 on 5", { logicalCpus: 5, appCpu: 2.404 }, "0 free for runs"],
+    ["missing-CPU rounded tie 7 on 6.999", { logicalCpus: 6.999, missingCpu: true }, "7 of 7"],
+  ]) {
+    const tied = await open(flags);
+    for (const [id, frame] of [["rail", tied.locator("#rail")], ["list", tied.locator("#list")]]) {
+      assert.equal((await headings(frame))[0], expectedHeading, `${id} ${label} heading`);
+      assert.equal(await lane(frame, 0).locator(".hrq-bar .hrq-cap-mark").count(), 0, `${id} ${label} draws no CPU ticks`);
+      assert.equal(await frame.locator(".hrq-cap-key").count(), 0, `${id} ${label} draws no overflow key`);
+    }
+    await tied.close();
+  }
+
   // A remainder of less than one processor: 7.4 processors leave 0.8 after the blocks, a 0.28 gap and a 0.52 reserve. The
   // parts fill their box to its end, so the dashed reserve ends the bar and no part of the box is left blank.
   const tail = await open({ logicalCpus: 7.4 });

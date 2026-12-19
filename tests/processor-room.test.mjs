@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { blockParts, homeComputerResources, processorBlock, processorHeading, processorRoom, trimProcessorBlocks } from "../words.ts";
+import { blockParts, homeComputerResources, processorBlock, processorHeading, processorOverCapacity, processorOverflowKey, processorRoom, trimProcessorBlocks } from "../words.ts";
 
 // HERQ-114 processor-room: the Room map's processors bar splits what no run uses into other apps and free, and free is the
 // idle processors because Infinitary's line counts idle processors rather than asks.
@@ -197,4 +197,56 @@ test("trimProcessorBlocks trims hollow ends to zero and scales past capacity whe
   assert.deepEqual(trimmed.sizes, [3.0, 4.0, 5.5, 3.5, 5.5]);
   // A block trimmed all the way down to live use draws no zero-width hollow end.
   assert.deepEqual(blockParts(5, 4.0, trimmed.sizes[1], true), { usePct: 100, hollowFrom: null, overFrom: null });
+});
+
+// Once live CPU use exceeds capacity every hollow idle end trims to zero, so the overflow key must name drawn live CPU
+// use (plus other apps only when drawn) rather than asks, while missing-reading fallbacks keep asks.
+test("processorOverflowKey labels live CPU overflow by drawn live use, not asks, on both surfaces", () => {
+  // 14.4 processors asked across five runs, 5.94 live use, 0 other apps.
+  const five = [run("a", 2), run("b", 5), run("c", 2.2), run("d", 1.8), run("e", 3.4)];
+  const fiveUse = { a: reading(0.24), b: reading(0.2), c: reading(3.2), d: reading(0.4), e: reading(1.9) };
+  const computer = { cpu: 5, memoryBytes: 31 * 2 ** 30, cpuUsed: 2.89, memoryUsedBytes: 23.9 * 2 ** 30 };
+  const room = processorRoom(five, fiveUse, computer, false);
+  const trimmed = trimProcessorBlocks(five, fiveUse, room);
+  assert.equal(room.free, 0);
+  assert.equal(room.other, 0);
+  assert.equal(trimmed.overScale, true);
+  assert.ok(Math.abs(trimmed.scale - 5.94) < 1e-9);
+  assert.equal(processorOverflowKey({ rail: true, scale: trimmed.scale, capacity: computer.cpu, room }), "CPU use: 5.94 · ticks mark 5");
+  assert.equal(processorOverflowKey({ rail: false, scale: trimmed.scale, capacity: computer.cpu, room }), "Runs’ CPU use reaches 5.94; the ticks mark 5.");
+
+  const hotUse = { a: reading(3.0), b: reading(4.0), c: reading(5.5), d: reading(3.5), e: reading(5.5) };
+  const hotComputer = { cpu: 20, memoryBytes: 31 * 2 ** 30, cpuUsed: 20, memoryUsedBytes: 23.9 * 2 ** 30 };
+  const hotRoom = processorRoom(five, hotUse, hotComputer, true);
+  const hotTrim = trimProcessorBlocks(five, hotUse, hotRoom);
+  assert.equal(processorOverflowKey({ rail: true, scale: hotTrim.scale, capacity: hotComputer.cpu, room: hotRoom }), "CPU use: 21.5 · ticks mark 20");
+  assert.equal(processorOverflowKey({ rail: false, scale: hotTrim.scale, capacity: hotComputer.cpu, room: hotRoom }), "Runs’ CPU use reaches 21.5; the ticks mark 20.");
+});
+
+test("processorOverflowKey includes other apps when other apps are drawn alongside live CPU overflow", () => {
+  const roomWithOther = {
+    total: 12, runsUsed: 11, runsHeld: 11, other: 2, hollow: 0, hollowFree: 0, reserve: 0, reserved: 0, gap: 0, free: 0,
+  };
+  assert.equal(processorOverflowKey({ rail: true, scale: 13, capacity: 12, room: roomWithOther }), "CPU use + other: 13 · ticks mark 12");
+  assert.equal(processorOverflowKey({ rail: false, scale: 13, capacity: 12, room: roomWithOther }), "Runs’ CPU use and other apps reach 13; the ticks mark 12.");
+});
+
+test("processorOverflowKey keeps asks wording when live CPU readings are missing and hides non-overflows", () => {
+  assert.equal(processorOverCapacity(5.94, 5), true);
+  assert.equal(processorOverCapacity(5.004, 5), false);
+  assert.equal(processorOverCapacity(7, 6.999), false);
+  assert.equal(processorOverCapacity(7, null), false);
+  assert.equal(processorOverCapacity(Number.NaN, 5), false);
+  assert.equal(processorOverCapacity(7, 0), false);
+
+  assert.equal(processorOverflowKey({ rail: true, scale: 7, capacity: 5, room: null }), "Asks: 7 · ticks mark 5");
+  assert.equal(processorOverflowKey({ rail: false, scale: 7, capacity: 5, room: null }), "Running asks reach 7; the ticks mark 5.");
+
+  const room = processorRoom(runs, usage, resources());
+  assert.equal(processorOverflowKey({ rail: true, scale: 12, capacity: 12, room }), "");
+  assert.equal(processorOverflowKey({ rail: false, scale: 12.004, capacity: 12, room }), "");
+  assert.equal(processorOverflowKey({ rail: true, scale: 5.004, capacity: 5, room: null }), "");
+  assert.equal(processorOverflowKey({ rail: true, scale: 7, capacity: 6.999, room: null }), "");
+  assert.equal(processorOverflowKey({ rail: true, scale: 7, capacity: null, room: null }), "");
+  assert.equal(processorOverflowKey({ rail: true, scale: Number.NaN, capacity: 5, room }), "");
 });
