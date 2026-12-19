@@ -219,7 +219,6 @@ export function isDefaultSurfaceDisplay(setting: SurfaceDisplaySetting): boolean
 }
 
 export function activeViewFor(setting: ViewSetting, surface: "rail" | "list"): ViewMode {
-  if (setting.view === "table") return "table";
   if (setting.where === "list" && surface === "rail") return DEFAULT_VIEW;
   if (setting.where === "rail" && surface === "list") return DEFAULT_VIEW;
   return setting.view;

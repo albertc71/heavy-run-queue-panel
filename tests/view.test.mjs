@@ -28,8 +28,8 @@ test("missing or invalid saved view choices fall back safely to Zen on both surf
     ["timeline", "list", "zen", "timeline"],
     ["timeline", "rail", "timeline", "zen"],
     ["table", "both", "table", "table"],
-    ["table", "list", "table", "table"],
-    ["table", "rail", "table", "table"],
+    ["table", "list", "zen", "table"],
+    ["table", "rail", "table", "zen"],
   ];
 
   for (const [view, where, expectedRail, expectedList] of cases) {
