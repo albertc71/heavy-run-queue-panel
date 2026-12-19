@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { blockParts, homeComputerResources, processorBlock, processorHeading, processorOverflowKey, processorRoom, trimProcessorBlocks } from "../words.ts";
+import { blockParts, homeComputerResources, processorBlock, processorHeading, processorOverCapacity, processorOverflowKey, processorRoom, trimProcessorBlocks } from "../words.ts";
 
 // HERQ-114 processor-room: the Room map's processors bar splits what no run uses into other apps and free, and free is the
 // idle processors because Infinitary's line counts idle processors rather than asks.
@@ -232,6 +232,13 @@ test("processorOverflowKey includes other apps when other apps are drawn alongsi
 });
 
 test("processorOverflowKey keeps asks wording when live CPU readings are missing and hides non-overflows", () => {
+  assert.equal(processorOverCapacity(5.94, 5), true);
+  assert.equal(processorOverCapacity(5.004, 5), false);
+  assert.equal(processorOverCapacity(7, 6.999), false);
+  assert.equal(processorOverCapacity(7, null), false);
+  assert.equal(processorOverCapacity(Number.NaN, 5), false);
+  assert.equal(processorOverCapacity(7, 0), false);
+
   assert.equal(processorOverflowKey({ rail: true, scale: 7, capacity: 5, room: null }), "Asks: 7 · ticks mark 5");
   assert.equal(processorOverflowKey({ rail: false, scale: 7, capacity: 5, room: null }), "Running asks reach 7; the ticks mark 5.");
 
@@ -239,6 +246,7 @@ test("processorOverflowKey keeps asks wording when live CPU readings are missing
   assert.equal(processorOverflowKey({ rail: true, scale: 12, capacity: 12, room }), "");
   assert.equal(processorOverflowKey({ rail: false, scale: 12.004, capacity: 12, room }), "");
   assert.equal(processorOverflowKey({ rail: true, scale: 5.004, capacity: 5, room: null }), "");
+  assert.equal(processorOverflowKey({ rail: true, scale: 7, capacity: 6.999, room: null }), "");
   assert.equal(processorOverflowKey({ rail: true, scale: 7, capacity: null, room: null }), "");
   assert.equal(processorOverflowKey({ rail: true, scale: Number.NaN, capacity: 5, room }), "");
 });

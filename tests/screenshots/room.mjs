@@ -447,6 +447,21 @@ try {
   }
   await cpuFallback.close();
 
+  // Sub-0.01 raw CPU overflows that tie capacity after two-decimal rounding draw neither ticks nor an overflow key:
+  // live use 5.004 on 5 (2.404 + 2.5 + 0.1) and missing-reading asks 7 on 6.999.
+  for (const [label, flags, expectedHeading] of [
+    ["live rounded tie 5.004 on 5", { logicalCpus: 5, appCpu: 2.404 }, "0 free for runs"],
+    ["missing-CPU rounded tie 7 on 6.999", { logicalCpus: 6.999, missingCpu: true }, "7 of 7"],
+  ]) {
+    const tied = await open(flags);
+    for (const [id, frame] of [["rail", tied.locator("#rail")], ["list", tied.locator("#list")]]) {
+      assert.equal((await headings(frame))[0], expectedHeading, `${id} ${label} heading`);
+      assert.equal(await lane(frame, 0).locator(".hrq-bar .hrq-cap-mark").count(), 0, `${id} ${label} draws no CPU ticks`);
+      assert.equal(await frame.locator(".hrq-cap-key").count(), 0, `${id} ${label} draws no overflow key`);
+    }
+    await tied.close();
+  }
+
   // A remainder of less than one processor: 7.4 processors leave 0.8 after the blocks, a 0.28 gap and a 0.52 reserve. The
   // parts fill their box to its end, so the dashed reserve ends the bar and no part of the box is left blank.
   const tail = await open({ logicalCpus: 7.4 });

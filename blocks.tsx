@@ -33,6 +33,7 @@ import {
   notes,
   processorBlock,
   processorHeading,
+  processorOverCapacity,
   processorOverflowKey,
   processorRoom,
   processorsLabel,
@@ -842,7 +843,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   // As the memory bar, the processors bar draws each run's ask, or its use when larger, once every reading is here, and
   // counts the idle part of an ask as free only as far as the computer is idle. When asks plus other apps exceed capacity,
   // trim only excess hollow idle ends so the bar stays at capacity on one line; scale past capacity with edge ticks only
-  // if live use plus other apps exceed capacity.
+  // when live use plus other apps exceed capacity at two-decimal display precision.
   const cpuRoom = useMemo(() => processorRoom(running, usageByRun, computer, withReserved), [running, liveUsage, computer, withReserved]);
   const cpuTrim = useMemo(
     () => (cpuRoom ? trimProcessorBlocks(running, usageByRun, cpuRoom) : null),
@@ -850,9 +851,9 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   );
   const cpuRunning = useMemo(() => {
     if (!cpuRoom || !cpuTrim) {
-      const overScale = cpuAsks.overflows && cpu !== null && round2(cpuAsks.totalAsked) > round2(cpu);
+      const overScale = cpuAsks.overflows && processorOverCapacity(cpuAsks.totalAsked, cpu);
       if (!overScale) return { ...cpuAsks, overflows: false, capFraction: null as number | null };
-      const capFraction = cpuAsks.totalAsked > 0 ? cpu / cpuAsks.totalAsked : null;
+      const capFraction = cpu !== null && cpuAsks.totalAsked > 0 ? cpu / cpuAsks.totalAsked : null;
       return {
         ...cpuAsks,
         scale: cpuAsks.totalAsked,
@@ -860,7 +861,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
         capFraction,
       };
     }
-    const overScale = cpuTrim.overScale && round2(cpuTrim.scale) > round2(cpuRoom.total);
+    const overScale = cpuTrim.overScale && processorOverCapacity(cpuTrim.scale, cpuRoom.total);
     const scale = overScale ? cpuTrim.scale : cpuRoom.total;
     const sizeByRun = new Map(running.map((run, index) => [run, cpuTrim.sizes[index]]));
     const layout = barSegments(running, "cpu", scale, (run) => sizeByRun.get(run) ?? processorBlock(run, run.id ? usageByRun[run.id] : undefined));

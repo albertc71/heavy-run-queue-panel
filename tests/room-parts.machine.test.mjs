@@ -16,9 +16,9 @@ import { homeComputerResources, memoryRoom, processorBlock, processorRoom, trimP
 //      memory is what the computer leaves unused, and held unused memory is what active runs hold above what they use.
 //   7. (HERQ-149) Trimming idle asks on an overflowing processors bar never shrinks any run below its live use or grows
 //      it past its ask-or-use block. Fitting bars stay untouched. When live use plus other apps fit within capacity,
-//      each run trims the same share of its idle ask so the drawn blocks and other apps fill capacity with no ticks.
-//      When live use plus other apps exceed capacity, every idle ask trims to zero so the bar scales to live use plus
-//      other apps with ticks marking capacity.
+//      each run trims the same share of its idle ask so the drawn blocks and other apps fill capacity without scaling
+//      past it. When raw live use plus other apps exceed capacity, every idle ask trims to zero and the layout scales
+//      to live use plus other apps; the renderer gates visible capacity ticks and the key on two-decimal display.
 //
 // Method: a property test with a fixed seed, not a proof or an exhaustive or bounded check. The inputs are real-number
 // readings (a computer's CPU and memory in use, each run's use and resident memory) that no finite bound lists, and the
