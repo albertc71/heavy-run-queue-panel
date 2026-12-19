@@ -13,7 +13,7 @@ import { useHeaderMenus } from "./menu-popover.tsx";
 import { PaceMenu } from "./pace.tsx";
 import { PriorityMark } from "./priority-mark.tsx";
 import styles from "./queue.css";
-import { RunPair, TotalHeader, numberColumns } from "./usage-views.tsx";
+import { RunPair, TotalBars, numberColumns } from "./usage-views.tsx";
 import {
   type ComputerResources,
   type ResourceSync,
@@ -229,8 +229,9 @@ function RailTable({ runs, tasks, asks, now, readAt, computer: headerComputer, c
   const waitingTasks = queue.length;
   return (
     <div ref={areaRef} className="hrq-tbl-wrap" style={columns}>
-      <TotalHeader
+      <TotalBars
         scope={display.totalScope}
+          visible={display.showTotalBars}
         computer={computer}
         runs={live}
         usageByRunId={usageByRun}
@@ -325,7 +326,7 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
   const root = useRef<HTMLDivElement>(null);
   const surface = useSurfaceVisible(root);
   const seen = surface.seen && !rail?.collapsed;
-  const computerActive = !unreadable && runs.length > 0 && (mode === "room" || display.totalScope === "computer");
+  const computerActive = !unreadable && runs.length > 0 && (mode === "room" || (display.showTotalBars && display.totalScope === "computer"));
   // Readings are asked for while the rail can be seen and shows a live run. The server measures every run still
   // holding its place, so ended runs get readings while a live one is shown beside them, and none without one.
   const { paceMs, liveUsage, computer, resourceSync } = useSurfaceReadings({

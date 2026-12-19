@@ -9,7 +9,7 @@ import { FinishedSection, finishedKey, shownFinished } from "./finished-view.tsx
 import { DEFAULT_PACE_MS, type Ended, type LiveUsage, type Run, type RunUsage, type UsagePoint, openSince, sections, skippedWait, totalDemand } from "./line.ts";
 import { PriorityMark } from "./priority-mark.tsx";
 import { SkipMark } from "./skip-mark.tsx";
-import { RunPair, TotalHeader, numberColumns, pairColumns } from "./usage-views.tsx";
+import { RunPair, TotalBars, numberColumns, pairColumns } from "./usage-views.tsx";
 import { type ComputerResources, type ResourceSync, type TaskInfo, priorityOf, useComputerResources } from "./use-line.ts";
 import {
   CLOSED_TASK,
@@ -814,7 +814,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   });
 
   // The surface already reads capacity for Room map or the computer total, even before a reading arrives.
-  const hasParentComputer = computerActive ?? (mode === "room" || display.totalScope === "computer");
+  const hasParentComputer = computerActive ?? (mode === "room" || (display.showTotalBars && display.totalScope === "computer"));
   const ownComputer = useComputerResources(reads, !hasParentComputer && activeKey !== null, paceMs, resourceSync);
   const computer = hasParentComputer ? (parentComputer ?? null) : ownComputer;
 
@@ -1061,7 +1061,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
 
   const roomLanes = useMemo(() => {
     if (mode !== "room" || !running.length) return null;
-    const showCap = display.totalScope !== "computer";
+    const showCap = !display.showTotalBars || display.totalScope !== "computer";
     const anyHasCap = showCap && Boolean(cpuRoom || room);
     const lane = (
       label: string,
@@ -1700,8 +1700,9 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   return (
     <div ref={areaRef} className={`hrq-blocks${rail ? " is-rail" : ""}`}>
       {rail && (
-        <TotalHeader
+        <TotalBars
           scope={display.totalScope}
+          visible={display.showTotalBars}
           computer={computer}
           runs={live}
           usageByRunId={usageByRun}
