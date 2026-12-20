@@ -1516,7 +1516,9 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     }
     const width = Math.max(0.8, ((finish - start) / span) * 100);
     const left = Math.min(rawLeft, Math.max(0, 100 - width));
-    return { style: { left: `${left}%`, width: `${width}%` } };
+    // A segment ending just before now, at its 4 px minimum width too, stops a pixel short of the track's right edge,
+    // which is the panel's, so the ring it draws a pixel past its box is whole.
+    return { style: { left: `min(${left}%, calc(100% - max(${width}%, 4px) - 1px))`, width: `${width}%` } };
   }, [from, end, span, xPct]);
   const timelineLane = useCallback((run: Run, lit: boolean, sample?: Sample) => {
     const blockKey = keysByRun.get(run)!;
