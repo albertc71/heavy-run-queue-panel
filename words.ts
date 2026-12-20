@@ -34,7 +34,7 @@ export const VIEW_KEY = "view";
 export const VIEW_ASK = "view";
 export const VIEW_MENU = "How runs are shown";
 
-export type ViewMode = "zen" | "room" | "tiles" | "timeline" | "table";
+export type ViewMode = "zen" | "room" | "tiles" | "timeline";
 export type ViewWhere = "both" | "list" | "rail";
 export type ViewSetting = { view: ViewMode; where: ViewWhere };
 
@@ -44,6 +44,7 @@ export type SurfaceName = "rail" | "list";
 
 export type SurfaceDisplaySetting = {
   runDisplay: RunDisplayMode;
+  zenUsage: "text" | "meters";
   totalScope: TotalScope;
   showTotalBars: boolean;
   showNowAsk: boolean;
@@ -71,6 +72,7 @@ export const DEFAULT_TOTAL_SCOPE: TotalScope = "computer";
 
 export const DEFAULT_SURFACE_DISPLAY: SurfaceDisplaySetting = {
   runDisplay: DEFAULT_RUN_DISPLAY,
+  zenUsage: "text",
   totalScope: DEFAULT_TOTAL_SCOPE,
   showTotalBars: true,
   showNowAsk: true,
@@ -93,7 +95,6 @@ export const VIEW_OPTIONS: { id: ViewMode; label: string; note?: string }[] = [
   { id: "room", label: "Room map" },
   { id: "tiles", label: "Tiles" },
   { id: "timeline", label: "Timeline" },
-  { id: "table", label: "Table" },
 ];
 
 export const WHERE_OPTIONS: { id: ViewWhere; label: string; note?: string }[] = [
@@ -150,6 +151,7 @@ export function parseSurfaceDisplay(value: unknown): SurfaceDisplaySetting {
     runDisplay: typeof record.runDisplay === "string" && RUN_DISPLAY_MODES.has(record.runDisplay)
       ? record.runDisplay as RunDisplayMode
       : DEFAULT_RUN_DISPLAY,
+    zenUsage: record.zenUsage === "meters" ? "meters" : "text",
     totalScope: typeof record.totalScope === "string" && TOTAL_SCOPES.has(record.totalScope)
       ? record.totalScope as TotalScope
       : DEFAULT_TOTAL_SCOPE,
@@ -204,7 +206,8 @@ export function copySurfaceDisplay(store: DisplayStore, from: SurfaceName, to: S
 
 export function isDefaultSurfaceDisplay(setting: SurfaceDisplaySetting): boolean {
   return (
-    setting.runDisplay === DEFAULT_SURFACE_DISPLAY.runDisplay
+    setting.zenUsage === DEFAULT_SURFACE_DISPLAY.zenUsage
+    && setting.runDisplay === DEFAULT_SURFACE_DISPLAY.runDisplay
     && setting.totalScope === DEFAULT_SURFACE_DISPLAY.totalScope
     && setting.showTotalBars === DEFAULT_SURFACE_DISPLAY.showTotalBars
     && setting.showNowAsk === DEFAULT_SURFACE_DISPLAY.showNowAsk

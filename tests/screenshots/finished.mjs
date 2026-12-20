@@ -40,7 +40,7 @@ async function keep(page, frame, name) {
 }
 const setView = async (page, view) => {
   await page.evaluate((view) => window.queueStore.set("view", { view, where: "both" }), view);
-  const marker = { zen: ".hrq-zen-row", room: ".hrq-lane", tiles: ".hrq-tile.run", timeline: ".hrq-tl-couple", table: ".hrq-tbl-wrap" }[view];
+  const marker = { zen: ".hrq-zen-row", room: ".hrq-lane", tiles: ".hrq-tile.run", timeline: ".hrq-tl-couple" }[view];
   for (const surface of ["rail", "list"]) await page.locator(`#${surface} ${marker}`).first().waitFor();
 };
 const saved = (page, surface) => page.evaluate((surface) => window.queueStore.get(`display.${surface}`), surface);
@@ -69,7 +69,7 @@ try {
   await page.keyboard.press("Escape");
 
   // Every view of the rail: heading, sentence, the newest three, the link, and the section after Waiting.
-  for (const view of ["zen", "room", "tiles", "timeline", "table"]) {
+  for (const view of ["zen", "room", "tiles", "timeline"]) {
     await setView(page, view);
     const section = rail.locator(".hrq-fin");
     await section.waitFor();
@@ -82,7 +82,7 @@ try {
       [["WEB-3", "3m", "0.9 / 4.0"], ["APP-7", "11m", "5.1 / 6.0"], ["OPS-4", "1m", "0.3 / 3.0"]], view,
     );
     assert.deepEqual(await section.locator(".hrq-more").allInnerTexts(), ["Show all 23 finished runs"], view);
-    // After Waiting: the section follows the waiting runs' heading (or, in the table, the link to the rest of them).
+    // The section follows the waiting runs' heading.
     const order = await rail.evaluate((root) => [...root.querySelectorAll(".hrq-sec-head, .hrq-more, .hrq-fin")].map((node) => (node.classList.contains("hrq-fin") ? "finished" : node.innerText.replace(/\s+/g, " ").trim().split(" ")[0])));
     const waitAt = order.findIndex((text) => /^waiting$/i.test(text) || text === "Show");
     assert.ok(waitAt >= 0 && order.indexOf("finished") > waitAt, `${view}: ${order.join(" | ")}`);
@@ -124,7 +124,7 @@ try {
   assert.equal((await saved(page, "list")).showFinished, true);
   await list.getByRole("button", { name: "Done customizing" }).click();
 
-  for (const view of ["zen", "room", "tiles", "timeline", "table"]) {
+  for (const view of ["zen", "room", "tiles", "timeline"]) {
     await setView(page, view);
     const section = list.locator(".hrq-fin");
     await section.waitFor();
@@ -143,7 +143,7 @@ try {
 
   // Pinned details of a run come before the Finished section in the page, so Tab reaches them first.
   for (const [frame, name] of [[list, "list"], [rail, "rail"]]) {
-    for (const view of ["zen", "room", "tiles", "timeline", "table"]) {
+    for (const view of ["zen", "room", "tiles", "timeline"]) {
       await setView(page, view);
       const target = frame.locator('[data-block-key^="run:"]:visible').first();
       await target.waitFor();
@@ -152,15 +152,6 @@ try {
       await pinnedBox.waitFor();
       const before = await pinnedBox.evaluate((box, root) => !!(box.compareDocumentPosition(root.querySelector(".hrq-fin")) & Node.DOCUMENT_POSITION_FOLLOWING), await frame.elementHandle());
       assert.equal(before, true, `${name} ${view}: the pinned run's details come before the Finished section`);
-      if (name === "rail" && view === "table") {
-        // As without Finished: waiting rows, then the pinned details, then the link to the rest of the waiting tasks.
-        const order = await frame.evaluate((root) => {
-          const at = (node) => [...root.querySelectorAll("*")].indexOf(node);
-          return [".hrq-tip.pin", ".hrq-tbl-wrap > .hrq-more", ".hrq-fin"].map((selector) => at(root.querySelector(selector)));
-        });
-        assert.deepEqual(order, [...order].sort((a, b) => a - b), "rail table: details, then the waiting link, then Finished");
-        assert.ok(order.every((index) => index >= 0));
-      }
       await page.keyboard.press("Escape");
     }
   }

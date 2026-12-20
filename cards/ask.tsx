@@ -63,7 +63,7 @@ export function useAsk(
   shared?: SharedComputer,
 ) {
   const signature = target?.signature ?? "";
-  // A task's table row and a popup can both be open; a shared radio name would let one clear the other's mark.
+  // Separate popups need distinct radio names so one cannot clear another's selection.
   const group = useId();
   const fresh = (notice = ""): Step => ({ for: signature, open: false, confirmed: false, choice: null, notice });
   const [saved, setStep] = useState(fresh);

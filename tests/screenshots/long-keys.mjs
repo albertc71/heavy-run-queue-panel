@@ -50,11 +50,13 @@ function measure(root, view) {
     });
   return rows.map(({ holder, holds, time, outer, track, label }) => {
     const key = holds.querySelector(".hrq-key");
-    const mark = key.nextElementSibling;
+    const slot = key.previousElementSibling?.matches(".hrq-priority-slot") ? key.previousElementSibling : null;
+    const mark = slot?.querySelector("svg");
     return {
       key: key.textContent, label,
       holder: box(holder), outer: box(outer), keyBox: box(key), markBox: mark ? box(mark) : null,
       markWidth: mark ? mark.getBoundingClientRect().width : 0,
+      slotBox: slot ? box(slot) : null,
       timeBox: time ? box(time) : null, timeText: time?.textContent,
       keyClipped: key.scrollWidth > key.clientWidth + 0.5,
       track: track ? box(track) : null,
@@ -94,6 +96,7 @@ try {
           check(at, wanted.includes(row.key), "draws a key that no task has");
           check(at, row.markBox && row.markWidth > 0, "draws no priority mark");
           if (!row.markBox) continue;
+          check(at, row.slotBox && Math.abs(row.slotBox.right - row.slotBox.left - 14) < EDGE, "priority slot is not 14 px");
           // The mark and the key lie inside the box that clips them, and the key itself is not cut short.
           for (const [part, inner] of [["key", row.keyBox], ["mark", row.markBox], ["time", row.timeBox]]) {
             if (!inner) continue;
@@ -106,9 +109,9 @@ try {
           if (view === "tiles") {
             check(at, row.timeText === elapsed.get(row.key), `elapsed time reads "${row.timeText}", not "${elapsed.get(row.key)}"`);
             check(at, row.timeBox.left >= row.markBox.right - EDGE, "elapsed time overlaps the mark");
-            check(at, row.markBox.left >= row.keyBox.right - EDGE, "mark overlaps the key");
+            check(at, row.markBox.right <= row.keyBox.left + EDGE, "mark overlaps the key");
           } else {
-            check(at, row.markBox.left >= row.keyBox.right - EDGE, "mark overlaps the key");
+            check(at, row.markBox.right <= row.keyBox.left + EDGE, "mark overlaps the key");
             check(at, row.track.right - row.track.left >= 80, `lane is ${Math.round(row.track.right - row.track.left)} px wide`);
           }
           // Priority is spoken by the run's own button, not by the quiet mark.
@@ -123,7 +126,7 @@ try {
           const tracks = rows.map((row) => row.track);
           check(where, tracks.every((track) => Math.abs(track.left - tracks[0].left) < EDGE && Math.abs(track.right - tracks[0].right) < EDGE), "lanes differ in extent");
         } else {
-          check(where, urgentWide.markBox.right - urgentWide.keyBox.right > 0, "urgent mark is not beside its key");
+          check(where, urgentWide.markBox.right <= urgentWide.keyBox.left + EDGE, "urgent mark is not beside its key");
         }
         const sideways = await page.evaluate(() => ({
           page: document.documentElement.scrollWidth - document.documentElement.clientWidth,

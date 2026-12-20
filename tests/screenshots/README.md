@@ -14,9 +14,10 @@ capture, run just the last command with a **new** directory name. Its parent mus
 the results before copying the pictures you want into `docs/`. The panel and the ordinary Node
 tests do not need these tools.
 
-The command writes 25 lossless WebPs at twice display size:
+The command writes 26 lossless WebPs at twice display size:
 
-- `rail-{zen,room,tiles,timeline,table}.webp` and `list-{zen,room,tiles,timeline,table}.webp`
+- `rail-{zen,room,tiles,timeline}.webp` and `list-{zen,room,tiles,timeline}.webp`
+- `rail-zen-meters.webp`, `list-zen-meters.webp` and `narrow-list-zen-meters.webp` with Zen meters selected
 - `rail-ask.webp` with a waiting run pinned on the rail and its request choices open
 - `rail-skipped.webp`, `list-skipped.webp` and `skipped-details.webp` with a run that started by skipping the wait, and `rail-`, `list-` and `narrow-list-skipped-urgent-long.webp` with that run urgent and its task name too long for its row
 - `rail-focus.webp` and `list-focus.webp` with a project focused and a task on screen
@@ -31,9 +32,9 @@ and scale are fixed. The surrounding frame, dark theme and shared UI controls ar
 the host, not a capture of the installed app.
 
 The command also fails, and writes nothing, when the meters in a CPU or RAM column of the Now / ask
-or Table views differ in length, when a tile's CPU and RAM meters differ in length, when a run's
+view differ in length, when a tile's CPU and RAM meters differ in length, when a run's
 reading or request prints other than one decimal, or when the numbers, slashes or requests of a
-column in the Now / ask, Table or Timeline views, or of a tile's two rows, do not line up. It checks
+column in the Now / ask or Timeline views, or of a tile's two rows, do not line up. It checks
 every captured frame, then draws running asks of different sizes, such as 12, 2.44 and 1.95 GB,
 with meters and recent trends on the rail and in the wide and narrow full list.
 
@@ -54,8 +55,7 @@ start. It then draws a nearly full computer, where nothing is free and the bar s
 and a run without a memory reading, where the bar and details leave memory room out, and a total that is not a whole number of GB, where the
 heading, even at "100.52 GB free for runs", must stay inside the lane's last column. It also hides the ended run in the Ended runs setting and fails when free memory or the shortfall change. It fails when the skipped-wait note appears because other apps alone fill memory.
 
-It also fails when the rail shows a link under its runs anywhere but Table view with more than
-three waiting tasks, where the link reads **Show all N waiting tasks**.
+It also fails if a priority slot is not 14 px wide or follows its task key in a captured view or run details, except the Room map rail where that slot is hidden. It checks Zen text by default, switching to meters on each surface and following the Run use setting.
 
 Run `node room.mjs` from this directory for the Reserved room and memory-past-ask journeys: a memory block past its
 ask is orange from the ask on and counts the run's use; Reserved room is off by default; turning it on in the rail
@@ -93,7 +93,7 @@ run's own button does not name its priority.
 
 Run `node skip-cost.mjs` from this directory to check the cost box in Ask to start sooner on the rail and in the full
 list: no box before a choice or for **Make this task urgent**, the figures and words (memory counted as what runs hold plus other apps) when both totals are passed, when
-only the computer's reading changes to leave room, and when what is in use cannot be read, that the full list's Table view with Totals on Running only counts what runs hold too, that a changing reading
+only the computer's reading changes to leave room, and when what is in use cannot be read, that a changing reading
 leaves keyboard focus alone, that **Write the message** drafts the same text, and that closing the choices stops
 reading the computer. Pass a new folder name to keep a picture of each state.
 
@@ -113,7 +113,7 @@ newest three runs on the rail, the full list's rows and longest wait, run detail
 **since** time when the journal starts inside the hour. Pass a new directory name to keep a picture of each state.
 
 Run `node focus.mjs` from this directory to check how the panel follows the focused project and the task on screen, in the same
-offline Chromium. It draws a queue of eight runs across the five views on the rail and in the full list and checks the box's words
+offline Chromium. It draws a queue of eight runs across the four views on the rail and in the full list and checks the box's words
 and place above Running, that exactly the other projects' runs are dimmed, the accent bar on the shown task alone (computed styles
 included), **Show all** and **Dim others** on each surface and their reset when the focus changes, the **No KEY runs** box, a project the
 board does not list, no box while only a task is shown with no project focused, nothing saved or edged once a task leaves the screen at All projects (and a legacy `focus: null` record ignored and cleared), a phone with no shown task, the last viewed task saved, edged, replaced and cleared, a phone and a computer window (or two windows) on one store that must write the saved task once each and then stay quiet, and a host that sends no
@@ -121,7 +121,7 @@ view. It then draws 60 generated queues in every view, on both surfaces, with no
 the focus changes any total, bar length, count or row place. Pass a new directory name to keep pictures.
 
 Run `node pace.mjs` from this directory to check that every reading and redraw path on the rail and the full list
-(processors bar, memory bar, other apps, free, reserved, totals, run rows across all five views, Recent trends,
+(processors bar, memory bar, other apps, free, reserved, totals, run rows across all four views, Recent trends,
 run/room details, Ask-to-start-sooner CostBox, stale clears and waiting-to-running transitions) follows the check
 interval chosen in the clock dropdown (default 5 s, custom intervals and reset to Default) rather than refreshing every
 1–2 seconds.

@@ -7,7 +7,7 @@ import { createUsageSampler } from "../../proc-usage.ts";
 import { DEFAULT_SECONDS, paceSeconds } from "../../words.ts";
 
 // Asked for (check-interval refresh): every reading and redraw path on the rail and full list — processors bar, memory bar,
-// other apps, free, reserved, header totals, run rows (Room map Now/ask, Table, Tiles, Timeline), Recent trends,
+// other apps, free, reserved, header totals, run rows (Room map Now/ask, Tiles, Timeline), Recent trends,
 // RunDetails/RoomDetails/MemoryNow and Ask-to-start-sooner CostBox — must refresh at the Check every N seconds
 // interval chosen in the clock dropdown (default 5 s), not every 1-2 s.
 const bundle = await build({
@@ -443,8 +443,8 @@ try {
   await settle();
   assert.deepEqual((await snapshot()).rail.totals, ["6.6", "10.8"], "reset to Default updates at 5 s");
 
-  // 3. Check Table, Tiles, Timeline and Zen views on both rail and full list:
-  for (const view of ["table", "tiles", "timeline", "zen"]) {
+  // 3. Check Tiles, Timeline and Zen views on both rail and full list:
+  for (const view of ["tiles", "timeline", "zen"]) {
     await page.evaluate((v) => lab.setView(v), view);
     await settle();
     const beforeView = await snapshot();
@@ -465,37 +465,6 @@ try {
     await page.evaluate(() => lab.pushResource(0.30, 12.0));
     await page.clock.runFor(5000);
     await settle();
-  }
-
-  // 3b. Details and Ask under non-"computer" totalScope (detailsComputer in Table, ownComputer in Tiles, inline CostBox):
-  await page.evaluate(() => Promise.all([
-    lab.setView("table"),
-    lab.setDisplay("rail", { totalScope: "running" }),
-    lab.setDisplay("list", { totalScope: "running" }),
-  ]));
-  await settle();
-  // Table view inline Ask-to-start-sooner CostBox opens its own synced subscription when totalScope is "running".
-  await page.locator("#list").getByRole("button", { name: "Ask to start QA-12 sooner" }).click();
-  await page.locator("#list").getByRole("radio", { name: /Skip the wait for this version only/ }).check();
-  const tableCost = page.locator("#list .hrq-cost");
-  await tableCost.waitFor();
-  const tableCostBefore = await tableCost.innerText();
-  assert.match(tableCostBefore, /8\.4 busy/, "Table CostBox renders initial computer reading immediately on open");
-  await page.clock.runFor(2000);
-  await page.evaluate(() => lab.pushResource(0.80, 7.0));
-  await settle();
-  assert.equal(await tableCost.innerText(), tableCostBefore, "Table CostBox (totalScope=running) holds before 5 s");
-  await page.clock.runFor(3000);
-  await settle();
-  assert.match(await tableCost.innerText(), /2\.4 busy/, "Table CostBox updates in sync at 5 s");
-  await page.locator("#list").getByRole("button", { name: "Cancel" }).click();
-
-  // Table view RunDetails on both rail and full list (detailsComputer under totalScope "running") shows computer Share immediately.
-  for (const [id, sel] of [["rail", ".hrq-tbl-use"], ["list", ".hrq-live-runs .hrq-rrow"]]) {
-    const frame = page.locator(`#${id}`);
-    await frame.locator(sel).first().click();
-    assert.match(await frame.getByRole("dialog").innerText(), /33% of processors, 38% of memory/, `${id} Table detailsComputer renders Share`);
-    await page.keyboard.press("Escape");
   }
 
   // Tiles view with total bars hidden (ownComputer in BlockView): waiting run MemoryNow renders on open and holds until 5 s.

@@ -15,6 +15,7 @@ test("missing or invalid saved view choices fall back safely to Zen on both surf
 
   assert.deepEqual(parseViewSetting({ view: "tiles", where: "invalid" }), { view: "tiles", where: "both" });
   assert.deepEqual(parseViewSetting({ view: "invalid", where: "rail" }), { view: "zen", where: "rail" });
+  assert.deepEqual(parseViewSetting({ view: "table", where: "rail" }), { view: "zen", where: "rail" });
 
   const cases = [
     ["zen", "both", "zen", "zen"],
@@ -27,9 +28,6 @@ test("missing or invalid saved view choices fall back safely to Zen on both surf
     ["timeline", "both", "timeline", "timeline"],
     ["timeline", "list", "zen", "timeline"],
     ["timeline", "rail", "timeline", "zen"],
-    ["table", "both", "table", "table"],
-    ["table", "list", "zen", "table"],
-    ["table", "rail", "table", "zen"],
   ];
 
   for (const [view, where, expectedRail, expectedList] of cases) {

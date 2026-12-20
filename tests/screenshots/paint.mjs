@@ -361,7 +361,7 @@ try {
   // Bounded check: a total bar has its own layer exactly when its surface shows the computer total and
   // the waiting list, that list has 50 or more runs, the page is shown and the rail is unfolded. Far off screen the surface drops its layer hints; nearby surfaces keep them. Every view, total choice and waiting choice at 0, 49, 50 and 51 waits, on both surfaces, each
   // seen, far off screen, on a hidden page and, for the rail, folded. Each state reads the layers Chromium holds.
-  const views = ["zen", "room", "tiles", "timeline", "table"];
+  const views = ["zen", "room", "tiles", "timeline"];
   const scopes = ["computer", "running", "hidden"];
   const lengths = [{ waits: 0, long: false }, { waits: 49, long: false }, { waits: 50, long: true }, { waits: 51, long: true }];
   const places = {

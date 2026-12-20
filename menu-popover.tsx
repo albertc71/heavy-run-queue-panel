@@ -12,7 +12,7 @@ export type HeaderMenuId = typeof PACE_ASK | typeof VIEW_ASK;
 
 /** Closed from the keyboard, focus goes to the panel's first interactive item or foot button. */
 export function focusPanel(root: HTMLElement | null) {
-  const next = root?.querySelector<HTMLElement>(".hrq-run:enabled, [data-block-key], .hrq-more");
+  const next = root?.querySelector<HTMLElement>("[data-block-key], .hrq-more");
   if (next) focusWithRing(next);
 }
 

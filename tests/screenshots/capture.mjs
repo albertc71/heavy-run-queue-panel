@@ -32,6 +32,7 @@ try {
   page.on("pageerror", (error) => errors.push(error.message));
   await page.clock.setFixedTime(new Date("2025-01-01T17:15:00Z"));
   await page.setContent('<main id="root"></main>');
+  await page.evaluate(() => { window.closedUrgent = true; });
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
   const rail = page.locator("#rail");
   const list = page.locator("#list");
@@ -258,6 +259,7 @@ try {
   async function memoryNow(frame, name, { index, heading, key }) {
     await frame.getByRole("button", { name: /^QA-12\..*Waiting for/ }).nth(index).click();
     const tip = frame.getByRole("dialog");
+    await priorityOrder(frame, `${name} details`);
     const mem = tip.locator(".hrq-mem");
     await mem.waitFor();
     assert.match(await mem.locator(".hrq-mem-h").innerText(), new RegExp(`^Memory now\\s+${heading}$`), name);
@@ -290,6 +292,25 @@ try {
     assert.equal(await frame.getByRole("dialog").count(), 0);
   }
 
+  // HERQ-188: every visible priority slot must precede its task key on both surfaces.
+  async function priorityOrder(frame, name) {
+    const failures = await frame.evaluate((root) => {
+      const rows = root.querySelectorAll(".hrq-zen-main, .hrq-rrow-pid, .hrq-wait-task, .hrq-tile-id, .hrq-tl-lab, .hrq-tip-h");
+      return [...rows].flatMap((row) => {
+        const slot = row.querySelector(".hrq-priority-slot");
+        const key = row.querySelector(".hrq-key");
+        if (!key) return [];
+        if (!slot) return row.matches(".hrq-tip-h") && !row.querySelector(".dot") ? [] : [`${key.textContent}: missing slot`];
+        if (!slot.getClientRects().length) return root.id === "rail" && row.matches(".hrq-rrow-pid") ? [] : [`${key.textContent}: hidden slot`];
+        const dot = row.querySelector(".dot");
+        if (dot && (!dot.getClientRects().length || dot.getBoundingClientRect().right > slot.getBoundingClientRect().left + 0.5)) return [`${key.textContent}: status dot missing or after slot`];
+        const a = slot.getBoundingClientRect(), b = key.getBoundingClientRect();
+        return a.width !== 14 || a.right > b.left + 0.5 ? [key.textContent] : [];
+      });
+    });
+    assert.deepEqual(failures, [], `${name}: priority slot before key`);
+  }
+
   async function both(view, selector) {
     for (const [id, frame] of [["rail", rail], ["list", list]]) {
       await frame.locator(selector).first().waitFor();
@@ -297,9 +318,8 @@ try {
       assert.match(await frame.innerText(), /QA-12/);
       assert.equal(await frame.getByRole("meter").count(), 2, `${id}-${view} total meters`);
       assert.equal(await frame.getByRole("dialog").count(), 0);
-      // The rail links to the full list only where its Table view hides waiting tasks.
-      const links = id === "rail" && view === "table" ? ["Show all 4 waiting tasks"] : [];
-      assert.deepEqual(await frame.locator(".hrq-more").allInnerTexts(), links);
+      assert.equal(await frame.locator(".hrq-more").count(), 0);
+      await priorityOrder(frame, `${id}-${view}`);
       await capture(frame, `${id}-${view}`);
       if (view === "room") {
         // The rail has no room for "other apps" in the processors bar's 2.1-processor block, and the list has.
@@ -318,9 +338,7 @@ try {
             "Held memory: 1.8 GB asked but unused (4.6 GB unused on this computer). Runs hold their whole ask, so it is not free.",
           ]);
       }
-      // Only the block views open details of a waiting run; the tables list it with its request beside it.
-      if (view !== "table") await memoryNowBoth(frame, `${id}-${view}`);
-      else assert.equal(await frame.locator(".hrq-mem").count(), 0);
+      await memoryNowBoth(frame, `${id}-${view}`);
     }
   }
 
@@ -342,8 +360,54 @@ try {
     await waiting.evaluate((element) => element.blur());
     const tracks = await frame.locator(".hrq-total-track").evaluateAll((elements) => elements.map((el) => ({ x: el.getBoundingClientRect().x, width: el.getBoundingClientRect().width })));
     assert.deepEqual(tracks[0], tracks[1], `${id} total bars align`);
+    assert.equal(await frame.locator(".hrq-zen-main").filter({ hasText: "UI-5" }).locator(".hrq-priority-slot").innerHTML(), "", `${id}: closed urgent task has an empty slot`);
+    await priorityOrder(frame, `${id}-zen`);
     await capture(frame, `${id}-zen`);
   }
+  // HERQ-188: removed saved Table choices fall back to Zen and neither menu offers Table.
+  await page.evaluate(() => window.queueStore.set("view", { view: "table", where: "both" }));
+  await rail.locator(".hrq-zen-row").first().waitFor();
+  await list.locator(".hrq-zen-row").first().waitFor();
+  await rail.getByRole("button", { name: "Choose how runs are shown" }).click();
+  assert.equal(await rail.getByRole("menuitemradio", { name: "Table", exact: true }).count(), 0);
+  assert.equal(await rail.getByRole("menuitemradio", { name: "Zen", exact: false }).getAttribute("aria-checked"), "true");
+  // Zen defaults to text; each surface can switch to meters and follows Run use.
+  await rail.getByRole("tab", { name: "Rail", exact: true }).click();
+  const railZen = rail.getByRole("group", { name: "Rail Zen CPU and RAM" });
+  assert.equal(await railZen.getByRole("button", { name: "Text" }).getAttribute("aria-pressed"), "true");
+  assert.equal(await rail.locator(".hrq-zen-use .hrq-meter").count(), 0);
+  await railZen.getByRole("button", { name: "Meters" }).click();
+  await rail.locator(".hrq-zen-use .hrq-meter").first().waitFor();
+  assert.match(await rail.locator(".hrq-zen-row").first().locator(".hrq-zen-use").innerText(), /3\.1\s*\/\s*4\.0.*4\.8\s*\/\s*6\.0/s);
+  assert.equal(await list.locator(".hrq-zen-use .hrq-meter").count(), 0, "rail choice leaves full list alone");
+  await page.keyboard.press("Escape");
+  await rail.locator(":focus").evaluateAll((nodes) => nodes.forEach((node) => node.blur()));
+  await capture(rail, "rail-zen-meters");
+  await list.getByRole("button", { name: "Customize", exact: true }).click();
+  const listZen = list.getByRole("group", { name: "Full list Zen CPU and RAM" });
+  assert.equal(await listZen.getByRole("button", { name: "Text" }).getAttribute("aria-pressed"), "true");
+  await listZen.getByRole("button", { name: "Meters" }).click();
+  await list.locator(".hrq-zen-use .hrq-meter").first().waitFor();
+  await list.getByRole("button", { name: "Done customizing" }).click();
+  await capture(list, "list-zen-meters");
+  await list.evaluate((root) => { root.style.width = "500px"; });
+  assert.equal(await list.locator(".hrq-zen-row").first().evaluate((row) => {
+    const [cpu, ram] = [...row.querySelectorAll(".hrq-zen-use .hrq-cell")].map((cell) => cell.getBoundingClientRect());
+    const [cpuNum, ramLabel] = [row.querySelector('.hrq-cell[data-metric="cpu"] .hrq-math-num'), row.querySelector('.hrq-cell[data-metric="ram"] .hrq-cell-l')].map((part) => part.getBoundingClientRect());
+    const age = row.querySelector(".hrq-zen-age").getBoundingClientRect();
+    return cpu.right <= ram.left + 0.5 && cpuNum.right <= ramLabel.left + 0.5 && (ram.bottom <= age.top || age.bottom <= ram.top);
+  }), true, "narrow list meters and age do not overlap");
+  await capture(list, "narrow-list-zen-meters");
+  await list.evaluate((root) => { root.style.width = ""; });
+  await list.getByRole("button", { name: "Customize", exact: true }).click();
+  await list.getByRole("group", { name: "Full list run use style" }).getByRole("button", { name: "Recent trends" }).click();
+  await list.locator(".hrq-zen-use .hrq-trend").first().waitFor();
+  await list.getByRole("group", { name: "Full list run use style" }).getByRole("button", { name: "On hover" }).click();
+  await list.locator(".hrq-zen-use .hrq-math.is-compact").first().waitFor();
+  await listZen.getByRole("button", { name: "Text" }).click();
+  await list.locator(".hrq-zen-use .hrq-trend").first().waitFor({ state: "detached" });
+  await list.getByRole("button", { name: "Done customizing" }).click();
+  await page.evaluate(async () => { await window.queueStore.set("display.rail", {}); await window.queueStore.set("display.list", {}); });
   await page.evaluate(() => window.queueStore.set("display.rail", { showTotalBars: false }));
   await rail.getByRole("meter").first().waitFor({ state: "detached" });
   assert.equal(await list.getByRole("meter").count(), 2, "hiding rail bars leaves the full list unchanged");
@@ -387,6 +451,11 @@ try {
   await list.getByRole("button", { name: /^QA-12\./ }).first().click();
   await list.getByRole("dialog").getByRole("button", { name: "Open task" }).waitFor();
   await capture(list, "details");
+  await priorityOrder(list, "list run details");
+  await list.getByRole("button", { name: "Ask to start QA-12 sooner" }).click();
+  await list.getByRole("radio", { name: /Skip the wait for this version only/ }).check();
+  await list.locator(".hrq-cost.over").waitFor();
+  await capture(list, "ask-sooner");
   await page.keyboard.press("Escape");
 
   await rail.getByRole("button", { name: "Choose how often to check" }).click();
@@ -394,7 +463,7 @@ try {
   await capture(rail, "pace");
   await page.keyboard.press("Escape");
 
-  for (const [label, selector] of [["Tiles", ".hrq-tile"], ["Timeline", ".hrq-bk"], ["Table", ".hrq-time"]]) {
+  for (const [label, selector] of [["Tiles", ".hrq-tile"], ["Timeline", ".hrq-bk"]]) {
     await rail.getByRole("button", { name: "Choose how runs are shown" }).click();
     const item = rail.getByRole("menuitemradio", { name: label, exact: true });
     await item.waitFor();
@@ -402,18 +471,6 @@ try {
     await item.click();
     await both(label.toLowerCase(), selector);
   }
-
-  await list.getByRole("button", { name: "Ask to start QA-12 sooner" }).click();
-  await list.getByRole("radio", { name: /Skip the wait for this version only/ }).check();
-  await list.locator(".hrq-cost.over").waitFor();
-  await capture(list, "ask-sooner");
-
-  // Three waiting tasks fit the table's three rows, so the link leaves with the fourth.
-  await page.evaluate(async (key) => {
-    const line = await window.queueStore.get(key);
-    await window.queueStore.set(key, { ...line, runs: line.runs.filter((run) => run.taskId !== "OPS-4") });
-  }, LINE_KEY);
-  await rail.locator(".hrq-more").waitFor({ state: "detached" });
 
   // Draws the uneven asks in both tables, the Timeline and the Tiles, at every width, in both styles that print numbers
   // beside a meter.
@@ -425,7 +482,7 @@ try {
   await checked.evaluate(() => { window.unevenAsks = true; });
   await checked.addScriptTag({ content: bundle.outputFiles[0].text });
   await checked.locator("#rail").getByRole("button", { name: "Show details" }).click();
-  for (const [view, table] of [["room", ".hrq-matrix"], ["table", ".hrq-tbl-wrap"], ["timeline", ".hrq-tl"], ["tiles", ".hrq-tiles"]]) {
+  for (const [view, table] of [["room", ".hrq-matrix"], ["timeline", ".hrq-tl"], ["tiles", ".hrq-tiles"]]) {
     // A table's column holds the four runs; each tile holds one run's two rows.
     const stacked = view === "tiles" ? [2, 2, 2, 2] : [4, 4];
     for (const runDisplay of ["meters", "trends"]) {
@@ -437,6 +494,7 @@ try {
         const frame = checked.locator(id);
         await frame.evaluate((root, width) => { root.style.width = `${width}px`; }, width);
         await frame.locator(`${table} ${runDisplay === "trends" ? ".hrq-trend" : ".hrq-meter"}`).first().waitFor();
+        await priorityOrder(frame, `${view} ${name}`);
         if (view !== "timeline") assert.deepEqual(await meters(frame, `${view} ${runDisplay} ${name}`), stacked);
         assert.deepEqual(await numbers(frame, `${view} ${runDisplay} ${name}`), stacked);
       }
@@ -716,7 +774,7 @@ try {
     assert.equal(await row.locator(".hrq-skip-words").isVisible(), name === "list", `${name}: words only where the card is wide`);
     assert.equal(await row.locator(".hrq-skip").evaluate((el) => getComputedStyle(el).color), await frame.locator(".hrq-lane-l").first().evaluate((el) => getComputedStyle(el).color), `${name}: the mark stays grey on an urgent task`);
     // Where marks fit, the urgent task still shows its own double arrow, and the legend is unchanged.
-    assert.equal(await row.locator(".hrq-rrow-prio").isVisible(), name === "list", `${name}: the priority mark where it fits`);
+    assert.equal(await row.locator(".hrq-rrow-prio").isVisible(), name !== "rail", `${name}: the priority mark remains visible on the full list`);
     if (name === "list") assert.equal(await frame.locator(".hrq-legend").innerText(), "Hover over a run for details; click to keep them open.");
     await capture(frame, `${name.replace(" ", "-")}-skipped-urgent-long`, edge);
   }
@@ -753,6 +811,12 @@ try {
   await following.mouse.move(0, 0);
   const top = await following.screenshot({ animations: "disabled", omitBackground: true, clip: { ...card, height } });
   pictures.set("list-focus.webp", execFileSync("magick", ["png:-", "-strip", "-define", "webp:lossless=true", "webp:-"], { input: top }));
+  for (const [name, frame] of [["rail", followRail], ["list", followList]]) {
+    await frame.locator(".hrq-fin-row").first().click();
+    await frame.locator(".hrq-tip.pin").waitFor();
+    await priorityOrder(frame, `${name} finished details`);
+    await following.keyboard.press("Escape");
+  }
 
   // How far back. A 24 h window on both surfaces: the rail still draws its newest three, the full list draws one
   // row per task with the newest runs of one task open under it, and the rail's menu has the setting under the switch.

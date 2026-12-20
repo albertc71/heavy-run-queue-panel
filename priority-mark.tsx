@@ -22,6 +22,7 @@ export function PriorityMark({ task, focusable = true, quiet = false }: {
   focusable?: boolean;
   quiet?: boolean;
 }) {
+  if (task.status === "done" || task.status === "dropped") return null;
   if (priorityOf(task) !== "Normal") {
     if (quiet) {
       return (

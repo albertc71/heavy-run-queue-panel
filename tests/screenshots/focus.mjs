@@ -22,7 +22,7 @@ const bundle = await build({
   define: { "process.env.NODE_ENV": '"production"' },
 });
 
-const VIEWS = ["zen", "room", "tiles", "timeline", "table"];
+const VIEWS = ["zen", "room", "tiles", "timeline"];
 const QA = "project-QA";
 const browser = await chromium.launch();
 const errors = [];
