@@ -35,6 +35,10 @@
 #rail { width: 320px; background: var(--bg-1); padding: 12px; }
 /* The host puts the panel in its own frame. Keep fixed menus relative to the same bounds. */
 #rail section { transform: translate(0); }
+/* Each surface's own section stands for the host's frame, which cuts whatever reaches past the panel's box, outlines
+   and shadows included. The full list's card spaces its frame from its edges, so its section takes margin, not
+   padding. Sections inside the panel keep their own rules. */
+#rail > section, #list > section { overflow: clip; }
 header { display: flex; align-items: center; }
 #rail header { margin-bottom: 6px; color: var(--fg-2); font: bold 11px var(--font-ui); text-transform: uppercase; letter-spacing: var(--tracking-label); }
 header button { display: grid; place-items: center; width: 26px; height: 24px; background: none; border: none; }
@@ -44,6 +48,7 @@ header > svg { margin: 0 6px; }
 #list { width: 800px; background: var(--bg-2); }
 #list header { padding: 15px 18px; justify-content: space-between; font-size: 16px; border-bottom: 1px solid var(--line-1); }
 #list section { padding: 16px 18px; }
+#list > section { padding: 0; margin: 16px 18px; }
 .micro { margin: 7px 0 5px; color: var(--fg-3); font-size: var(--text-xs); letter-spacing: var(--tracking-label); text-transform: uppercase; }
 .micro b { margin-left: 3px; font: inherit; font-family: var(--font-mono); }
 .dot { display: inline-block; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--fg-3); }

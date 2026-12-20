@@ -178,7 +178,14 @@
 /* Block views and hover/pinned details */
 .hrq-blocks { position: relative; display: grid; gap: 2px; font-size: var(--text-sm); color: var(--fg-2); }
 .hrq-blocks * { box-sizing: border-box; }
-.hrq-blocks [data-block-key]:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+/* A run's ring, hovered, pinned or focused, lies inside its own box. Rows and tiles reach the panel's edge, and the
+   host's frame cuts whatever lies past that edge. */
+.hrq-blocks [data-block-key]:focus-visible, .hrq-blocks .lit { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* Bar blocks sit inside their bar's padding and Timeline segments that end before now inside their track, so their
+   ring keeps the thinner inset, which covers less of a narrow block's fill and marks. A segment that reaches now ends
+   at the track's right edge, which is the panel's. */
+.hrq-blocks .hrq-bar .hrq-seg:is(.lit, :focus-visible),
+.hrq-blocks .hrq-sg:not([data-now]):is(.lit, :focus-visible) { outline-offset: -1px; }
 .hrq-sec-head { display: flex; align-items: baseline; gap: 6px; }
 .hrq-sec-order { font-size: var(--text-xs); color: var(--fg-3); }
 
@@ -363,8 +370,6 @@
 .hrq-legend i.run { background: var(--accent-dim); border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); }
 .hrq-legend i.wait { border: 1px dashed var(--fg-3); }
 .hrq-legend i.blk { width: 8px; height: 8px; transform: rotate(45deg); background: var(--warn); margin-inline: 2px 7px; }
-
-.hrq-blocks .lit { outline: 2px solid var(--accent); outline-offset: -1px; }
 
 /* Live resource totals, meters, sparklines, Now/ask table and customize panel */
 .hrq-card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
@@ -690,7 +695,7 @@
 .hrq-fin-reach { display: grid; gap: 3px; padding: 0 8px 4px 28px; }
 .hrq-fin-reach .hrq-menu-label { padding: 0 2px; text-transform: none; letter-spacing: 0; }
 
-.hrq-zen-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; width: 100%; gap: 2px 8px; text-align: left; font: inherit; padding: 5px 3px; color: inherit; background: none; border: 0; border-radius: var(--radius-s); cursor: pointer; }
+.hrq-zen-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; width: 100%; gap: 2px 8px; text-align: left; font: inherit; padding: 5px; color: inherit; background: none; border: 0; border-radius: var(--radius-s); cursor: pointer; }
 .hrq-zen-row:hover { background: var(--bg-3); }
 
 /* Following the app's focus: runs of other projects fade to grey, and the task on screen is edged by a bar and a
