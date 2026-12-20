@@ -1506,17 +1506,17 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   const from = end - WINDOW_MINUTES * MINUTE;
   const span = WINDOW_MINUTES * MINUTE;
   const xPct = useCallback((t: number) => Math.max(0, Math.min(100, ((t - from) / span) * 100)), [from, span]);
-  const rangeStyle = useCallback((a: number, b: number) => {
+  const rangeProps = useCallback((a: number, b: number) => {
     const start = Math.max(a, from);
     const finish = Math.min(Math.max(start, b), end);
     const rawLeft = xPct(start);
     if (finish >= end) {
       const width = Math.max(0.8, 100 - rawLeft);
-      return { right: 0, width: `${width}%` };
+      return { style: { right: 0, width: `${width}%` }, "data-now": true };
     }
     const width = Math.max(0.8, ((finish - start) / span) * 100);
     const left = Math.min(rawLeft, Math.max(0, 100 - width));
-    return { left: `${left}%`, width: `${width}%` };
+    return { style: { left: `${left}%`, width: `${width}%` } };
   }, [from, end, span, xPct]);
   const timelineLane = useCallback((run: Run, lit: boolean, sample?: Sample) => {
     const blockKey = keysByRun.get(run)!;
@@ -1546,7 +1546,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
                 <button
                   type="button"
                   className={`hrq-sg wait${run.joined < from ? " cut" : ""}${endedRun ? " hrq-ended" : ""}${lit ? " lit" : ""}`}
-                  style={rangeStyle(run.joined, startedAt)}
+                  {...rangeProps(run.joined, startedAt)}
                   aria-label={label}
                   {...blockHandlers(blockKey)}
                 />
@@ -1554,7 +1554,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
               <button
                 type="button"
                 className={`hrq-sg run${startedAt < from ? " cut" : ""}${endedRun ? " hrq-ended" : ""}${lit ? " lit" : ""}`}
-                style={rangeStyle(startedAt, runEnd)}
+                {...rangeProps(startedAt, runEnd)}
                 aria-label={label}
                 {...blockHandlers(blockKey)}
               />
@@ -1564,7 +1564,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
               <button
                 type="button"
                 className={`hrq-sg wait${run.joined < from ? " cut" : ""}${lit ? " lit" : ""}`}
-                style={rangeStyle(run.joined, end)}
+                {...rangeProps(run.joined, end)}
                 aria-label={label}
                 {...blockHandlers(blockKey)}
               />
@@ -1594,7 +1594,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
         )}
       </div>
     );
-  }, [keysByRun, tasks, now, supported, display.showNames, display.runDisplay, end, from, rangeStyle, xPct, blockHandlers, focus, paceMs]);
+  }, [keysByRun, tasks, now, supported, display.showNames, display.runDisplay, end, from, rangeProps, xPct, blockHandlers, focus, paceMs]);
 
   const waitingLanes = useMemo(() => mode === "timeline" && display.showWaiting
     ? waiting.map((run) => timelineLane(run, waitingKey === keysByRun.get(run))) : null,
