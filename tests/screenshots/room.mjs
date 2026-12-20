@@ -531,21 +531,44 @@ try {
   await large.close();
 
   // A reading that carries the end over the block with keyboard focus moves focus to the end, which stays visible: on a 9.5 GB
-  // computer the three blocks hold 9.4 GB and fit; APP-7 then holding 20 GB puts the end over DOC-2 and UI-5.
+  // computer the three blocks hold 9.4 GB and fit; APP-7 then holding 20 GB puts the end over DOC-2 and UI-5. Escape from the
+  // covered block's details then returns to the end, not to the block. A later reading with APP-7 at 7 GB uncovers DOC-2: with
+  // focus on its action in the pinned details, focus moves on to the action still listed instead of falling to the page.
   for (const id of ["rail", "list"]) {
     const live = await open({ totalGb: 9.5, memoryUsedGb: 7.6 });
     const frame = live.locator(`#${id}`);
     const bar = lane(frame, 1).locator(".hrq-bar");
     assert.equal(await bar.locator(".hrq-over").count(), 0, `${id} fits before the reading`);
     await bar.locator(".hrq-seg.run").nth(1).focus();
-    const before = await live.evaluate(() => window.usageAsked());
+    await live.keyboard.press("Enter");
+    await frame.getByRole("dialog").waitFor();
+    const read = async (at, bytes) => {
+      const asked = await live.evaluate(() => window.usageAsked());
+      await live.clock.setFixedTime(new Date(at));
+      await live.evaluate(([at, bytes]) => window.setUsage(at, { a: { memoryBytes: bytes } }), [at, bytes]);
+      await live.waitForFunction((asked) => window.usageAsked() >= asked + 2, asked);
+    };
     const at = Date.parse("2025-01-01T17:15:00Z") + 200;
-    await live.clock.setFixedTime(new Date(at));
-    await live.evaluate(([at, bytes]) => window.setUsage(at, { a: { memoryBytes: bytes } }), [at, 20 * 2 ** 30]);
-    await live.waitForFunction((before) => window.usageAsked() >= before + 2, before);
+    await read(at, 20 * 2 ** 30);
     await bar.locator(".hrq-over").waitFor();
     await live.waitForFunction(() => document.activeElement?.classList.contains("hrq-over"));
     assert.equal(await bar.locator(".hrq-seg.run").nth(1).getAttribute("aria-hidden"), "true", `${id} the block that had focus is now covered`);
+    await frame.getByRole("dialog").waitFor();
+    await live.keyboard.press("Escape");
+    await frame.getByRole("dialog").waitFor({ state: "detached" });
+    assert.equal(await bar.locator(".hrq-over").evaluate((el) => el === document.activeElement), true, `${id} Escape returns to the end, not the covered block`);
+    // The pinned details of the end list DOC-2 and UI-5; focus on DOC-2's action survives its removal from the list.
+    await live.keyboard.press("Enter");
+    const tip = frame.getByRole("dialog");
+    await tip.getByRole("group").waitFor();
+    const label = () => live.evaluate(() => document.activeElement?.textContent ?? "");
+    let tabs = 0;
+    while ((await label()) !== "DOC-2" && tabs++ < 40) await live.keyboard.press("Tab");
+    assert.equal(await label(), "DOC-2", `${id} focus is on the covered run's action`);
+    await read(at + 5000, 7 * 2 ** 30);
+    await live.waitForFunction(() => document.querySelector('[role="group"][aria-label="Covered blocks"]')?.querySelectorAll("button").length === 1);
+    assert.equal(await label(), "UI-5", `${id} focus moves to the action still listed when its own is removed`);
+    assert.equal(await tip.evaluate((el) => el.contains(document.activeElement)), true, `${id} focus stays inside the details`);
     await live.close();
   }
 

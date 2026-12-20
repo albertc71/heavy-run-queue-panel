@@ -530,9 +530,21 @@ function OverDetails({ kind, scale, memory, processors, computer, held, covered,
     ? !processors ? "The running runs’ asks" : round2(processors.other) > 0 ? "Runs’ live CPU use and other apps" : "Runs’ live CPU use"
     : memoryOverCounts(memory, held).subject;
   const verb = cpu ? (counts === "Runs’ live CPU use" ? "reaches" : "reach") : memoryOverCounts(memory, held).verb;
+  const head = useRef<HTMLDivElement>(null);
+  const focusInList = useRef(false);
+  // A reading that uncovers the block whose action has focus removes that button, and focus would fall to the page. It
+  // stays in these details instead: on the next action, or on the box itself when none is left.
+  useLayoutEffect(() => {
+    const tip = head.current?.parentElement;
+    if (!focusInList.current || !tip || (tip.ownerDocument.activeElement && tip.ownerDocument.activeElement !== tip.ownerDocument.body)) return;
+    const next = tip.querySelector<HTMLElement>(".hrq-over-list button");
+    focusInList.current = next !== null;
+    if (!next) tip.tabIndex = -1;
+    (next ?? tip).focus({ preventScroll: true });
+  });
   return (
     <>
-      <div className="hrq-tip-h">
+      <div className="hrq-tip-h" ref={head}>
         <span className="hrq-key">Past this computer</span>
       </div>
       <p className="hrq-tip-tt">{by} more than its {label(capacity)}</p>
@@ -540,7 +552,14 @@ function OverDetails({ kind, scale, memory, processors, computer, held, covered,
         {counts} {verb} {label(scale)}.{!cpu && memory ? ` Physical memory in use is lower: ${memoryLabel(memory.totalBytes - memory.ramUnusedBytes)} of ${memoryLabel(capacity)}.` : ""} The outline ends at this computer’s {label(capacity)}, and what is past it hangs outside, drawn to the same scale.
       </p>
       {covered.length > 0 && (pinned ? (
-        <div className="hrq-over-list" role="group" aria-label="Covered blocks">
+        <div
+          className="hrq-over-list"
+          role="group"
+          aria-label="Covered blocks"
+          onFocus={() => { focusInList.current = true; }}
+          // A removed button leaves no related target, so only a move to somewhere else ends the claim on focus.
+          onBlur={(event) => { if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) focusInList.current = false; }}
+        >
           <p className="hrq-tip-nt">The end covers {covered.length === 1 ? "this block" : `these ${covered.length} blocks`}:</p>
           {covered.map((item) => (
             <Button key={item.key} size="sm" variant="secondary" onClick={() => onOpen(item.key)}>{item.label}</Button>
@@ -682,7 +701,11 @@ export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validK
       event.preventDefault();
       event.stopPropagation();
       const wasPinned = pinned;
-      const anchor = openedFrom.current?.isConnected ? openedFrom.current : anchorEl.current;
+      const opener = openedFrom.current?.isConnected ? openedFrom.current : anchorEl.current;
+      // A reading can cover the block the details opened from, which then leaves the tab order; the end that covers it takes the focus.
+      const anchor = opener?.getAttribute("aria-hidden") === "true"
+        ? opener.closest(".hrq-bar")?.querySelector<HTMLElement>(".hrq-over") ?? opener
+        : opener;
       openedFrom.current = null;
       setPinKey(null);
       setHoverKey(null);
