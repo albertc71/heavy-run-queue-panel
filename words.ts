@@ -666,10 +666,11 @@ export function outlineShare(scale: number, capacity: number | null): number {
 
 /**
  * How far past this computer a bar is, as the key, the hover and the accessible name all print it: the difference of
- * the two printed amounts, so a bar drawn over never says zero over and no surface rounds it another way.
+ * the two printed amounts, so a bar drawn over never says zero over and no surface rounds it another way. A bar that fits
+ * is zero over, never below.
  */
-export const processorOverBy = (scale: number, capacity: number) => round(round(scale) - round(capacity));
-export const memoryOverBy = (scale: number, capacity: number) => `${round(gbValue(scale) - gbValue(capacity))} GB`;
+export const processorOverBy = (scale: number, capacity: number) => Math.max(0, round(round(scale) - round(capacity)));
+export const memoryOverBy = (scale: number, capacity: number) => `${Math.max(0, round(gbValue(scale) - gbValue(capacity)))} GB`;
 
 /** 4.2 free for runs */
 export const processorHeading = (room: ProcessorRoom) => `${round(room.free)} free for runs`;

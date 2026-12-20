@@ -172,6 +172,8 @@ test("trimmed processor blocks stay between live use and raw block, fit capacity
     const hollowTotal = hollows.reduce((sum, value) => sum + value, 0);
     if (rawSum + room.other <= room.total + 1e-9) {
       untouched++;
+      // A bar that fits is zero over, never below it, whatever its asks and other apps fall short by.
+      assert.equal(processorOverBy(rawSum + room.other, room.total), 0, `${label}: a fitting bar is ${processorOverBy(rawSum + room.other, room.total)} over`);
       assert.equal(result.overScale, false, `${label}: fitting bar does not scale past capacity`);
       assert.equal(result.scale, room.total, `${label}: fitting bar keeps capacity scale`);
       for (let i = 0; i < runs.length; i++) {
@@ -252,6 +254,7 @@ test("the memory bar's parts never go below zero, add to the computer when the b
         }
       } else {
         assert.equal(outline, 1, `${label}: a fitting bar draws its whole outline`);
+        assert.equal(memoryOverBy(promised, computer.memoryBytes), "0 GB", `${label}: a fitting bar is ${memoryOverBy(promised, computer.memoryBytes)} over`);
       }
       if (room.heldBytes + room.otherBytes <= room.totalBytes) {
         fitted++;

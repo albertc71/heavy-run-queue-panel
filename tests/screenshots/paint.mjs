@@ -183,7 +183,11 @@ try {
     for (let i = 0; i < 6; i++) await new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
   });
 
-  /** What a layer draws in a panel, such as "list RAM" for a total or "rail button.hrq-wait-row"; else "page". */
+  /**
+   * What a layer draws in a panel, such as "list RAM" for a total or "rail button.hrq-wait-row". "page" is only a layer with
+   * no element behind it (the root and the scroller) or an element outside the panels; a layer whose element cannot be read
+   * is "unread layer", which no expectation holds, so it fails the check instead of folding into the page's paint.
+   */
   async function layerName(layer) {
     if (!layer.backendNodeId) return "page";
     try {
@@ -211,7 +215,7 @@ try {
         }` });
       return result.value;
     } catch {
-      return "page";
+      return "unread layer";
     }
   }
   /** Every layer the panels hold, painted or idle. */
