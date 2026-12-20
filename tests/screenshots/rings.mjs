@@ -58,17 +58,17 @@ function rings(surface, { edge, key }) {
       if (y && ring.top < box.top - edge) cuts.push(`top by ${by} (${(box.top - ring.top).toFixed(1)} px)`);
       if (y && ring.bottom > box.bottom + edge) cuts.push(`bottom by ${by} (${(ring.bottom - box.bottom).toFixed(1)} px)`);
     }
-    // A row's time is its last word on the right, so it ends clear of the ring's inner edge there.
+    // A row's time is its last word on the right, so it ends clear of the ring's inner edge there. Hidden text has no
+    // edge to measure, so a time counts only when it is drawn.
     const time = element.querySelector(".hrq-zen-age, .hrq-wait-age, .hrq-tile-age");
-    let space = null;
-    if (width && time?.firstChild) {
-      const range = document.createRange();
-      range.selectNodeContents(time);
-      space = rect.right + offset - range.getBoundingClientRect().right;
-    }
+    const range = document.createRange();
+    if (time) range.selectNodeContents(time);
+    const words = time ? range.getBoundingClientRect() : null;
+    const shown = !!time?.textContent && words.width > 0 && time.checkVisibility({ opacityProperty: true, visibilityProperty: true });
     found.push({
       target: element.dataset.blockKey === key, lit: element.classList.contains("lit"),
-      focused: element.matches(":focus-visible"), drawn: width > 0, cuts, space,
+      focused: element.matches(":focus-visible"), drawn: width > 0, cuts, zen: element.matches(".hrq-zen-row"),
+      time: shown ? time.textContent : null, space: shown && width ? rect.right + offset - words.right : null,
     });
   }
   return found;
@@ -82,7 +82,8 @@ let measured = 0;
 try {
   const errors = [];
   for (const [view, zenUsage] of views) {
-    const page = await browser.newPage({ viewport: { width: 1200, height: 1600 }, locale: "en-US", timezoneId: "UTC", offline: true });
+    // Wide enough for the widest rail beside the wide list, so neither shrinks below the width it is measured at.
+    const page = await browser.newPage({ viewport: { width: 1400, height: 1600 }, locale: "en-US", timezoneId: "UTC", offline: true });
     page.setDefaultTimeout(5000);
     page.on("pageerror", (error) => errors.push(error.message));
     await page.clock.setFixedTime(new Date("2025-01-01T17:15:00Z"));
@@ -98,7 +99,11 @@ try {
     for (const [id, width] of surfaces) {
       const where = `${id} ${width}px ${view}${zenUsage ? ` ${zenUsage}` : ""}`;
       const surface = page.locator(`#${id}`);
-      await surface.evaluate((root, width) => { root.style.width = `${width}px`; }, width);
+      const drawn = await surface.evaluate((root, width) => {
+        root.style.width = `${width}px`;
+        return root.getBoundingClientRect().width;
+      }, width);
+      assert.ok(Math.abs(drawn - width) < EDGE, `${where}: the surface is drawn ${drawn} px wide`);
       await surface.locator(".hrq-fin").waitFor();
       const count = await surface.locator("[data-block-key]").count();
       assert.ok(count > 0, `${where}: draws no runs`);
@@ -113,7 +118,10 @@ try {
             await page.mouse.move(0, 0);
             await block.hover({ force: true });
           } else if (state === "pinned") {
+            // Away from the run, only its pin keeps it lit.
             await block.click({ force: true });
+            await page.mouse.move(0, 0);
+            if (await surface.getByRole("dialog").count() !== 1) problem(`${where} pinned: opens no pinned details`, run);
           } else {
             await block.evaluate((element) => element.focus({ focusVisible: true }));
           }
@@ -125,9 +133,15 @@ try {
             measured++;
             if (!ring.drawn) problem(`${where} ${state}: draws no ring`, run);
             for (const cut of ring.cuts) problem(`${where} ${state}: ring crosses its ${cut}`, run);
+            if (ring.zen && ring.time === null) problem(`${where} ${state}: draws no time`, run);
+            // APP-7 started 17 minutes before the fixed clock, as in the rail where the ring was seen cut beside 17m.
+            if (ring.zen && run === "APP-7" && ring.time !== "17m") problem(`${where} ${state}: time reads ${ring.time}`, run);
             if (ring.space !== null && ring.space < CLEAR - EDGE) problem(`${where} ${state}: time ends ${ring.space.toFixed(1)} px from the ring`, run);
           }
-          if (state === "pinned") await page.keyboard.press("Escape");
+          if (state === "pinned") {
+            await page.keyboard.press("Escape");
+            if (await surface.getByRole("dialog").count()) problem(`${where} pinned: details stay pinned after Escape`, run);
+          }
           if (state === "focused") await block.evaluate((element) => element.blur());
         }
       }
