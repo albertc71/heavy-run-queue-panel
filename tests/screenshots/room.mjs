@@ -502,26 +502,52 @@ try {
     await checkBlockScale(bar, `${id} large overage memory bar`, { sizes: [6, 3, 0.4], scale: 9.4 });
     assert.equal((await frame.locator(".hrq-cap-key").innerText()).replace(/\s+/g, " ").trim(),
       id === "rail" ? "Over 4 GB by 5.4 GB: held" : "Memory held by runs reaches 9.4 GB, 5.4 GB more than this computer’s 4 GB (3.9 GB in use).", `${id} large overage key`);
-    await bar.locator(".hrq-over").click();
+    // The keyboard path: Enter on the end pins its details, Tab reaches the covered run's button, Enter opens that run's details
+    // and focus is inside them, not lost with the button; Escape returns it to the end, since the covered block is not in the
+    // tab order.
+    await bar.locator(".hrq-over").focus();
+    await large.keyboard.press("Enter");
     const tip = frame.getByRole("dialog");
     await tip.waitFor();
     assert.match(await tip.innerText(), /5\.4 GB more than its 4 GB/, `${id} large overage details`);
     assert.match(await tip.getByRole("group").innerText(), /The end covers these 2 blocks/, `${id} covered blocks are named`);
     await keep(large, frame, `large-over-${id}`);
-    // The covered runs are reached from the pinned details by keyboard, and Escape returns focus to the end, not to a block
-    // that is out of the tab order.
-    await tip.getByRole("button", { name: "DOC-2" }).focus();
+    const label = () => large.evaluate(() => document.activeElement?.textContent ?? "");
+    let tabs = 0;
+    while ((await label()) !== "DOC-2" && tabs++ < 40) await large.keyboard.press("Tab");
+    assert.equal(await label(), "DOC-2", `${id} Tab reaches the covered run's button`);
     await large.keyboard.press("Enter");
-    await frame.getByRole("dialog").getByText("DOC-2").first().waitFor();
-    assert.equal(await frame.getByRole("dialog").getByText("Past this computer").count(), 0, `${id} the covered run's own details replace the end's`);
+    const runTip = frame.getByRole("dialog");
+    await runTip.getByText("DOC-2").first().waitFor();
+    assert.equal(await runTip.getByText("Past this computer").count(), 0, `${id} the covered run's own details replace the end's`);
+    assert.equal(await runTip.evaluate((el) => el.contains(document.activeElement)), true, `${id} focus moves into the covered run's details`);
     await large.keyboard.press("Escape");
     await frame.getByRole("dialog").waitFor({ state: "detached" });
-    assert.equal(await lane(frame, 1).locator(".hrq-over").evaluate((el) => el === document.activeElement || el.getRootNode().activeElement === el), true, `${id} focus returns to the end`);
+    assert.equal(await bar.locator(".hrq-over").evaluate((el) => el === document.activeElement), true, `${id} focus returns to the end`);
     // Tab from the first run in the bar passes the runs inside the outline and none of the covered ones.
     const stops = await lane(frame, 1).locator(".hrq-bar").evaluate((el) => [...el.querySelectorAll("button")].filter((button) => button.tabIndex >= 0).map((button) => button.dataset.blockKey));
     assert.equal(stops.length, 2, `${id} the bar keeps its first run and the end in the tab order, not ${stops}`);
   }
   await large.close();
+
+  // A reading that carries the end over the block with keyboard focus moves focus to the end, which stays visible: on a 9.5 GB
+  // computer the three blocks hold 9.4 GB and fit; APP-7 then holding 20 GB puts the end over DOC-2 and UI-5.
+  for (const id of ["rail", "list"]) {
+    const live = await open({ totalGb: 9.5, memoryUsedGb: 7.6 });
+    const frame = live.locator(`#${id}`);
+    const bar = lane(frame, 1).locator(".hrq-bar");
+    assert.equal(await bar.locator(".hrq-over").count(), 0, `${id} fits before the reading`);
+    await bar.locator(".hrq-seg.run").nth(1).focus();
+    const before = await live.evaluate(() => window.usageAsked());
+    const at = Date.parse("2025-01-01T17:15:00Z") + 200;
+    await live.clock.setFixedTime(new Date(at));
+    await live.evaluate(([at, bytes]) => window.setUsage(at, { a: { memoryBytes: bytes } }), [at, 20 * 2 ** 30]);
+    await live.waitForFunction((before) => window.usageAsked() >= before + 2, before);
+    await bar.locator(".hrq-over").waitFor();
+    await live.waitForFunction(() => document.activeElement?.classList.contains("hrq-over"));
+    assert.equal(await bar.locator(".hrq-seg.run").nth(1).getAttribute("aria-hidden"), "true", `${id} the block that had focus is now covered`);
+    await live.close();
+  }
 
   // The end is never under 6 px, so it can cover the last control although the outline logically ends after it: 5.7 live use on a
   // 5.69 computer is 0.01 over, and the ended UI-5 block (0.1 of 5.7) is the bar's last block. On the rail its 4 px

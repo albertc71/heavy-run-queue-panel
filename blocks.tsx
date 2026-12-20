@@ -653,6 +653,8 @@ export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validK
   const suppressFocusEl = useRef<HTMLElement | null>(null);
   // The box a block was opened from when that block lies under it (see openKey); Escape returns focus there and the details sit by it.
   const openedFrom = useRef<HTMLElement | null>(null);
+  // Set when a button inside the details opens another block's, so its own removal does not drop keyboard focus.
+  const focusDetails = useRef(false);
   const tipRef = useRef<HTMLDivElement>(null);
   // Where a pinned box sat before its content grew (Ask to start sooner), so it grows the card from there.
   // It lasts as long as the pin: new samples redraw the box at each check interval and must not move it.
@@ -725,6 +727,16 @@ export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validK
       setPinKey(null);
       setHoverKey(null);
     }
+  });
+
+  // The button that opened these details is gone with the box it was in, so focus moves into the new details, where Tab goes on
+  // to their own buttons.
+  useLayoutEffect(() => {
+    const tip = tipRef.current;
+    if (!focusDetails.current || !pinned || !tip) return;
+    focusDetails.current = false;
+    tip.tabIndex = -1;
+    tip.focus({ preventScroll: true });
   });
 
   // Position the floating details box inside the panel/card bounds; detailsSpot says why the full list's card never grows on hover.
@@ -826,6 +838,7 @@ export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validK
   const openKey = useCallback((key: string, from: HTMLElement | null) => {
     anchorEl.current = null;
     openedFrom.current = from;
+    focusDetails.current = true;
     setHoverKey(null);
     setPinKey(key);
   }, []);
@@ -957,7 +970,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   // What the bar and the waiting details draw is the runs this surface shows as running: a hidden ended run's memory
   // then counts among other apps, as the bar has no block to show it as.
   const room = useMemo(() => memoryRoom(running, usageByRun, computer, withReserved), [running, liveUsage, computer, withReserved]);
-  // What the running runs asked for, to tell a bar that counts asks from one that counts what runs hold.
+  // Whether the bar counts what some run holds rather than what it asked (see holdsOffAsk).
   const memHeld = useMemo(() => holdsOffAsk(running, usageByRun), [running, liveUsage]);
   const memRunning = useMemo(() => {
     if (!room) {
@@ -994,6 +1007,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       // The end hides every block with less than COVERED_VISIBLE_PX of itself before the end's painted edge, so the flex gaps
       // and the end's 6 px floor count.
       const covered: Record<string, string[]> = {};
+      const focused = area.ownerDocument.activeElement;
       area.querySelectorAll<HTMLElement>(".hrq-bar").forEach((bar) => {
         const over = bar.querySelector<HTMLElement>(".hrq-over");
         if (over?.dataset.blockKey) {
@@ -1001,6 +1015,10 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
           covered[over.dataset.blockKey] = [...bar.querySelectorAll<HTMLElement>(".hrq-seg[data-block-key]")]
             .filter((seg) => from - seg.getBoundingClientRect().left < COVERED_VISIBLE_PX)
             .map((seg) => seg.dataset.blockKey!);
+          // A reading can carry the end over the block that has focus; focus moves to the end, which is in view and in the tab order.
+          if (focused instanceof HTMLElement && bar.contains(focused) && focused !== over && covered[over.dataset.blockKey].includes(focused.dataset.blockKey ?? "")) {
+            over.focus({ preventScroll: true });
+          }
         }
         bar.querySelectorAll<HTMLElement>(".hrq-seg[data-block-key]").forEach((seg) => {
           // The other-apps block holds a short label too, "other", for when "other apps" is the wider one.
