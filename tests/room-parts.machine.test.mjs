@@ -150,6 +150,7 @@ test("trimmed processor blocks stay between live use and raw block, fit capacity
   const random = mulberry32(SEED + 2);
   let trimmedFit = 0;
   let trimmedOver = 0;
+  let printedOver = 0;
   let untouched = 0;
   for (let index = 0; index < CASES; index++) {
     const { runs, usage, computer } = generate(random);
@@ -195,13 +196,17 @@ test("trimmed processor blocks stay between live use and raw block, fit capacity
       }
       // Rule 8 on the processors bar: live use plus other apps less the computer hangs outside the outline.
       assert.ok(Math.abs(outlineShare(result.scale, room.total) - room.total / (usedSum + room.other)) <= 1e-9, `${label}: outline share ${outlineShare(result.scale, room.total)}`);
-      if (processorOverBy(result.scale, room.total) > 0) {
+      // The end is drawn, and its overage printed, once the two printed amounts (two decimals) differ; that is decided from the
+      // generated readings, so a processorOverBy that always says zero fails here instead of skipping the check.
+      if (Math.round((usedSum + room.other) * 100) > Math.round(room.total * 100)) {
+        printedOver++;
         const printed = processorOverBy(result.scale, room.total);
         assert.ok(printed >= 0.01 && Math.abs(printed - (usedSum + room.other - room.total)) <= 0.0101, `${label}: prints ${printed} over, live use plus other less total is ${usedSum + room.other - room.total}`);
       }
     }
   }
   assert.ok(untouched > 1000 && trimmedFit > 200 && trimmedOver > 200, `${untouched} untouched, ${trimmedFit} trimmed-fit, ${trimmedOver} trimmed-over`);
+  assert.ok(printedOver > 100, `${printedOver} live-overflow readings print an overage`);
 });
 
 test("the memory bar's parts never go below zero, add to the computer when the blocks fit, and end the outline at the computer with the rest outside", () => {

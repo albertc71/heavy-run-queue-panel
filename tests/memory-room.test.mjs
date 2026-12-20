@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { barSegments, footprintBytes, homeComputerResources, memoryFit, memoryOverBy, memoryOverflowKey, memoryRoom, outlineShare, processorOverBy, roomHeading, shortLabel } from "../words.ts";
+import { barSegments, footprintBytes, holdsOffAsk, homeComputerResources, memoryFit, memoryOverBy, memoryOverflowKey, memoryRoom, outlineShare, processorOverBy, roomHeading, shortLabel } from "../words.ts";
 
 // HERQ-94 memory-room: the Room map's memory bar splits what no run asked for into other apps and free, and a waiting
 // run's details say how far its ask is from fitting. Memory only; the app also checks processors and starts runs in line order.
@@ -218,30 +218,41 @@ const roomOf = (held, other) => ({ totalBytes: 31 * GB, heldBytes: held * GB, ot
 test("memoryOverflowKey says how far past this computer memory is, and names what the bar counts", () => {
   const scale = 31.97 * GB;
   const asks = roomOf(9, 22.97);
-  assert.equal(memoryOverflowKey({ rail: true, scale, capacity: 31 * GB, room: asks, askedBytes: 9 * GB }), "Over 31 GB by 0.97 GB: asks + other apps");
+  assert.equal(memoryOverflowKey({ rail: true, scale, capacity: 31 * GB, room: asks, held: false }), "Over 31 GB by 0.97 GB: asks + other apps");
   assert.equal(
-    memoryOverflowKey({ rail: false, scale, capacity: 31 * GB, room: asks, askedBytes: 9 * GB }),
+    memoryOverflowKey({ rail: false, scale, capacity: 31 * GB, room: asks, held: false }),
     "Promised asks plus other apps reach 31.97 GB, 0.97 GB more than this computer’s 31 GB (30.17 GB in use).",
   );
   // A run that resides above its ask, or ended and still holds memory, makes the bar count held memory.
   const held = roomOf(9.4, 22.57);
-  assert.equal(memoryOverflowKey({ rail: true, scale, capacity: 31 * GB, room: held, askedBytes: 10 * GB }), "Over 31 GB by 0.97 GB: held + other apps");
+  assert.equal(memoryOverflowKey({ rail: true, scale, capacity: 31 * GB, room: held, held: true }), "Over 31 GB by 0.97 GB: held + other apps");
   assert.equal(
-    memoryOverflowKey({ rail: false, scale, capacity: 31 * GB, room: held, askedBytes: 10 * GB }),
+    memoryOverflowKey({ rail: false, scale, capacity: 31 * GB, room: held, held: true }),
     "Memory held by runs plus other apps reach 31.97 GB, 0.97 GB more than this computer’s 31 GB (30.17 GB in use).",
   );
   // Other apps that use nothing at the printed precision are not named.
   const alone = roomOf(32, 0.001);
-  assert.equal(memoryOverflowKey({ rail: true, scale: 32 * GB, capacity: 31 * GB, room: alone, askedBytes: 32 * GB }), "Over 31 GB by 1 GB: asks");
+  assert.equal(memoryOverflowKey({ rail: true, scale: 32 * GB, capacity: 31 * GB, room: alone, held: false }), "Over 31 GB by 1 GB: asks");
   assert.equal(
-    memoryOverflowKey({ rail: false, scale: 32 * GB, capacity: 31 * GB, room: alone, askedBytes: 32 * GB }),
+    memoryOverflowKey({ rail: false, scale: 32 * GB, capacity: 31 * GB, room: alone, held: false }),
     "Promised asks reach 32 GB, 1 GB more than this computer’s 31 GB (30.17 GB in use).",
   );
-  assert.equal(memoryOverflowKey({ rail: true, scale, capacity: 31 * GB, room: null, askedBytes: scale }), "Over 31 GB by 0.97 GB: asks");
+  assert.equal(memoryOverflowKey({ rail: true, scale, capacity: 31 * GB, room: null, held: false }), "Over 31 GB by 0.97 GB: asks");
   assert.equal(
-    memoryOverflowKey({ rail: false, scale, capacity: 31 * GB, room: null, askedBytes: scale }),
+    memoryOverflowKey({ rail: false, scale, capacity: 31 * GB, room: null, held: false }),
     "Running asks reach 31.97 GB, 0.97 GB more than this computer’s 31 GB.",
   );
+});
+
+test("holdsOffAsk reads each run, so a run over its ask and an ended run under it do not cancel", () => {
+  // A 10 GB ask that uses 12 GB and an ended 7 GB ask that still holds 5 GB add up to the 17 GB asked.
+  const pair = [run("a", 10), { ...run("b", 7), exitedAt: joined }];
+  const use = { a: reading(12), b: reading(5) };
+  assert.equal(pair.reduce((sum, r) => sum + footprintBytes(r, use[r.id]), 0), 17 * GB);
+  assert.equal(holdsOffAsk(pair, use), true);
+  assert.equal(holdsOffAsk([run("a", 10), run("b", 7)], { a: reading(9), b: reading(7) }), false);
+  // A difference below the printed precision is not a difference.
+  assert.equal(holdsOffAsk([run("a", 10)], { a: reading(10.0001) }), false);
 });
 
 test("how far past the computer a bar is never prints zero once the bar is drawn over", () => {

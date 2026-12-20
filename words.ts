@@ -716,13 +716,20 @@ export function processorOverflowKey({
 }
 
 /**
- * What a memory bar that scales past this computer counts, as a sentence's subject and its verb: the running runs' asks,
- * or what they hold when a run resides above its ask or has ended, and other apps only while they use something at the
- * printed precision. Without readings the bar counts the running asks alone.
+ * Whether any run's block is drawn at something other than its ask: a run that resides above it, or ended and holds less.
+ * It reads each run, never the sums, because a run over its ask and an ended run under it can cancel in the total.
  */
-export function memoryOverCounts(room: MemoryRoom | null, askedBytes: number): { subject: string; verb: string; rail: string } {
+export function holdsOffAsk(running: Run[], usageByRunId: Record<string, RunUsage | undefined>): boolean {
+  return running.some((run) => gbValue(footprintBytes(run, run.id ? usageByRunId[run.id] : undefined)) !== gbValue(run.demand.memoryBytes));
+}
+
+/**
+ * What a memory bar that scales past this computer counts, as a sentence's subject and its verb: the running runs' asks,
+ * or what they hold when `held` (see `holdsOffAsk`), and other apps only while they use something at the printed
+ * precision. Without readings the bar counts the running asks alone.
+ */
+export function memoryOverCounts(room: MemoryRoom | null, held: boolean): { subject: string; verb: string; rail: string } {
   if (!room) return { subject: "Running asks", verb: "reach", rail: "asks" };
-  const held = gbValue(room.heldBytes) !== gbValue(askedBytes);
   const other = gbValue(room.otherBytes) > 0;
   if (held) {
     return other
@@ -740,17 +747,17 @@ export function memoryOverflowKey({
   scale,
   capacity,
   room,
-  askedBytes,
+  held,
 }: {
   rail: boolean;
   scale: number;
   capacity: number;
   room: MemoryRoom | null;
-  askedBytes: number;
+  held: boolean;
 }): string {
   const limit = memoryLabel(capacity);
   const by = memoryOverBy(scale, capacity);
-  const counts = memoryOverCounts(room, askedBytes);
+  const counts = memoryOverCounts(room, held);
   if (rail) return `Over ${limit} by ${by}: ${counts.rail}`;
   const inUse = room ? ` (${memoryLabel(room.totalBytes - room.ramUnusedBytes)} in use)` : "";
   return `${counts.subject} ${counts.verb} ${memoryLabel(scale)}, ${by} more than this computer’s ${limit}${inUse}.`;
