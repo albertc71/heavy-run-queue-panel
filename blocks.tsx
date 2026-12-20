@@ -1012,11 +1012,13 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
         const over = bar.querySelector<HTMLElement>(".hrq-over");
         if (over?.dataset.blockKey) {
           const from = over.getBoundingClientRect().left;
-          covered[over.dataset.blockKey] = [...bar.querySelectorAll<HTMLElement>(".hrq-seg[data-block-key]")]
+          const hidden = [...bar.querySelectorAll<HTMLElement>(".hrq-seg[data-block-key]")]
             .filter((seg) => from - seg.getBoundingClientRect().left < COVERED_VISIBLE_PX)
             .map((seg) => seg.dataset.blockKey!);
+          // A bar the end covers nothing of stays out of the record, so the first reading of a mounted bar changes no state.
+          if (hidden.length > 0) covered[over.dataset.blockKey] = hidden;
           // A reading can carry the end over the block that has focus; focus moves to the end, which is in view and in the tab order.
-          if (focused instanceof HTMLElement && bar.contains(focused) && focused !== over && covered[over.dataset.blockKey].includes(focused.dataset.blockKey ?? "")) {
+          if (focused instanceof HTMLElement && bar.contains(focused) && focused !== over && hidden.includes(focused.dataset.blockKey ?? "")) {
             over.focus({ preventScroll: true });
           }
         }
