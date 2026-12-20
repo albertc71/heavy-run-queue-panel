@@ -24,8 +24,9 @@ const views = [["zen", "text"], ["zen", "meters"], ["room"], ["tiles"], ["timeli
 const CLEAR = 2;
 const EDGE = 0.5;
 
-// The ring of each run that is lit or focused, against the panel's box and each box between that cuts what it holds.
-function rings(surface, edge) {
+// The ring of each block that is lit or focused, against the panel's box and each box between that cuts what it holds.
+// One run can be drawn in several blocks, such as its Room map row and bar blocks, which share its key and light together.
+function rings(surface, { edge, key }) {
   const root = surface.querySelector(".hrq, .hrq-card");
   const insideBorder = (element) => {
     const rect = element.getBoundingClientRect();
@@ -66,7 +67,7 @@ function rings(surface, edge) {
       space = rect.right + offset - range.getBoundingClientRect().right;
     }
     found.push({
-      target: element.dataset.ringTarget === "yes", lit: element.classList.contains("lit"),
+      target: element.dataset.blockKey === key, lit: element.classList.contains("lit"),
       focused: element.matches(":focus-visible"), drawn: width > 0, cuts, space,
     });
   }
@@ -105,8 +106,8 @@ try {
         const block = surface.locator("[data-block-key]").nth(index);
         const box = await block.boundingBox();
         if (!box || !box.width || !box.height) continue;
-        const run = (await block.getAttribute("aria-label"))?.split(".")[0] ?? await block.getAttribute("data-block-key");
-        await block.evaluate((element) => { element.dataset.ringTarget = "yes"; });
+        const key = await block.getAttribute("data-block-key");
+        const run = (await block.getAttribute("aria-label"))?.split(".")[0] ?? key;
         for (const state of ["hovered", "pinned", "focused"]) {
           if (state === "hovered") {
             await page.mouse.move(0, 0);
@@ -116,9 +117,9 @@ try {
           } else {
             await block.evaluate((element) => element.focus({ focusVisible: true }));
           }
-          const found = await surface.evaluate(rings, EDGE);
-          const own = found.filter((ring) => ring.target && (state === "focused" ? ring.focused : ring.lit));
-          if (!own.length) problem(`${where} ${state}: is not ${state === "focused" ? "focused" : "lit"}`, run);
+          const found = await surface.evaluate(rings, { edge: EDGE, key });
+          const own = found.filter((ring) => ring.target);
+          if (!own.some((ring) => (state === "focused" ? ring.focused : ring.lit))) problem(`${where} ${state}: is not ${state === "focused" ? "focused" : "lit"}`, run);
           if (found.some((ring) => !ring.target)) problem(`${where} ${state}: another run is lit or focused too`, run);
           for (const ring of own) {
             measured++;
@@ -129,7 +130,6 @@ try {
           if (state === "pinned") await page.keyboard.press("Escape");
           if (state === "focused") await block.evaluate((element) => element.blur());
         }
-        await block.evaluate((element) => { delete element.dataset.ringTarget; });
       }
     }
     await page.close();
