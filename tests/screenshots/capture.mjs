@@ -368,6 +368,17 @@ try {
   await page.evaluate(() => window.queueStore.set("view", { view: "table", where: "both" }));
   await rail.locator(".hrq-zen-row").first().waitFor();
   await list.locator(".hrq-zen-row").first().waitFor();
+  await list.getByRole("button", { name: "Customize", exact: true }).click();
+  const listViews = list.getByRole("group", { name: "Queue view" });
+  assert.deepEqual(await listViews.getByRole("button").allInnerTexts(), ["Zen", "Room map", "Tiles", "Timeline"], "full-list view choices");
+  assert.equal(await listViews.getByRole("button", { name: "Zen", exact: true }).getAttribute("aria-pressed"), "true", "full-list saved Table fallback");
+  for (const [name, selector] of [["Room map", ".hrq-seg.rest"], ["Tiles", ".hrq-tile"], ["Timeline", ".hrq-tl-row"], ["Zen", ".hrq-zen-row"]]) {
+    await listViews.getByRole("button", { name, exact: true }).click();
+    await listViews.locator('button[aria-pressed="true"]').filter({ hasText: name }).waitFor();
+    await rail.locator(selector).first().waitFor();
+    await list.locator(selector).first().waitFor();
+  }
+  await list.getByRole("button", { name: "Done customizing" }).click();
   await rail.getByRole("button", { name: "Choose how runs are shown" }).click();
   assert.equal(await rail.getByRole("menuitemradio", { name: "Table", exact: true }).count(), 0);
   assert.equal(await rail.getByRole("menuitemradio", { name: "Zen", exact: false }).getAttribute("aria-checked"), "true");
