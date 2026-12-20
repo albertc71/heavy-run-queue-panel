@@ -108,14 +108,14 @@ const bundle = await build({
         style.textContent = ".hrq-fin { will-change: transform; }";
         document.head.append(style);
       },
-      // Gives every run block of a bar drawn over, and its over end, a layer of its own, so Chromium's count says whether one of them was painted
+      // Gives every run block, and every over end, a layer of its own, so Chromium's count says whether one of them was painted
       // rather than folding it into the page's own painting.
-      isolateOver(on) {
+      isolateOver(on, selector = ".hrq-bar .hrq-seg.run, .hrq-over") {
         document.getElementById("over-layers")?.remove();
         if (!on) return;
         const style = document.createElement("style");
         style.id = "over-layers";
-        style.textContent = ".hrq-lane:has(.hrq-over) .hrq-seg.run, .hrq-over { will-change: transform; }";
+        style.textContent = selector + " { will-change: transform; }";
         document.head.append(style);
       },
       // A change that must repaint a Finished section, to show the count can see one.
@@ -189,9 +189,13 @@ try {
     try {
       const { object } = await cdp.send("DOM.resolveNode", { backendNodeId: layer.backendNodeId });
       if (object.className === "CSSPseudoElement") {
-        // A pseudo-element has no element to look the panel up from, so it is named by its kind, as a bar's outline is.
+        // A pseudo-element has no element to look the panel up from, so it is named by its kind and by the panel under its middle.
         const { node } = await cdp.send("DOM.describeNode", { backendNodeId: layer.backendNodeId });
-        return `pseudo ::${node.pseudoType}`;
+        const [quad] = (await cdp.send("DOM.getContentQuads", { backendNodeId: layer.backendNodeId })).quads;
+        const x = (quad[0] + quad[2] + quad[4] + quad[6]) / 4;
+        const y = (quad[1] + quad[3] + quad[5] + quad[7]) / 4;
+        const panel = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest("article")?.id, [x, y]);
+        return `${panel} pseudo ::${node.pseudoType}`;
       }
       const { result } = await cdp.send("Runtime.callFunctionOn", { objectId: object.objectId, returnByValue: true,
         functionDeclaration: `function () {
@@ -201,7 +205,9 @@ try {
           // The processors and memory bars draw the same blocks, so a bar's label tells them apart (ignoring conditional " · cap").
           const bar = element.closest(".hrq-lane")?.querySelector(".hrq-lane-l")?.textContent?.split(" · ")[0];
           return panel.id + " " + (element.matches(".hrq-total-row") ? element.firstElementChild.textContent
-            : (bar ? bar + " " : "") + element.localName + "." + [...element.classList].join("."));
+            : (bar ? bar + " " : "") + element.localName + "." + [...element.classList].join(".")
+              // Every run of a bar shares its classes, so a run block and an over end are told apart by key.
+              + (element.matches(".hrq-seg.run, .hrq-over") ? "[" + element.dataset.blockKey + "]" : ""));
         }` });
       return result.value;
     } catch {
@@ -466,27 +472,33 @@ try {
   // Free blocks and the memory heading do not change here, and the key line, which is unlayered, is the page's own painting.
   const overLayers = (id) => [`${id} CPU`, `${id} RAM`, `${id} memory button.hrq-seg.other.is-layered`, `${id} processors button.hrq-seg.other.is-layered`,
     `${id} processors span.hrq-lane-s.is-layered`, `${id} span.hrq-held-key.is-layered`];
-  // Each bar's outline is a layer too; its width follows the readings, so it paints with them.
-  // The bar's scale is what its blocks hold plus other apps, so each reading that moves memory moves it, and with it every run
-  // block and the end; the layers below are what main repainted too, with a layer for each end where it had two ticks.
-  const overNames = [...overLayers("rail"), ...overLayers("list"), "pseudo ::after", "page",
-    ...["rail", "list"].flatMap((id) => [`${id} memory button.hrq-over`, `${id} memory button.hrq-seg.run`])].sort();
-  assert.deepEqual(overEach, overEach.map(() => overNames), "memory past the computer: each reading repaints those layers and no run block, over end or other part of the page");
+  // Each run of each bar is named by its key, so a repaint of one run cannot hide behind another's. Measured on main with the two
+  // ticks in the same fixture, each reading repainted every run block of both bars (a run's width follows the bar's scale, and
+  // other apps move it) and the layers above, and it had no over end or outline; the bar past the computer repaints the same
+  // runs and layers, plus its end and its outline, which follow the scale too, and it must repaint no more.
+  const runKeys = await page.evaluate(() => [...document.querySelectorAll("#rail .hrq-lane")].map((lane) => [...lane.querySelectorAll(".hrq-seg.run")].map((run) => run.dataset.blockKey)));
+  assert.deepEqual(runKeys.map((keys) => keys.length), [2, 2], "both bars draw the same two runs");
+  const mainNames = ["rail", "list"].flatMap((id) => [...overLayers(id), ...["processors", "memory"].flatMap((bar, i) => runKeys[i].map((key) => `${id} ${bar} button.hrq-seg.run[${key}]`))]);
+  const overNames = [...mainNames, "page", ...["rail", "list"].flatMap((id) => [`${id} memory button.hrq-over[rest:memoryOver]`, `${id} pseudo ::after`])].sort();
+  // Chromium names a layer that squashes the processors bar's own painting after the bar. Main repainted it with these readings when
+  // the runs were not isolated and this change does when they are, so it says nothing about a run and is left out of both.
+  const squashed = (names) => names.filter((name) => !/ processors div\.hrq-bar$/.test(name));
+  assert.deepEqual(overEach.map(squashed), overEach.map(() => overNames), "memory past the computer: each reading repaints each run block main repainted, its layers, the end and the outline, and nothing else");
   // A reading that moves only the processors leaves the memory bar's scale alone: not one of its run blocks nor its end paints.
   const cpuOnly = await paintedByChange(() => lab.read({ idle: 0.03 }));
-  assert.deepEqual(cpuOnly.filter((name) => /memory button\.(hrq-over|hrq-seg\.run)/.test(name)), [], `a reading that leaves memory alone repaints no memory run block or over end: ${cpuOnly}`);
+  assert.deepEqual(cpuOnly.filter((name) => /memory button\.(hrq-over|hrq-seg\.run)|pseudo/.test(name)), [], `a reading that leaves memory alone repaints no memory run block, over end or outline: ${cpuOnly}`);
   await page.evaluate((next) => lab.read(next), overReadings[1]);
   await settle();
   // The count sees a run block or an over end painted again: this change repaints each of them, and nothing else.
   const blockPainted = await paintedByChange(() => { document.querySelector("#list .hrq-lane:has(.hrq-over) .hrq-seg.run .hrq-seg-txt").textContent += " "; });
-  assert.ok(blockPainted.some((name) => name.endsWith("button.hrq-seg.run")), `a repainted run block is named, not folded into the page: ${blockPainted}`);
+  assert.ok(blockPainted.includes(`list memory button.hrq-seg.run[${runKeys[1][0]}]`), `a repainted run block is named by its key: ${blockPainted}`);
   const endPainted = await paintedByChange(() => { document.querySelector("#rail .hrq-over-fill").style.opacity = "0.9"; });
-  assert.ok(endPainted.includes("rail memory button.hrq-over"), `a repainted over end is named, not folded into the page: ${endPainted}`);
+  assert.ok(endPainted.includes("rail memory button.hrq-over[rest:memoryOver]"), `a repainted over end is named: ${endPainted}`);
   await page.evaluate(() => { document.querySelector("#rail .hrq-over-fill").style.opacity = ""; });
   await page.evaluate(() => lab.isolateOver(false));
   await settle();
   // No free block is drawn while memory and processors are full, and the memory heading is a layer that no reading here changes.
-  const drawn = ["rail", "list"].flatMap((id) => [...overLayers(id), `${id} memory span.hrq-lane-s.is-layered`, "pseudo ::after"]);
+  const drawn = ["rail", "list"].flatMap((id) => [...overLayers(id), `${id} memory span.hrq-lane-s.is-layered`, `${id} pseudo ::after`]);
   await settle();
   assert.deepEqual(await panelLayers(), [...drawn].sort(), "memory past the computer: one layer per total on screen");
   // Each bar's outline sits over a layered block, so Chromium gives it a layer of its own, which goes with the hint.
