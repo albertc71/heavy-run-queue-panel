@@ -569,6 +569,15 @@ try {
     await live.waitForFunction(() => document.querySelector('[role="group"][aria-label="Covered blocks"]')?.querySelectorAll("button").length === 1);
     assert.equal(await label(), "UI-5", `${id} focus moves to the action still listed when its own is removed`);
     assert.equal(await tip.evaluate((el) => el.contains(document.activeElement)), true, `${id} focus stays inside the details`);
+    // A reading that brings the bar back within the computer takes the end and its details away with the action that had focus:
+    // focus goes to the visible block that the focused action stood for, in the same bar.
+    const listed = await live.evaluate(() => document.activeElement?.dataset.coveredKey);
+    assert.ok(listed, `${id} the focused action names the covered block`);
+    await read(at + 10000, 4.8 * 2 ** 30);
+    await bar.locator(".hrq-over").waitFor({ state: "detached" });
+    await frame.getByRole("dialog").waitFor({ state: "detached" });
+    assert.equal(await live.evaluate(() => document.activeElement?.dataset.blockKey ?? document.activeElement?.tagName), listed, `${id} focus goes to the revealed block when the end and its details are gone`);
+    assert.equal(await bar.evaluate((el) => el.contains(document.activeElement)), true, `${id} focus stays in the bar`);
     await live.close();
   }
 

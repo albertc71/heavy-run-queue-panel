@@ -562,7 +562,7 @@ function OverDetails({ kind, scale, memory, processors, computer, held, covered,
         >
           <p className="hrq-tip-nt">The end covers {covered.length === 1 ? "this block" : `these ${covered.length} blocks`}:</p>
           {covered.map((item) => (
-            <Button key={item.key} size="sm" variant="secondary" onClick={() => onOpen(item.key)}>{item.label}</Button>
+            <Button key={item.key} size="sm" variant="secondary" data-covered-key={item.key} onClick={() => onOpen(item.key)}>{item.label}</Button>
           ))}
         </div>
       ) : (
@@ -675,6 +675,9 @@ export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validK
   // Set when a button inside the details opens another block's, so its own removal does not drop keyboard focus.
   const focusDetails = useRef(false);
   const tipRef = useRef<HTMLDivElement>(null);
+  // Where focus last sat inside the open details, and the covered block its action stood for. A reading that takes the
+  // details' block away unmounts the whole box with that action in it; focus is then given back inside the same bar.
+  const focusIn = useRef<{ bar: Element | null; key: string | null } | null>(null);
   // Where a pinned box sat before its content grew (Ask to start sooner), so it grows the card from there.
   // It lasts as long as the pin: new samples redraw the box at each check interval and must not move it.
   const pinnedTop = useRef<{ key: string; top: number } | null>(null);
@@ -701,6 +704,7 @@ export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validK
       event.preventDefault();
       event.stopPropagation();
       const wasPinned = pinned;
+      focusIn.current = null;
       const opener = openedFrom.current?.isConnected ? openedFrom.current : anchorEl.current;
       // A reading can cover the block the details opened from, which then leaves the tab order; the end that covers it takes the focus.
       const anchor = opener?.getAttribute("aria-hidden") === "true"
@@ -737,6 +741,38 @@ export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validK
       if (pinned) document.removeEventListener("pointerdown", onDown);
     };
   }, [activeKey, pinned]);
+
+  useEffect(() => {
+    const onIn = (event: Event) => {
+      const target = event.target as HTMLElement | null;
+      focusIn.current = target && tipRef.current?.contains(target)
+        ? { bar: (openedFrom.current ?? anchorEl.current)?.closest(".hrq-bar") ?? null, key: target.dataset.coveredKey ?? null }
+        : null;
+    };
+    // Leaving by pointer or window ends the claim, so closing the details by clicking away never pulls focus back.
+    const forget = () => { focusIn.current = null; };
+    document.addEventListener("focusin", onIn);
+    document.addEventListener("pointerdown", forget, true);
+    window.addEventListener("blur", forget);
+    return () => {
+      document.removeEventListener("focusin", onIn);
+      document.removeEventListener("pointerdown", forget, true);
+      window.removeEventListener("blur", forget);
+    };
+  }, []);
+
+  // A reading can take the end away with its details while an action in them has focus; the revealed block, or the bar's first
+  // visible block, takes the focus.
+  useLayoutEffect(() => {
+    const lost = focusIn.current;
+    const doc = areaRef.current?.ownerDocument;
+    if (!lost || tipRef.current || !doc) return;
+    focusIn.current = null;
+    if (doc.activeElement && doc.activeElement !== doc.body) return;
+    const blocks = [...(lost.bar?.isConnected ? lost.bar : areaRef.current!).querySelectorAll<HTMLElement>("button[data-block-key]")]
+      .filter((block) => block.getAttribute("aria-hidden") !== "true");
+    (blocks.find((block) => block.dataset.blockKey === lost.key) ?? blocks[0])?.focus({ preventScroll: true });
+  });
 
   // After every redraw, whatever changed: details whose block, row or remainder is no longer drawn - hidden by a display
   // choice, ended or gone - close with it instead of staying where it was.
