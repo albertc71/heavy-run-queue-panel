@@ -212,17 +212,22 @@
 .hrq-bar[data-one-line="true"] { flex-wrap: nowrap; }
 .hrq-bar[data-one-line="true"] .hrq-seg,
 .hrq-bar[data-one-line="true"] .hrq-room { min-width: 3px; }
-.hrq-cap-mark {
-  position: absolute;
-  width: 2px;
-  height: 4px;
-  background: var(--fg-1);
-  transform: translateX(-50%);
-  pointer-events: none;
-  z-index: 2;
+/* Past this computer: the outline ends at the computer's size and what is promised past it hangs outside as an orange,
+   dashed, striped end, to the bar's scale and never under 6 px (blocks.tsx keeps --cap-left that far from the edge). */
+.hrq-bar[data-spill="true"] { background: none; border-color: transparent; overflow: clip; overflow-clip-margin: 1px; isolation: isolate; }
+.hrq-bar[data-spill="true"]::before {
+  content: ""; position: absolute; z-index: -1; top: -1px; bottom: -1px; left: -1px; width: calc(var(--cap-left) + 3px);
+  box-sizing: border-box; border: 1px solid var(--line-1); border-right: 2px solid var(--fg-2);
+  border-radius: var(--radius-s); background: var(--bg-2); pointer-events: none;
 }
-.hrq-cap-mark.top { top: 0; }
-.hrq-cap-mark.bottom { bottom: 0; }
+.hrq-over {
+  position: absolute; z-index: 3; top: -1px; bottom: -1px; right: -1px; left: calc(var(--cap-left) + 4px);
+  box-sizing: border-box; padding: 0; cursor: pointer;
+  border: 1px dashed var(--warn); border-radius: var(--radius-xs) var(--radius-s) var(--radius-s) var(--radius-xs);
+  box-shadow: -3px 0 0 0 var(--bg-1);
+  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--warn) 18%, var(--bg-1)) 0 3px, color-mix(in srgb, var(--warn) 70%, var(--bg-1)) 3px 5px);
+}
+.hrq-over:is(.lit, :focus-visible) { border-style: solid; outline: none; box-shadow: -3px 0 0 0 var(--bg-1), inset 0 0 0 1px var(--warn); }
 .hrq-seg {
   position: relative;
   flex: none;
@@ -597,16 +602,15 @@
 .hrq-seg-idle { position: absolute; top: 0; bottom: 0; right: 0; background: var(--bg-2); border-left: 1px dashed color-mix(in srgb, var(--accent) 55%, transparent); pointer-events: none; }
 /* Use past the ask: the block grows by an orange end that starts where the ask ended. */
 .hrq-seg-over { position: absolute; top: 0; bottom: 0; right: 0; background: color-mix(in srgb, var(--warn) 45%, var(--bg-2)); border-left: 1px solid var(--warn); pointer-events: none; }
-/* The key lines under the bars: why the hollow ends are free, held memory unused, what is reserved, and capacity ticks. */
+/* The key lines under the bars: why the hollow ends are free, held memory unused, what is reserved, and what a bar promises past the computer. */
 .hrq-room-keys { display: flex; flex-direction: column; gap: 3px; margin: 4px 0 2px; color: var(--fg-2); }
 .hrq-idle-key, .hrq-held-key, .hrq-reserved-key, .hrq-cap-key { display: flex; align-items: center; gap: 6px; }
 .hrq-idle-key i, .hrq-held-key i, .hrq-reserved-key i, .hrq-cap-key i { flex: none; width: 14px; height: 10px; border-radius: 2px; }
 .hrq-idle-key i { background: var(--bg-2); border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); border-left-style: dashed; }
 .hrq-held-key i { background: var(--accent-dim); border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); }
 .hrq-cap-key i {
-  background:
-    linear-gradient(var(--fg-1), var(--fg-1)) center top / 2px 3px no-repeat,
-    linear-gradient(var(--fg-1), var(--fg-1)) center bottom / 2px 3px no-repeat;
+  box-sizing: border-box; border: 1px dashed var(--warn);
+  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--warn) 18%, var(--bg-1)) 0 3px, color-mix(in srgb, var(--warn) 70%, var(--bg-1)) 3px 5px);
 }
 .hrq-reserved-key i, .hrq-mem-bar i.reserved, .hrq-mem-key i.reserved { box-sizing: border-box; border: 1px dashed var(--fg-3); background: repeating-linear-gradient(45deg, transparent 0 2px, var(--line-2) 2px 3px); }
 .hrq-mem { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line-1); }

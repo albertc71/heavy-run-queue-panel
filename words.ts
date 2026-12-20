@@ -654,6 +654,17 @@ export function trimProcessorBlocks(
   };
 }
 
+/**
+ * How a bar that scales past this computer splits: the outline ends at the computer, so it takes `outline` of the drawn
+ * length, and what is promised past it, `over`, hangs outside. Both are zero while the scale does not pass capacity.
+ */
+export function overSpill(scale: number, capacity: number | null): { outline: number; over: number } {
+  if (capacity === null || !Number.isFinite(scale) || !Number.isFinite(capacity) || !(capacity > 0) || !(scale > capacity)) {
+    return { outline: 1, over: 0 };
+  }
+  return { outline: capacity / scale, over: scale - capacity };
+}
+
 /** 4.2 free for runs */
 export const processorHeading = (room: ProcessorRoom) => `${round(room.free)} free for runs`;
 
@@ -664,9 +675,10 @@ export function processorOverCapacity(scale: number, capacity: number | null): b
 }
 
 /**
- * Legend line explaining the processors bar's capacity ticks when the bar scales past capacity. With live readings,
- * `trimProcessorBlocks` scales past capacity only after trimming every hollow idle end to zero, so the drawn total is
- * the runs' live CPU use (plus other apps when drawn), not asks. Without live readings, the bar draws running asks.
+ * Legend line for a processors bar that scales past capacity: the outline ends at the computer and the amount past it
+ * hangs outside. With live readings, `trimProcessorBlocks` scales past capacity only after trimming every hollow idle end
+ * to zero, so the drawn total is the runs' live CPU use (plus other apps when drawn), not asks. Without live readings,
+ * the bar draws running asks.
  */
 export function processorOverflowKey({
   rail,
@@ -679,25 +691,45 @@ export function processorOverflowKey({
   capacity: number | null;
   room: ProcessorRoom | null;
 }): string {
-  if (room) {
-    if (!processorOverCapacity(scale, room.total)) return "";
-    const total = round(room.total);
-    const drawn = round(scale);
-    if (Number.isFinite(room.other) && round(room.other) > 0) {
-      return rail
-        ? `CPU use + other: ${drawn} · ticks mark ${total}`
-        : `Runs’ CPU use and other apps reach ${drawn}; the ticks mark ${total}.`;
-    }
-    return rail
-      ? `CPU use: ${drawn} · ticks mark ${total}`
-      : `Runs’ CPU use reaches ${drawn}; the ticks mark ${total}.`;
-  }
-  if (!processorOverCapacity(scale, capacity)) return "";
-  const total = round(capacity!);
+  const total = room ? room.total : capacity;
+  if (!processorOverCapacity(scale, total)) return "";
+  const limit = round(total!);
   const drawn = round(scale);
+  const by = round(drawn - limit);
+  if (!room) {
+    return rail ? `Over ${limit} by ${by}: asks` : `Running asks reach ${drawn}, ${by} more than this computer’s ${limit}.`;
+  }
+  if (Number.isFinite(room.other) && round(room.other) > 0) {
+    return rail
+      ? `Over ${limit} by ${by}: CPU use + other apps`
+      : `Runs’ CPU use and other apps reach ${drawn}, ${by} more than this computer’s ${limit}.`;
+  }
   return rail
-    ? `Asks: ${drawn} · ticks mark ${total}`
-    : `Running asks reach ${drawn}; the ticks mark ${total}.`;
+    ? `Over ${limit} by ${by}: CPU use`
+    : `Runs’ CPU use reaches ${drawn}, ${by} more than this computer’s ${limit}.`;
+}
+
+/**
+ * Legend line for a memory bar that scales past this computer. With readings it names asks plus other apps and what is
+ * in use; without them, only the running asks.
+ */
+export function memoryOverflowKey({
+  rail,
+  scale,
+  capacity,
+  room,
+}: {
+  rail: boolean;
+  scale: number;
+  capacity: number;
+  room: MemoryRoom | null;
+}): string {
+  const limit = memoryLabel(capacity);
+  const by = memoryLabel(overSpill(scale, capacity).over);
+  if (!room) return rail ? `Over ${limit} by ${by}: asks` : `Running asks reach ${memoryLabel(scale)}, ${by} more than this computer’s ${limit}.`;
+  return rail
+    ? `Over ${limit} by ${by}: asks + other apps`
+    : `Promised asks plus other apps reach ${memoryLabel(scale)}, ${by} more than this computer’s ${limit} (${memoryLabel(room.totalBytes - room.ramUnusedBytes)} in use).`;
 }
 
 export type MemoryFit = { fits: boolean; shortBytes: number };

@@ -3,6 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { build } from "esbuild-wasm";
 import { chromium } from "playwright";
+import { checkOverEnd } from "./over-end.mjs";
 
 // Asked for (HERQ-130 parts processor-asks): a memory block past its ask grows an orange end; a Reserved room switch for
 // each surface, off by default, in the rail's menu and Customize, drawn as a dashed block at each bar's end and counted by
@@ -313,13 +314,13 @@ try {
   }
   await used.close();
 
-  // The computer fully in use: excess hollow trims away so the bar stays at 12 on one line with no ticks, while the key
+  // The computer fully in use: excess hollow trims away so the bar stays at 12 on one line with no over end, while the key
   // line and hover still explain that the 0.9 idle ask is not free.
   const busy = await open({ idleFraction: 0 });
   for (const [id, frame] of [["rail", busy.locator("#rail")], ["list", busy.locator("#list")]]) {
     assert.equal((await headings(frame))[0], "0 free for runs", id);
     assert.equal(await lane(frame, 0).locator(".hrq-bar").evaluate((el) => el.dataset.oneLine ?? "none"), "true", `${id} busy processors bar stays on one line`);
-    assert.equal(await lane(frame, 0).locator(".hrq-bar .hrq-cap-mark").count(), 0, `${id} busy processors bar fits at 12 after trim`);
+    assert.equal(await lane(frame, 0).locator(".hrq-bar .hrq-over").count(), 0, `${id} busy processors bar fits at 12 after trim`);
     assert.equal(await lane(frame, 0).locator(".hrq-seg-idle").count(), 0, `${id} APP-7 trims its hollow end when live use fills the computer`);
     assert.deepEqual((await keyLines(frame)).filter((line) => /^Hollow/.test(line)), [id === "rail"
       ? "Hollow: 0.9 asked but idle, none free"
@@ -380,14 +381,14 @@ try {
   await pinned.close();
 
   // Asks that pass the computer: with cpu_bar=trim, excess hollow idle ends trim to keep the processors bar on one line
-  // at capacity 6, with no ticks and no wrap. The hollow end that is free is what the computer leaves idle.
+  // at capacity 6, with no over end and no wrap. The hollow end that is free is what the computer leaves idle.
   const small = await open({ logicalCpus: 6 });
   for (const [id, frame] of [["rail", small.locator("#rail")], ["list", small.locator("#list")]]) {
     const bar = lane(frame, 0).locator(".hrq-bar");
     assert.equal(await bar.evaluate((el) => el.dataset.oneLine ?? "none"), "true", `${id} the processors bar stays on one line`);
     assert.equal(await bar.evaluate((el) => el.dataset.wrap ?? "none"), "none", `${id} the processors bar never wraps`);
     assert.equal(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), true, `${id} nothing runs past the bar`);
-    assert.equal(await bar.locator(".hrq-cap-mark").count(), 0, `${id} no ticks when hollow trimming fits capacity`);
+    assert.equal(await bar.locator(".hrq-over").count(), 0, `${id} no over end when hollow trimming fits capacity`);
     assert.equal((await headings(frame))[0], "0.3 free for runs", id);
     assert.deepEqual((await keyLines(frame)).filter((line) => /^Hollow/.test(line)), [id === "rail"
       ? "Hollow: 0.9 asked but idle, 0.3 free"
@@ -401,7 +402,7 @@ try {
   await small.close();
 
   // Live CPU overflow alongside memory overflow: 5.7 live CPU use on 5 processors (7 asked, 0 other apps) trims every
-  // hollow end to zero, scales past 5 with edge ticks, and labels the CPU key by drawn live use while leaving the
+  // hollow end to zero, scales past 5 with an over end outside the outline, and labels the CPU key by drawn live use while leaving the
   // memory overflow key and 0 free for runs headings intact.
   const cpuOver = await open({ logicalCpus: 5, memoryUsedGb: 15.75 });
   await cpuOver.evaluate(async () => {
@@ -413,8 +414,8 @@ try {
     const cpuBar = lane(frame, 0).locator(".hrq-bar");
     assert.deepEqual(await headings(frame), ["0 free for runs", "0 GB free for runs"], `${id} live CPU + memory overflow headings`);
     assert.equal(await cpuBar.evaluate((el) => el.dataset.oneLine ?? "none"), "true", `${id} overflowing processors bar stays on one line`);
-    assert.equal(await cpuBar.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), true, `${id} overflowing processors bar does not spill`);
-    assert.equal(await cpuBar.locator(".hrq-cap-mark").count(), 2, `${id} overflowing processors bar draws two capacity ticks`);
+    assert.equal(await cpuBar.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), true, `${id} overflowing processors bar has no scrollbar`);
+    await checkOverEnd(cpuBar, `${id} overflowing processors bar`, { capacity: 5, scale: 5.7 });
     assert.equal(await cpuBar.locator(".hrq-seg-idle").count(), 0, `${id} live CPU overflow trims all hollow ends`);
     assert.equal(await cpuBar.locator(".hrq-seg.other").count(), 0, `${id} live CPU overflow draws no other-apps block`);
     const capKeys = frame.locator(".hrq-cap-key");
@@ -422,33 +423,57 @@ try {
     assert.deepEqual(
       (await capKeys.allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim()),
       id === "rail"
-        ? ["CPU use: 5.7 · ticks mark 5", "Asks + other: 17.55 GB · ticks mark 16 GB"]
+        ? ["Over 5 by 0.7: CPU use", "Over 16 GB by 1.55 GB: asks + other apps"]
         : [
-            "Runs’ CPU use reaches 5.7; the ticks mark 5.",
-            "Promised asks plus other apps reach 17.55 GB (15.75 GB used); the ticks mark 16 GB.",
+            "Runs’ CPU use reaches 5.7, 0.7 more than this computer’s 5.",
+            "Promised asks plus other apps reach 17.55 GB, 1.55 GB more than this computer’s 16 GB (15.75 GB in use).",
           ],
       `${id} live CPU overflow key identifies drawn live use and preserves memory key`,
     );
     for (const keyEl of await capKeys.all()) {
       assert.ok((await keyEl.boundingBox()).height < 24, `${id} overflow key stays on one line`);
     }
+    await checkOverEnd(lane(frame, 1).locator(".hrq-bar"), `${id} overflowing memory bar`, { capacity: 16, scale: 17.55 });
+    await keep(cpuOver, frame, `over-${id}`);
+    // HERQ-193: the end says how far past this computer each bar is promised, and memory that physical use is lower.
+    for (const [index, said] of [[0, /0\.7 processors more than its 5 processors/], [1, /1\.55 GB more than its 16 GB[\s\S]*Physical memory in use is lower: 15\.75 GB of 16 GB/]]) {
+      await lane(frame, index).locator(".hrq-over").hover();
+      const tip = frame.locator(".hrq-tip");
+      await tip.waitFor();
+      assert.match((await tip.innerText()).replace(/\s+/g, " "), said, `${id} ${index === 0 ? "processors" : "memory"} over end hover`);
+      await cpuOver.mouse.move(0, 0);
+      await tip.waitFor({ state: "detached" });
+    }
+    await lane(frame, 1).locator(".hrq-seg.run").first().hover();
+    assert.match(await frame.locator(".hrq-tip").innerText(), /QA-|DOC-|APP-|WEB-|[A-Z]+-\d+/, `${id} a run block inside the outline still opens its own details`);
+    await cpuOver.mouse.move(0, 0);
   }
   await cpuOver.close();
+
+  // 0.02 GB past a 16 GB computer is a share of the bar under a pixel, yet its end stays 6 px wide, and the outline gives up
+  // that much of its length rather than the end.
+  const sliver = await open({ memoryUsedGb: 14.22 });
+  for (const [id, frame] of [["rail", sliver.locator("#rail")], ["list", sliver.locator("#list")]]) {
+    await checkOverEnd(lane(frame, 1).locator(".hrq-bar"), `${id} barely over memory bar`, { capacity: 16, scale: 16.02 });
+    assert.equal((await lane(frame, 1).locator(".hrq-over").boundingBox()).width >= 5.5, true, `${id} barely over end is at least 6 px`);
+    assert.match(await frame.locator(".hrq-cap-key").innerText(), /^Over 16 GB by 0\.02 GB|^Promised asks plus other apps reach 16\.02 GB, 0\.02 GB more/, `${id} barely over key`);
+  }
+  await sliver.close();
 
   // Missing live CPU reading with asks past capacity keeps the asks-only overflow key on both surfaces.
   const cpuFallback = await open({ logicalCpus: 5, missingCpu: true });
   for (const [id, frame] of [["rail", cpuFallback.locator("#rail")], ["list", cpuFallback.locator("#list")]]) {
     assert.equal((await headings(frame))[0], "7 of 5", `${id} missing CPU fallback heading`);
-    assert.equal(await lane(frame, 0).locator(".hrq-bar .hrq-cap-mark").count(), 2, `${id} missing CPU fallback draws capacity ticks`);
+    await checkOverEnd(lane(frame, 0).locator(".hrq-bar"), `${id} missing CPU fallback bar`, { capacity: 5, scale: 7 });
     assert.deepEqual(
       (await frame.locator(".hrq-cap-key").allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim()),
-      id === "rail" ? ["Asks: 7 · ticks mark 5"] : ["Running asks reach 7; the ticks mark 5."],
+      id === "rail" ? ["Over 5 by 2: asks"] : ["Running asks reach 7, 2 more than this computer’s 5."],
       `${id} missing CPU fallback keeps asks wording`,
     );
   }
   await cpuFallback.close();
 
-  // Sub-0.01 raw CPU overflows that tie capacity after two-decimal rounding draw neither ticks nor an overflow key:
+  // Sub-0.01 raw CPU overflows that tie capacity after two-decimal rounding draw neither an over end nor an overflow key:
   // live use 5.004 on 5 (2.404 + 2.5 + 0.1) and missing-reading asks 7 on 6.999.
   for (const [label, flags, expectedHeading] of [
     ["live rounded tie 5.004 on 5", { logicalCpus: 5, appCpu: 2.404 }, "0 free for runs"],
@@ -457,7 +482,7 @@ try {
     const tied = await open(flags);
     for (const [id, frame] of [["rail", tied.locator("#rail")], ["list", tied.locator("#list")]]) {
       assert.equal((await headings(frame))[0], expectedHeading, `${id} ${label} heading`);
-      assert.equal(await lane(frame, 0).locator(".hrq-bar .hrq-cap-mark").count(), 0, `${id} ${label} draws no CPU ticks`);
+      assert.equal(await lane(frame, 0).locator(".hrq-bar .hrq-over").count(), 0, `${id} ${label} draws no CPU over end`);
       assert.equal(await frame.locator(".hrq-cap-key").count(), 0, `${id} ${label} draws no overflow key`);
     }
     await tied.close();

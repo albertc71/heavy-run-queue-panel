@@ -29,8 +29,10 @@ import {
   gbValue,
   memoryFit,
   memoryLabel,
+  memoryOverflowKey,
   memoryRoom,
   notes,
+  overSpill,
   processorBlock,
   processorHeading,
   processorOverCapacity,
@@ -58,7 +60,7 @@ type Sample = { usage?: RunUsage; points?: UsagePoint[]; at: number };
 
 const REST_KEYS = new Set([
   "rest:cpu", "rest:memoryBytes", "rest:memoryOther", "rest:memoryFree", "rest:cpuOther", "rest:cpuFree",
-  "rest:cpuReserved", "rest:memoryReserved",
+  "rest:cpuReserved", "rest:memoryReserved", "rest:cpuOver", "rest:memoryOver",
 ]);
 
 /** What a bar's striped other-apps block and free gap draw, in the unit of the bar. */
@@ -485,6 +487,39 @@ function RestDetails({ kind, layout, computer, pinned }: {
   );
 }
 
+const overAria = (what: "processors" | "memory", scale: number, capacity: number) =>
+  what === "memory"
+    ? `Memory promised past this computer: ${memoryLabel(overSpill(scale, capacity).over)} more than its ${memoryLabel(capacity)}`
+    : `Processors past this computer: ${processorsLabel(overSpill(scale, capacity).over)} more than its ${processorsLabel(capacity)}`;
+
+/** What the orange end past a bar's outline stands for: the amount past this computer, which is promised, not in use. */
+function OverDetails({ kind, scale, memory, processors, computer, pinned }: {
+  kind: RestKind;
+  scale: number;
+  memory: MemoryRoom | null;
+  processors: ProcessorRoom | null;
+  computer: ComputerSize;
+  pinned: boolean;
+}) {
+  const cpu = kind === "cpu";
+  const capacity = cpu ? processors?.total ?? computer.cpu : memory?.totalBytes ?? computer.memoryBytes;
+  const label = cpu ? processorsLabel : memoryLabel;
+  return (
+    <>
+      <div className="hrq-tip-h">
+        <span className="hrq-key">Past this computer</span>
+      </div>
+      <p className="hrq-tip-tt">{label(overSpill(scale, capacity).over)} more than its {label(capacity)}</p>
+      <p className="hrq-tip-nt">
+        {cpu
+          ? `${processors ? "Runs’ live CPU use and other apps" : "The running runs’ asks"} reach ${label(scale)}. The outline ends at this computer’s ${label(capacity)}, and what is past it hangs outside, drawn to the same scale.`
+          : `${memory ? "Runs hold their whole ask, so asks and other apps" : "Running asks"} reach ${label(scale)}, which is promised, not in use.${memory ? ` Physical memory in use is lower: ${memoryLabel(memory.totalBytes - memory.ramUnusedBytes)} of ${memoryLabel(capacity)}.` : ""} The outline ends at this computer’s ${label(capacity)}, and what is past it hangs outside, drawn to the same scale.`}
+      </p>
+      {!pinned && <p className="hrq-tip-nt">Click to keep this open.</p>}
+    </>
+  );
+}
+
 /** What the free hover says of the hollow ends: all of them counted, only part of them, or none while other apps use them. */
 function hollowInFree(room: ProcessorRoom | null): string {
   if (!room || room.hollow <= 0) return "";
@@ -840,8 +875,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   const withReserved = display.showReserved;
   // As the memory bar, the processors bar draws each run's ask, or its use when larger, once every reading is here, and
   // counts the idle part of an ask as free only as far as the computer is idle. When asks plus other apps exceed capacity,
-  // trim only excess hollow idle ends so the bar stays at capacity on one line; scale past capacity with edge ticks only
-  // when live use plus other apps exceed capacity at two-decimal display precision.
+  // trim only excess hollow idle ends so the bar stays at capacity on one line; scale past capacity (the outline then ends
+  // at capacity and the over end hangs outside it) only when live use plus other apps exceed capacity at two-decimal display precision.
   const cpuRoom = useMemo(() => processorRoom(running, usageByRun, computer, withReserved), [running, liveUsage, computer, withReserved]);
   const cpuTrim = useMemo(
     () => (cpuRoom ? trimProcessorBlocks(running, usageByRun, cpuRoom) : null),
@@ -851,7 +886,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     if (!cpuRoom || !cpuTrim) {
       const overScale = cpuAsks.overflows && processorOverCapacity(cpuAsks.totalAsked, cpu);
       if (!overScale) return { ...cpuAsks, overflows: false, capFraction: null as number | null };
-      const capFraction = cpu !== null && cpuAsks.totalAsked > 0 ? cpu / cpuAsks.totalAsked : null;
+      const capFraction = cpu !== null && cpuAsks.totalAsked > 0 ? overSpill(cpuAsks.totalAsked, cpu).outline : null;
       return {
         ...cpuAsks,
         scale: cpuAsks.totalAsked,
@@ -866,7 +901,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     return {
       ...layout,
       overflows: overScale,
-      capFraction: overScale && scale > 0 ? cpuRoom.total / scale : null,
+      capFraction: overScale && scale > 0 ? overSpill(scale, cpuRoom.total).outline : null,
     };
   }, [running, cpu, cpuRoom, cpuTrim, cpuAsks, liveUsage]);
   // What the bar and the waiting details draw is the runs this surface shows as running: a hidden ended run's memory
@@ -881,7 +916,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
         ...layout,
         scale: layout.totalAsked,
         segments: layout.segments.map((seg) => ({ ...seg, fraction: layout.totalAsked > 0 ? seg.asked / layout.totalAsked : 0 })),
-        capFraction: memory && layout.totalAsked > 0 ? memory / layout.totalAsked : null,
+        capFraction: memory && layout.totalAsked > 0 ? overSpill(layout.totalAsked, memory).outline : null,
       };
     }
     // A run that resides in more than it asked for takes that much room, so its block grows and the bar still adds up.
@@ -893,7 +928,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       scale,
       overflows: overScale,
       segments: layout.segments.map((seg) => ({ ...seg, fraction: scale > 0 ? seg.asked / scale : 0 })),
-      capFraction: overScale && scale > 0 ? room.totalBytes / scale : null,
+      capFraction: overScale && scale > 0 ? overSpill(scale, room.totalBytes).outline : null,
     };
   }, [running, memory, room, liveUsage]);
   const hasCpuRest = mode === "room" && running.length > 0 && !cpuRoom && cpuRunning.scaledToCapacity && cpuRunning.totalAsked < cpuRunning.scale;
@@ -1083,11 +1118,20 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       // add up to, so weights that sum to less (a fraction of a processor) would leave part of the box blank.
       const roomSum = roomShown ? roomShown.other + roomShown.free + roomShown.reserved : 0;
       const laneHasCap = showCap && !!roomShown;
-      const capLeft = layout.capFraction !== null ? `calc(2px + (100% - 4px) * ${layout.capFraction})` : null;
+      // Where the outline ends. The orange end past it is never narrower than 6 px, so the outline gives up a sliver of its
+      // length before the end disappears.
+      const capLeft = layout.capFraction !== null ? `min(calc(2px + (100% - 4px) * ${layout.capFraction}), calc(100% - 9px))` : null;
+      const overKey = `rest:${field === "cpu" ? "cpu" : "memory"}Over`;
       return (
         <div className={`hrq-lane${anyHasCap ? " has-cap" : ""}`} key={`${label}-${field}`}>
           <span className="hrq-lane-l">{laneHasCap ? `${label} · ${roomShown!.capLabel}` : label}</span>
-          <div className="hrq-bar" data-one-line="true" data-overflows={layout.overflows ? "true" : undefined}>
+          <div
+            className="hrq-bar"
+            data-one-line="true"
+            data-overflows={layout.overflows ? "true" : undefined}
+            data-spill={capLeft !== null ? "true" : undefined}
+            style={capLeft !== null ? ({ "--cap-left": capLeft } as CSSProperties) : undefined}
+          >
             {layout.segments.map(({ run, fraction }) => {
               const blockKey = keysByRun.get(run)!;
               const task = tasks.get(run.taskId);
@@ -1191,10 +1235,12 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
               </div>
             )}
             {capLeft !== null && (
-              <>
-                <i className="hrq-cap-mark top" style={{ left: capLeft }} aria-hidden="true" />
-                <i className="hrq-cap-mark bottom" style={{ left: capLeft }} aria-hidden="true" />
-              </>
+              <button
+                type="button"
+                className={`hrq-over${activeKey === overKey ? " lit" : ""}`}
+                aria-label={overAria(field === "cpu" ? "processors" : "memory", layout.scale, field === "cpu" ? cpu ?? layout.scale : memory ?? layout.scale)}
+                {...blockHandlers(overKey)}
+              />
             )}
           </div>
           <span className={`hrq-lane-s${layered ? " is-layered" : ""}`}>{summary}</span>
@@ -1240,8 +1286,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     supported, activeKey, display.showGuide, display.showTotalBars, display.totalScope, blockHandlers, focus]);
 
   // Says on the panel why free counts part of the asks, why held memory is not free for new runs, what is reserved,
-  // and what edge ticks mark when a bar scales past capacity. Drawn after the lanes, so a new reading changes its text,
-  // or removes a line, and never the bars above it.
+  // and how far a bar passes this computer when it scales past capacity. Drawn after the lanes, so a new reading changes
+  // its text, or removes a line, and never the bars above it.
   const hollowNow = cpuRoom?.hollow ?? 0;
   const hollowFreeNow = cpuRoom?.hollowFree ?? 0;
   const heldUnusedNow = room && gbValue(room.heldUnusedBytes) > 0 ? room.heldUnusedBytes : 0;
@@ -1267,16 +1313,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   const cpuCapNote = cpuRunning.capFraction !== null
     ? processorOverflowKey({ rail, scale: cpuRunning.scale, capacity: cpu, room: cpuRoom })
     : "";
-  const memCapNote = memRunning.capFraction !== null
-    ? room
-      ? rail
-        ? `Asks + other: ${memoryLabel(memRunning.scale)} · ticks mark ${memoryLabel(room.totalBytes)}`
-        : `Promised asks plus other apps reach ${memoryLabel(memRunning.scale)} (${memoryLabel(room.totalBytes - room.ramUnusedBytes)} used); the ticks mark ${memoryLabel(room.totalBytes)}.`
-      : memory
-        ? rail
-          ? `Asks: ${memoryLabel(memRunning.scale)} · ticks mark ${memoryLabel(memory)}`
-          : `Running asks reach ${memoryLabel(memRunning.scale)}; the ticks mark ${memoryLabel(memory)}.`
-        : ""
+  const memCapNote = memRunning.capFraction !== null && memory
+    ? memoryOverflowKey({ rail, scale: memRunning.scale, capacity: room ? room.totalBytes : memory, room })
     : "";
   const roomKeys = mode === "room" && display.showGuide && (hollowNow > 0 || heldUnusedNow > 0 || reservedKey || cpuCapNote || memCapNote) ? (
     <div className="hrq-note hrq-room-keys">
@@ -1677,6 +1715,9 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   </>;
 
   const activeRest: RestKind | null = activeKey === "rest:cpu" ? "cpu" : activeKey === "rest:memoryBytes" ? "memoryBytes" : null;
+  // The end goes when a new reading brings the bar back within the computer, and its open box goes with it.
+  const activeOver: RestKind | null = activeKey === "rest:cpuOver" && cpuRunning.capFraction !== null ? "cpu"
+    : activeKey === "rest:memoryOver" && memRunning.capFraction !== null ? "memoryBytes" : null;
   const activeRoom: RoomKind | null = activeKey === "rest:memoryOther" ? "memoryOther" : activeKey === "rest:memoryFree" ? "memoryFree"
     : activeKey === "rest:cpuOther" ? "cpuOther" : activeKey === "rest:cpuFree" ? "cpuFree"
     : activeKey === "rest:cpuReserved" ? "cpuReserved" : activeKey === "rest:memoryReserved" ? "memoryReserved" : null;
@@ -1709,6 +1750,18 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       {activeRoom && (activeRoom.startsWith("cpu") ? cpuRoom : room) && (
         <div ref={tipRef} className={`hrq-tip${pinned ? " pin" : ""}${rail ? "" : " wide"}`} role={pinned ? "dialog" : "status"}>
           <RoomDetails kind={activeRoom} memory={room} processors={cpuRoom} pinned={pinned} />
+        </div>
+      )}
+      {activeOver && computer && (
+        <div ref={tipRef} className={`hrq-tip${pinned ? " pin" : ""}${rail ? "" : " wide"}`} role={pinned ? "dialog" : "status"}>
+          <OverDetails
+            kind={activeOver}
+            scale={activeOver === "cpu" ? cpuRunning.scale : memRunning.scale}
+            memory={room}
+            processors={cpuRoom}
+            computer={computer}
+            pinned={pinned}
+          />
         </div>
       )}
       {activeRest && computer && (

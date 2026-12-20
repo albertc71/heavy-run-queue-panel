@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { barSegments, footprintBytes, homeComputerResources, memoryFit, memoryRoom, roomHeading, shortLabel } from "../words.ts";
+import { barSegments, footprintBytes, homeComputerResources, memoryFit, memoryOverflowKey, memoryRoom, overSpill, roomHeading, shortLabel } from "../words.ts";
 
 // HERQ-94 memory-room: the Room map's memory bar splits what no run asked for into other apps and free, and a waiting
 // run's details say how far its ask is from fitting. Memory only; the app also checks processors and starts runs in line order.
@@ -209,4 +209,30 @@ test("held unused memory and unused OS RAM expose the gap between 7.1 GB unused 
   assert.equal(Math.round(room.heldUnusedBytes / GB * 10) / 10, 6.6);
   assert.equal(room.freeBytes, 0);
   assert.equal(roomHeading(room), "0 GB free for runs");
+});
+
+// HERQ-193 (the captain: the tick mark "goes backward"): the outline ends at the computer, the key says how far past it
+// memory is promised, and the screenshot of that case had 31 GB with 21.1 GB in use and 31.97 GB promised.
+test("memoryOverflowKey says how far past this computer memory is promised, on the rail and in the list", () => {
+  const total = 31 * GB;
+  const scale = 31.97 * GB;
+  const room = { totalBytes: total, ramUnusedBytes: 9.9 * GB };
+  assert.equal(memoryOverflowKey({ rail: true, scale, capacity: total, room }), "Over 31 GB by 0.97 GB: asks + other apps");
+  assert.equal(
+    memoryOverflowKey({ rail: false, scale, capacity: total, room }),
+    "Promised asks plus other apps reach 31.97 GB, 0.97 GB more than this computer’s 31 GB (21.1 GB in use).",
+  );
+  assert.equal(memoryOverflowKey({ rail: true, scale, capacity: total, room: null }), "Over 31 GB by 0.97 GB: asks");
+  assert.equal(
+    memoryOverflowKey({ rail: false, scale, capacity: total, room: null }),
+    "Running asks reach 31.97 GB, 0.97 GB more than this computer’s 31 GB.",
+  );
+});
+
+test("overSpill ends the outline at the computer and draws only what is past it outside", () => {
+  assert.deepEqual(overSpill(32 * GB, 16 * GB), { outline: 0.5, over: 16 * GB });
+  assert.deepEqual(overSpill(16 * GB, 16 * GB), { outline: 1, over: 0 });
+  assert.deepEqual(overSpill(8 * GB, 16 * GB), { outline: 1, over: 0 });
+  assert.deepEqual(overSpill(8 * GB, null), { outline: 1, over: 0 });
+  assert.deepEqual(overSpill(Number.NaN, 16 * GB), { outline: 1, over: 0 });
 });
