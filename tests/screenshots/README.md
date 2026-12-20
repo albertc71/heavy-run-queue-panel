@@ -29,7 +29,8 @@ The command writes 26 lossless WebPs at twice display size:
 the repository's rail, full list, menus and queue styles in a fresh offline browser. It never
 loads the panel server, reads a live queue or writes a message. The clock, locale, fonts, viewport
 and scale are fixed. The surrounding frame, dark theme and shared UI controls are stand-ins for
-the host, not a capture of the installed app.
+the host, not a capture of the installed app. Like the host's frame, the stand-in cuts whatever
+reaches past the panel's box, outlines and shadows included.
 
 The command also fails, and writes nothing, when the meters in a CPU or RAM column of the Now / ask or Zen
 view differ in length, when a tile's CPU and RAM meters differ in length, when a run's
@@ -90,6 +91,12 @@ Run `node long-keys.mjs` from this directory to check long task keys in the same
 or tile that clips it, when a mark overlaps its key, when a Timeline lane is under 80 px wide or the lanes differ in
 extent, when the page or the rail scrolls sideways, when an urgent mark takes a different width from a Normal one, or when a
 run's own button does not name its priority.
+
+Run `node rings.mjs` from this directory to check that a run's ring is drawn whole. In Zen (text and meters), Room
+map, Tiles and Timeline with **Finished runs** on, on the rail at 300, 320 and 440 px and in the full list at 800 and
+500 px, it hovers, pins and keyboard-focuses each run in turn. It fails when that run is not the one lit, when its ring
+lies past the panel's box, which the host's frame cuts, or past a box inside the panel that cuts what it holds, naming
+the side, or when a row's time ends less than 2 px from the ring's inner edge.
 
 Run `node skip-cost.mjs` from this directory to check the cost box in Ask to start sooner on the rail and in the full
 list: no box before a choice or for **Make this task urgent**, the figures and words (memory counted as what runs hold plus other apps) when both totals are passed, when
