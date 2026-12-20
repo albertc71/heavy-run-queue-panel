@@ -540,7 +540,7 @@ function OverDetails({ kind, scale, memory, processors, computer, held, covered,
         {counts} {verb} {label(scale)}.{!cpu && memory ? ` Physical memory in use is lower: ${memoryLabel(memory.totalBytes - memory.ramUnusedBytes)} of ${memoryLabel(capacity)}.` : ""} The outline ends at this computer’s {label(capacity)}, and what is past it hangs outside, drawn to the same scale.
       </p>
       {covered.length > 0 && (pinned ? (
-        <div className="hrq-over-list">
+        <div className="hrq-over-list" role="group" aria-label="Covered blocks">
           <p className="hrq-tip-nt">The end covers {covered.length === 1 ? "this block" : `these ${covered.length} blocks`}:</p>
           {covered.map((item) => (
             <Button key={item.key} size="sm" variant="secondary" onClick={() => onOpen(item.key)}>{item.label}</Button>

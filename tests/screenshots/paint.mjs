@@ -108,6 +108,16 @@ const bundle = await build({
         style.textContent = ".hrq-fin { will-change: transform; }";
         document.head.append(style);
       },
+      // Gives every run block of a bar drawn over, and its over end, a layer of its own, so Chromium's count says whether one of them was painted
+      // rather than folding it into the page's own painting.
+      isolateOver(on) {
+        document.getElementById("over-layers")?.remove();
+        if (!on) return;
+        const style = document.createElement("style");
+        style.id = "over-layers";
+        style.textContent = ".hrq-lane:has(.hrq-over) .hrq-seg.run, .hrq-over { will-change: transform; }";
+        document.head.append(style);
+      },
       // A change that must repaint a Finished section, to show the count can see one.
       touch() { for (const time of document.querySelectorAll(".hrq-fin-time")) time.textContent += " "; },
       view: (view) => store.set(VIEW_KEY, { view, where: "both" }),
@@ -178,6 +188,11 @@ try {
     if (!layer.backendNodeId) return "page";
     try {
       const { object } = await cdp.send("DOM.resolveNode", { backendNodeId: layer.backendNodeId });
+      if (object.className === "CSSPseudoElement") {
+        // A pseudo-element has no element to look the panel up from, so it is named by its kind, as a bar's outline is.
+        const { node } = await cdp.send("DOM.describeNode", { backendNodeId: layer.backendNodeId });
+        return `pseudo ::${node.pseudoType}`;
+      }
       const { result } = await cdp.send("Runtime.callFunctionOn", { objectId: object.objectId, returnByValue: true,
         functionDeclaration: `function () {
           const element = this.closest ? this : this.parentElement;
@@ -211,6 +226,15 @@ try {
     const after = await shown();
     assert.ok(after.length && after.every((text, i) => text !== before[i]), `every total changes: ${before} -> ${after}`);
     return { names: [...new Set(await Promise.all(painted.map(layerName)))].sort(), before, after };
+  }
+  /** What Chromium paints for one change made in the page, named as in repaintedBy. */
+  async function paintedByChange(change) {
+    step = { counts: new Map(layers.map((layer) => [layer.layerId, layer.paintCount])), seen: new Map() };
+    await page.evaluate(change);
+    await settle();
+    const painted = [...step.seen.values()];
+    step = undefined;
+    return [...new Set(await Promise.all(painted.map(layerName)))].sort();
   }
   /** Four readings that keep each number's width, the first being the first one after whatever changed before. */
   async function repaintedByReadings() {
@@ -418,10 +442,10 @@ try {
   }
   console.log(`${cases} view, total, waiting, length and visibility states on both surfaces held the expected layers.`);
 
-  // Memory promised past the computer (HERQ-193): asks of 9 GB and other apps of 7.7 and 8.1 GB on 16 GB, so the memory bar
-  // scales to 16.7 and 17.1 GB, its outline ends at 16 and the over end hangs outside. Each reading must repaint the layers
-  // it repainted when two ticks marked the computer's size, less the tick layers and a processors bar layer that main
-  // repainted besides, and never the over end or a run block.
+  // Memory promised past the computer: asks of 9 GB and other apps of 7.7 and 8.1 GB on 16 GB, so the memory bar scales to
+  // 16.7 and 17.1 GB, its outline ends at 16 and the over end hangs outside. A reading that moves memory repaints the totals,
+  // the key line, the bar's outline, its run blocks and its end, which follow the scale; one that leaves memory alone
+  // repaints none of the memory bar.
   await restore();
   await page.evaluate(() => Promise.all([lab.view("room"), lab.display("rail", {}), lab.display("list", {})]));
   await page.evaluate(() => lab.waits(50));
@@ -432,25 +456,45 @@ try {
   await settle();
   assert.equal(await page.locator(".hrq-over").count(), 2, "the memory bar on each surface draws its over end");
   assert.deepEqual(await page.locator("#rail .hrq-over, #list .hrq-over").evaluateAll((els) => els.map((el) => el.closest(".hrq-lane").querySelector(".hrq-lane-l").textContent)), ["memory", "memory"]);
+  // Every run block and over end gets a layer of its own for the readings below, so a repaint of one is named instead of
+  // folded into the page's painting with the key line.
+  await page.evaluate(() => lab.isolateOver(true));
+  await settle();
   const overEach = [];
   await page.mouse.move(0, 0);
   for (let i = 0; i < 4; i++) overEach.push((await repaintedBy(overReadings[i % 2])).names);
   // Free blocks and the memory heading do not change here, and the key line, which is unlayered, is the page's own painting.
   const overLayers = (id) => [`${id} CPU`, `${id} RAM`, `${id} memory button.hrq-seg.other.is-layered`, `${id} processors button.hrq-seg.other.is-layered`,
     `${id} processors span.hrq-lane-s.is-layered`, `${id} span.hrq-held-key.is-layered`];
-  const overNames = [...overLayers("rail"), ...overLayers("list"), "page"].sort();
+  // Each bar's outline is a layer too; its width follows the readings, so it paints with them.
+  // The bar's scale is what its blocks hold plus other apps, so each reading that moves memory moves it, and with it every run
+  // block and the end; the layers below are what main repainted too, with a layer for each end where it had two ticks.
+  const overNames = [...overLayers("rail"), ...overLayers("list"), "pseudo ::after", "page",
+    ...["rail", "list"].flatMap((id) => [`${id} memory button.hrq-over`, `${id} memory button.hrq-seg.run`])].sort();
   assert.deepEqual(overEach, overEach.map(() => overNames), "memory past the computer: each reading repaints those layers and no run block, over end or other part of the page");
+  // A reading that moves only the processors leaves the memory bar's scale alone: not one of its run blocks nor its end paints.
+  const cpuOnly = await paintedByChange(() => lab.read({ idle: 0.03 }));
+  assert.deepEqual(cpuOnly.filter((name) => /memory button\.(hrq-over|hrq-seg\.run)/.test(name)), [], `a reading that leaves memory alone repaints no memory run block or over end: ${cpuOnly}`);
+  await page.evaluate((next) => lab.read(next), overReadings[1]);
+  await settle();
+  // The count sees a run block or an over end painted again: this change repaints each of them, and nothing else.
+  const blockPainted = await paintedByChange(() => { document.querySelector("#list .hrq-lane:has(.hrq-over) .hrq-seg.run .hrq-seg-txt").textContent += " "; });
+  assert.ok(blockPainted.some((name) => name.endsWith("button.hrq-seg.run")), `a repainted run block is named, not folded into the page: ${blockPainted}`);
+  const endPainted = await paintedByChange(() => { document.querySelector("#rail .hrq-over-fill").style.opacity = "0.9"; });
+  assert.ok(endPainted.includes("rail memory button.hrq-over"), `a repainted over end is named, not folded into the page: ${endPainted}`);
+  await page.evaluate(() => { document.querySelector("#rail .hrq-over-fill").style.opacity = ""; });
+  await page.evaluate(() => lab.isolateOver(false));
+  await settle();
   // No free block is drawn while memory and processors are full, and the memory heading is a layer that no reading here changes.
-  const drawn = ["rail", "list"].flatMap((id) => [...overLayers(id), `${id} memory span.hrq-lane-s.is-layered`]);
+  const drawn = ["rail", "list"].flatMap((id) => [...overLayers(id), `${id} memory span.hrq-lane-s.is-layered`, "pseudo ::after"]);
   await settle();
   assert.deepEqual(await panelLayers(), [...drawn].sort(), "memory past the computer: one layer per total on screen");
-  // Each over end sits over a layered block, so Chromium gives it an unnamed layer of its own, which goes with the hint; no
-  // reading above painted it.
+  // Each bar's outline sits over a layered block, so Chromium gives it a layer of its own, which goes with the hint.
   const hinted = layers.length;
   await page.evaluate(() => lab.unhinted(true));
   await settle();
   assert.deepEqual(await panelLayers(), [], "memory past the computer: no panel layers without the hint");
-  assert.equal(layers.length, hinted - drawn.length - 2, "memory past the computer: the hint adds the total layers and one under each over end");
+  assert.equal(layers.length, hinted - drawn.length, "memory past the computer: the hint adds the total layers and one under each outline");
   await page.evaluate(() => lab.unhinted(false));
   await settle();
   console.log(`Memory past the computer: each reading repainted ${overNames.length - 1} layers and the key line, nothing else.`);

@@ -3,7 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { build } from "esbuild-wasm";
 import { chromium } from "playwright";
-import { checkOverEnd, renderedLines } from "./over-end.mjs";
+import { checkBlockScale, checkOverEnd, renderedLines } from "./over-end.mjs";
 
 // Asked for (HERQ-130 parts processor-asks): a memory block past its ask grows an orange end; a Reserved room switch for
 // each surface, off by default, in the rail's menu and Customize, drawn as a dashed block at each bar's end and counted by
@@ -416,6 +416,8 @@ try {
     assert.equal(await cpuBar.evaluate((el) => el.dataset.oneLine ?? "none"), "true", `${id} overflowing processors bar stays on one line`);
     assert.equal(await cpuBar.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), true, `${id} overflowing processors bar has no scrollbar`);
     await checkOverEnd(cpuBar, `${id} overflowing processors bar`, { capacity: 5, scale: 5.7 });
+    // Live use, with every hollow end trimmed: APP-7 3.1, DOC-2 2.5 and the ended UI-5 0.1.
+    await checkBlockScale(cpuBar, `${id} overflowing processors bar`, { sizes: [3.1, 2.5, 0.1], scale: 5.7 });
     assert.equal(await cpuBar.locator(".hrq-seg-idle").count(), 0, `${id} live CPU overflow trims all hollow ends`);
     assert.equal(await cpuBar.locator(".hrq-seg.other").count(), 0, `${id} live CPU overflow draws no other-apps block`);
     const capKeys = frame.locator(".hrq-cap-key");
@@ -434,6 +436,8 @@ try {
       assert.equal(await renderedLines(keyEl), 1, `${id} overflow key stays on one line at ${id === "rail" ? 300 : "list"} px`);
     }
     await checkOverEnd(lane(frame, 1).locator(".hrq-bar"), `${id} overflowing memory bar`, { capacity: 16, scale: 17.55 });
+    // APP-7 holds its 6 GB ask, DOC-2 its 3 GB and the ended UI-5 the 0.4 GB it still uses.
+    await checkBlockScale(lane(frame, 1).locator(".hrq-bar"), `${id} overflowing memory bar`, { sizes: [6, 3, 0.4], scale: 17.55 });
     await keep(cpuOver, frame, `over-${id}`);
     // HERQ-193: the end says how far past this computer each bar is promised, and memory that physical use is lower.
     for (const [index, said] of [[0, /0\.7 processors more than its 5 processors Runs’ live CPU use reaches 5\.7 processors\./], [1, /1\.55 GB more than its 16 GB Memory held by runs plus other apps reach 17\.55 GB\. Physical memory in use is lower: 15\.75 GB of 16 GB\./]]) {
@@ -489,12 +493,13 @@ try {
   // 6 of the 9.4. DOC-2 and UI-5 lie wholly under the end, so they are out of the tab order and the end's pinned details
   // open them.
   const large = await open({ totalGb: 4, memoryUsedGb: 3.9 });
+  await large.evaluate(async () => {
+    for (const surface of ["rail", "list"]) await window.queueStore.set(`display.${surface}`, { showNowAsk: false });
+  });
   for (const [id, frame] of [["rail", large.locator("#rail")], ["list", large.locator("#list")]]) {
     const bar = lane(frame, 1).locator(".hrq-bar");
     await checkOverEnd(bar, `${id} large overage memory bar`, { capacity: 4, scale: 9.4 });
-    const widths = await bar.locator(".hrq-seg[data-block-key]").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().width));
-    const share = widths[0] / widths.reduce((sum, width) => sum + width, 0);
-    assert.ok(Math.abs(share - 6 / 9.4) < 0.02, `${id} APP-7 keeps its scale: ${share} of the blocks, not ${6 / 9.4}`);
+    await checkBlockScale(bar, `${id} large overage memory bar`, { sizes: [6, 3, 0.4], scale: 9.4 });
     assert.equal((await frame.locator(".hrq-cap-key").innerText()).replace(/\s+/g, " ").trim(),
       id === "rail" ? "Over 4 GB by 5.4 GB: held" : "Memory held by runs reaches 9.4 GB, 5.4 GB more than this computer’s 4 GB (3.9 GB in use).", `${id} large overage key`);
     await bar.locator(".hrq-over").click();
@@ -503,18 +508,58 @@ try {
     assert.match(await tip.innerText(), /5\.4 GB more than its 4 GB/, `${id} large overage details`);
     assert.match(await tip.getByRole("group").innerText(), /The end covers these 2 blocks/, `${id} covered blocks are named`);
     await keep(large, frame, `large-over-${id}`);
-    await tip.getByRole("button", { name: "DOC-2" }).click();
+    // The covered runs are reached from the pinned details by keyboard, and Escape returns focus to the end, not to a block
+    // that is out of the tab order.
+    await tip.getByRole("button", { name: "DOC-2" }).focus();
+    await large.keyboard.press("Enter");
     await frame.getByRole("dialog").getByText("DOC-2").first().waitFor();
     assert.equal(await frame.getByRole("dialog").getByText("Past this computer").count(), 0, `${id} the covered run's own details replace the end's`);
     await large.keyboard.press("Escape");
+    await frame.getByRole("dialog").waitFor({ state: "detached" });
+    assert.equal(await lane(frame, 1).locator(".hrq-over").evaluate((el) => el === document.activeElement || el.getRootNode().activeElement === el), true, `${id} focus returns to the end`);
+    // Tab from the first run in the bar passes the runs inside the outline and none of the covered ones.
+    const stops = await lane(frame, 1).locator(".hrq-bar").evaluate((el) => [...el.querySelectorAll("button")].filter((button) => button.tabIndex >= 0).map((button) => button.dataset.blockKey));
+    assert.equal(stops.length, 2, `${id} the bar keeps its first run and the end in the tab order, not ${stops}`);
   }
   await large.close();
 
+  // The end is never under 6 px, so it can cover the last control although the outline logically ends after it: 5.7 live use on a
+  // 5.69 computer is 0.01 over, and the ended UI-5 block (0.1 of 5.7) is the bar's last block. On the rail its 4 px
+  // starts before the end, and under 2 px of it show, so it leaves the tab order and the end's pinned details list it.
+  const edge = await open({ logicalCpus: 5.69 });
+  await edge.evaluate(async () => {
+    document.querySelector("#rail").style.width = "300px";
+    for (const surface of ["rail", "list"]) await window.queueStore.set(`display.${surface}`, { showNowAsk: false });
+    await document.fonts.ready;
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  });
+  {
+    const frame = edge.locator("#rail");
+    const bar = lane(frame, 0).locator(".hrq-bar");
+    const read = await checkOverEnd(bar, "rail barely over processors bar", { capacity: 5.69, scale: 5.7 });
+    const last = read.blocks.at(-1);
+    assert.equal(last.hidden, "true", `the last block shows ${Math.min(last.right, read.button.left) - last.left}px before the end`);
+    assert.ok(last.left < read.outline.right, "the last block starts before the outline's end, so a position in the plot does not call it covered");
+    await bar.locator(".hrq-over").click();
+    const tip = frame.getByRole("dialog");
+    await tip.getByRole("button", { name: "UI-5" }).click();
+    await frame.getByRole("dialog").getByText("UI-5").first().waitFor();
+    await edge.keyboard.press("Escape");
+  }
+  await edge.close();
+
   // Missing live CPU reading with asks past capacity keeps the asks-only overflow key on both surfaces.
   const cpuFallback = await open({ logicalCpus: 5, missingCpu: true });
+  await cpuFallback.evaluate(async () => {
+    document.querySelector("#rail").style.width = "300px";
+    await document.fonts.ready;
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  });
   for (const [id, frame] of [["rail", cpuFallback.locator("#rail")], ["list", cpuFallback.locator("#list")]]) {
     assert.equal((await headings(frame))[0], "7 of 5", `${id} missing CPU fallback heading`);
     await checkOverEnd(lane(frame, 0).locator(".hrq-bar"), `${id} missing CPU fallback bar`, { capacity: 5, scale: 7 });
+    await checkBlockScale(lane(frame, 0).locator(".hrq-bar"), `${id} missing CPU fallback bar`, { sizes: [4, 2, 1], scale: 7 });
+    assert.equal(await renderedLines(frame.locator(".hrq-cap-key")), 1, `${id} missing CPU fallback key on one line`);
     assert.deepEqual(
       (await frame.locator(".hrq-cap-key").allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim()),
       id === "rail" ? ["Over 5 by 2: asks"] : ["Running asks reach 7, 2 more than this computer’s 5."],
