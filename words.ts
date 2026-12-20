@@ -20,7 +20,6 @@ export const READING = "Reading heavy runs";
 export const NOTHING_RUNNING = "Nothing running";
 export const NOTHING_WAITING = "Nothing waiting";
 export const CLOSED_TASK = "Closed task";
-export const CLOSED = "closed";
 export const ENDED = "ended";
 export const CARD_ID = "line";
 export const CARD_TITLE = "Heavy-run queue · this computer";

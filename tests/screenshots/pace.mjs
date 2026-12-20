@@ -282,7 +282,7 @@ try {
             reservedFlex: lane.querySelector(".hrq-seg.reserved")?.style.flex ?? null,
             fills: [...lane.querySelectorAll(".hrq-seg.run .hrq-seg-fill")].map((f) => f.style.width),
           })),
-          rows: [...el.querySelectorAll(".hrq-matrix .hrq-rrow, .hrq-tbl-use, .hrq-live-runs .hrq-rrow, .hrq-tile.run, .hrq-tl-couple, .hrq-zen-row.is-running")].map((r) =>
+          rows: [...el.querySelectorAll(".hrq-matrix .hrq-rrow, .hrq-tile.run, .hrq-tl-couple, .hrq-zen-row.is-running")].map((r) =>
             r.classList.contains("hrq-zen-row") ? [...r.querySelectorAll(".hrq-zen-use span")].map((b) => b.textContent.split(" ")[0]) : [...r.querySelectorAll(".hrq-math-num b")].map((b) => b.textContent)
           ),
           keys: [...el.querySelectorAll(".hrq-room-keys span")].map((s) => s.textContent.trim()),

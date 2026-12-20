@@ -39,12 +39,12 @@ try {
   const pictures = new Map();
   const uneven = [];
 
-  // The tables stack a run per row, so the meters of a column must share a length whatever their numbers print. A tile
+  // The Now / ask and Zen rows stack runs, so each meter column shares a length regardless of its numbers. A tile
   // stacks its own run's CPU and RAM, so its two meters are a column of their own.
   async function meters(frame, name) {
     const columns = await frame.evaluate((root) => {
       const found = {};
-      for (const cell of root.querySelectorAll(".hrq-matrix .hrq-cell, .hrq-tbl-use .hrq-cell, .hrq-live-runs .hrq-cell, .hrq-tile .hrq-cell")) {
+      for (const cell of root.querySelectorAll(".hrq-matrix .hrq-cell, .hrq-zen-use .hrq-cell, .hrq-tile .hrq-cell")) {
         const meter = cell.querySelector(".hrq-meter, .hrq-trend");
         const tile = cell.closest(".hrq-tile");
         const column = tile ? `tile ${[...root.querySelectorAll(".hrq-tile")].indexOf(tile) + 1}` : cell.querySelector(".hrq-cell-l").textContent;
@@ -74,7 +74,7 @@ try {
         found[cell.dataset.metric] ??= { stacked: [], printed: [] };
         found[cell.dataset.metric].printed.push(now.textContent, ask.textContent);
         const tile = cell.closest(".hrq-tile");
-        if (!tile && !cell.closest(".hrq-matrix, .hrq-tbl-use, .hrq-live-runs, .hrq-tl-couple")) continue;
+        if (!tile && !cell.closest(".hrq-matrix, .hrq-zen-use, .hrq-tl-couple")) continue;
         // The printed characters' own edges, not their boxes', which may be wider than the text.
         const [nowAt, slashAt, askAt] = [now, slash, ask].map((text) => {
           const range = document.createRange();
@@ -472,7 +472,7 @@ try {
     await both(label.toLowerCase(), selector);
   }
 
-  // Draws the uneven asks in both tables, the Timeline and the Tiles, at every width, in both styles that print numbers
+  // Draw uneven asks in Now / ask, Zen, Timeline and Tiles at every width, in both styles that print numbers
   // beside a meter.
   const checked = await browser.newPage({ viewport: { width: 1200, height: 1200 }, locale: "en-US", timezoneId: "UTC", offline: true });
   checked.setDefaultTimeout(5000);
@@ -482,18 +482,18 @@ try {
   await checked.evaluate(() => { window.unevenAsks = true; });
   await checked.addScriptTag({ content: bundle.outputFiles[0].text });
   await checked.locator("#rail").getByRole("button", { name: "Show details" }).click();
-  for (const [view, table] of [["room", ".hrq-matrix"], ["timeline", ".hrq-tl"], ["tiles", ".hrq-tiles"]]) {
-    // A table's column holds the four runs; each tile holds one run's two rows.
+  for (const [view, selector] of [["room", ".hrq-matrix"], ["zen", ".hrq-zen-use"], ["timeline", ".hrq-tl"], ["tiles", ".hrq-tiles"]]) {
+    // A stacked column holds the four runs; each tile holds one run's two rows.
     const stacked = view === "tiles" ? [2, 2, 2, 2] : [4, 4];
     for (const runDisplay of ["meters", "trends"]) {
       await checked.evaluate(async ([view, runDisplay]) => {
         await window.queueStore.set("view", { view, where: "both" });
-        for (const surface of ["rail", "list"]) await window.queueStore.set(`display.${surface}`, { runDisplay });
+        for (const surface of ["rail", "list"]) await window.queueStore.set(`display.${surface}`, { runDisplay, zenUsage: "meters" });
       }, [view, runDisplay]);
       for (const [name, id, width] of [["rail", "#rail", 300], ["list", "#list", 800], ["narrow list", "#list", 500]]) {
         const frame = checked.locator(id);
         await frame.evaluate((root, width) => { root.style.width = `${width}px`; }, width);
-        await frame.locator(`${table} ${runDisplay === "trends" ? ".hrq-trend" : ".hrq-meter"}`).first().waitFor();
+        await frame.locator(`${selector} ${runDisplay === "trends" ? ".hrq-trend" : ".hrq-meter"}`).first().waitFor();
         await priorityOrder(frame, `${view} ${name}`);
         if (view !== "timeline") assert.deepEqual(await meters(frame, `${view} ${runDisplay} ${name}`), stacked);
         assert.deepEqual(await numbers(frame, `${view} ${runDisplay} ${name}`), stacked);

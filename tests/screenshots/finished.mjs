@@ -84,7 +84,7 @@ try {
     assert.deepEqual(await section.locator(".hrq-more").allInnerTexts(), ["Show all 23 finished runs"], view);
     // The section follows the waiting runs' heading.
     const order = await rail.evaluate((root) => [...root.querySelectorAll(".hrq-sec-head, .hrq-more, .hrq-fin")].map((node) => (node.classList.contains("hrq-fin") ? "finished" : node.innerText.replace(/\s+/g, " ").trim().split(" ")[0])));
-    const waitAt = order.findIndex((text) => /^waiting$/i.test(text) || text === "Show");
+    const waitAt = order.findIndex((text) => /^waiting$/i.test(text));
     assert.ok(waitAt >= 0 && order.indexOf("finished") > waitAt, `${view}: ${order.join(" | ")}`);
     // Dim rows for exited runs that still hold a place are as they were.
     assert.ok(await rail.locator(".hrq-ended").count() > 0, `${view}: ended run still dim`);

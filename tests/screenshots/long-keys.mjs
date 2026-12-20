@@ -126,7 +126,7 @@ try {
           const tracks = rows.map((row) => row.track);
           check(where, tracks.every((track) => Math.abs(track.left - tracks[0].left) < EDGE && Math.abs(track.right - tracks[0].right) < EDGE), "lanes differ in extent");
         } else {
-          check(where, urgentWide.markBox.right <= urgentWide.keyBox.left + EDGE, "urgent mark is not beside its key");
+          check(where, urgentWide?.markBox && urgentWide.markBox.right <= urgentWide.keyBox.left + EDGE, "urgent mark is not before its key");
         }
         const sideways = await page.evaluate(() => ({
           page: document.documentElement.scrollWidth - document.documentElement.clientWidth,
