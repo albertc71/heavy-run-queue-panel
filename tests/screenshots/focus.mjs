@@ -22,7 +22,7 @@ const bundle = await build({
   define: { "process.env.NODE_ENV": '"production"' },
 });
 
-const VIEWS = ["zen", "room", "tiles", "timeline", "table"];
+const VIEWS = ["zen", "room", "tiles", "timeline"];
 const QA = "project-QA";
 const browser = await chromium.launch();
 const errors = [];
@@ -123,7 +123,7 @@ try {
       assert.ok(rows.some((row) => row.edge), `${where}: the task on screen is edged`);
       assert.ok(rows.some((row) => row.dim), `${where}: other projects dim`);
       // The box sits above Running.
-      const order = await frame.evaluate((root) => [...root.querySelectorAll(".hrq-focus, .hrq-sec-head, .micro, .hrq-heading-live h3")].map((node) => node.classList.contains("hrq-focus") ? "box" : node.textContent.trim().split(/\s/)[0].toLowerCase()));
+      const order = await frame.evaluate((root) => [...root.querySelectorAll(".hrq-focus, .hrq-sec-head, .micro")].map((node) => node.classList.contains("hrq-focus") ? "box" : node.textContent.trim().split(/\s/)[0].toLowerCase()));
       assert.deepEqual(order.slice(0, 2), ["box", "running"], `${where}: ${order.join(",")}`);
     }
     await keep(page, rail, `rail-focus-${view}`);
@@ -248,7 +248,7 @@ try {
     await expectEdged(frame, ["QA-12"], where);
     assert.equal(await frame.locator(".hrq-focus").count(), 0, `${where}: no box`);
     assert.equal(await frame.locator(".hrq-other").count(), 0, `${where}: nothing dims`);
-    const first = await frame.evaluate((root) => root.querySelector(".hrq-sec-head, .micro, .hrq-heading-live h3")?.textContent.trim().split(/\s/)[0].toLowerCase());
+    const first = await frame.evaluate((root) => root.querySelector(".hrq-sec-head, .micro")?.textContent.trim().split(/\s/)[0].toLowerCase());
     assert.equal(first, "running", `${where}: Running comes first`);
     await keep(page, frame, `${name}-task-only`);
   }
@@ -259,7 +259,7 @@ try {
     await expectEdged(frame, [], where);
     assert.equal(await frame.locator(".hrq-focus").count(), 0, `${where}: no box`);
     assert.equal(await frame.locator(".hrq-other").count(), 0, `${where}: nothing dims`);
-    const first = await frame.evaluate((root) => root.querySelector(".hrq-sec-head, .micro, .hrq-heading-live h3")?.textContent.trim().split(/\s/)[0].toLowerCase());
+    const first = await frame.evaluate((root) => root.querySelector(".hrq-sec-head, .micro")?.textContent.trim().split(/\s/)[0].toLowerCase());
     assert.equal(first, "running", `${where}: Running comes first`);
     await keep(page, frame, `${name}-last-viewed-no-focus`);
   }
@@ -565,9 +565,9 @@ async function drawings(page) {
         if (/^[A-Z]+-\d+$/.test(text)) rows.push({ key: text, dim: !!el.closest(".hrq-other") });
       }
       const sizeOf = (el) => { const rect = el.getBoundingClientRect(); return [Math.round(rect.width * 100) / 100, Math.round(rect.height * 100) / 100]; };
-      const sizes = [...root.querySelectorAll(".hrq-seg, .hrq-tile, .hrq-sg, .hrq-trk, .hrq-meter, .hrq-fin-bar, .hrq-rrow, .hrq-wait-row, .hrq-fin-row, .hrq-tbl-use")].map(sizeOf);
+      const sizes = [...root.querySelectorAll(".hrq-seg, .hrq-tile, .hrq-sg, .hrq-trk, .hrq-meter, .hrq-fin-bar, .hrq-rrow, .hrq-wait-row, .hrq-fin-row")].map(sizeOf);
       const counts = {};
-      for (const selector of [".hrq-zen-row", ".hrq-seg.run", ".hrq-rrow", ".hrq-wait-row", ".hrq-tile", ".hrq-tl-row", ".hrq-tbl-use", ".hrq-row", ".hrq-fin-row", "li.hrq-task", ".hrq-total-bars", ".hrq-wait-total", ".hrq-sec-head", ".micro"]) {
+      for (const selector of [".hrq-zen-row", ".hrq-seg.run", ".hrq-rrow", ".hrq-wait-row", ".hrq-tile", ".hrq-tl-row", ".hrq-fin-row", ".hrq-total-bars", ".hrq-wait-total", ".hrq-sec-head", ".micro"]) {
         counts[selector] = root.querySelectorAll(selector).length;
       }
       const totals = [...root.querySelectorAll(".hrq-total-bars, .hrq-wait-total, .hrq-lane-s, .hrq-sec-head, .micro, .hrq-fin-sum")].map((el) => el.textContent.replace(/\s+/g, " ").trim());

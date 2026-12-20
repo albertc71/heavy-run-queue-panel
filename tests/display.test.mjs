@@ -35,7 +35,7 @@ function allSurfaceConfigs() {
                   const finishedWindow = windows[configs.length % windows.length];
                   // The reserved-room switch is taken the same way, one value each, so every other option meets both values.
                   const showReserved = configs.length % 3 === 0;
-                  configs.push({ runDisplay, totalScope, showTotalBars, showNowAsk, showWaiting, showEnded, showFinished, finishedWindow, showNames, showGuide, showReserved });
+                  configs.push({ runDisplay, zenUsage: configs.length % 2 ? "meters" : "text", totalScope, showTotalBars, showNowAsk, showWaiting, showEnded, showFinished, finishedWindow, showNames, showGuide, showReserved });
                 }
               }
             }
@@ -78,6 +78,7 @@ function lateStore() {
 test("defaults use meters, whole-computer total, and every visibility toggle on except finished runs and reserved room", async () => {
   assert.deepEqual(DEFAULT_SURFACE_DISPLAY, {
     runDisplay: "meters",
+    zenUsage: "text",
     totalScope: "computer",
     showTotalBars: true,
     showNowAsk: true,
@@ -128,13 +129,14 @@ test("quick presses on one surface all land, even before the first save's notifi
   // Each press sends only what it changes, as the menu does from a drawing that has not reloaded yet.
   await Promise.all([
     saveSurfaceDisplay(store, "list", { runDisplay: "trends" }),
+    saveSurfaceDisplay(store, "list", { zenUsage: "meters" }),
     saveSurfaceDisplay(store, "list", { showNowAsk: false }),
     saveSurfaceDisplay(store, "list", { showTotalBars: false }),
     saveSurfaceDisplay(store, "rail", { showNames: false }),
   ]);
   assert.deepEqual(await loadDisplaySettings(store), {
     rail: { ...DEFAULT_SURFACE_DISPLAY, showNames: false },
-    list: { ...DEFAULT_SURFACE_DISPLAY, runDisplay: "trends", showNowAsk: false, showTotalBars: false },
+    list: { ...DEFAULT_SURFACE_DISPLAY, runDisplay: "trends", zenUsage: "meters", showNowAsk: false, showTotalBars: false },
   });
 
   // Apply to both copies what the chosen surface has stored, including a press still on its way.
@@ -188,6 +190,7 @@ test("invalid or partial display settings fall back per field to defaults", asyn
     }),
     {
       runDisplay: "meters",
+      zenUsage: "text",
       totalScope: "running",
       showTotalBars: true,
       showNowAsk: false,
@@ -200,6 +203,8 @@ test("invalid or partial display settings fall back per field to defaults", asyn
       showReserved: false,
     },
   );
+  assert.equal(parseSurfaceDisplay({ zenUsage: "meters" }).zenUsage, "meters");
+  assert.equal(parseSurfaceDisplay({ zenUsage: "bars" }).zenUsage, "text");
   assert.equal(parseSurfaceDisplay({ showFinished: true }).showFinished, true);
   assert.equal(parseSurfaceDisplay({ showReserved: true }).showReserved, true);
   for (const id of ["1h", "6h", "12h", "24h", "all"]) assert.equal(parseSurfaceDisplay({ finishedWindow: id }).finishedWindow, id);

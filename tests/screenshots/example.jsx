@@ -47,7 +47,7 @@ if (focusDemo) {
   tasks.push(task("QA-9", "Run the unit tests", "Unit tests", 2), task("QA-15", "Check the import screens", "Import screens", 2));
 }
 const swap = focusDemo ? { "DOC-2": "QA-9", "API-8": "QA-15" } : {};
-const closed = task("UI-5", "Compare the layouts", "Layout check", 2, "done");
+const closed = task("UI-5", "Compare the layouts", "Layout check", window.closedUrgent ? 0 : 2, "done");
 // finished.mjs "closed" mode: 40 closed tasks each with one finished run, the newest ten closed within the week (the whole
 // board lists them) and the rest longer ago (only a lookup of their own finds them).
 const closedMode = window.finishedRuns === "closed";

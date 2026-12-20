@@ -1,29 +1,8 @@
 /* Rows stay at the top while a header menu holds the panel taller. */
 .hrq { position: relative; display: grid; gap: 2px; align-content: start; }
-.hrq-row { position: relative; }
-.hrq-run {
-  display: grid;
-  grid-template-columns: 6px 14px auto minmax(0, 1fr) auto;
-  align-items: center;
-  column-gap: 8px;
-  width: 100%;
-  box-sizing: border-box;
-  padding: 5px 6px;
-  border: 0;
-  border-radius: var(--radius-s);
-  background: none;
-  color: var(--fg-2);
-  font: inherit;
-  text-align: start;
-}
-.hrq-run:enabled { cursor: pointer; }
-.hrq-row:hover .hrq-run:enabled { background: var(--bg-3); }
-/* The rail's frame cuts off anything drawn past its edge, and these controls reach it, so their rings are drawn inside. */
-.hrq-run:focus-visible, .hrq-more:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.hrq-mark { position: absolute; inset: 0 auto 0 20px; width: 14px; display: grid; place-items: center; }
-.hrq-key, .hrq-time { font-family: var(--font-mono); font-size: var(--text-xs); white-space: nowrap; }
-.hrq-time { color: var(--fg-3); }
-.hrq-time b { color: var(--fg-2); font-weight: 400; }
+/* The rail cuts off rings beyond its edge, so keep this focus ring inside it. */
+.hrq-more:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.hrq-key { font-family: var(--font-mono); font-size: var(--text-xs); white-space: nowrap; }
 .hrq-title { overflow: hidden; font-size: var(--text-sm); text-overflow: ellipsis; white-space: nowrap; }
 .hrq-ended { opacity: 0.6; }
 .hrq-note { margin: 2px 0 4px; color: var(--fg-3); font-size: var(--text-xs); }
@@ -160,27 +139,6 @@
 
 .hrq-card { position: relative; container-type: inline-size; color: var(--fg-2); font-size: var(--text-sm); }
 .hrq-card p { margin: 0 0 var(--space-3); }
-.hrq-card ul { margin: 0; padding: 0; list-style: none; }
-.hrq-task {
-  display: grid;
-  grid-template-columns: 14px minmax(0, 1fr) 150px 56px 148px;
-  gap: 2px 10px;
-  align-items: baseline;
-  padding: 6px 0;
-  border-bottom: 1px solid var(--line-1);
-}
-.hrq-heading { margin-top: var(--space-3); color: var(--fg-3); font-family: var(--font-mono); font-size: var(--text-xs); }
-.hrq-heading h3 { grid-column: 1 / 3; margin: 0; color: var(--fg-1); font: 600 var(--text-sm) var(--font-ui); }
-.hrq-heading b, .hrq-heading small { color: var(--fg-3); font-size: var(--text-xs); font-weight: 400; }
-/* running for and waiting for are wider than the time column, so they run on into the empty column after it. */
-.hrq-heading > span { white-space: nowrap; }
-.hrq-slot { align-self: center; display: grid; place-items: center; }
-.hrq-name { grid-column: 2; color: var(--fg-1); }
-.hrq-size { grid-column: 3; }
-.hrq-card .hrq-time { grid-column: 4; }
-.hrq-button { grid-column: 5; justify-self: end; margin: -4px 0; }
-.hrq-task .hrq-note { grid-column: 2 / -1; }
-.hrq-ask, .hrq-said { grid-column: 2 / -1; }
 .hrq-said { color: var(--fg-1); font-size: var(--text-xs); margin-top: 6px; }
 .hrq-ask {
   display: grid;
@@ -216,16 +174,6 @@
 /* The tick marks the computer's size; it sits at the bar's end unless the runs pass it. */
 .hrq-cost-bar .tick { width: 2px; margin-left: -2px; top: -3px; height: 12px; background: var(--fg-1); }
 .hrq-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
-
-@container (width < 560px) {
-  .hrq-task { grid-template-columns: 14px minmax(0, 1fr) auto; }
-  .hrq-name { grid-column: 2 / 4; }
-  .hrq-size { grid-column: 2; }
-  .hrq-card .hrq-time { grid-column: 3; justify-self: end; }
-  .hrq-button { grid-column: 2; grid-row: 9; justify-self: start; margin: 0 0 0 -10px; }
-  .hrq-task .hrq-note { grid-column: 2 / 4; }
-  .hrq-heading > span { display: none; }
-}
 
 /* Block views and hover/pinned details */
 .hrq-blocks { position: relative; display: grid; gap: 2px; font-size: var(--text-sm); color: var(--fg-2); }
@@ -391,7 +339,7 @@
 .hrq-tl-lab > :not(.hrq-key, .hrq-tl-name) { flex: none; }
 .is-rail .hrq-tl-lab .hrq-key { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .hrq-tl-name { overflow: hidden; text-overflow: ellipsis; color: var(--fg-2); font-size: var(--text-sm); }
-.is-rail .hrq-tl-name, .is-rail .hrq-tl-lab > span:first-child { display: none; }
+.is-rail .hrq-tl-name { display: none; }
 .hrq-trk { position: relative; height: 20px; border-radius: var(--radius-xs); background: linear-gradient(var(--line-1), var(--line-1)) center / 100% 1px no-repeat; }
 .hrq-sg { position: absolute; top: 3px; bottom: 3px; min-width: 4px; padding: 0; border-radius: var(--radius-xs); background: none; cursor: pointer; }
 .hrq-sg::after { content: ""; position: absolute; inset: -5px -6px; }
@@ -416,7 +364,7 @@
 .hrq-legend i.wait { border: 1px dashed var(--fg-3); }
 .hrq-legend i.blk { width: 8px; height: 8px; transform: rotate(45deg); background: var(--warn); margin-inline: 2px 7px; }
 
-.hrq-blocks .lit, .hrq-tbl-wrap .lit { outline: 2px solid var(--accent); outline-offset: -1px; }
+.hrq-blocks .lit { outline: 2px solid var(--accent); outline-offset: -1px; }
 
 /* Live resource totals, meters, sparklines, Now/ask table and customize panel */
 .hrq-card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
@@ -485,8 +433,8 @@
 
 .hrq-cell { display: flex; align-items: center; gap: 5px; font-size: var(--text-xs); min-width: 0; flex: 1; }
 .hrq-cell-l { width: 24px; flex: none; text-align: left; color: var(--fg-3); font-weight: 500; }
-/* Column headings name CPU and RAM in these tables, so each cell's own label is hidden while the headings show. */
-.hrq-matrix .hrq-cell-l, .hrq-live-runs .hrq-cell-l { display: none; }
+/* The Now / ask headings name CPU and RAM, so their cells hide their labels. */
+.hrq-matrix .hrq-cell-l { display: none; }
 
 .hrq-matrix { display: grid; gap: 1px; margin-top: 6px; }
 .hrq-cols, .hrq-rrow {
@@ -515,7 +463,6 @@
 .hrq-rrow:hover { background: var(--bg-3); color: var(--fg-1); }
 .hrq-rrow.is-compact, .hrq-cols.is-compact { grid-template-columns: minmax(0, 1fr) 68px 68px 34px; }
 .hrq-rrow-pid { display: flex; align-items: center; gap: 6px; min-width: 0; text-align: left; overflow: hidden; }
-.hrq-rrow-prio { display: inline-flex; flex: none; }
 .hrq-rrow-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-2); font-size: var(--text-sm); min-width: 0; }
 /* Neutral grey whatever the row's state: a skipped wait is a fact about how the run started, never a warning. */
 .hrq-skip { display: inline-flex; flex: none; align-items: center; gap: 4px; color: var(--fg-3); font-size: var(--text-xs); white-space: nowrap; }
@@ -547,7 +494,7 @@
   .hrq-card .hrq-cols, .hrq-card .hrq-rrow { gap: 6px; padding-inline: 3px; }
   .hrq-card .hrq-matrix :is(.hrq-cols, .hrq-rrow):not(.is-compact) { margin-inline: -3px; }
   .hrq-card .hrq-matrix .hrq-rrow:not(.is-compact) :is(.hrq-meter, .hrq-trend) { margin-right: -2px; }
-  .hrq-card .hrq-rrow-name, .hrq-card .hrq-rrow-prio, .hrq-card .hrq-rrow-age, .hrq-card .hrq-cols > span:nth-child(4), .hrq-card .hrq-skip-words { display: none; }
+  .hrq-card .hrq-rrow-name, .hrq-card .hrq-rrow-age, .hrq-card .hrq-cols > span:nth-child(4), .hrq-card .hrq-skip-words { display: none; }
   .hrq-card .hrq-rrow.is-compact, .hrq-card .hrq-cols.is-compact { grid-template-columns: minmax(0, 1fr) 50px 50px; }
 }
 
@@ -568,57 +515,6 @@
 }
 .hrq-tl-couple:hover { background: var(--bg-3); color: var(--fg-1); }
 .is-rail .hrq-tl-couple { grid-column: 1 / -1; gap: 8px; }
-
-.hrq-tbl-wrap { position: relative; display: grid; gap: 2px; }
-.hrq-tbl-wrap [data-block-key]:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
-.hrq-tbl-grp { display: grid; gap: 1px; margin-bottom: 2px; }
-/* A column may be narrower than its widest row, so one long row never widens the rest of the panel. */
-.hrq-tbl-wrap, .hrq-tbl-grp { grid-template-columns: minmax(0, 1fr); }
-.hrq-tbl-use {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  border: 0;
-  border-radius: var(--radius-xs);
-  padding: 2px 6px 3px 22px;
-  background: none;
-  color: var(--fg-2);
-  font: inherit;
-  cursor: pointer;
-}
-.hrq-tbl-use:hover { background: var(--bg-3); color: var(--fg-1); }
-.hrq-tbl-ask { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--fg-3); grid-column: 1 / 3; text-align: left; }
-/* The Table views' rows are grids of their own, so every age reserves its column's longest width, as every number does
-   by its parts, which gives each row the same meter length. */
-.hrq-tbl-age { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--fg-3); white-space: nowrap; text-align: right; min-width: calc(var(--hrq-age-chars, 0) * 1ch); }
-/* A two-part age, such as 1h 15m, takes two lines beside meters, which have no width to give it. */
-.hrq-tbl-use:has(.hrq-cell) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) min-content; }
-.hrq-tbl-use:has(.hrq-cell) .hrq-tbl-age { white-space: normal; }
-/* The rail has no room to halve a row between CPU and RAM when one number is much longer, so its parts take their own
-   tracks and the two meters share what is left. */
-.hrq-tbl-use:not(.is-compact):has(.hrq-cell) { grid-template-columns: max-content minmax(4px, 1fr) max-content max-content minmax(4px, 1fr) max-content min-content; column-gap: 5px; }
-.hrq-tbl-use:not(.is-compact) .hrq-cell-l { width: auto; }
-/* Long numbers and ages shorten both meters before they push a row past the rail. */
-.hrq-tbl-use:not(.is-compact) :is(.hrq-meter, .hrq-trend) { min-width: 0; }
-.hrq-tbl-use:not(.is-compact) > .hrq-cell, .hrq-tbl-use:not(.is-compact) .hrq-math { display: contents; }
-.hrq-tbl-use:not(.is-compact) :is(.hrq-cell[data-metric="ram"] .hrq-cell-l, .hrq-tbl-age) { margin-left: 3px; }
-
-.hrq-task-live { grid-template-columns: 14px minmax(0, 1fr); }
-.hrq-live-runs { grid-column: 1 / -1; display: grid; gap: 2px; margin-top: 2px; }
-.hrq-heading-live { grid-template-columns: minmax(0, 1.4fr) minmax(88px, 1fr) minmax(88px, 1fr) 42px; gap: 8px; padding-inline: 5px; }
-.hrq-heading-live h3 { grid-column: 1 / 2; }
-.hrq-heading-live > span { text-align: right; }
-.hrq-live-runs .hrq-rrow { grid-template-columns: minmax(0, 1.4fr) minmax(88px, 1fr) minmax(88px, 1fr) 42px; }
-.hrq-heading-live.is-compact, .hrq-live-runs .hrq-rrow.is-compact { grid-template-columns: minmax(0, 1fr) 68px 68px 42px; }
-
-/* A narrow card hides the column headings, so each run keeps its own CPU and RAM labels and its time. */
-@container (width < 560px) {
-  .hrq-live-runs .hrq-rrow, .hrq-live-runs .hrq-rrow.is-compact { grid-template-columns: 40px minmax(0, 1fr) minmax(0, 1fr) 36px; gap: 6px; }
-  .hrq-live-runs .hrq-cell-l { display: block; }
-  .hrq-card .hrq-live-runs .hrq-rrow-age { display: block; }
-}
 
 .hrq-tip-use { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .hrq-tip-use b { color: var(--accent); font-weight: 500; }
@@ -643,7 +539,7 @@
   pointer-events: none;
 }
 .hrq-tip.pin { pointer-events: auto; }
-/* Its width is set to fit the panel, so padding and border must count inside it, in the Table view too. */
+/* Its padding and border must fit inside the panel. */
 .hrq-tip, .hrq-tip * { box-sizing: border-box; }
 .hrq-tip-h { display: flex; align-items: center; gap: 7px; }
 .hrq-tip-h .hrq-key { color: var(--fg-1); }
@@ -806,9 +702,6 @@
 .hrq-edge, .hrq-zen-row.hrq-edge:hover { background-color: color-mix(in srgb, var(--accent) 9%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
 /* The Timeline's cells beside the label carry the fill only, so the bar is drawn once per lane. */
 .hrq-edge.hrq-edge-cont { box-shadow: none; }
-/* The list's rows start with a mark centred in a fixed 14px column; the padding moves the mark off the bar without
-   changing the column. */
-.hrq-task.hrq-edge .hrq-slot { padding-inline-start: 4px; }
 /* The Timeline label starts at the edge of its column, where the bar is drawn, so the key and dot keep clear of it. The
    padding is on every label, edged or not, so that following the focus never moves a lane. */
 .hrq-tl-lab { padding-inline-start: 5px; }
@@ -854,3 +747,15 @@
 .hrq-blocks:not(.is-rail) .hrq-zen-row { grid-template-columns: minmax(0, 1fr) auto auto; }
 .hrq-blocks:not(.is-rail) .hrq-zen-use { grid-column: 2; grid-row: 1; padding-left: 0; }
 .hrq-blocks:not(.is-rail) .hrq-zen-age { grid-column: 3; grid-row: 1; }
+
+.hrq-priority-slot { display: inline-flex; align-items: center; justify-content: center; width: 14px; flex: 0 0 14px; }
+
+.hrq-zen-use.is-meter { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; min-width: 210px; }
+.hrq-blocks:not(.is-rail) .hrq-zen-use.is-meter { width: min(40cqw, 340px); }
+.hrq-blocks:not(.is-rail) .hrq-zen-row:has(.hrq-zen-use.is-meter) { grid-template-columns: minmax(0, 1fr) auto calc(var(--hrq-zen-age-chars) * 1ch); }
+.hrq-blocks:not(.is-rail) .hrq-zen-row:has(.hrq-zen-use.is-meter) .hrq-zen-age { font-family: var(--font-mono); text-align: right; }
+@container (width < 650px) {
+  .hrq-blocks:not(.is-rail) .hrq-zen-row:has(.hrq-zen-use.is-meter) { grid-template-columns: minmax(0, 1fr) auto; }
+  .hrq-blocks:not(.is-rail) .hrq-zen-use.is-meter { grid-column: 1 / -1; grid-row: 2; width: auto; padding-left: 16px; }
+  .hrq-blocks:not(.is-rail) .hrq-zen-row:has(.hrq-zen-use.is-meter) .hrq-zen-age { grid-column: 2; grid-row: 1; }
+}

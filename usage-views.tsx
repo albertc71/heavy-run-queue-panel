@@ -177,6 +177,13 @@ export function SurfaceDisplayEditor({ surface, setting, saving, onChange }: {
   return (
     <div className="hrq-disp-ed" role="group" aria-label={`${label} display settings`}>
       <div className="hrq-disp-sec">
+        <div className="hrq-menu-label">Zen CPU and RAM</div>
+        <div className="hrq-seg-pills" role="group" aria-label={`${label} Zen CPU and RAM`}>
+          <button type="button" aria-pressed={setting.zenUsage === "text"} disabled={saving} onClick={() => onChange({ zenUsage: "text" })}>Text</button>
+          <button type="button" aria-pressed={setting.zenUsage === "meters"} disabled={saving} onClick={() => onChange({ zenUsage: "meters" })}>Meters</button>
+        </div>
+      </div>
+      <div className="hrq-disp-sec">
         <div className="hrq-menu-label">Run use</div>
         <div className="hrq-seg-pills" role="group" aria-label={`${label} run use style`}>
           {RUN_DISPLAY_OPTIONS.map((opt) => (

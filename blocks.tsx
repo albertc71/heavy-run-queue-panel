@@ -1,6 +1,6 @@
 import type { PanelProps } from "@infinitary/contracts";
 import { Button, Empty, MicroLabel, StatusDot } from "@infinitary/ui";
-import { Fragment, type FocusEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type CSSProperties, type FocusEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type SharedComputer, useAsk } from "./cards/ask.tsx";
 import type { Target } from "./cards/requests.ts";
 import { type FinishedView, peakShare, ranLabel } from "./finished.ts";
@@ -218,10 +218,7 @@ export function RunDetails({ run, task, now, computer, computerActive = false, r
   computer: ComputerResources | null;
   computerActive?: boolean;
   resourceSync?: ResourceSync;
-  /**
-   * Only the block views (Zen, Room map, Tiles, Timeline) open details of a waiting run, so the tables pass none. Null when a
-   * reading it needs is missing; the bar is then left out instead of guessed.
-   */
+  /** Null when a reading it needs is missing; the bar is then left out instead of guessed. */
   room?: MemoryRoom | null;
   /** The processors bar beside these details; null while a reading it needs is missing. */
   processors?: ProcessorRoom | null;
@@ -261,8 +258,8 @@ export function RunDetails({ run, task, now, computer, computerActive = false, r
     <>
       <div className="hrq-tip-h">
         <StatusDot tone={runTone(run)} label={runStatusWord(run)} />
+        <span className="hrq-priority-slot">{task && <PriorityMark task={task} />}</span>
         <span className="hrq-key">{key}</span>
-        {task && <PriorityMark task={task} focusable={false} quiet />}
         <span className="hrq-tip-st">{runStatusWord(run)}</span>
       </div>
       <p className="hrq-tip-tt">{task?.title ?? CLOSED_TASK}</p>
@@ -405,8 +402,8 @@ function FinishedDetails({ run, task, now, pinned, point, askHost }: {
     <>
       <div className="hrq-tip-h">
         <StatusDot tone="idle" label="finished" />
+        <span className="hrq-priority-slot">{task && <PriorityMark task={task} />}</span>
         <span className="hrq-key">{task?.key || CLOSED_TASK}</span>
-        {task && <PriorityMark task={task} focusable={false} quiet />}
         <span className="hrq-tip-st">finished</span>
       </div>
       <p className="hrq-tip-tt">{task?.title ?? CLOSED_TASK}</p>
@@ -989,8 +986,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
             >
               <span className="hrq-rrow-pid">
                 <StatusDot tone={runTone(run)} label={runStatusWord(run)} />
+                <span className="hrq-priority-slot hrq-rrow-prio">{task && <PriorityMark task={task} />}</span>
                 <span className="hrq-key">{task?.key || CLOSED_TASK}</span>
-                {task && <span className="hrq-rrow-prio"><PriorityMark task={task} focusable={false} quiet /></span>}
                 {display.showNames && (
                   <span className="hrq-rrow-name">{task ? shortName(task) : CLOSED_TASK}</span>
                 )}
@@ -1040,8 +1037,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
             >
               <span className="hrq-wait-task">
                 <StatusDot tone="ring" label="waiting" />
+                <span className="hrq-priority-slot">{task && <PriorityMark task={task} />}</span>
                 <span className="hrq-key">{task?.key || CLOSED_TASK}</span>
-                {task && <PriorityMark task={task} focusable={false} quiet />}
                 {task && display.showNames && <span className="hrq-title">{shortName(task)}</span>}
               </span>
               <span className="hrq-wait-why">{reason}</span>
@@ -1438,8 +1435,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
         <span className="hrq-tile-top">
           <span className="hrq-tile-id">
             <StatusDot tone={runTone(run)} label={runStatusWord(run)} />
+            <span className="hrq-priority-slot">{task && <PriorityMark task={task} />}</span>
             <span className="hrq-key">{task?.key || CLOSED_TASK}</span>
-            {task && <PriorityMark task={task} focusable={false} quiet />}
           </span>
           <span className="hrq-tile-age">{endedRun ? ENDED : age(now - openSince(run))}</span>
         </span>
@@ -1536,8 +1533,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       <div className="hrq-tl-row" key={blockKey}>
         <span className={`hrq-tl-lab${endedRun ? " hrq-ended" : ""}${marked ? ` ${marked}` : ""}`}>
           <StatusDot tone={runTone(run)} label={runStatusWord(run)} />
+          <span className="hrq-priority-slot">{task && <PriorityMark task={task} />}</span>
           <span className="hrq-key">{task?.key || CLOSED_TASK}</span>
-          {task && <PriorityMark task={task} focusable={false} quiet />}
           {display.showNames && (
             <span className="hrq-tl-name">{task ? shortName(task) : CLOSED_TASK}</span>
           )}
@@ -1655,6 +1652,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     );
   };
 
+  const zenAgeChars = Math.max(0, ...running.map((run) => (run.exitedAt !== undefined ? ENDED : age(now - openSince(run))).length));
   const zenRow = (run: Run) => {
     const key = keysByRun.get(run)!;
     const task = tasks.get(run.taskId);
@@ -1662,9 +1660,9 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     const cpuOver = usage?.cpu != null && usage.cpu > run.demand.cpu;
     const memoryOver = usage?.memoryBytes != null && usage.memoryBytes > run.demand.memoryBytes;
     return <button key={key} type="button" className={["hrq-zen-row", run.state === "running" && "is-running", focusClass(focus, run.taskId), activeKey === key && "lit", run.exitedAt !== undefined && "hrq-ended"].filter(Boolean).join(" ")} aria-label={runAriaLabel(run, task, now, usage, supported)} {...blockHandlers(key)}>
-      <span className="hrq-zen-main"><StatusDot tone={runTone(run)} label={runStatusWord(run)} /><span className="hrq-key">{task?.key || CLOSED_TASK}</span>{task && <PriorityMark task={task} focusable={false} quiet />}{display.showNames && <span className="hrq-zen-title">{task ? shortName(task) : CLOSED_TASK}</span>}{skippedWait(run) && <SkipMark />}</span>
+      <span className="hrq-zen-main"><StatusDot tone={runTone(run)} label={runStatusWord(run)} /><span className="hrq-priority-slot">{task && <PriorityMark task={task} />}</span><span className="hrq-key">{task?.key || CLOSED_TASK}</span>{display.showNames && <span className="hrq-zen-title">{task ? shortName(task) : CLOSED_TASK}</span>}{skippedWait(run) && <SkipMark />}</span>
       <span className="hrq-zen-age">{run.exitedAt !== undefined ? ENDED : age(now - openSince(run))}</span>
-      <span className="hrq-zen-use">{run.state === "running" && supported ? <><span className={cpuOver ? "hrq-zen-over" : ""}>{qty1(usage?.cpu)} CPU</span> · <span className={memoryOver ? "hrq-zen-over" : ""}>{qty1(usage?.memoryBytes == null ? null : usage.memoryBytes / 2 ** 30)} GB</span></> : <>asks {ask1(run.demand.cpu)} CPU · {ask1(run.demand.memoryBytes / 2 ** 30)} GB</>}</span>
+      <span className={`hrq-zen-use${run.state === "running" && supported && display.zenUsage === "meters" ? " is-meter" : ""}`}>{run.state === "running" && supported && display.zenUsage === "meters" ? <RunPair run={run} usage={usage} points={run.id ? historyByRun[run.id] : undefined} nowAt={nowAt} mode={display.runDisplay} paceMs={paceMs} /> : run.state === "running" && supported ? <><span className={cpuOver ? "hrq-zen-over" : ""}>{qty1(usage?.cpu)} CPU</span> · <span className={memoryOver ? "hrq-zen-over" : ""}>{qty1(usage?.memoryBytes == null ? null : usage.memoryBytes / 2 ** 30)} GB</span></> : <>asks {ask1(run.demand.cpu)} CPU · {ask1(run.demand.memoryBytes / 2 ** 30)} GB</>}</span>
     </button>;
   };
   const renderZen = () => <>
@@ -1720,7 +1718,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   );
 
   return (
-    <div ref={areaRef} className={`hrq-blocks${rail ? " is-rail" : ""}`}>
+    <div ref={areaRef} className={`hrq-blocks${rail ? " is-rail" : ""}`} style={mode === "zen" ? { ...numberColumns(running, usageByRun), "--hrq-zen-age-chars": zenAgeChars } as CSSProperties : undefined}>
       {rail && (
         <TotalBars
           scope={display.totalScope}
