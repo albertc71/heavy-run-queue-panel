@@ -52,7 +52,7 @@ unchanged, and that a 0.3-processor other-apps block draws no label.
 It also fails when the Room map's memory bar does not read "2.8 GB free for runs" with its other-apps and free
 blocks drawn in proportion, when a waiting run's pinned details in Room map, Tiles or Timeline do not say "1.2 GB short"
 in the danger colour (4 GB asked) or "fits now" (2 GB asked) with their boxes inside the details, or when they promise a
-start. It then draws a nearly full computer, where nothing is free and the bar stays on one line with edge ticks marking capacity,
+start. It then draws a nearly full computer, where nothing is free and the bar stays on one line with its outline ending at the computer and the 1.55 GB past it hanging outside as an orange striped end (drawn to scale, at least 6 px wide, with an "Over 16 GB by 1.55 GB" key line),
 and a run without a memory reading, where the bar and details leave memory room out, and a total that is not a whole number of GB, where the
 heading, even at "100.52 GB free for runs", must stay inside the lane's last column. It also hides the ended run in the Ended runs setting and fails when free memory or the shortfall change. It fails when the skipped-wait note appears because other apps alone fill memory.
 
@@ -64,7 +64,7 @@ menu draws the dashed reserved blocks, heads "3.36 free for runs" and "1.2 GB fr
 and the hover words, and takes "safety margin" out of Memory now; it leaves the list alone until set there; Labels and
 legend off removes the key lines; **Customize**, **Reset** and **Apply to both** carry it; a crowded computer keeps
 the reserve inside the bar; live CPU overflow labels drawn CPU use on both surfaces while keeping the memory overflow
-key and missing-CPU asks fallback intact.
+key and missing-CPU asks fallback intact, and the orange end past the outline on each over-committed bar sits where the bar's scale puts the computer's size and opens a box naming how far past the computer it is when hovered (`over-end.mjs` holds that check).
 
 Run `node paint.mjs` from this directory after changing what redraws with a new computer reading. It
 opens the rail and the full list in the same offline Chromium and checks which graphics layers exist

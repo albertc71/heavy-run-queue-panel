@@ -26,12 +26,18 @@ import {
   clock,
   detailsSpot,
   footprintBytes,
+  holdsOffAsk,
   gbValue,
   memoryFit,
   memoryLabel,
+  memoryOverBy,
+  memoryOverCounts,
+  memoryOverflowKey,
   memoryRoom,
   notes,
+  outlineShare,
   processorBlock,
+  processorOverBy,
   processorHeading,
   processorOverCapacity,
   processorOverflowKey,
@@ -58,7 +64,7 @@ type Sample = { usage?: RunUsage; points?: UsagePoint[]; at: number };
 
 const REST_KEYS = new Set([
   "rest:cpu", "rest:memoryBytes", "rest:memoryOther", "rest:memoryFree", "rest:cpuOther", "rest:cpuFree",
-  "rest:cpuReserved", "rest:memoryReserved",
+  "rest:cpuReserved", "rest:memoryReserved", "rest:cpuOver", "rest:memoryOver",
 ]);
 
 /** What a bar's striped other-apps block and free gap draw, in the unit of the bar. */
@@ -485,6 +491,88 @@ function RestDetails({ kind, layout, computer, pinned }: {
   );
 }
 
+/** A covered block no wider than this shows too little of itself to point at, so the end's pinned details open it instead. */
+const COVERED_VISIBLE_PX = 2;
+
+const COVERED_REST_LABELS: Record<string, string> = {
+  "rest:cpu": "Not asked for",
+  "rest:memoryBytes": "Not asked for",
+  "rest:cpuOther": "Other apps",
+  "rest:memoryOther": "Other apps",
+  "rest:cpuFree": "Free",
+  "rest:memoryFree": "Free",
+  "rest:cpuReserved": "Reserved",
+  "rest:memoryReserved": "Reserved",
+};
+
+const overAria = (what: "processors" | "memory", scale: number, capacity: number) =>
+  what === "memory"
+    ? `Memory past this computer: ${memoryOverBy(scale, capacity)} more than its ${memoryLabel(capacity)}`
+    : `Processors past this computer: ${processorsLabel(processorOverBy(scale, capacity))} more than its ${processorsLabel(capacity)}`;
+
+/** What the orange end past a bar's outline stands for: how far past this computer the bar is, and what it counts. */
+function OverDetails({ kind, scale, memory, processors, computer, held, covered, onOpen, pinned }: {
+  kind: RestKind;
+  scale: number;
+  memory: MemoryRoom | null;
+  processors: ProcessorRoom | null;
+  computer: ComputerSize;
+  held: boolean;
+  covered: { key: string; label: string }[];
+  onOpen: (key: string) => void;
+  pinned: boolean;
+}) {
+  const cpu = kind === "cpu";
+  const capacity = cpu ? processors?.total ?? computer.cpu : memory?.totalBytes ?? computer.memoryBytes;
+  const label = cpu ? processorsLabel : memoryLabel;
+  const by = cpu ? processorsLabel(processorOverBy(scale, capacity)) : memoryOverBy(scale, capacity);
+  const counts = cpu
+    ? !processors ? "The running runs’ asks" : round2(processors.other) > 0 ? "Runs’ live CPU use and other apps" : "Runs’ live CPU use"
+    : memoryOverCounts(memory, held).subject;
+  const verb = cpu ? (counts === "Runs’ live CPU use" ? "reaches" : "reach") : memoryOverCounts(memory, held).verb;
+  const head = useRef<HTMLDivElement>(null);
+  const focusInList = useRef(false);
+  // A reading that uncovers the block whose action has focus removes that button, and focus would fall to the page. It
+  // stays in these details instead: on the next action, or on the box itself when none is left.
+  useLayoutEffect(() => {
+    const tip = head.current?.parentElement;
+    if (!focusInList.current || !tip || (tip.ownerDocument.activeElement && tip.ownerDocument.activeElement !== tip.ownerDocument.body)) return;
+    const next = tip.querySelector<HTMLElement>(".hrq-over-list button");
+    focusInList.current = next !== null;
+    if (!next) tip.tabIndex = -1;
+    (next ?? tip).focus({ preventScroll: true });
+  });
+  return (
+    <>
+      <div className="hrq-tip-h" ref={head}>
+        <span className="hrq-key">Past this computer</span>
+      </div>
+      <p className="hrq-tip-tt">{by} more than its {label(capacity)}</p>
+      <p className="hrq-tip-nt">
+        {counts} {verb} {label(scale)}.{!cpu && memory ? ` Physical memory in use is lower: ${memoryLabel(memory.totalBytes - memory.ramUnusedBytes)} of ${memoryLabel(capacity)}.` : ""} The outline ends at this computer’s {label(capacity)}, and what is past it hangs outside, drawn to the same scale.
+      </p>
+      {covered.length > 0 && (pinned ? (
+        <div
+          className="hrq-over-list"
+          role="group"
+          aria-label="Covered blocks"
+          onFocus={() => { focusInList.current = true; }}
+          // A removed button leaves no related target, so only a move to somewhere else ends the claim on focus.
+          onBlur={(event) => { if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) focusInList.current = false; }}
+        >
+          <p className="hrq-tip-nt">The end covers {covered.length === 1 ? "this block" : `these ${covered.length} blocks`}:</p>
+          {covered.map((item) => (
+            <Button key={item.key} size="sm" variant="secondary" data-covered-key={item.key} onClick={() => onOpen(item.key)}>{item.label}</Button>
+          ))}
+        </div>
+      ) : (
+        <p className="hrq-tip-nt">It covers {covered.length === 1 ? "a block" : `${covered.length} blocks`}; keep this open to open {covered.length === 1 ? "it" : "them"}.</p>
+      ))}
+      {!pinned && <p className="hrq-tip-nt">Click to keep this open.</p>}
+    </>
+  );
+}
+
 /** What the free hover says of the hollow ends: all of them counted, only part of them, or none while other apps use them. */
 function hollowInFree(room: ProcessorRoom | null): string {
   if (!room || room.hollow <= 0) return "";
@@ -582,7 +670,14 @@ export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validK
   const [pinKey, setPinKey] = useState<string | null>(null);
   const anchorEl = useRef<HTMLElement | null>(null);
   const suppressFocusEl = useRef<HTMLElement | null>(null);
+  // The box a block was opened from when that block lies under it (see openKey); Escape returns focus there and the details sit by it.
+  const openedFrom = useRef<HTMLElement | null>(null);
+  // Set when a button inside the details opens another block's, so its own removal does not drop keyboard focus.
+  const focusDetails = useRef(false);
   const tipRef = useRef<HTMLDivElement>(null);
+  // Where focus last sat inside the open details, and the covered block its action stood for. A reading that takes the
+  // details' block away unmounts the whole box with that action in it; focus is then given back inside the same bar.
+  const focusIn = useRef<{ bar: Element | null; key: string | null } | null>(null);
   // Where a pinned box sat before its content grew (Ask to start sooner), so it grows the card from there.
   // It lasts as long as the pin: new samples redraw the box at each check interval and must not move it.
   const pinnedTop = useRef<{ key: string; top: number } | null>(null);
@@ -609,7 +704,13 @@ export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validK
       event.preventDefault();
       event.stopPropagation();
       const wasPinned = pinned;
-      const anchor = anchorEl.current;
+      focusIn.current = null;
+      const opener = openedFrom.current?.isConnected ? openedFrom.current : anchorEl.current;
+      // A reading can cover the block the details opened from, which then leaves the tab order; the end that covers it takes the focus.
+      const anchor = opener?.getAttribute("aria-hidden") === "true"
+        ? opener.closest(".hrq-bar")?.querySelector<HTMLElement>(".hrq-over") ?? opener
+        : opener;
+      openedFrom.current = null;
       setPinKey(null);
       setHoverKey(null);
       if (wasPinned && anchor?.isConnected) {
@@ -641,6 +742,38 @@ export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validK
     };
   }, [activeKey, pinned]);
 
+  useEffect(() => {
+    const onIn = (event: Event) => {
+      const target = event.target as HTMLElement | null;
+      focusIn.current = target && tipRef.current?.contains(target)
+        ? { bar: (openedFrom.current ?? anchorEl.current)?.closest(".hrq-bar") ?? null, key: target.dataset.coveredKey ?? null }
+        : null;
+    };
+    // Leaving by pointer or window ends the claim, so closing the details by clicking away never pulls focus back.
+    const forget = () => { focusIn.current = null; };
+    document.addEventListener("focusin", onIn);
+    document.addEventListener("pointerdown", forget, true);
+    window.addEventListener("blur", forget);
+    return () => {
+      document.removeEventListener("focusin", onIn);
+      document.removeEventListener("pointerdown", forget, true);
+      window.removeEventListener("blur", forget);
+    };
+  }, []);
+
+  // A reading can take the end away with its details while an action in them has focus; the revealed block, or the bar's first
+  // visible block, takes the focus.
+  useLayoutEffect(() => {
+    const lost = focusIn.current;
+    const doc = areaRef.current?.ownerDocument;
+    if (!lost || tipRef.current || !doc) return;
+    focusIn.current = null;
+    if (doc.activeElement && doc.activeElement !== doc.body) return;
+    const blocks = [...(lost.bar?.isConnected ? lost.bar : areaRef.current!).querySelectorAll<HTMLElement>("button[data-block-key]")]
+      .filter((block) => block.getAttribute("aria-hidden") !== "true");
+    (blocks.find((block) => block.dataset.blockKey === lost.key) ?? blocks[0])?.focus({ preventScroll: true });
+  });
+
   // After every redraw, whatever changed: details whose block, row or remainder is no longer drawn - hidden by a display
   // choice, ended or gone - close with it instead of staying where it was.
   useLayoutEffect(() => {
@@ -648,11 +781,21 @@ export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validK
     const anchor = anchorEl.current;
     if (anchor?.dataset.blockKey === activeKey && areaRef.current?.contains(anchor)) return;
     // Admission can keep the run key but replace the waiting button with a running button.
-    anchorEl.current = drawnFor(areaRef.current, activeKey) ?? null;
+    anchorEl.current = drawnFor(openedFrom.current?.parentElement ?? areaRef.current, activeKey) ?? null;
     if (!anchorEl.current) {
       setPinKey(null);
       setHoverKey(null);
     }
+  });
+
+  // The button that opened these details is gone with the box it was in, so focus moves into the new details, where Tab goes on
+  // to their own buttons.
+  useLayoutEffect(() => {
+    const tip = tipRef.current;
+    if (!focusDetails.current || !pinned || !tip) return;
+    focusDetails.current = false;
+    tip.tabIndex = -1;
+    tip.focus({ preventScroll: true });
   });
 
   // Position the floating details box inside the panel/card bounds; detailsSpot says why the full list's card never grows on hover.
@@ -736,6 +879,7 @@ export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validK
     onClick: (event: ReactPointerEvent<HTMLButtonElement> | React.MouseEvent<HTMLButtonElement>) => {
       if (interaction.current.menuOpen) return;
       anchorEl.current = event.currentTarget;
+      openedFrom.current = null;
       setHoverKey(null);
       setPinKey((current) => (current === blockKey ? null : blockKey));
     },
@@ -743,11 +887,22 @@ export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validK
 
   // A row that closes with details open on one of its runs, from the keyboard, redraws only itself, so it closes them.
   const dismiss = useCallback(() => {
+    openedFrom.current = null;
     setPinKey(null);
     setHoverKey(null);
   }, []);
 
-  return { activeKey, pinned, tipRef, blockHandlers, dismiss };
+  // Pins the details of a block that another box lies over, from that box: the redraw anchors them to the block in the
+  // box's own bar, and Escape returns focus to the box, since the block itself is out of the tab order.
+  const openKey = useCallback((key: string, from: HTMLElement | null) => {
+    anchorEl.current = null;
+    openedFrom.current = from;
+    focusDetails.current = true;
+    setHoverKey(null);
+    setPinKey(key);
+  }, []);
+
+  return { activeKey, pinned, tipRef, blockHandlers, dismiss, openKey };
 }
 
 export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, display, liveUsage, supported, computer: parentComputer, computerActive, resourceSync, asks, askHost, menuOpen = false, rootRef, layeredTotals, finished = null, onShowAllFinished, focus = NO_FOCUS, focusBox = null, paceMs = DEFAULT_PACE_MS }: {
@@ -787,6 +942,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   const running = useMemo(() => display.showEnded ? [...live, ...ended] : live, [display.showEnded, live, ended]);
   const { keysByRun, runsByKey } = useMemo(() => mapRunKeys(runs), [runs]);
   const areaRef = useRef<HTMLDivElement>(null);
+  // The block keys each bar's over end hides, measured from the painted bar (see the fit below); a bar's ends are keyed by `rest:cpuOver` or `rest:memoryOver`.
+  const [coveredBy, setCoveredBy] = useState<Record<string, string[]>>({});
 
   const usageByRun = liveUsage?.runs ?? {};
   const historyByRun = liveUsage?.history ?? {};
@@ -802,7 +959,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     return runsByKey.has(key) ? key : null;
   };
 
-  const { activeKey, pinned, tipRef, blockHandlers, dismiss } = useRunPopover({
+  const { activeKey, pinned, tipRef, blockHandlers, dismiss, openKey } = useRunPopover({
     rail,
     menuOpen,
     rootRef,
@@ -840,8 +997,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   const withReserved = display.showReserved;
   // As the memory bar, the processors bar draws each run's ask, or its use when larger, once every reading is here, and
   // counts the idle part of an ask as free only as far as the computer is idle. When asks plus other apps exceed capacity,
-  // trim only excess hollow idle ends so the bar stays at capacity on one line; scale past capacity with edge ticks only
-  // when live use plus other apps exceed capacity at two-decimal display precision.
+  // trim only excess hollow idle ends so the bar stays at capacity on one line; scale past capacity (the outline then ends
+  // at capacity and the over end hangs outside it) only when live use plus other apps exceed capacity at two-decimal display precision.
   const cpuRoom = useMemo(() => processorRoom(running, usageByRun, computer, withReserved), [running, liveUsage, computer, withReserved]);
   const cpuTrim = useMemo(
     () => (cpuRoom ? trimProcessorBlocks(running, usageByRun, cpuRoom) : null),
@@ -851,7 +1008,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     if (!cpuRoom || !cpuTrim) {
       const overScale = cpuAsks.overflows && processorOverCapacity(cpuAsks.totalAsked, cpu);
       if (!overScale) return { ...cpuAsks, overflows: false, capFraction: null as number | null };
-      const capFraction = cpu !== null && cpuAsks.totalAsked > 0 ? cpu / cpuAsks.totalAsked : null;
+      const capFraction = cpu !== null && cpuAsks.totalAsked > 0 ? outlineShare(cpuAsks.totalAsked, cpu) : null;
       return {
         ...cpuAsks,
         scale: cpuAsks.totalAsked,
@@ -866,12 +1023,14 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     return {
       ...layout,
       overflows: overScale,
-      capFraction: overScale && scale > 0 ? cpuRoom.total / scale : null,
+      capFraction: overScale && scale > 0 ? outlineShare(scale, cpuRoom.total) : null,
     };
   }, [running, cpu, cpuRoom, cpuTrim, cpuAsks, liveUsage]);
   // What the bar and the waiting details draw is the runs this surface shows as running: a hidden ended run's memory
   // then counts among other apps, as the bar has no block to show it as.
   const room = useMemo(() => memoryRoom(running, usageByRun, computer, withReserved), [running, liveUsage, computer, withReserved]);
+  // Whether the bar counts what some run holds rather than what it asked (see holdsOffAsk).
+  const memHeld = useMemo(() => holdsOffAsk(running, usageByRun), [running, liveUsage]);
   const memRunning = useMemo(() => {
     if (!room) {
       const layout = barSegments(running, "memoryBytes", memory);
@@ -881,7 +1040,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
         ...layout,
         scale: layout.totalAsked,
         segments: layout.segments.map((seg) => ({ ...seg, fraction: layout.totalAsked > 0 ? seg.asked / layout.totalAsked : 0 })),
-        capFraction: memory && layout.totalAsked > 0 ? memory / layout.totalAsked : null,
+        capFraction: memory && layout.totalAsked > 0 ? outlineShare(layout.totalAsked, memory) : null,
       };
     }
     // A run that resides in more than it asked for takes that much room, so its block grows and the bar still adds up.
@@ -893,7 +1052,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       scale,
       overflows: overScale,
       segments: layout.segments.map((seg) => ({ ...seg, fraction: scale > 0 ? seg.asked / scale : 0 })),
-      capFraction: overScale && scale > 0 ? room.totalBytes / scale : null,
+      capFraction: overScale && scale > 0 ? outlineShare(scale, room.totalBytes) : null,
     };
   }, [running, memory, room, liveUsage]);
   const hasCpuRest = mode === "room" && running.length > 0 && !cpuRoom && cpuRunning.scaledToCapacity && cpuRunning.totalAsked < cpuRunning.scale;
@@ -904,7 +1063,24 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     const area = areaRef.current;
     if (!area || mode !== "room") return;
     const fitBars = () => {
+      // The end hides every block with less than COVERED_VISIBLE_PX of itself before the end's painted edge, so the flex gaps
+      // and the end's 6 px floor count.
+      const covered: Record<string, string[]> = {};
+      const focused = area.ownerDocument.activeElement;
       area.querySelectorAll<HTMLElement>(".hrq-bar").forEach((bar) => {
+        const over = bar.querySelector<HTMLElement>(".hrq-over");
+        if (over?.dataset.blockKey) {
+          const from = over.getBoundingClientRect().left;
+          const hidden = [...bar.querySelectorAll<HTMLElement>(".hrq-seg[data-block-key]")]
+            .filter((seg) => from - seg.getBoundingClientRect().left < COVERED_VISIBLE_PX)
+            .map((seg) => seg.dataset.blockKey!);
+          // A bar the end covers nothing of stays out of the record, so the first reading of a mounted bar changes no state.
+          if (hidden.length > 0) covered[over.dataset.blockKey] = hidden;
+          // A reading can carry the end over the block that has focus; focus moves to the end, which is in view and in the tab order.
+          if (focused instanceof HTMLElement && bar.contains(focused) && focused !== over && hidden.includes(focused.dataset.blockKey ?? "")) {
+            over.focus({ preventScroll: true });
+          }
+        }
         bar.querySelectorAll<HTMLElement>(".hrq-seg[data-block-key]").forEach((seg) => {
           // The other-apps block holds a short label too, "other", for when "other apps" is the wider one.
           delete seg.dataset.short;
@@ -917,6 +1093,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
           else delete seg.dataset.mute;
         });
       });
+      setCoveredBy((current) => (JSON.stringify(current) === JSON.stringify(covered) ? current : covered));
     };
     fitBars();
     const observer = new ResizeObserver(fitBars);
@@ -1083,12 +1260,23 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       // add up to, so weights that sum to less (a fraction of a processor) would leave part of the box blank.
       const roomSum = roomShown ? roomShown.other + roomShown.free + roomShown.reserved : 0;
       const laneHasCap = showCap && !!roomShown;
-      const capLeft = layout.capFraction !== null ? `calc(2px + (100% - 4px) * ${layout.capFraction})` : null;
+      // Where the outline ends. The orange end past it is never narrower than 6 px, so the outline gives up a sliver of its
+      // length before the end disappears.
+      const capLeft = layout.capFraction !== null ? `min(calc(2px + (100% - 4px) * ${layout.capFraction}), calc(100% - 9px))` : null;
+      const overKey = `rest:${field === "cpu" ? "cpu" : "memory"}Over`;
+      const coveredKeys = new Set(capLeft !== null ? coveredBy[overKey] ?? [] : []);
+      const hidden = { tabIndex: -1, "aria-hidden": true as const };
       return (
         <div className={`hrq-lane${anyHasCap ? " has-cap" : ""}`} key={`${label}-${field}`}>
           <span className="hrq-lane-l">{laneHasCap ? `${label} · ${roomShown!.capLabel}` : label}</span>
-          <div className="hrq-bar" data-one-line="true" data-overflows={layout.overflows ? "true" : undefined}>
-            {layout.segments.map(({ run, fraction }) => {
+          <div
+            className="hrq-bar"
+            data-one-line="true"
+            data-overflows={layout.overflows ? "true" : undefined}
+            data-spill={capLeft !== null ? "true" : undefined}
+            style={capLeft !== null ? ({ "--cap-left": capLeft } as CSSProperties) : undefined}
+          >
+            {layout.segments.map(({ run, fraction }, index) => {
               const blockKey = keysByRun.get(run)!;
               const task = tasks.get(run.taskId);
               const endedRun = run.exitedAt !== undefined;
@@ -1122,6 +1310,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
                   className={cls}
                   style={{ flex: `${weight} 1 0` }}
                   aria-label={runAriaLabel(run, task, now, usage, supported)}
+                  {...(coveredKeys.has(blockKey) ? hidden : {})}
                   {...blockHandlers(blockKey)}
                 >
                   {idlePct !== null && <i className="hrq-seg-idle" style={{ left: `${idlePct}%` }} />}
@@ -1137,6 +1326,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
                 className={`hrq-seg rest${activeKey === restKey ? " lit" : ""}`}
                 style={{ flex: `${Math.max(0, (layout.scale - layout.totalAsked) / layout.scale)} 1 0` }}
                 aria-label={`Not asked for by running ${field === "cpu" ? "processors" : "memory"}`}
+                {...(coveredKeys.has(restKey) ? hidden : {})}
                 {...blockHandlers(restKey)}
               >
                 {display.showGuide && <span className="hrq-seg-txt">not asked for</span>}
@@ -1156,6 +1346,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
                     className={`hrq-seg other${layered ? " is-layered" : ""}${activeKey === roomShown.otherKey ? " lit" : ""}`}
                     style={{ flex: `${roomShown.other / roomSum} 1 0` }}
                     aria-label={roomShown.otherAria}
+                    {...(coveredKeys.has(roomShown.otherKey) ? hidden : {})}
                     {...blockHandlers(roomShown.otherKey)}
                   >
                     {display.showGuide && (
@@ -1172,6 +1363,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
                     className={`hrq-seg rest${layered ? " is-layered" : ""}${activeKey === roomShown.freeKey ? " lit" : ""}`}
                     style={{ flex: `${roomShown.free / roomSum} 1 0` }}
                     aria-label={roomShown.freeAria}
+                    {...(coveredKeys.has(roomShown.freeKey) ? hidden : {})}
                     {...blockHandlers(roomShown.freeKey)}
                   >
                     {display.showGuide && <span className="hrq-seg-txt">free</span>}
@@ -1183,6 +1375,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
                     className={`hrq-seg reserved${layered ? " is-layered" : ""}${activeKey === roomShown.reservedKey ? " lit" : ""}`}
                     style={{ flex: `${roomShown.reserved / roomSum} 1 0` }}
                     aria-label={roomShown.reservedAria}
+                    {...(coveredKeys.has(roomShown.reservedKey) ? hidden : {})}
                     {...blockHandlers(roomShown.reservedKey)}
                   >
                     {display.showGuide && <span className="hrq-seg-txt">reserved</span>}
@@ -1191,10 +1384,14 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
               </div>
             )}
             {capLeft !== null && (
-              <>
-                <i className="hrq-cap-mark top" style={{ left: capLeft }} aria-hidden="true" />
-                <i className="hrq-cap-mark bottom" style={{ left: capLeft }} aria-hidden="true" />
-              </>
+              <button
+                type="button"
+                className={`hrq-over${activeKey === overKey ? " lit" : ""}`}
+                aria-label={overAria(field === "cpu" ? "processors" : "memory", layout.scale, field === "cpu" ? cpu ?? layout.scale : memory ?? layout.scale)}
+                {...blockHandlers(overKey)}
+              >
+                <span className="hrq-over-fill" aria-hidden="true" />
+              </button>
             )}
           </div>
           <span className={`hrq-lane-s${layered ? " is-layered" : ""}`}>{summary}</span>
@@ -1236,12 +1433,12 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       {lane("processors", cpuRunning, "cpu", hasCpuRest, cpuDrawn)}
       {lane("memory", memRunning, "memoryBytes", hasMemRest, memoryDrawn)}
     </>;
-  }, [mode, running, cpu, memory, cpuRunning, memRunning, cpuRoom, cpuTrim, room, layeredTotals, hasCpuRest, hasMemRest, keysByRun, tasks, now, liveUsage,
+  }, [mode, running, cpu, memory, cpuRunning, memRunning, cpuRoom, cpuTrim, room, coveredBy, layeredTotals, hasCpuRest, hasMemRest, keysByRun, tasks, now, liveUsage,
     supported, activeKey, display.showGuide, display.showTotalBars, display.totalScope, blockHandlers, focus]);
 
   // Says on the panel why free counts part of the asks, why held memory is not free for new runs, what is reserved,
-  // and what edge ticks mark when a bar scales past capacity. Drawn after the lanes, so a new reading changes its text,
-  // or removes a line, and never the bars above it.
+  // and how far a bar passes this computer when it scales past capacity. Drawn after the lanes, so a new reading changes
+  // its text, or removes a line, and never the bars above it.
   const hollowNow = cpuRoom?.hollow ?? 0;
   const hollowFreeNow = cpuRoom?.hollowFree ?? 0;
   const heldUnusedNow = room && gbValue(room.heldUnusedBytes) > 0 ? room.heldUnusedBytes : 0;
@@ -1267,16 +1464,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   const cpuCapNote = cpuRunning.capFraction !== null
     ? processorOverflowKey({ rail, scale: cpuRunning.scale, capacity: cpu, room: cpuRoom })
     : "";
-  const memCapNote = memRunning.capFraction !== null
-    ? room
-      ? rail
-        ? `Asks + other: ${memoryLabel(memRunning.scale)} · ticks mark ${memoryLabel(room.totalBytes)}`
-        : `Promised asks plus other apps reach ${memoryLabel(memRunning.scale)} (${memoryLabel(room.totalBytes - room.ramUnusedBytes)} used); the ticks mark ${memoryLabel(room.totalBytes)}.`
-      : memory
-        ? rail
-          ? `Asks: ${memoryLabel(memRunning.scale)} · ticks mark ${memoryLabel(memory)}`
-          : `Running asks reach ${memoryLabel(memRunning.scale)}; the ticks mark ${memoryLabel(memory)}.`
-        : ""
+  const memCapNote = memRunning.capFraction !== null && memory
+    ? memoryOverflowKey({ rail, scale: memRunning.scale, capacity: room ? room.totalBytes : memory, room, held: memHeld })
     : "";
   const roomKeys = mode === "room" && display.showGuide && (hollowNow > 0 || heldUnusedNow > 0 || reservedKey || cpuCapNote || memCapNote) ? (
     <div className="hrq-note hrq-room-keys">
@@ -1677,6 +1866,15 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   </>;
 
   const activeRest: RestKind | null = activeKey === "rest:cpu" ? "cpu" : activeKey === "rest:memoryBytes" ? "memoryBytes" : null;
+  const overCovered = (kind: RestKind) =>
+    (coveredBy[kind === "cpu" ? "rest:cpuOver" : "rest:memoryOver"] ?? []).flatMap((key) => {
+      const run = runsByKey.get(key);
+      const label = run ? tasks.get(run.taskId)?.key || CLOSED_TASK : COVERED_REST_LABELS[key];
+      return label ? [{ key, label }] : [];
+    });
+  // The end goes when a new reading brings the bar back within the computer, and its open box goes with it.
+  const activeOver: RestKind | null = activeKey === "rest:cpuOver" && cpuRunning.capFraction !== null ? "cpu"
+    : activeKey === "rest:memoryOver" && memRunning.capFraction !== null ? "memoryBytes" : null;
   const activeRoom: RoomKind | null = activeKey === "rest:memoryOther" ? "memoryOther" : activeKey === "rest:memoryFree" ? "memoryFree"
     : activeKey === "rest:cpuOther" ? "cpuOther" : activeKey === "rest:cpuFree" ? "cpuFree"
     : activeKey === "rest:cpuReserved" ? "cpuReserved" : activeKey === "rest:memoryReserved" ? "memoryReserved" : null;
@@ -1709,6 +1907,21 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       {activeRoom && (activeRoom.startsWith("cpu") ? cpuRoom : room) && (
         <div ref={tipRef} className={`hrq-tip${pinned ? " pin" : ""}${rail ? "" : " wide"}`} role={pinned ? "dialog" : "status"}>
           <RoomDetails kind={activeRoom} memory={room} processors={cpuRoom} pinned={pinned} />
+        </div>
+      )}
+      {activeOver && computer && (
+        <div ref={tipRef} className={`hrq-tip${pinned ? " pin" : ""}${rail ? "" : " wide"}`} role={pinned ? "dialog" : "status"}>
+          <OverDetails
+            kind={activeOver}
+            scale={activeOver === "cpu" ? cpuRunning.scale : memRunning.scale}
+            memory={room}
+            processors={cpuRoom}
+            computer={computer}
+            held={memHeld}
+            covered={overCovered(activeOver)}
+            onOpen={(key) => openKey(key, drawnFor(areaRef.current, activeKey))}
+            pinned={pinned}
+          />
         </div>
       )}
       {activeRest && computer && (

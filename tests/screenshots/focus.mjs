@@ -378,9 +378,10 @@ try {
     assert.equal((await saves(page)).length, before, message);
   };
   await pair.evaluate(() => { window.storeWrites.length = 0; });
-  // A computer shows a task under a focus; a phone has another focus and no task.
-  await setApp(pair, { focusedProjectId: QA, shownTaskId: "QA-12" });
+  // A computer shows a task under a focus; a phone has another focus and no task. The phone's focus is set first: a focus
+  // change after the computer's save removes that record by design, so setting it second races the save's arrival.
   await pair.evaluate(() => window.setOtherView({ focusedProjectId: "project-APP", shownTaskId: null }));
+  await setApp(pair, { focusedProjectId: QA, shownTaskId: "QA-12" });
   await pair.waitForFunction(() => window.queueStore.get("lastViewed").then((value) => value?.taskId === "QA-12"));
   await quiet(pair, "a phone with another focus and a computer showing a task settle");
   assert.deepEqual(await saves(pair), ["set"], "one save, no delete from the phone");

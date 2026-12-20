@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { barSegments, footprintBytes, homeComputerResources, memoryFit, memoryRoom, roomHeading, shortLabel } from "../words.ts";
+import { barSegments, footprintBytes, holdsOffAsk, homeComputerResources, memoryFit, memoryOverBy, memoryOverflowKey, memoryRoom, outlineShare, processorOverBy, roomHeading, shortLabel } from "../words.ts";
 
 // HERQ-94 memory-room: the Room map's memory bar splits what no run asked for into other apps and free, and a waiting
 // run's details say how far its ask is from fitting. Memory only; the app also checks processors and starts runs in line order.
@@ -209,4 +209,65 @@ test("held unused memory and unused OS RAM expose the gap between 7.1 GB unused 
   assert.equal(Math.round(room.heldUnusedBytes / GB * 10) / 10, 6.6);
   assert.equal(room.freeBytes, 0);
   assert.equal(roomHeading(room), "0 GB free for runs");
+});
+
+// The Room map's over-limit mark: the outline ends at the computer, and the key, hover and accessible name all print how far
+// past it a bar is from the same printed amounts. A 31 GB computer with 30.17 GB in use and 31.97 GB promised is 0.97 GB over.
+const roomOf = (held, other) => ({ totalBytes: 31 * GB, heldBytes: held * GB, otherBytes: other * GB, ramUnusedBytes: 0.83 * GB });
+
+test("memoryOverflowKey says how far past this computer memory is, and names what the bar counts", () => {
+  const scale = 31.97 * GB;
+  const asks = roomOf(9, 22.97);
+  assert.equal(memoryOverflowKey({ rail: true, scale, capacity: 31 * GB, room: asks, held: false }), "Over 31 GB by 0.97 GB: asks + other apps");
+  assert.equal(
+    memoryOverflowKey({ rail: false, scale, capacity: 31 * GB, room: asks, held: false }),
+    "Promised asks plus other apps reach 31.97 GB, 0.97 GB more than this computer’s 31 GB (30.17 GB in use).",
+  );
+  // A run that resides above its ask, or ended and still holds memory, makes the bar count held memory.
+  const held = roomOf(9.4, 22.57);
+  assert.equal(memoryOverflowKey({ rail: true, scale, capacity: 31 * GB, room: held, held: true }), "Over 31 GB by 0.97 GB: held + other apps");
+  assert.equal(
+    memoryOverflowKey({ rail: false, scale, capacity: 31 * GB, room: held, held: true }),
+    "Memory held by runs plus other apps reach 31.97 GB, 0.97 GB more than this computer’s 31 GB (30.17 GB in use).",
+  );
+  // Other apps that use nothing at the printed precision are not named.
+  const alone = roomOf(32, 0.001);
+  assert.equal(memoryOverflowKey({ rail: true, scale: 32 * GB, capacity: 31 * GB, room: alone, held: false }), "Over 31 GB by 1 GB: asks");
+  assert.equal(
+    memoryOverflowKey({ rail: false, scale: 32 * GB, capacity: 31 * GB, room: alone, held: false }),
+    "Promised asks reach 32 GB, 1 GB more than this computer’s 31 GB (30.17 GB in use).",
+  );
+  assert.equal(memoryOverflowKey({ rail: true, scale, capacity: 31 * GB, room: null, held: false }), "Over 31 GB by 0.97 GB: asks");
+  assert.equal(
+    memoryOverflowKey({ rail: false, scale, capacity: 31 * GB, room: null, held: false }),
+    "Running asks reach 31.97 GB, 0.97 GB more than this computer’s 31 GB.",
+  );
+});
+
+test("holdsOffAsk reads each run, so a run over its ask and an ended run under it do not cancel", () => {
+  // A 10 GB ask that uses 12 GB and an ended 7 GB ask that still holds 5 GB add up to the 17 GB asked.
+  const pair = [run("a", 10), { ...run("b", 7), exitedAt: joined }];
+  const use = { a: reading(12), b: reading(5) };
+  assert.equal(pair.reduce((sum, r) => sum + footprintBytes(r, use[r.id]), 0), 17 * GB);
+  assert.equal(holdsOffAsk(pair, use), true);
+  assert.equal(holdsOffAsk([run("a", 10), run("b", 7)], { a: reading(9), b: reading(7) }), false);
+  // A difference below the printed precision is not a difference.
+  assert.equal(holdsOffAsk([run("a", 10)], { a: reading(10.0001) }), false);
+});
+
+test("how far past the computer a bar is never prints zero once the bar is drawn over", () => {
+  // 30.996 GB prints 31 and 30.994 GB prints 30.99, so a bar drawn over by that little says 0.01, not 0.
+  assert.equal(memoryOverBy(30.996 * GB, 30.994 * GB), "0.01 GB");
+  assert.equal(memoryOverBy(31.97 * GB, 31 * GB), "0.97 GB");
+  // The processors read the same way: 5.006 prints 5.01 and 5.004 prints 5.
+  assert.equal(processorOverBy(5.006, 5.004), 0.01);
+  assert.equal(processorOverBy(5.7, 5), 0.7);
+});
+
+test("outlineShare ends the outline at the computer's share of the drawn length", () => {
+  assert.equal(outlineShare(32 * GB, 16 * GB), 0.5);
+  assert.equal(outlineShare(16 * GB, 16 * GB), 1);
+  assert.equal(outlineShare(8 * GB, 16 * GB), 1);
+  assert.equal(outlineShare(8 * GB, null), 1);
+  assert.equal(outlineShare(Number.NaN, 16 * GB), 1);
 });

@@ -19,6 +19,7 @@ A personal side-rail panel for Infinitary that shows live resource usage, wait r
 - **Four views** — Switch between **Zen** (default), **Room map**, **Tiles**, and **Timeline** using the chart button in the header.
 - **CPU and RAM totals** — Matching smooth bars show this computer or running runs; hide them separately on the rail and full list.
 - **Zen usage style** — Choose text (default) or CPU and RAM meters on running rows, separately for the rail and full list. Meters follow the Run use setting.
+- **Room map** — Each bar is this computer. When what the runs ask or hold, plus other apps where they use any, passes what this computer has, the outline still ends at the computer's size and the amount past it hangs outside as an orange striped end; hover it for how far past the computer it is and what the bar counts, or keep it open to open the runs it covers.
 - **Live CPU and memory** — On Linux, see real usage against each run's request (checked every 5 seconds by default; adjustable with the clock button). Other systems show requests and computer totals.
 - **Run details & Ask to start sooner** — Hover or click any run for timing, wait notes, and whether its memory fits now. Pinned waiting runs let you draft a request to mark a task urgent or skip the wait (nothing is sent until you send it).
 - **Follows your focus** — When a project is focused in Infinitary, runs from other projects dim and the task on screen is highlighted.

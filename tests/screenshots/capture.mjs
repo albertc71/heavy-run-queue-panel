@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { build } from "esbuild-wasm";
 import { chromium } from "playwright";
 import { LINE_KEY } from "../../line.ts";
+import { checkOverEnd, renderedLines } from "./over-end.mjs";
 
 const output = process.argv[2];
 if (!output) throw new Error("Usage: npm run capture -- <new-directory>");
@@ -113,7 +114,7 @@ try {
   // of it and asked for 6, 3 and 1 GB. The third run's program ended, so it holds only the 0.4 GB it still uses:
   // other apps are 3.8 GB, 9.4 GB are held and 2.8 GB are free. A waiting run that asks for 4 GB is 1.2 GB short;
   // one that asks for 2 GB fits.
-  async function memoryBar(frame, name, { heading, other, free, ticks = false }) {
+  async function memoryBar(frame, name, { heading, other, free, over = null }) {
     const lanes = frame.locator(".hrq-lane");
     assert.equal(await lanes.nth(1).locator(".hrq-lane-s").innerText(), heading, `${name} memory heading`);
     const bar = lanes.nth(1).locator(".hrq-bar");
@@ -140,7 +141,8 @@ try {
     assert.equal(await bar.evaluate((el) => el.dataset.oneLine ?? "none"), "true", `${name} bar one line`);
     assert.equal(await bar.evaluate((el) => el.dataset.wrap ?? "none"), "none", `${name} bar never wraps`);
     assert.equal(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), true, `${name} bar fits without scrolling`);
-    assert.equal(await bar.locator(".hrq-cap-mark").count(), ticks ? 2 : 0, `${name} bar capacity ticks`);
+    if (over) await checkOverEnd(bar, name, over);
+    else assert.equal(await bar.locator(".hrq-over").count(), 0, `${name} bar draws no over end`);
   }
 
   // HERQ-114 processor-room, HERQ-130 processor-asks. The same computer has 12 processors with 7.8 in use; the runs use 3.1,
@@ -525,7 +527,7 @@ try {
   await presence.close();
 
   // Memory room beside a computer that is nearly full: other apps pass what is left, no memory is free, the bar stays on
-  // one line with edge ticks marking capacity and an Asks + other legend line, and the shortfall is the whole ask.
+  // one line with its outline ending at the computer, the 1.55 GB past it hanging outside as an orange end, and an Over legend line, and the shortfall is the whole ask.
   async function variant(flags) {
     const found = await browser.newPage({ viewport: { width: 1200, height: 1200 }, locale: "en-US", timezoneId: "UTC", offline: true });
     found.setDefaultTimeout(5000);
@@ -541,17 +543,17 @@ try {
   const crowded = await variant({ memoryUsedGb: 15.75 });
   for (const [id, frame] of [["rail", crowded.locator("#rail")], ["list", crowded.locator("#list")]]) {
     await frame.locator(".hrq-seg.other").first().waitFor();
-    await memoryBar(frame, `crowded ${id}`, { heading: "0 GB free for runs", other: "8.15", free: null, ticks: true });
+    await memoryBar(frame, `crowded ${id}`, { heading: "0 GB free for runs", other: "8.15", free: null, over: { capacity: 16, scale: 17.55 } });
     const capKey = frame.locator(".hrq-cap-key");
-    assert.equal(await capKey.count(), 1, `crowded ${id} overflow tick legend`);
+    assert.equal(await capKey.count(), 1, `crowded ${id} over legend`);
     assert.equal(
       (await capKey.innerText()).replace(/\s+/g, " ").trim(),
       id === "rail"
-        ? "Asks + other: 17.55 GB · ticks mark 16 GB"
-        : "Promised asks plus other apps reach 17.55 GB (15.75 GB used); the ticks mark 16 GB.",
-      `crowded ${id} overflow tick legend text`,
+        ? "Over 16 GB by 1.55 GB: held + other apps"
+        : "Memory held by runs plus other apps reach 17.55 GB, 1.55 GB more than this computer’s 16 GB (15.75 GB in use).",
+      `crowded ${id} over legend text`,
     );
-    assert.ok((await capKey.boundingBox()).height < 36, `crowded ${id} overflow tick legend stays on one line`);
+    assert.equal(await renderedLines(capKey), 1, `crowded ${id} over legend stays on one line`);
     await frame.getByRole("button", { name: /^QA-12\..*Waiting for/ }).first().click();
     const mem = frame.getByRole("dialog").locator(".hrq-mem");
     await mem.waitFor();
