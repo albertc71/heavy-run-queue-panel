@@ -213,21 +213,29 @@
 .hrq-bar[data-one-line="true"] .hrq-seg,
 .hrq-bar[data-one-line="true"] .hrq-room { min-width: 3px; }
 /* Past this computer: the outline ends at the computer's size and what is promised past it hangs outside as an orange,
-   dashed, striped end, to the bar's scale and never under 6 px (blocks.tsx keeps --cap-left that far from the edge). */
+   dashed, striped end, to the bar's scale and never under 6 px (blocks.tsx keeps --cap-left that far from the edge).
+   ::before is the plot's backdrop, ::after the outline drawn over the blocks, and the end is an opaque button that also
+   covers the 2 px gap after the outline, so nothing past the outline is drawn or hit but the end. */
 .hrq-bar[data-spill="true"] { background: none; border-color: transparent; overflow: clip; overflow-clip-margin: 1px; isolation: isolate; }
-.hrq-bar[data-spill="true"]::before {
-  content: ""; position: absolute; z-index: -1; top: -1px; bottom: -1px; left: -1px; width: calc(var(--cap-left) + 3px);
-  box-sizing: border-box; border: 1px solid var(--line-1); border-right: 2px solid var(--fg-2);
-  border-radius: var(--radius-s); background: var(--bg-2); pointer-events: none;
+.hrq-bar[data-spill="true"]::before, .hrq-bar[data-spill="true"]::after {
+  content: ""; position: absolute; top: -1px; bottom: -1px; left: -1px; width: calc(var(--cap-left) + 3px);
+  box-sizing: border-box; border-radius: var(--radius-s); pointer-events: none;
 }
+.hrq-bar[data-spill="true"]::before { z-index: -1; background: var(--bg-2); }
+.hrq-bar[data-spill="true"]::after { z-index: 2; border: 1px solid var(--line-1); border-right: 2px solid var(--fg-2); }
 .hrq-over {
-  position: absolute; z-index: 3; top: -1px; bottom: -1px; right: -1px; left: calc(var(--cap-left) + 4px);
-  box-sizing: border-box; padding: 0; cursor: pointer;
+  position: absolute; z-index: 3; top: -1px; bottom: -1px; right: -1px; left: calc(var(--cap-left) + 2px);
+  box-sizing: border-box; padding: 0; border: 0; cursor: pointer; background: var(--bg-1);
+}
+.hrq-over-fill {
+  position: absolute; inset: 0 0 0 2px; box-sizing: border-box; pointer-events: none;
   border: 1px dashed var(--warn); border-radius: var(--radius-xs) var(--radius-s) var(--radius-s) var(--radius-xs);
-  box-shadow: -3px 0 0 0 var(--bg-1);
   background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--warn) 18%, var(--bg-1)) 0 3px, color-mix(in srgb, var(--warn) 70%, var(--bg-1)) 3px 5px);
 }
-.hrq-over:is(.lit, :focus-visible) { border-style: solid; outline: none; box-shadow: -3px 0 0 0 var(--bg-1), inset 0 0 0 1px var(--warn); }
+.hrq-over-list { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: 4px; }
+.hrq-over-list .hrq-tip-nt { flex: 1 0 100%; }
+.hrq-over:is(.lit, :focus-visible) { outline: none; }
+.hrq-over:is(.lit, :focus-visible) .hrq-over-fill { border-style: solid; }
 .hrq-seg {
   position: relative;
   flex: none;

@@ -3,7 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { build } from "esbuild-wasm";
 import { chromium } from "playwright";
-import { checkOverEnd } from "./over-end.mjs";
+import { checkOverEnd, renderedLines } from "./over-end.mjs";
 
 // Asked for (HERQ-130 parts processor-asks): a memory block past its ask grows an orange end; a Reserved room switch for
 // each surface, off by default, in the rail's menu and Customize, drawn as a dashed block at each bar's end and counted by
@@ -423,20 +423,20 @@ try {
     assert.deepEqual(
       (await capKeys.allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim()),
       id === "rail"
-        ? ["Over 5 by 0.7: CPU use", "Over 16 GB by 1.55 GB: asks + other apps"]
+        ? ["Over 5 by 0.7: CPU use", "Over 16 GB by 1.55 GB: held + other apps"]
         : [
             "Runs’ CPU use reaches 5.7, 0.7 more than this computer’s 5.",
-            "Promised asks plus other apps reach 17.55 GB, 1.55 GB more than this computer’s 16 GB (15.75 GB in use).",
+            "Memory held by runs plus other apps reach 17.55 GB, 1.55 GB more than this computer’s 16 GB (15.75 GB in use).",
           ],
       `${id} live CPU overflow key identifies drawn live use and preserves memory key`,
     );
     for (const keyEl of await capKeys.all()) {
-      assert.ok((await keyEl.boundingBox()).height < 24, `${id} overflow key stays on one line`);
+      assert.equal(await renderedLines(keyEl), 1, `${id} overflow key stays on one line at ${id === "rail" ? 300 : "list"} px`);
     }
     await checkOverEnd(lane(frame, 1).locator(".hrq-bar"), `${id} overflowing memory bar`, { capacity: 16, scale: 17.55 });
     await keep(cpuOver, frame, `over-${id}`);
     // HERQ-193: the end says how far past this computer each bar is promised, and memory that physical use is lower.
-    for (const [index, said] of [[0, /0\.7 processors more than its 5 processors/], [1, /1\.55 GB more than its 16 GB[\s\S]*Physical memory in use is lower: 15\.75 GB of 16 GB/]]) {
+    for (const [index, said] of [[0, /0\.7 processors more than its 5 processors Runs’ live CPU use reaches 5\.7 processors\./], [1, /1\.55 GB more than its 16 GB Memory held by runs plus other apps reach 17\.55 GB\. Physical memory in use is lower: 15\.75 GB of 16 GB\./]]) {
       await lane(frame, index).locator(".hrq-over").hover();
       const tip = frame.locator(".hrq-tip");
       await tip.waitFor();
@@ -456,9 +456,59 @@ try {
   for (const [id, frame] of [["rail", sliver.locator("#rail")], ["list", sliver.locator("#list")]]) {
     await checkOverEnd(lane(frame, 1).locator(".hrq-bar"), `${id} barely over memory bar`, { capacity: 16, scale: 16.02 });
     assert.equal((await lane(frame, 1).locator(".hrq-over").boundingBox()).width >= 5.5, true, `${id} barely over end is at least 6 px`);
-    assert.match(await frame.locator(".hrq-cap-key").innerText(), /^Over 16 GB by 0\.02 GB|^Promised asks plus other apps reach 16\.02 GB, 0\.02 GB more/, `${id} barely over key`);
+    assert.match(await frame.locator(".hrq-cap-key").innerText(), /^Over 16 GB by 0\.02 GB|^Memory held by runs plus other apps reach 16\.02 GB, 0\.02 GB more/, `${id} barely over key`);
   }
   await sliver.close();
+
+  // The case that was reported: 31 GB with 30.17 GB in use and 31.97 GB promised, 0.97 GB over, on a 300 px rail with the ended
+  // run hidden so the bar counts asks. The outline ends at 31 of 31.97, the key says so on one line, and the end is where
+  // the bar's scale puts the 0.97 GB.
+  const reported = await open({ totalGb: 31, memoryUsedGb: 30.17 });
+  await reported.evaluate(async () => {
+    document.querySelector("#rail").style.width = "300px";
+    for (const surface of ["rail", "list"]) await window.queueStore.set(`display.${surface}`, { showEnded: false });
+    await document.fonts.ready;
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  });
+  for (const [id, frame] of [["rail", reported.locator("#rail")], ["list", reported.locator("#list")]]) {
+    await checkOverEnd(lane(frame, 1).locator(".hrq-bar"), `${id} reported 31 GB memory bar`, { capacity: 31, scale: 31.97 });
+    const key = frame.locator(".hrq-cap-key");
+    assert.equal(
+      (await key.innerText()).replace(/\s+/g, " ").trim(),
+      id === "rail"
+        ? "Over 31 GB by 0.97 GB: asks + other apps"
+        : "Promised asks plus other apps reach 31.97 GB, 0.97 GB more than this computer’s 31 GB (30.17 GB in use).",
+      `${id} reported case key`,
+    );
+    assert.equal(await renderedLines(key), 1, `${id} reported case key on one line`);
+    await keep(reported, frame, `reported-${id}`);
+  }
+  await reported.close();
+
+  // A large overage: 9.4 GB held on a 4 GB computer. The outline takes 4 of 9.4 and the runs keep the scale they have, APP-7
+  // 6 of the 9.4. DOC-2 and UI-5 lie wholly under the end, so they are out of the tab order and the end's pinned details
+  // open them.
+  const large = await open({ totalGb: 4, memoryUsedGb: 3.9 });
+  for (const [id, frame] of [["rail", large.locator("#rail")], ["list", large.locator("#list")]]) {
+    const bar = lane(frame, 1).locator(".hrq-bar");
+    await checkOverEnd(bar, `${id} large overage memory bar`, { capacity: 4, scale: 9.4 });
+    const widths = await bar.locator(".hrq-seg[data-block-key]").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().width));
+    const share = widths[0] / widths.reduce((sum, width) => sum + width, 0);
+    assert.ok(Math.abs(share - 6 / 9.4) < 0.02, `${id} APP-7 keeps its scale: ${share} of the blocks, not ${6 / 9.4}`);
+    assert.equal((await frame.locator(".hrq-cap-key").innerText()).replace(/\s+/g, " ").trim(),
+      id === "rail" ? "Over 4 GB by 5.4 GB: held" : "Memory held by runs reaches 9.4 GB, 5.4 GB more than this computer’s 4 GB (3.9 GB in use).", `${id} large overage key`);
+    await bar.locator(".hrq-over").click();
+    const tip = frame.getByRole("dialog");
+    await tip.waitFor();
+    assert.match(await tip.innerText(), /5\.4 GB more than its 4 GB/, `${id} large overage details`);
+    assert.match(await tip.getByRole("group").innerText(), /The end covers these 2 blocks/, `${id} covered blocks are named`);
+    await keep(large, frame, `large-over-${id}`);
+    await tip.getByRole("button", { name: "DOC-2" }).click();
+    await frame.getByRole("dialog").getByText("DOC-2").first().waitFor();
+    assert.equal(await frame.getByRole("dialog").getByText("Past this computer").count(), 0, `${id} the covered run's own details replace the end's`);
+    await large.keyboard.press("Escape");
+  }
+  await large.close();
 
   // Missing live CPU reading with asks past capacity keeps the asks-only overflow key on both surfaces.
   const cpuFallback = await open({ logicalCpus: 5, missingCpu: true });

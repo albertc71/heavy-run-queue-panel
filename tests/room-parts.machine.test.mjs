@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { homeComputerResources, memoryRoom, overSpill, processorBlock, processorRoom, trimProcessorBlocks } from "../words.ts";
+import { gbValue, homeComputerResources, memoryOverBy, memoryRoom, outlineShare, processorBlock, processorOverBy, processorRoom, trimProcessorBlocks } from "../words.ts";
 
 // The rules, written before the check (HERQ-130, processors blocks as asks):
 //   1. No part of the processors bar or the memory bar is ever below zero.
@@ -18,7 +18,7 @@ import { homeComputerResources, memoryRoom, overSpill, processorBlock, processor
 //      it past its ask-or-use block. Fitting bars stay untouched. When live use plus other apps fit within capacity,
 //      each run trims the same share of its idle ask so the drawn blocks and other apps fill capacity without scaling
 //      past it. When raw live use plus other apps exceed capacity, every idle ask trims to zero and the layout scales
-//      to live use plus other apps; the renderer gates visible capacity ticks and the key on two-decimal display.
+//      to live use plus other apps; the renderer gates the over end and the key on two-decimal display.
 //   8. (HERQ-193) A bar that passes this computer ends its outline at the computer: the outline is the computer's share of
 //      the drawn length, total over scale, and what hangs outside is what is promised past it, held plus other apps (live
 //      use plus other apps on the processors bar) less the computer, never below zero and zero while it fits.
@@ -194,9 +194,11 @@ test("trimmed processor blocks stay between live use and raw block, fit capacity
         assert.ok(Math.abs(result.sizes[i] - uses[i]) <= 1e-6, `${label} run ${i}: live overflow trims hollow to zero`);
       }
       // Rule 8 on the processors bar: live use plus other apps less the computer hangs outside the outline.
-      const spill = overSpill(result.scale, room.total);
-      assert.ok(Math.abs(spill.over - (usedSum + room.other - room.total)) <= 1e-6 && spill.over > 0, `${label}: over is ${spill.over}`);
-      assert.ok(Math.abs(spill.outline - room.total / (usedSum + room.other)) <= 1e-9, `${label}: outline share ${spill.outline}`);
+      assert.ok(Math.abs(outlineShare(result.scale, room.total) - room.total / (usedSum + room.other)) <= 1e-9, `${label}: outline share ${outlineShare(result.scale, room.total)}`);
+      if (processorOverBy(result.scale, room.total) > 0) {
+        const printed = processorOverBy(result.scale, room.total);
+        assert.ok(printed >= 0.01 && Math.abs(printed - (usedSum + room.other - room.total)) <= 0.0101, `${label}: prints ${printed} over, live use plus other less total is ${usedSum + room.other - room.total}`);
+      }
     }
   }
   assert.ok(untouched > 1000 && trimmedFit > 200 && trimmedOver > 200, `${untouched} untouched, ${trimmedFit} trimmed-fit, ${trimmedOver} trimmed-over`);
@@ -232,15 +234,19 @@ test("the memory bar's parts never go below zero, add to the computer when the b
       // what the computer uses beyond the runs' resident memory.
       const otherApps = Math.max(0, computer.memoryUsedBytes - resident);
       const promised = expectedHeld + otherApps;
-      const spill = overSpill(promised, computer.memoryBytes);
-      assert.ok(spill.over >= 0, `${label}: over is ${spill.over}`);
+      const outline = outlineShare(promised, computer.memoryBytes);
       if (promised > computer.memoryBytes) {
         overCases++;
-        assert.ok(Math.abs(spill.over - (promised - computer.memoryBytes)) < 1, `${label}: over is ${spill.over}, held plus other less total is ${promised - computer.memoryBytes}`);
-        assert.ok(Math.abs(spill.outline - computer.memoryBytes / promised) < 1e-12, `${label}: outline share ${spill.outline}`);
-        assert.ok(spill.outline > 0 && spill.outline < 1, `${label}: outline share ${spill.outline} is not a share of the bar`);
+        assert.ok(Math.abs(outline - computer.memoryBytes / promised) < 1e-12, `${label}: outline share ${outline}`);
+        assert.ok(outline > 0 && outline < 1, `${label}: outline share ${outline} is not a share of the bar`);
+        // The panel draws the end, and prints how far past, only once the printed amounts differ; then every surface says
+        // at least 0.01 GB, within a printed step of held plus other less total.
+        if (gbValue(promised) > gbValue(computer.memoryBytes)) {
+          const printed = parseFloat(memoryOverBy(promised, computer.memoryBytes));
+          assert.ok(printed >= 0.01 && Math.abs(printed - (promised - computer.memoryBytes) / GB) <= 0.0101, `${label}: prints ${printed} GB over, held plus other less total is ${(promised - computer.memoryBytes) / GB}`);
+        }
       } else {
-        assert.deepEqual(spill, { outline: 1, over: 0 }, `${label}: a fitting bar draws its whole outline and nothing over`);
+        assert.equal(outline, 1, `${label}: a fitting bar draws its whole outline`);
       }
       if (room.heldBytes + room.otherBytes <= room.totalBytes) {
         fitted++;

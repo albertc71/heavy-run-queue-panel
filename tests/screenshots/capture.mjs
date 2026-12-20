@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { build } from "esbuild-wasm";
 import { chromium } from "playwright";
 import { LINE_KEY } from "../../line.ts";
-import { checkOverEnd } from "./over-end.mjs";
+import { checkOverEnd, renderedLines } from "./over-end.mjs";
 
 const output = process.argv[2];
 if (!output) throw new Error("Usage: npm run capture -- <new-directory>");
@@ -549,11 +549,11 @@ try {
     assert.equal(
       (await capKey.innerText()).replace(/\s+/g, " ").trim(),
       id === "rail"
-        ? "Over 16 GB by 1.55 GB: asks + other apps"
-        : "Promised asks plus other apps reach 17.55 GB, 1.55 GB more than this computer’s 16 GB (15.75 GB in use).",
+        ? "Over 16 GB by 1.55 GB: held + other apps"
+        : "Memory held by runs plus other apps reach 17.55 GB, 1.55 GB more than this computer’s 16 GB (15.75 GB in use).",
       `crowded ${id} over legend text`,
     );
-    assert.ok((await capKey.boundingBox()).height < 36, `crowded ${id} over legend stays on one line`);
+    assert.equal(await renderedLines(capKey), 1, `crowded ${id} over legend stays on one line`);
     await frame.getByRole("button", { name: /^QA-12\..*Waiting for/ }).first().click();
     const mem = frame.getByRole("dialog").locator(".hrq-mem");
     await mem.waitFor();

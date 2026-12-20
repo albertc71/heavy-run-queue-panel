@@ -418,6 +418,46 @@ try {
   }
   console.log(`${cases} view, total, waiting, length and visibility states on both surfaces held the expected layers.`);
 
+  // Memory promised past the computer (HERQ-193): asks of 9 GB and other apps of 7.7 and 8.1 GB on 16 GB, so the memory bar
+  // scales to 16.7 and 17.1 GB, its outline ends at 16 and the over end hangs outside. Each reading must repaint the layers
+  // it repainted when two ticks marked the computer's size, less the tick layers and a processors bar layer that main
+  // repainted besides, and never the over end or a run block.
+  await restore();
+  await page.evaluate(() => Promise.all([lab.view("room"), lab.display("rail", {}), lab.display("list", {})]));
+  await page.evaluate(() => lab.waits(50));
+  await page.evaluate(() => lab.draw("list"));
+  await page.waitForFunction(() => ["rail", "list"].every((id) => document.querySelectorAll(`#${id} .hrq-wait-row`).length === 50));
+  const overReadings = [{ idle: 0.02, used: 15 * 2 ** 30 }, { idle: 0.01, used: 15.4 * 2 ** 30 }];
+  await page.evaluate((next) => lab.read(next), overReadings[1]);
+  await settle();
+  assert.equal(await page.locator(".hrq-over").count(), 2, "the memory bar on each surface draws its over end");
+  assert.deepEqual(await page.locator("#rail .hrq-over, #list .hrq-over").evaluateAll((els) => els.map((el) => el.closest(".hrq-lane").querySelector(".hrq-lane-l").textContent)), ["memory", "memory"]);
+  const overEach = [];
+  await page.mouse.move(0, 0);
+  for (let i = 0; i < 4; i++) overEach.push((await repaintedBy(overReadings[i % 2])).names);
+  // Free blocks and the memory heading do not change here, and the key line, which is unlayered, is the page's own painting.
+  const overLayers = (id) => [`${id} CPU`, `${id} RAM`, `${id} memory button.hrq-seg.other.is-layered`, `${id} processors button.hrq-seg.other.is-layered`,
+    `${id} processors span.hrq-lane-s.is-layered`, `${id} span.hrq-held-key.is-layered`];
+  const overNames = [...overLayers("rail"), ...overLayers("list"), "page"].sort();
+  assert.deepEqual(overEach, overEach.map(() => overNames), "memory past the computer: each reading repaints those layers and no run block, over end or other part of the page");
+  // No free block is drawn while memory and processors are full, and the memory heading is a layer that no reading here changes.
+  const drawn = ["rail", "list"].flatMap((id) => [...overLayers(id), `${id} memory span.hrq-lane-s.is-layered`]);
+  await settle();
+  assert.deepEqual(await panelLayers(), [...drawn].sort(), "memory past the computer: one layer per total on screen");
+  // Each over end sits over a layered block, so Chromium gives it an unnamed layer of its own, which goes with the hint; no
+  // reading above painted it.
+  const hinted = layers.length;
+  await page.evaluate(() => lab.unhinted(true));
+  await settle();
+  assert.deepEqual(await panelLayers(), [], "memory past the computer: no panel layers without the hint");
+  assert.equal(layers.length, hinted - drawn.length - 2, "memory past the computer: the hint adds the total layers and one under each over end");
+  await page.evaluate(() => lab.unhinted(false));
+  await settle();
+  console.log(`Memory past the computer: each reading repainted ${overNames.length - 1} layers and the key line, nothing else.`);
+  // Back to a reading that leaves room, as the sections after this one expect.
+  await page.evaluate((next) => lab.read(next), readings[1]);
+  await settle();
+
   // A nearby off-screen surface keeps its layers; a distant surface releases them.
   await restore();
   await page.evaluate(() => Promise.all([lab.view("room"), lab.display("rail", {}), lab.display("list", {})]));

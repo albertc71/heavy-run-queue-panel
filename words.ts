@@ -617,7 +617,7 @@ export type TrimmedProcessorLayout = {
   sizes: number[];
   /** Bar scale: `room.total` when fitting or trimmed to fit, or `drawnSum + room.other` when live use + other exceed capacity. */
   scale: number;
-  /** True when raw live CPU use + other apps exceed `room.total`; the renderer gates visible ticks and the overflow key on `processorOverCapacity`. */
+  /** True when raw live CPU use + other apps exceed `room.total`; the renderer gates the over end and the overflow key on `processorOverCapacity`. */
   overScale: boolean;
 };
 
@@ -625,7 +625,7 @@ export type TrimmedProcessorLayout = {
  * Keeps the processors bar on one line at `room.total` whenever live use plus other apps fit, by trimming only
  * running runs' hollow idle ends proportionally. Never shrinks a block below live use or grows it past its raw
  * ask-or-use block. When raw live use plus other apps exceed `room.total`, every hollow end trims to zero and
- * `scale` reports `drawnSum + room.other`; the renderer draws edge ticks and the overflow key only when
+ * `scale` reports `drawnSum + room.other`; the renderer draws the over end and the overflow key only when
  * `processorOverCapacity` holds at two-decimal display precision.
  */
 export function trimProcessorBlocks(
@@ -655,20 +655,26 @@ export function trimProcessorBlocks(
 }
 
 /**
- * How a bar that scales past this computer splits: the outline ends at the computer, so it takes `outline` of the drawn
- * length, and what is promised past it, `over`, hangs outside. Both are zero while the scale does not pass capacity.
+ * The share of a bar's drawn length that its outline takes. The outline ends at this computer, so while the scale passes
+ * it the outline is capacity over scale and the rest hangs outside as the over end; a bar that does not pass it keeps
+ * its whole outline.
  */
-export function overSpill(scale: number, capacity: number | null): { outline: number; over: number } {
-  if (capacity === null || !Number.isFinite(scale) || !Number.isFinite(capacity) || !(capacity > 0) || !(scale > capacity)) {
-    return { outline: 1, over: 0 };
-  }
-  return { outline: capacity / scale, over: scale - capacity };
+export function outlineShare(scale: number, capacity: number | null): number {
+  if (capacity === null || !Number.isFinite(scale) || !Number.isFinite(capacity) || !(capacity > 0) || !(scale > capacity)) return 1;
+  return capacity / scale;
 }
+
+/**
+ * How far past this computer a bar is, as the key, the hover and the accessible name all print it: the difference of
+ * the two printed amounts, so a bar drawn over never says zero over and no surface rounds it another way.
+ */
+export const processorOverBy = (scale: number, capacity: number) => round(round(scale) - round(capacity));
+export const memoryOverBy = (scale: number, capacity: number) => `${round(gbValue(scale) - gbValue(capacity))} GB`;
 
 /** 4.2 free for runs */
 export const processorHeading = (room: ProcessorRoom) => `${round(room.free)} free for runs`;
 
-/** Whether a processors bar's drawn total exceeds capacity at the two-decimal display precision used for ticks and the overflow key. */
+/** Whether a processors bar's drawn total exceeds capacity at the two-decimal display precision used for the over end and the overflow key. */
 export function processorOverCapacity(scale: number, capacity: number | null): boolean {
   if (capacity === null || !Number.isFinite(scale) || !Number.isFinite(capacity) || !(capacity > 0)) return false;
   return round(scale) > round(capacity);
@@ -695,7 +701,7 @@ export function processorOverflowKey({
   if (!processorOverCapacity(scale, total)) return "";
   const limit = round(total!);
   const drawn = round(scale);
-  const by = round(drawn - limit);
+  const by = processorOverBy(scale, total!);
   if (!room) {
     return rail ? `Over ${limit} by ${by}: asks` : `Running asks reach ${drawn}, ${by} more than this computer’s ${limit}.`;
   }
@@ -710,26 +716,44 @@ export function processorOverflowKey({
 }
 
 /**
- * Legend line for a memory bar that scales past this computer. With readings it names asks plus other apps and what is
- * in use; without them, only the running asks.
+ * What a memory bar that scales past this computer counts, as a sentence's subject and its verb: the running runs' asks,
+ * or what they hold when a run resides above its ask or has ended, and other apps only while they use something at the
+ * printed precision. Without readings the bar counts the running asks alone.
  */
+export function memoryOverCounts(room: MemoryRoom | null, askedBytes: number): { subject: string; verb: string; rail: string } {
+  if (!room) return { subject: "Running asks", verb: "reach", rail: "asks" };
+  const held = gbValue(room.heldBytes) !== gbValue(askedBytes);
+  const other = gbValue(room.otherBytes) > 0;
+  if (held) {
+    return other
+      ? { subject: "Memory held by runs plus other apps", verb: "reach", rail: "held + other apps" }
+      : { subject: "Memory held by runs", verb: "reaches", rail: "held" };
+  }
+  return other
+    ? { subject: "Promised asks plus other apps", verb: "reach", rail: "asks + other apps" }
+    : { subject: "Promised asks", verb: "reach", rail: "asks" };
+}
+
+/** Legend line for a memory bar that scales past this computer: what the bar counts and how far past the computer it is. */
 export function memoryOverflowKey({
   rail,
   scale,
   capacity,
   room,
+  askedBytes,
 }: {
   rail: boolean;
   scale: number;
   capacity: number;
   room: MemoryRoom | null;
+  askedBytes: number;
 }): string {
   const limit = memoryLabel(capacity);
-  const by = memoryLabel(overSpill(scale, capacity).over);
-  if (!room) return rail ? `Over ${limit} by ${by}: asks` : `Running asks reach ${memoryLabel(scale)}, ${by} more than this computer’s ${limit}.`;
-  return rail
-    ? `Over ${limit} by ${by}: asks + other apps`
-    : `Promised asks plus other apps reach ${memoryLabel(scale)}, ${by} more than this computer’s ${limit} (${memoryLabel(room.totalBytes - room.ramUnusedBytes)} in use).`;
+  const by = memoryOverBy(scale, capacity);
+  const counts = memoryOverCounts(room, askedBytes);
+  if (rail) return `Over ${limit} by ${by}: ${counts.rail}`;
+  const inUse = room ? ` (${memoryLabel(room.totalBytes - room.ramUnusedBytes)} in use)` : "";
+  return `${counts.subject} ${counts.verb} ${memoryLabel(scale)}, ${by} more than this computer’s ${limit}${inUse}.`;
 }
 
 export type MemoryFit = { fits: boolean; shortBytes: number };
