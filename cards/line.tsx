@@ -157,7 +157,7 @@ export default function LineCard({ store, invoke, reads, point, view, card }: Pa
           onOpen={computers.flushFleet}
           registerOverlay={registerPicker}
         />
-        {!computers.hasPaired && (homeTotals ?? <span />)}
+        {!computers.hasPaired && (runs.length > 0 ? homeTotals : <span />)}
         <Button
           size="sm"
           variant="secondary"

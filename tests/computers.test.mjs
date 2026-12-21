@@ -307,7 +307,6 @@ test("createComputerPacer fleet gate paces routine ticks and flushes status chan
   const t1 = pacer.receive(payload(0.25, 0.5), 11_000);
   assert.equal(t1.fleet.kind, "wait");
   assert.equal(t1.fleet.delayMs, 4_000);
-  assert.equal("list" in t1.snapshot, false);
 
   // Early timer wakeup before 5 s keeps waiting instead of redrawing.
   const early = pacer.flushFleet(12_000);

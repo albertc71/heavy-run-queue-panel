@@ -394,6 +394,18 @@ try {
   assert.deepEqual(await totalsOf(rail), ["7.8 / 12.0", "11.4 / 16.0 GB"]);
   assert.deepEqual(await totalsOf(list), ["7.8 / 12.0", "11.4 / 16.0 GB"]);
 
+  // Single-computer full list with runs and total bars hidden keeps Customize on the left edge (matching main).
+  await page.evaluate(() => window.lab.setDisplay("list", { showTotalBars: false }));
+  await settle();
+  const custLeftDiff = await list.evaluate((rootEl) => {
+    const top = rootEl.querySelector(".hrq-card-top");
+    const btn = top.querySelector("button");
+    return Math.abs(btn.getBoundingClientRect().left - top.getBoundingClientRect().left);
+  });
+  assert.ok(custLeftDiff <= 1, `single-computer hidden bars keeps Customize at left edge (diff=${custLeftDiff}px)`);
+  await page.evaluate(() => window.lab.setDisplay("list", {}));
+  await settle();
+
   // 2. Fleet at 2, 4, and 10 computers: single-row closed selector bar, alert pill, unclipped dropdown, filter at 6+.
   await page.evaluate(() => {
     window.lab.patchHarness({ railWidth: 300, listWidth: 800 });
