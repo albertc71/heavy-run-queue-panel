@@ -18,7 +18,7 @@ A personal side-rail panel for Infinitary that shows live resource usage, wait r
 
 - **Four views** — Switch between **Zen** (default), **Room map**, **Tiles**, and **Timeline** using the chart button in the header. Choose **Show in** for the rail, full list, or both, and tune each surface under the **Rail** and **Full list** tabs.
 - **CPU and RAM totals** — Matching smooth bars show **This computer** (default) or **Running only**; hide them separately on the rail and full list.
-- **Paired computer picker** — When paired work computers are connected, a single-row selector bar shows the active computer's status dot, name, `Home` tag, an alert pill counting other offline or pressure-warning machines, and the total count. Open the dropdown to compare paced CPU and RAM percentages across the fleet (with a filter input at 6 or more computers) and switch per window without affecting other windows. The heavy-run queue remains on the home computer until Infinitary exposes paired queues to panels. With only one computer, the picker is hidden on both the rail and the full list, and the panel shows that computer's totals and queue, as in the other pictures.
+- **Paired computer picker** — When paired work computers are connected, a single-row selector bar shows the active computer's status dot, name, `Home` tag, an alert pill counting other offline or pressure-warning machines, and the total count. Open the dropdown to compare paced CPU and RAM percentages across the fleet (with a filter input at 6 or more computers) and switch per window without affecting other windows. Each window shows the queue of the computer it chose, once that computer [sends it](#see-another-computers-queue). With only one computer, the picker is hidden on both the rail and the full list, and the panel shows that computer's totals and queue, as in the other pictures.
 - **Zen usage style** — Choose **Text** (default) or **Meters** on running rows, separately for the rail and full list. Meters follow the **Run use** setting (**Meters**, **Recent trends**, or **On hover**).
 - **Room map** — Each bar is this computer. When what runs ask or hold, plus other apps where they use any, passes what this computer has, the outline still ends at the computer's size and the amount past it hangs outside as an orange dashed striped end; hover it for how far past the computer it is and what the bar counts, or keep it open to open the runs it covers.
 - **Live CPU and memory** — On Linux, see real usage against each run's request (checked every 5 seconds by default; adjustable with the clock button). Other systems show requests and computer totals.
@@ -60,7 +60,7 @@ Because this panel includes `server.ts`, Infinitary cannot add it directly from 
 <details>
 <summary>Manual install and updates</summary>
 
-Copy the panel's TypeScript and CSS files, `manifest.json`, `cards/`, and `LICENSE` into a folder named `heavy-run-queue` inside your personal panels folder. (`docs/`, `tests/`, and this README are not needed to run it.)
+Copy the panel's TypeScript and CSS files, `manifest.json`, `cards/`, and `LICENSE` into a folder named `heavy-run-queue` inside your personal panels folder. (`docs/`, `helper/`, `tests/`, and this README are not needed to run it.)
 
 | System | Folder |
 | --- | --- |
@@ -74,6 +74,15 @@ To update, copy the newer files over the same folder and reopen Infinitary if th
 
 The panel stays hidden while the queue is empty on its first reading, unless its background process has stopped or this window kept a paired computer selected in the picker. If work is active or waiting and it does not appear, quit and reopen Infinitary.
 
+## See another computer's queue
+
+Choose the computer in the picker. While its queue is not arriving, the panel shows one line with the next command and the computer to run it on:
+
+1. **Home computer** — install the receiver. If its firewall blocks port 28722, open it.
+2. **The other computer** — install the sender. It prints one more line to run on the home computer.
+
+The home computer has to run Linux for now, and the other one macOS or Linux. Both need Git and Node 24 or later. The [helper's guide](helper/README.md) says how to check it, remove it, and what it opens.
+
 ## Privacy and permissions
 
 Personal panels run as your own code without Infinitary checking them. Review `server.ts` and `proc-usage.ts` before installing.
@@ -81,7 +90,10 @@ Personal panels run as your own code without Infinitary checking them. Review `s
 - Reads `load/holds.json` and, while a run is saved or **Finished runs** is on, up to the last 1 MiB of `load/journal.jsonl` from Infinitary's data folder.
 - On Linux, reads `/proc` status and memory counters for matched running process groups while a surface has active runs (never command arguments or environments, and never written to disk).
 - Reads computer resources (this computer and any paired work computers), task details, and (when a project is focused) the board's project keys from Infinitary.
+- Once a paired computer is chosen, or a receiver is installed, reads the receiver's settings and the queues it received. While a queue is not arriving it also reads ufw's saved rules and the route table, to name the next step. It opens no network connection and changes none of these.
 - Does not send messages by itself.
+
+The [helper](helper/README.md) is separate and optional. It sends task keys, times, wait reasons, and the CPU and memory runs asked for or reached; never commands or file names.
 
 ## Shortcuts and commands
 

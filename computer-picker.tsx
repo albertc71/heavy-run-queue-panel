@@ -1,11 +1,8 @@
-import { Button, focusWithRing } from "@infinitary/ui";
+import { focusWithRing } from "@infinitary/ui";
 import { type KeyboardEvent as ReactKeyboardEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   type ComputerDotTone,
-  type ComputerReadingStatus,
-  type ComputerResources,
   type ComputerSummary,
-  type MemoryPressure,
   type MeterTone,
   computerDotTone,
   filterComputers,
@@ -13,26 +10,9 @@ import {
   hasPairedComputers,
   unknownReadingLabel,
 } from "./computers.ts";
-import type { Run, RunUsage } from "./line.ts";
 import { Check } from "./menu-popover.tsx";
-import { StoppedNotice } from "./stopped-view.tsx";
-import { TotalBars } from "./usage-views.tsx";
 
-const NO_RUNS: Run[] = [];
-const NO_USAGE: Record<string, RunUsage | undefined> = {};
 const FILTER_THRESHOLD = 6;
-
-function homePossessive(homeLabel: string): string {
-  return homeLabel === "Home computer" ? "the home computer’s" : `${homeLabel}’s`;
-}
-
-function homeButtonLabel(homeLabel: string): string {
-  return homeLabel === "Home computer" ? "Show home computer’s queue" : `Show ${homeLabel}’s queue`;
-}
-
-function homeNameInSentence(homeLabel: string): string {
-  return homeLabel === "Home computer" ? "the home computer" : homeLabel;
-}
 
 function dotClass(tone: ComputerDotTone): string {
   return tone === "accent" ? "hrq-comp-dot" : `hrq-comp-dot is-${tone}`;
@@ -73,6 +53,8 @@ export function ComputerPicker({
   onOpenChange,
   onOpen,
   registerOverlay,
+  queueCounts = null,
+  queueNote,
 }: {
   computers: readonly ComputerSummary[];
   selectedId: string | null;
@@ -81,6 +63,10 @@ export function ComputerPicker({
   onOpenChange: (open: boolean) => void;
   onOpen?: () => void;
   registerOverlay?: (node: HTMLElement | null) => void;
+  /** Each computer's queue in a few words, by id; null while no computer may send its queue here. */
+  queueCounts?: ((computerId: string | null) => string) | null;
+  /** A few words on a paired computer's queue, for the closed bar; the home's own counts are in the view below. */
+  queueNote?: string;
 }) {
   const hasPaired = hasPairedComputers(computers);
   const [query, setQuery] = useState("");
@@ -192,6 +178,7 @@ export function ComputerPicker({
 
   const triggerAriaLabel = [
     `Choose computer: ${active.label}${active.id === null ? " (Home)" : ""}`,
+    queueNote ? queueCounts?.(active.id) ?? queueNote : "",
     alerts.total > 0 ? `${alerts.total} alert${alerts.total === 1 ? "" : "s"}` : "",
     `${computers.length} computers`,
   ].filter(Boolean).join(", ");
@@ -212,6 +199,7 @@ export function ComputerPicker({
         <span className={dotClass(computerDotTone(active))} aria-hidden="true" />
         <span className="hrq-comp-trig-name">{active.label}</span>
         {active.id === null && <span className="hrq-comp-home-tag">Home</span>}
+        {queueNote && <span className="hrq-comp-trig-queue">{queueNote}</span>}
         <span className="hrq-comp-trig-meta">
           {alerts.total > 0 && (
             <span
@@ -291,6 +279,7 @@ export function ComputerPicker({
                       </>
                     )}
                     <span className="hrq-comp-check">{selected ? <Check /> : null}</span>
+                    {queueCounts && <span className="hrq-comp-item-queue">{queueCounts(computer.id)}</span>}
                   </button>
                 );
               })}
@@ -298,102 +287,6 @@ export function ComputerPicker({
           )}
         </div>
       )}
-    </div>
-  );
-}
-
-export function PairedComputerStatus({ status, unknownReason, memoryPressure }: {
-  status: ComputerReadingStatus;
-  unknownReason?: string;
-  memoryPressure?: MemoryPressure;
-}) {
-  if (status === "unknown") {
-    return <p className="hrq-comp-status" role="status">{unknownReadingLabel(unknownReason)}</p>;
-  }
-  if (memoryPressure === "warning" || memoryPressure === "critical") {
-    return (
-      <p className={`hrq-comp-pressure is-${memoryPressure}`} role="status">
-        Memory pressure: {memoryPressure}
-      </p>
-    );
-  }
-  return null;
-}
-
-/** Shown in place of home's queue rows so home runs are never mistaken for the paired computer's. */
-export function PairedComputerNotice({ pairedLabel, homeLabel, runningCount, waitingCount, stoppedAt, now, onShowHome }: {
-  pairedLabel: string;
-  homeLabel: string;
-  runningCount: number;
-  waitingCount: number;
-  /** When home's queue was last read, while the background process is stopped. */
-  stoppedAt: number | undefined;
-  now: number;
-  onShowHome: () => void;
-}) {
-  const possessive = homePossessive(homeLabel);
-  const parts = [
-    runningCount > 0 ? `${runningCount} running` : "",
-    waitingCount > 0 ? `${waitingCount} waiting` : "",
-  ].filter(Boolean);
-  return (
-    <section className="hrq-comp-notice" aria-label={`${pairedLabel} heavy-run queue status`}>
-      <h3 className="hrq-comp-notice-title">Heavy-run queue unavailable for {pairedLabel}</h3>
-      <p>Infinitary only shares {possessive} heavy-run queue with panels right now.</p>
-      {parts.length > 0 && (
-        <p className="hrq-comp-notice-counts">
-          {parts.join(", ")} on {homeNameInSentence(homeLabel)}.
-        </p>
-      )}
-      {stoppedAt !== undefined && <StoppedNotice at={stoppedAt} now={now} on={homeNameInSentence(homeLabel)} />}
-      <Button size="sm" variant="secondary" onClick={onShowHome}>
-        {homeButtonLabel(homeLabel)}
-      </Button>
-    </section>
-  );
-}
-
-export function PairedRailView({ paired, homeLabel, runningCount, waitingCount, stoppedAt, now, onShowHome }: {
-  paired: {
-    id: string;
-    label: string;
-    resources: ComputerResources | null;
-    status: ComputerReadingStatus;
-    unknownReason?: string;
-    memoryPressure?: MemoryPressure;
-  };
-  homeLabel: string;
-  runningCount: number;
-  waitingCount: number;
-  /** When home's queue was last read, while the background process is stopped. */
-  stoppedAt: number | undefined;
-  now: number;
-  onShowHome: () => void;
-}) {
-  return (
-    <div className="hrq-paired">
-      <TotalBars
-        scope="computer"
-        visible
-        computer={paired.resources}
-        runs={NO_RUNS}
-        usageByRunId={NO_USAGE}
-        computerLabel={paired.label}
-      />
-      <PairedComputerStatus
-        status={paired.status}
-        unknownReason={paired.unknownReason}
-        memoryPressure={paired.memoryPressure}
-      />
-      <PairedComputerNotice
-        pairedLabel={paired.label}
-        homeLabel={homeLabel}
-        runningCount={runningCount}
-        waitingCount={waitingCount}
-        stoppedAt={stoppedAt}
-        now={now}
-        onShowHome={onShowHome}
-      />
     </div>
   );
 }

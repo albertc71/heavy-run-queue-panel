@@ -3,6 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { build } from "esbuild-wasm";
 import { chromium } from "playwright";
+import { nextStep } from "../../receiver.server.ts";
 
 // Asked for: replace wrapped computer tabs with a single-row popover selector bar and anchored
 // dropdown showing status dot, Home tag, alert pill for other offline or pressure-warning machines,
@@ -11,6 +12,13 @@ import { chromium } from "playwright";
 // removal fallback, and home-only queue isolation.
 const outputDir = process.argv[2];
 if (outputDir) await mkdir(outputDir, { recursive: true });
+
+// A home where no receiver is set up, as server.ts answers it; paired.mjs covers the queues themselves.
+const noReceiver = nextStep(
+  { platform: "linux", state: null, runs: false, firewall: "none" },
+  "mac-air",
+  { platform: "linux", home: "/home/ada", env: {}, uid: 1000 },
+);
 
 const bundle = await build({
   absWorkingDir: import.meta.dirname,
@@ -126,7 +134,7 @@ const bundle = await build({
       };
 
       window.usageCalls = 0;
-      const invoke = async (name) => {
+      const invoke = async (name, input) => {
         if (name === "read") return saved.get(LINE_KEY);
         if (name === "supported") return true;
         if (name === "usage") {
@@ -140,6 +148,16 @@ const bundle = await build({
               b: { cpu: 2.5, windowMs: 5000, memoryBytes: Math.round(2.4 * GB), at: now },
             },
             history: {},
+          };
+        }
+        if (name === "readPaired") {
+          return {
+            configured: false,
+            counts: [],
+            ...(input.computerId === null ? {} : {
+              queue: { id: input.computerId, status: "waiting", remainingMs: 0 },
+              setup: ${JSON.stringify(noReceiver)},
+            }),
           };
         }
         throw new Error("unexpected invoke: " + name);
@@ -650,9 +668,9 @@ try {
   assert.equal(await rail.locator(".hrq-total-bars").getAttribute("aria-label"), "MacBook Air resource total");
   assert.equal(await rail.locator(".hrq-zen-row, .hrq-rrow, .hrq-wait-row, .hrq-lane, .hrq-tile, .hrq-tl-row").count(), 0, "zero home queue rows render under paired computer");
   const noticeText = (await rail.locator(".hrq-comp-notice").innerText()).replace(/\s+/g, " ");
-  assert.match(noticeText, /Heavy-run queue unavailable for MacBook Air/);
-  assert.match(noticeText, /Infinitary only shares Workstation’s heavy-run queue with panels right now\./);
-  assert.match(noticeText, /2 running, 3 waiting on Workstation\./);
+  assert.match(noticeText, /^To see MacBook Air’s queue here, run this on Workstation: /);
+  assert.ok(noticeText.includes(noReceiver.command), "the notice holds the receiver's whole install command");
+  assert.doesNotMatch(noticeText, /\d (running|waiting)/, "the home's own runs are not counted under another computer");
 
   await page.evaluate(() => window.lab.setDisplay("rail", {}));
   await settle();
@@ -769,7 +787,7 @@ try {
   await closeDropdown(rail);
   await pickOption(rail, "MacBook Air");
   const deicticNotice = (await rail.locator(".hrq-comp-notice").innerText()).replace(/\s+/g, " ");
-  assert.match(deicticNotice, /Infinitary only shares the home computer’s heavy-run queue with panels right now\./);
+  assert.match(deicticNotice, /queue here, run this on the home computer: /);
   await rail.getByRole("button", { name: "Show home computer’s queue", exact: true }).click();
   await settle();
 

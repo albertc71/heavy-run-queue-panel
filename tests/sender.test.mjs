@@ -1,0 +1,128 @@
+import assert from "node:assert/strict";
+import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import test from "node:test";
+import { createCollector, lineOf, sendQueue } from "../helper/queue-sender.mjs";
+import { unpackFinished } from "../line.ts";
+import { MESSAGE_LIMIT_BYTES, parseMessage } from "../paired.ts";
+import { infinitary, until } from "./helper-fixtures.mjs";
+import { GB, MIN, exited, admit, release, text } from "./journal-fixtures.mjs";
+import { RECEIVE_QUEUE } from "./paired-fixtures.mjs";
+
+// The sender on a Mac or Linux computer: what it reads of Infinitary's saved queue, and how it sends it. The accepted
+// plan is the source of each rule. The connection itself runs over real SSH in helper-install.test.mjs.
+
+const ID = "mac-b3f1";
+const hold = (id, state, at, over = {}) => ({
+  id, taskId: `MILL-${id}`, joined: at - 9 * MIN, state, demand: { cpu: 4, memoryBytes: 6 * GB }, ...(state === "running" ? { admitted: at - 8 * MIN } : {}), ...over,
+});
+
+async function sending(t) {
+  const home = await mkdtemp(join(tmpdir(), "queue-sender-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  return { home, files: await infinitary(home, ID) };
+}
+
+test("the sender reads runs, wait reasons and finished runs, and nothing else Infinitary saves", async (t) => {
+  const { files } = await sending(t);
+  const now = Date.now();
+  await files.holds([hold("a", "running", now, { command: "npm test", pid: 77 }), hold("b", "waiting", now)]);
+  await files.journal(text(
+    { at: new Date(now - 9 * MIN).toISOString(), event: "wait", taskId: "MILL-b", hold: "b", demand: { cpu: 4, memoryBytes: 6 * GB }, ahead: 2, free: { cpu: 1, memoryBytes: 2 * GB } },
+    admit("z", "MILL-9", now - 30 * MIN), exited("z", "MILL-9", now - 20 * MIN, 3 * GB), release("z", "MILL-9", now - 20 * MIN, 3 * GB),
+  ));
+  const queue = await createCollector(files.data)(now);
+  assert.equal(queue.state, "ok");
+  assert.equal(queue.verified, true);
+  assert.deepEqual(queue.runs.map(({ id, state }) => [id, state]), [["a", "running"], ["b", "waiting"]]);
+  assert.doesNotMatch(JSON.stringify(queue), /npm test|"pid"/);
+  assert.deepEqual(unpackFinished(queue.finished).runs.map(({ taskId, peakBytes }) => [taskId, peakBytes]), [["MILL-9", 3 * GB]]);
+});
+
+test("a missing queue file is an empty queue, a broken one is unreadable, and a stopped Infinitary is not vouched for", async (t) => {
+  const { files } = await sending(t);
+  const collect = createCollector(files.data);
+  assert.deepEqual(await collect(), { state: "ok", verified: true, runs: [] });
+  for (const text of ['[{"taskId":"MILL-1"}]', '[{"taskId":']) {
+    await writeFile(join(files.load, "holds.json"), text);
+    assert.deepEqual(await collect(), { state: "unreadable", verified: true, runs: [] }, text);
+  }
+  await files.holds([hold("a", "running", Date.now())]);
+  // No process has this number: Linux and macOS stop well below it.
+  await files.lock(99_999_999);
+  const saved = await collect();
+  assert.equal(saved.verified, false);
+  assert.equal(saved.runs.length, 1);
+});
+
+test("a queue over 256 KiB gives up its finished runs first, then its last runs, and says so", () => {
+  const at = Date.parse("2026-01-15T12:30:00.000Z");
+  const run = (index) => hold(`${index}`.padStart(80, "0"), index < 20 ? "running" : "waiting", at);
+  const finished = { v: 1, window: "all", base: at, tasks: ["MILL-9"], sizes: [[1, GB]], runs: Array.from({ length: 900 }, (_, index) => [`f${index}`.padEnd(40, "x"), 0, 0, -index, 0, 1, 1, 1]) };
+  const sent = (count) => {
+    const line = lineOf({ state: "ok", verified: true, runs: Array.from({ length: count }, (_, index) => run(index)), finished }, at, at);
+    assert.ok(line.endsWith("\n") && Buffer.byteLength(line) <= MESSAGE_LIMIT_BYTES + 1, `${count} runs take ${Buffer.byteLength(line)} bytes`);
+    return parseMessage(JSON.parse(line));
+  };
+  assert.deepEqual([sent(10).finished !== undefined, sent(10).state], [true, "ok"]);
+  assert.deepEqual([sent(950).finished, sent(950).state, sent(950).runs.length], [undefined, "ok", 950]);
+  const cut = sent(3_000);
+  assert.equal(cut.state, "incomplete");
+  assert.ok(cut.runs.length > 900 && cut.runs.length < 3_000);
+  assert.equal(cut.runs.filter((item) => item.state === "running").length, 20, "what runs now is kept");
+});
+
+/** Puts a program named ssh first on the PATH that hands the queue to the home's receiver without a network. */
+async function direct(t, home) {
+  const bin = join(home, "bin");
+  const folder = join(home, "received");
+  await mkdir(bin);
+  await writeFile(join(bin, "ssh"), `#!/usr/bin/env bash\n[ -e "${home}/offline" ] && { echo "connect to host: No route to host" >&2; exit 255; }\necho "Welcome"\nexec "${process.execPath}" "${RECEIVE_QUEUE}" --folder "${folder}" ${ID}\n`);
+  await chmod(join(bin, "ssh"), 0o755);
+  const before = process.env.PATH;
+  process.env.PATH = `${bin}${delimiter}${before}`;
+  t.after(() => { process.env.PATH = before; });
+  const names = () => readdir(folder).then((all) => all.filter((name) => name.endsWith(".json")), () => []);
+  return { folder, newest: async () => Math.max(0, ...(await names()).map((name) => Number(name.split(".")[1]))) };
+}
+
+test("a change reaches the home at once, and the sender says only when its connection changes", async (t) => {
+  const { home, files } = await sending(t);
+  const received = await direct(t, home);
+  await files.holds([hold("a", "waiting", Date.now())]);
+  const said = [];
+  const stop = new AbortController();
+  t.after(() => stop.abort());
+  const config = { user: "alex", hosts: ["192.0.2.10"], port: 28722, data: files.data };
+  await writeFile(join(home, "offline"), "");
+  const done = sendQueue({ config, folder: home, stopped: stop.signal, tell: async ({ state, said: words }) => { said.push(words ? `${state}: ${words}` : state); } });
+  await until(() => said.length);
+  await rm(join(home, "offline"));
+  assert.ok(await until(received.newest));
+  const first = await received.newest();
+  const began = Date.now();
+  await files.holds([hold("a", "running", Date.now())]);
+  assert.ok(await until(async () => await received.newest() > first));
+  // Without the watch the next regular message is up to five seconds away.
+  assert.ok(Date.now() - began < 2_000, `a change took ${Date.now() - began} ms`);
+  stop.abort();
+  await done;
+  assert.deepEqual(said, ["retrying: connect to host: No route to host", "connected"]);
+});
+
+test("a sender whose clock was set back still replaces its last queue", async (t) => {
+  const { home, files } = await sending(t);
+  const received = await direct(t, home);
+  await files.holds([]);
+  const ahead = Date.now() + 3_600_000;
+  await mkdir(received.folder);
+  const older = { v: 1, seq: ahead, sampledAt: ahead, state: "ok", verified: true, runs: [] };
+  await writeFile(join(received.folder, `${ID}.${ahead}.json`), JSON.stringify({ v: 1, receivedAt: Date.now(), message: older }));
+  const stop = new AbortController();
+  t.after(() => stop.abort());
+  const done = sendQueue({ config: { user: "alex", hosts: ["192.0.2.10"], port: 28722, data: files.data }, folder: home, stopped: stop.signal, tell: async () => {} });
+  assert.ok(await until(async () => await received.newest() > ahead));
+  stop.abort();
+  await done;
+});

@@ -1,0 +1,223 @@
+// Sets up, checks and removes the sender on a Mac or Linux computer. install-sender.mjs starts it.
+import { lstat, readFile, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
+import { parseArgs } from "node:util";
+import { isObject } from "../line.ts";
+import { isComputerId } from "../paired.ts";
+import { dataFolder, thisPlace } from "../place.server.ts";
+import { HOST_ALIAS, createCollector, openConnection } from "./queue-sender.mjs";
+import {
+  Stop, installScripts, keyPair, must, plainPath, publicKey, removeFolder, removeUnit, run, stableNode, start, startUnit,
+  userUnit, writeWhole,
+} from "./setup.mjs";
+
+const FILES = [
+  "journal.ts", "line.ts", "paired.ts", "place.server.ts",
+  "helper/install-sender.mjs", "helper/sender-setup.mjs", "helper/queue-sender.mjs", "helper/setup.mjs",
+];
+const UNIT = "herq-queue-sender.service";
+const AGENT = "herq.queue-sender";
+/** Long enough to try a name that does not answer and then an address. */
+const CONNECT_WITHIN_MS = 25_000;
+/** The home's own copy of its installer; its place is the same on every home. */
+const HOME_INSTALLER = "~/.local/libexec/herq-queue-helper/helper/install-receiver.sh";
+
+const place = thisPlace();
+const mac = place.platform === "darwin";
+const folder = mac
+  ? join(place.home, "Library", "Application Support", "herq-queue-helper")
+  : join(place.env.XDG_DATA_HOME || join(place.home, ".local", "share"), "herq-queue-helper");
+const own = {
+  app: join(folder, "app"),
+  key: join(folder, "id_ed25519"),
+  hosts: join(folder, "known_hosts"),
+  config: join(folder, "sender.json"),
+  status: join(folder, "status.json"),
+  unit: userUnit(place.home, place.env, UNIT),
+  agent: join(place.home, "Library", "LaunchAgents", `${AGENT}.plist`),
+};
+const say = (words) => console.log(words);
+const exists = (path) => lstat(path).then(() => true, () => false);
+const readJson = (path) => readFile(path, "utf8").then(JSON.parse).catch(() => null);
+
+const xml = (text) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+const agentText = (words) => `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>${AGENT}</string>
+  <key>ProgramArguments</key>
+  <array>
+${words.map((word) => `    <string>${xml(word)}</string>`).join("\n")}
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ProcessType</key>
+  <string>Background</string>
+</dict>
+</plist>
+`;
+const unitText = (words) => `[Unit]
+Description=Sends this computer's heavy-run queue to the home computer
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=${words.map((word) => `"${word}"`).join(" ")}
+UMask=0077
+NoNewPrivileges=yes
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+`;
+
+const agent = `gui/${place.uid}/${AGENT}`;
+/** launchd removes a service a moment after it says so, and refuses to add one that is still there. */
+async function stopAgent() {
+  await run("launchctl", ["bootout", agent]);
+  for (let tries = 0; tries < 50 && (await run("launchctl", ["print", agent])).ok; tries++) await wait(100);
+}
+
+async function startService() {
+  const words = [await stableNode(), join(own.app, "helper", "queue-sender.mjs"), folder];
+  if (!mac) return startUnit(own.unit, UNIT, unitText(words));
+  await writeWhole(own.agent, agentText(words), 0o644);
+  await stopAgent();
+  await run("launchctl", ["enable", agent]);
+  await must("launchctl", ["bootstrap", `gui/${place.uid}`, own.agent], "The service could not be started. Run this in Terminal while you are signed in on this Mac.");
+}
+
+const serviceRuns = async () => mac
+  ? /^\s*state = running$/m.test((await run("launchctl", ["print", agent])).out)
+  : (await run("systemctl", ["--user", "is-active", UNIT])).ok;
+
+/** The id the home computer knows this computer by. The file also holds a private key, so nothing else of it is kept. */
+async function ownId(data) {
+  const id = (await readJson(join(data, "work", "home.json")))?.grant?.deviceId;
+  if (isComputerId(id)) return id;
+  throw new Stop("Infinitary on this computer is not connected to a home computer. Connect it in Infinitary first, then run this again.");
+}
+
+function asConfig(value) {
+  if (!isObject(value) || !/^[A-Za-z0-9._-]+$/.test(value.user) || !Array.isArray(value.hosts) || !value.hosts.length) return null;
+  if (!value.hosts.every((host) => /^[A-Za-z0-9][A-Za-z0-9.:-]*$/.test(host)) || !Number.isInteger(value.port) || value.port < 1 || value.port > 65_535) return null;
+  if (typeof value.data !== "string" || typeof value.computer !== "string") return null;
+  const { user, hosts, port, data, computer } = value;
+  return { user, hosts, port, data, computer };
+}
+
+const saved = async () => asConfig(await readJson(own.config));
+const HOW = "Copy the whole command from the queue panel on the home computer and run it again.";
+
+async function settings(args) {
+  const { values } = parseArgs({
+    args, options: Object.fromEntries(["to", "port", "host-key", "computer", "data"].map((name) => [name, { type: "string" }])),
+  });
+  const before = await saved();
+  const data = values.data ?? before?.data ?? dataFolder(place);
+  const computer = await ownId(data);
+  if (values.computer && values.computer !== computer) throw new Stop("This command is for another computer. Run it on the one the queue panel names.");
+  if (!values.to && !values.port && !values["host-key"]) {
+    if (!before || !await exists(own.hosts)) throw new Stop(HOW);
+    return { config: { ...before, data, computer } };
+  }
+  const [, user, hosts] = /^([^@]+)@(.+)$/.exec(values.to ?? "") ?? [];
+  const config = asConfig({ user, hosts: hosts?.split(","), port: Number(values.port), data, computer });
+  if (!config || !values["host-key"]) throw new Stop(HOW);
+  return { config, hostKey: publicKey(values["host-key"]) };
+}
+
+/** What the running service last said. Another try from this terminal could fare differently on a Mac. */
+async function outcome(withinMs) {
+  let status = null;
+  for (const until = Date.now() + withinMs; ; await wait(300)) {
+    status = await readJson(own.status);
+    if (status?.state === "connected" || refused(status) || Date.now() > until) return status;
+  }
+}
+const refused = (status) => /Permission denied/.test(status?.said ?? "");
+
+/** macOS can keep a background service off the local network while a program in Terminal gets through. */
+async function onlyServiceBlocked(config) {
+  if (!mac) return false;
+  for (const host of config.hosts) {
+    const connection = openConnection(config, folder, host);
+    const answer = await connection.answer();
+    const words = await connection.close();
+    if (answer || /Permission denied/.test(words ?? "")) return true;
+  }
+  return false;
+}
+
+/** The one next step, or nothing when the queue arrives. */
+async function nextStep(config, status) {
+  if (status?.state === "connected") return "";
+  const said = status?.said ?? "it gave no answer";
+  if (refused(status)) {
+    return `Now run this on the home computer:\n  ${HOME_INSTALLER} add ${config.computer} '${await keyPair(own.key)}'`;
+  }
+  if (/Host key verification failed|IDENTIFICATION HAS CHANGED/.test(said)) return `The home computer's key has changed. ${HOW}`;
+  if (await onlyServiceBlocked(config)) {
+    return "macOS keeps the sender off your local network. Allow node in System Settings, Privacy & Security, Local Network.";
+  }
+  return `Can't reach the home computer: ${said}\nOn the home computer, run:\n  ${HOME_INSTALLER} check ${config.computer}`;
+}
+
+async function install(args) {
+  const { config, hostKey } = await settings(args);
+  for (const path of [folder, config.data]) plainPath(path);
+  await installScripts(own.app, FILES);
+  await keyPair(own.key);
+  if (hostKey) await writeWhole(own.hosts, `${HOST_ALIAS} ${hostKey}\n`);
+  await writeWhole(own.config, JSON.stringify({ v: 1, ...config }, null, 2));
+  await rm(own.status, { force: true });
+  await startService();
+  const status = await outcome(CONNECT_WITHIN_MS);
+  const step = await nextStep(config, status);
+  say(step || "This computer's queue is arriving on the home computer.");
+  return step && !refused(status) ? 1 : 0;
+}
+
+async function check(args) {
+  if (args.length) throw new Stop("Usage: install-sender.mjs check");
+  const config = await saved();
+  if (!config) throw new Stop(`The sender is not installed. ${HOW}`);
+  const queue = await createCollector(config.data)();
+  const id = await ownId(config.data).catch(() => undefined);
+  const runs = await serviceRuns();
+  const step = runs ? await nextStep(config, await outcome(0)) : "";
+  const lines = [
+    [runs, runs ? "The sender is running." : `The sender is not running. Start it again with:\n      ${mac ? `launchctl kickstart -k ${agent}` : `systemctl --user restart ${UNIT}`}`],
+    [queue.state === "ok", queue.state === "ok" ? "This computer's queue can be read." : "This computer's queue can't be read. An Infinitary update may have changed how it saves it."],
+    [id === config.computer, id === config.computer ? "The home computer knows this computer." : `This computer is connected to a home computer under another name now. ${HOW}`],
+    ...(runs ? [[!step, step ? step.replaceAll("\n", "\n    ") : "The queue is arriving on the home computer."]] : []),
+  ];
+  for (const [right, words] of lines) say(`${right ? "OK " : "Fix"} ${words}`);
+  if (!queue.verified) say("    Infinitary is not running here, so the home shows this queue as last saved.");
+  return lines.every(([right]) => right) ? 0 : 1;
+}
+
+async function uninstall(args) {
+  if (args.length) throw new Stop("Usage: install-sender.mjs uninstall");
+  const config = await saved();
+  if (mac) {
+    await stopAgent();
+    await rm(own.agent, { force: true });
+  } else await removeUnit(own.unit, UNIT);
+  await removeFolder(folder);
+  say("The sender is removed.");
+  if (config) say(`To stop allowing it, run this on the home computer:\n  ${HOME_INSTALLER} remove ${config.computer}`);
+}
+
+await start(async (args) => {
+  if (!mac && place.platform !== "linux") throw new Stop("Only a Mac or Linux computer can send its queue for now.");
+  if (place.uid === 0) throw new Stop("Run this as yourself, without sudo.");
+  if (args[0] === "check") return check(args.slice(1));
+  if (args[0] === "uninstall") return uninstall(args.slice(1));
+  return install(args);
+});

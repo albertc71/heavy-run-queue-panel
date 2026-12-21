@@ -3,14 +3,16 @@ import { Empty, useMinute } from "@infinitary/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BlockView } from "./blocks.tsx";
 import { taskRequests } from "./cards/requests.ts";
-import { ComputerPicker, PairedRailView } from "./computer-picker.tsx";
-import { type ComputerSummary, formatKeptComputer } from "./computers.ts";
+import { ComputerPicker } from "./computer-picker.tsx";
+import { formatKeptComputer } from "./computers.ts";
 import { FocusBoxView } from "./focus-box.tsx";
 import { shownFinished } from "./finished-view.tsx";
 import { type Ended } from "./line.ts";
 import { FoldedNews } from "./folded-news.tsx";
 import { useHeaderMenus } from "./menu-popover.tsx";
 import { PaceMenu } from "./pace.tsx";
+import { listsRuns } from "./paired.ts";
+import { PairedQueueView } from "./paired-view.tsx";
 import styles from "./queue.css";
 import { StoppedNotice, StoppedTotals } from "./stopped-view.tsx";
 import {
@@ -29,21 +31,25 @@ import {
   useTasks,
   useViewSetting,
 } from "./use-line.ts";
+import { usePairedLines } from "./use-paired.ts";
 import { ViewMenu } from "./view-menu.tsx";
 import {
   CARD_ID,
   CARD_TITLE,
   PACE_ASK,
+  PAIRED_CARD_TITLE,
   READING,
   UNREADABLE,
   VIEW_ASK,
   activeViewFor,
   layersTotals,
+  queueCountLabel,
+  queueNoteLabel,
   staleLabel,
 } from "./words.ts";
 
 const NO_FINISHED: Ended[] = [];
-const NO_COMPUTERS: ComputerSummary[] = [];
+const NO_ASKS: ReturnType<typeof taskRequests> = new Map();
 const LINGER = 2 * 60_000;
 
 export default function Panel({ store, invoke, reads, asks, rail, cards, point, view }: PanelProps) {
@@ -52,27 +58,16 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
   const stoppedAt = useStopped({ store, invoke }, line, now);
   const stopped = stoppedAt !== undefined;
   // While stopped, the saved runs are old and most have ended, so nothing below may count or draw them.
-  const { runs, live, waiting } = useRunSections(stopped ? null : line);
+  const home = useRunSections(stopped ? null : line);
   const [viewReady, setViewReady] = useState(false);
   const [displayReady, setDisplayReady] = useState(false);
   const viewSetting = useViewSetting(store, setViewReady);
   const displaySettings = useDisplaySettings(store, setDisplayReady);
   const display = displaySettings.rail;
   const finishedList = useFinishedList(store, display.showFinished);
-  const finished = useFinishedView(finishedList, display.finishedWindow, now);
-  // Only the rows the rail draws need their tasks; the rest are in the full list.
-  const finishedShown = useMemo(() => finished ? shownFinished(finished, false) : undefined, [finished]);
-  const tasks = useTasks(reads, runs, finishedShown);
   useReadOnEnable(invoke, display.showFinished ? display.finishedWindow : null);
-  // Only the rail saves the last task shown, for the full list to edge.
-  const { focus, toggleShowAll } = useFocus({ reads, store, view, runs, tasks, finishedRows: finishedShown ?? NO_FINISHED, saveLastViewed: true });
-  const focusBox = focus.box && <FocusBoxView box={focus.box} onToggleShowAll={toggleShowAll} />;
   const mode = activeViewFor(viewSetting, "rail");
   const unreadable = !stopped && !!line && "unreadable" in line;
-
-  // `asks` is already the header buttons' presses.
-  const requests = useMemo(() => taskRequests(tasks.values(), runs), [tasks, runs]);
-  const host = useMemo(() => ({ invoke, reads, point }), [invoke, reads, point]);
 
   const root = useRef<HTMLDivElement>(null);
   const surface = useSurfaceVisible(root);
@@ -80,18 +75,38 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
   const [pickedComputerId, selectComputer] = usePickedRailComputer(rail);
   // Tracks whether the rail has shown and has not yet hidden after its linger period so a hidden empty rail holds no resource subscription.
   const [railState, setRailState] = useState<"initial" | "shown" | "hidden">("initial");
-  const computerActive = !unreadable && (stopped || runs.length > 0 || pickedComputerId !== null || railState === "shown");
+  // A home whose own file cannot be read still shows its paired computers.
+  const computerActive = stopped || unreadable || home.runs.length > 0 || pickedComputerId !== null || railState === "shown";
   // Readings are asked for while the rail can be seen and shows a live run. The server measures every run still
   // holding its place, so ended runs get readings while a live one is shown beside them, and none without one.
   const { paceMs, liveUsage, computer, resourceSync, computers } = useSurfaceReadings({
     reads,
     invoke,
     store,
-    usageActive: !unreadable && live.length > 0 && seen,
+    usageActive: !unreadable && home.live.length > 0 && seen,
     computerActive,
     selectedComputerId: pickedComputerId,
   });
   const supported = useReadingsSupported(invoke, liveUsage);
+  const menus = useHeaderMenus(asks, root);
+  const lines = usePairedLines({
+    invoke, store, selectedId: computers.effectiveId, menuOpen: menus.pickerOpen, hasPaired: computers.hasPaired, native: computers.native,
+  });
+  const paired = computers.isPaired ? computers.paired : null;
+  // From here on, `runs` are those of the computer this window shows.
+  const runs = paired ? lines.runs : home.runs;
+  const finished = useFinishedView(paired ? (display.showFinished ? lines.finished : undefined) : finishedList, display.finishedWindow, now);
+  // Only the rows the rail draws need their tasks; the rest are in the full list.
+  const finishedShown = useMemo(() => finished ? shownFinished(finished, false) : undefined, [finished]);
+  const tasks = useTasks(reads, runs, finishedShown);
+  // Only the rail saves the last task shown, for the full list to edge.
+  const { focus, toggleShowAll } = useFocus({ reads, store, view, runs, tasks, finishedRows: finishedShown ?? NO_FINISHED, saveLastViewed: true });
+  const focusBox = focus.box && <FocusBoxView box={focus.box} onToggleShowAll={toggleShowAll} />;
+  // `asks` is already the header buttons' presses. A run on another computer cannot be asked to start from here.
+  const requests = useMemo(() => paired ? NO_ASKS : taskRequests(tasks.values(), runs), [paired, tasks, runs]);
+  const host = useMemo(() => ({ invoke, reads, point }), [invoke, reads, point]);
+  // The view above a paired computer's runs always draws its totals, so its bars leave the sizes out.
+  const pairedDisplay = useMemo(() => ({ ...display, showTotalBars: true, totalScope: "computer" as const }), [display]);
 
   // Clear a stale paired selection once the host confirms that computer is no longer paired so an empty rail can hide and drop its subscription.
   useEffect(() => {
@@ -101,7 +116,7 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
   }, [computers.hasSnapshot, computers.list, pickedComputerId, selectComputer]);
 
   // Most runs last seconds, so the panel stays up for two minutes after the last one leaves, or while inspecting a paired computer.
-  const visible = stopped || unreadable || runs.length > 0 || computers.isPaired;
+  const visible = stopped || unreadable || home.runs.length > 0 || computers.isPaired;
   const shown = useRef(false);
   const loaded = line !== null;
   const waitingForKeptComputer = pickedComputerId !== null && !computers.hasSnapshot;
@@ -126,26 +141,37 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
   const openLine = () => void cards.emit({
     id: CARD_ID,
     view: "line",
-    title: CARD_TITLE,
+    title: paired ? PAIRED_CARD_TITLE : CARD_TITLE,
     width: "wide",
     data: formatKeptComputer(computers.effectiveId),
   });
-  const layeredTotals = layersTotals(mode, display, waiting.length, surface.pageShown && surface.near && !rail?.collapsed);
+  const layeredTotals = layersTotals(mode, display, home.waiting.length, surface.pageShown && surface.near && !rail?.collapsed);
   const stale = line && !stopped && !unreadable && !computers.isPaired ? staleLabel(line.at, now) : undefined;
-  const menus = useHeaderMenus(asks, root);
+  const queueCounts = lines.configured ? (id: string | null) => id !== null
+    ? queueCountLabel(lines.counts.get(id))
+    : stopped ? "stopped" : unreadable ? "queue unreadable" : !line ? "reading queue" : queueCountLabel({ status: "live", running: home.live.length, waiting: home.waiting.length }) : null;
+  const queue = paired && lines.queue;
+  const blocks = {
+    mode, rail: true, runs, tasks, now, reads, point, computerActive, asks: requests, askHost: host, menuOpen: menus.menuOpen,
+    rootRef: root, finished, onShowAllFinished: openLine, focus, focusBox, paceMs,
+  };
 
   // One tree in every state, so header menus stay open while the first reading arrives.
   return (
     <div className="hrq" ref={root}>
       <style>{styles}</style>
+      {/* A computer's start line is its own news, so another computer starts with none. */}
       <FoldedNews
+        key={paired?.id ?? "home"}
         summarize={rail?.summarize}
         runs={runs}
         tasks={tasks}
         shown={visible}
-        unreadable={unreadable}
-        stoppedAt={stoppedAt}
+        unreadable={!paired && unreadable}
+        stoppedAt={queue && listsRuns(queue.status) ? undefined : stoppedAt}
         collapsed={!!rail?.collapsed}
+        computer={paired?.label}
+        noQueue={paired && !(queue && listsRuns(queue.status)) ? (queue ? queueCountLabel(queue) : "reading queue") : undefined}
       />
       <PaceMenu
         store={store}
@@ -166,60 +192,49 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
       />
       {/* Keep ComputerPicker mounted across unreadable/empty states so its close effect clears menus.pickerOpen. */}
       <ComputerPicker
-        computers={!line || unreadable ? NO_COMPUTERS : computers.list}
+        computers={computers.list}
         selectedId={computers.effectiveId}
         onSelect={selectComputer}
         open={menus.pickerOpen}
         onOpenChange={menus.setPickerOpen}
         onOpen={computers.flushFleet}
         registerOverlay={menus.register.picker}
+        queueCounts={queueCounts}
+        queueNote={paired && lines.configured ? queueNoteLabel(lines.counts.get(paired.id)) : undefined}
       />
-      {!line || unreadable ? <Empty>{line ? UNREADABLE : READING}</Empty> : (
-        <>
-          {computers.isPaired && computers.paired ? (
-            <PairedRailView
-              paired={computers.paired}
-              homeLabel={computers.homeLabel}
-              runningCount={live.length}
-              waitingCount={waiting.length}
-              stoppedAt={stoppedAt}
-              now={now}
-              onShowHome={() => selectComputer(null)}
-            />
-          ) : stopped ? (
-            <>
-              {display.showTotalBars && <StoppedTotals computer={computer} computerLabel={computers.hasPaired ? computers.homeLabel : undefined} />}
-              <StoppedNotice at={stoppedAt} now={now} />
-            </>
-          ) : (
+      {paired ? (
+        <PairedQueueView paired={paired} homeLabel={computers.homeLabel} lines={lines} stoppedAt={stoppedAt} now={now} onShowHome={() => selectComputer(null)} totals>
+          {(runs.length > 0 || finished) && (
             <BlockView
-              mode={mode}
-              rail
-              runs={runs}
-              tasks={tasks}
-              now={now}
-              readAt={line.at ?? now}
-              reads={reads}
-              point={point}
-              display={display}
-              liveUsage={liveUsage}
-              supported={supported}
-              computer={computer}
-              computerActive={computerActive}
-              computerLabel={computers.hasPaired ? computers.homeLabel : undefined}
-              resourceSync={resourceSync}
-              asks={requests}
-              askHost={host}
-              menuOpen={menus.menuOpen}
-              rootRef={root}
-              layeredTotals={layeredTotals}
-              finished={finished}
-              onShowAllFinished={openLine}
-              focus={focus}
-              focusBox={focusBox}
-              paceMs={paceMs}
+              key={paired.id}
+              {...blocks}
+              readAt={queue?.receivedAt ?? now}
+              display={pairedDisplay}
+              liveUsage={null}
+              supported={false}
+              computer={paired.resources}
+              totals={false}
             />
           )}
+        </PairedQueueView>
+      ) : !line || unreadable ? <Empty>{line ? UNREADABLE : READING}</Empty> : stopped ? (
+        <>
+          {display.showTotalBars && <StoppedTotals computer={computer} computerLabel={computers.hasPaired ? computers.homeLabel : undefined} />}
+          <StoppedNotice at={stoppedAt} now={now} />
+        </>
+      ) : (
+        <>
+          <BlockView
+            {...blocks}
+            readAt={line.at ?? now}
+            display={display}
+            liveUsage={liveUsage}
+            supported={supported}
+            computer={computer}
+            computerLabel={computers.hasPaired ? computers.homeLabel : undefined}
+            resourceSync={resourceSync}
+            layeredTotals={layeredTotals}
+          />
           {stale && <div className="hrq-note">{stale}</div>}
         </>
       )}

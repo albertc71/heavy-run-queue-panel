@@ -158,11 +158,17 @@ interval chosen in the clock dropdown (default 5 s, custom intervals and reset t
 1–2 seconds.
 
 Run `node computers.mjs` from this directory to check the per-window popover computer picker when paired work computers are
-present: single-computer setups hide the picker, multi-computer setups (2, 4, and 10 computers at 300/320 px rail and
-500/800 px full list) render a single compact selector bar with status dot, active name, Home tag, alert pill for other
-offline or pressure-warning machines, total count, and chevron; opening the anchored dropdown shows paced CPU and RAM
-percentages with micro-bars (unclipped via `minHeight`), filters at 6+ computers with two-step Escape and ArrowUp/ArrowDown
-keyboard selection, coordinates mutual exclusion with header menus and `menuOpen` popup suppression, isolates home's queue
-per window with zero shared-store writes, handles unknown readings, macOS memory pressure, and removal fallback, and paces
-routine fleet percentages to the check interval while flushing status changes and dropdown opens immediately. Pass a new
+present: single-computer setups hide the picker, multi-computer setups (2, 4, and 10 computers at 300/320 px rail and 500/800
+px full list) render a single compact selector bar with status dot, active name, Home tag, alert pill for other offline or
+pressure-warning machines, total count, and chevron; opening the anchored dropdown shows paced CPU and RAM percentages with
+micro-bars (unclipped via `minHeight`), filters at 6+ computers with two-step Escape and ArrowUp/ArrowDown keyboard
+selection, coordinates mutual exclusion with header menus and `menuOpen` popup suppression, shows the next setup step in
+place of a queue that is not arriving, per window and with zero shared-store writes, handles unknown readings, macOS memory
+pressure, and removal fallback, and paces routine fleet percentages to the check interval while flushing status changes and
+dropdown opens immediately. Pass a new directory name to keep pictures.
+
+Run `node paired.mjs` from this directory to check another computer's queue in place of the home's, on ten fictional Mac,
+Linux and Windows computers: its own runs and names in every view, counts in the menu and on the closed bar at 300 px without
+overflow, queues that are last saved, incomplete, unreadable or turned off, a queue that stops arriving and comes back, each
+setup line with its command and **Copy**, two windows on two computers, and a home whose own queue cannot be read. Pass a new
 directory name to keep pictures.

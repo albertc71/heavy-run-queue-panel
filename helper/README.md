@@ -1,0 +1,69 @@
+# Queue helper
+
+Shows another computer's heavy-run queue in the panel. The other computer sends its queue to the home computer over SSH, on every change and every 5 seconds. The panel reads what arrived.
+
+| | Home computer | Other computer |
+| --- | --- | --- |
+| Runs on | Linux with systemd | macOS, or Linux with systemd |
+| Needs | OpenSSH's server, Git, Node 24 or later | OpenSSH's client, Git, Node 24 or later |
+| Installs | A receiver on port 28722 | A sender that starts by itself |
+
+Run everything as yourself. Only opening the firewall, or installing OpenSSH where it is missing, needs an administrator.
+
+## Set up
+
+Choose the other computer in the panel's picker. It shows each command in turn, ready to copy.
+
+1. On the home computer, install the receiver:
+
+   ```sh
+   d=$(mktemp -d) && git clone -q --depth 1 https://github.com/albertc71/heavy-run-queue-panel "$d" && "$d/helper/install-receiver.sh"
+   ```
+
+   It prints the firewall command when one is needed, then the exact command for step 2.
+
+2. On the other computer, run that command. It ends with one line for the home computer.
+3. On the home computer, run that line. The queue arrives within seconds.
+
+On a Mac, macOS may ask whether node may find devices on your local network. Choose **Allow**.
+
+Run step 1 again to update the receiver. To update the sender, run step 2 again.
+
+## Check
+
+On the home computer:
+
+```sh
+~/.local/libexec/herq-queue-helper/helper/install-receiver.sh check
+```
+
+On a Mac that sends:
+
+```sh
+~/Library/Application\ Support/herq-queue-helper/app/helper/install-sender.mjs check
+```
+
+On a Linux computer that sends:
+
+```sh
+~/.local/share/herq-queue-helper/app/helper/install-sender.mjs check
+```
+
+Each line starts with `OK`, or with `Fix` and the command to run.
+
+## Remove
+
+Run the same script with `uninstall` in place of `check`, on each computer. To stop one computer and keep the others, run this on the home computer:
+
+```sh
+~/.local/libexec/herq-queue-helper/helper/install-receiver.sh remove <computer>
+```
+
+## What it opens
+
+- The receiver is an SSH service of its own, run by your account. The computer's own SSH service is not used or changed.
+- It accepts only the keys you add. Each key can only send its own computer's queue: no commands, terminal, files or forwarding, and no password.
+- A wrong or missing key is refused and never locks a computer out.
+- The sender trusts only the home computer's own host key, and its private key never leaves it.
+- A message holds task keys, times, wait reasons, and the CPU and memory runs asked for or reached. Received queues stay in memory-backed storage until you sign out.
+- Another port: run `install-receiver.sh --port <number>`, then step 2 again.

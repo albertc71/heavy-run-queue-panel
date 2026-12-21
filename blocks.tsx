@@ -1,6 +1,6 @@
 import type { PanelProps } from "@infinitary/contracts";
 import { Button, Empty, MicroLabel, StatusDot } from "@infinitary/ui";
-import { Fragment, type CSSProperties, type FocusEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type CSSProperties, type FocusEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type SharedComputer, useAsk } from "./cards/ask.tsx";
 import type { Target } from "./cards/requests.ts";
 import { type FinishedView, peakShare, ranLabel } from "./finished.ts";
@@ -52,6 +52,7 @@ import {
   size,
   skipNoteParts,
   SKIPPED_WAIT_TITLE,
+  THIS_COMPUTER,
   trimProcessorBlocks,
   waitReason,
   wholePercent,
@@ -217,6 +218,9 @@ function MemoryNow({ room, run, name }: { room: MemoryRoom; run: Run; name: stri
   );
 }
 
+/** The computer whose queue a view draws, as its details name it in a sentence. */
+export const Place = createContext(THIS_COMPUTER);
+
 export function RunDetails({ run, task, now, computer, computerActive = false, resourceSync, room, processors = null, roomMode = false, usage, supported, pinned, point, target, askHost, paceMs = DEFAULT_PACE_MS }: {
   run: Run;
   task?: TaskInfo;
@@ -238,6 +242,7 @@ export function RunDetails({ run, task, now, computer, computerActive = false, r
   askHost: Host;
   paceMs?: number;
 }) {
+  const place = useContext(Place);
   const key = task?.key || CLOSED_TASK;
   const closed = task?.status === "done" || task?.status === "dropped";
   // tasks.detail can supply a closed record even after it leaves the active host board required by point.openTask.
@@ -335,7 +340,11 @@ export function RunDetails({ run, task, now, computer, computerActive = false, r
           <span>{cpuMeasured}</span>
           <span>{ramMeasured}</span>
         </p>
-      ) : <p className="hrq-tip-nt">Per-run CPU and memory readings require Linux.</p>)}
+      ) : (
+        <p className="hrq-tip-nt">
+          {place === THIS_COMPUTER ? "Per-run CPU and memory readings require Linux." : `${place} sends its queue without each run’s CPU and memory use.`}
+        </p>
+      ))}
       {roomMode && running && supported && run.exitedAt === undefined && (
         // The place is held whatever the readings are, even while one is missing: both sentences sit in one cell and at
         // most one is seen, so a reading that crosses the ask, changes how much of the hollow is free or drops out never
@@ -476,6 +485,7 @@ function RestDetails({ kind, layout, computer, supported, pinned }: {
   supported: boolean;
   pinned: boolean;
 }) {
+  const place = useContext(Place);
   const left = Math.max(0, layout.scale - layout.totalAsked);
   const remaining = kind === "cpu" ? processorsLabel(left) : memoryLabel(left);
   const total = kind === "cpu" ? processorsLabel(computer.cpu) : memoryLabel(computer.memoryBytes);
@@ -484,7 +494,7 @@ function RestDetails({ kind, layout, computer, supported, pinned }: {
       <div className="hrq-tip-h">
         <span className="hrq-key">{supported ? "No reading" : "Not asked for"}</span>
       </div>
-      <p className="hrq-tip-tt">{remaining} of this computer’s {total}{supported && " not asked for"}</p>
+      <p className="hrq-tip-tt">{remaining} of {place}’s {total}{supported && " not asked for"}</p>
       <p className="hrq-tip-nt">
         {supported
           ? "Other apps and free room show here once every reading is in."
@@ -525,10 +535,10 @@ const COVERED_REST_LABELS: Record<string, string> = {
   "rest:memoryReserved": "Reserved",
 };
 
-const overAria = (what: "processors" | "memory", scale: number, capacity: number) =>
+const overAria = (what: "processors" | "memory", scale: number, capacity: number, place: string) =>
   what === "memory"
-    ? `Memory past this computer: ${memoryOverBy(scale, capacity)} more than its ${memoryLabel(capacity)}`
-    : `Processors past this computer: ${processorsLabel(processorOverBy(scale, capacity))} more than its ${processorsLabel(capacity)}`;
+    ? `Memory past ${place}: ${memoryOverBy(scale, capacity)} more than its ${memoryLabel(capacity)}`
+    : `Processors past ${place}: ${processorsLabel(processorOverBy(scale, capacity))} more than its ${processorsLabel(capacity)}`;
 
 /** What the orange end past a bar's outline stands for: how far past this computer the bar is, and what it counts. */
 function OverDetails({ kind, scale, memory, processors, computer, held, covered, onOpen, pinned }: {
@@ -542,6 +552,7 @@ function OverDetails({ kind, scale, memory, processors, computer, held, covered,
   onOpen: (key: string) => void;
   pinned: boolean;
 }) {
+  const place = useContext(Place);
   const cpu = kind === "cpu";
   const capacity = cpu ? processors?.total ?? computer.cpu : memory?.totalBytes ?? computer.memoryBytes;
   const label = cpu ? processorsLabel : memoryLabel;
@@ -565,11 +576,11 @@ function OverDetails({ kind, scale, memory, processors, computer, held, covered,
   return (
     <>
       <div className="hrq-tip-h" ref={head}>
-        <span className="hrq-key">Past this computer</span>
+        <span className="hrq-key">Past {place}</span>
       </div>
       <p className="hrq-tip-tt">{by} more than its {label(capacity)}</p>
       <p className="hrq-tip-nt">
-        {counts} {verb} {label(scale)}.{!cpu && memory ? ` Physical memory in use is lower: ${memoryLabel(memory.totalBytes - memory.ramUnusedBytes)} of ${memoryLabel(capacity)}.` : ""} The outline ends at this computer’s {label(capacity)}, and what is past it hangs outside, drawn to the same scale.
+        {counts} {verb} {label(scale)}.{!cpu && memory ? ` Physical memory in use is lower: ${memoryLabel(memory.totalBytes - memory.ramUnusedBytes)} of ${memoryLabel(capacity)}.` : ""} The outline ends at {place}’s {label(capacity)}, and what is past it hangs outside, drawn to the same scale.
       </p>
       {covered.length > 0 && (pinned ? (
         <div
@@ -611,12 +622,13 @@ function RoomDetails({ kind, memory, processors, pinned }: {
   processors: ProcessorRoom | null;
   pinned: boolean;
 }) {
+  const place = useContext(Place);
   const other = kind === "memoryOther" || kind === "cpuOther";
   const reserved = kind === "memoryReserved" || kind === "cpuReserved";
   const cpu = kind === "cpuOther" || kind === "cpuFree" || kind === "cpuReserved";
   const amount = cpu
-    ? processors && `${round2(other ? processors.other : reserved ? processors.reserve : processors.free)} of this computer’s ${processorsLabel(processors.total)}`
-    : memory && `${memoryLabel(other ? memory.otherBytes : reserved ? memory.reserveBytes : memory.freeBytes)} of this computer’s ${memoryLabel(memory.totalBytes)}`;
+    ? processors && `${round2(other ? processors.other : reserved ? processors.reserve : processors.free)} of ${place}’s ${processorsLabel(processors.total)}`
+    : memory && `${memoryLabel(other ? memory.otherBytes : reserved ? memory.reserveBytes : memory.freeBytes)} of ${place}’s ${memoryLabel(memory.totalBytes)}`;
   // A reading may go missing while its box is open, and then the bar has drawn the fallback.
   if (!amount) return null;
   return (
@@ -631,10 +643,10 @@ function RoomDetails({ kind, memory, processors, pinned }: {
             ? "What Infinitary keeps back from heavy runs: a fifth of the idle processors, since it gives runs four fifths. It is counted from this panel’s copy of that share, drawn at most as wide as the gap after the blocks, and taken out of free."
             : "What Infinitary keeps back from heavy runs: the greater of 512 MB or a tenth of memory. It is counted from this panel’s copy of that share and taken out of free."
           : other
-            ? `${cpu ? "Processors" : "Memory"} in use on this computer beyond what the running heavy runs use.`
+            ? `${cpu ? "Processors" : "Memory"} in use on ${place} beyond what the running heavy runs use.`
             : cpu
               ? `Idle processors: the gap after the blocks${hollowInFree(processors)}. Infinitary counts processors from use, so it counts ${processors && processors.hollow > processors.hollowFree ? "the idle ones" : "these"} as free.${processors && processors.reserve > 0 ? " The reserve is already taken out." : ""} It starts runs from these, keeping a share back, and also checks memory and the line’s order, so a waiting run may still wait.`
-              : `What is left after what the running runs hold and other apps${memory && gbValue(memory.reserveBytes) > 0 ? " and the reserved block" : ""}. A run holds its request, or its use when larger, or only its use once its program ended.${memory && gbValue(memory.heldUnusedBytes) > 0 ? ` Running runs hold ${memoryLabel(memory.heldUnusedBytes)} more than they use right now, so ${memoryLabel(memory.ramUnusedBytes)} is unused on this computer even when less is free for new runs.` : ""} Infinitary also ${memory && gbValue(memory.reserveBytes) > 0 ? "" : "keeps a safety margin, "}checks processors and starts runs in line order, so a waiting run may still wait.`}
+              : `What is left after what the running runs hold and other apps${memory && gbValue(memory.reserveBytes) > 0 ? " and the reserved block" : ""}. A run holds its request, or its use when larger, or only its use once its program ended.${memory && gbValue(memory.heldUnusedBytes) > 0 ? ` Running runs hold ${memoryLabel(memory.heldUnusedBytes)} more than they use right now, so ${memoryLabel(memory.ramUnusedBytes)} is unused on ${place} even when less is free for new runs.` : ""} Infinitary also ${memory && gbValue(memory.reserveBytes) > 0 ? "" : "keeps a safety margin, "}checks processors and starts runs in line order, so a waiting run may still wait.`}
       </p>
       {!pinned && <p className="hrq-tip-nt">Click to keep this open.</p>}
     </>
@@ -925,7 +937,7 @@ export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validK
   return { activeKey, pinned, tipRef, blockHandlers, dismiss, openKey };
 }
 
-export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, display, liveUsage, supported, computer: parentComputer, computerActive, computerLabel, resourceSync, asks, askHost, menuOpen = false, rootRef, layeredTotals, finished = null, onShowAllFinished, focus = NO_FOCUS, focusBox = null, paceMs = DEFAULT_PACE_MS }: {
+export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, display, liveUsage, supported, computer: parentComputer, computerActive, computerLabel, resourceSync, asks, askHost, menuOpen = false, rootRef, layeredTotals, finished = null, onShowAllFinished, focus = NO_FOCUS, focusBox = null, paceMs = DEFAULT_PACE_MS, totals = true }: {
   mode: BlockMode;
   rail: boolean;
   runs: Run[];
@@ -954,7 +966,10 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   /** The box above Running, drawn by the surface because it owns Show all. */
   focusBox?: ReactNode;
   paceMs?: number;
+  /** False where the surface draws the rail's total bars itself. */
+  totals?: boolean;
 }) {
+  const place = useContext(Place);
   const { live, ended, waiting } = useMemo(() => sections(runs), [runs]);
   const finishedByKey = useMemo(
     () => new Map(shownFinished(finished, !rail).map((run) => [finishedKey(run), run])),
@@ -1417,7 +1432,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
               <button
                 type="button"
                 className={`hrq-over${activeKey === overKey ? " lit" : ""}`}
-                aria-label={overAria(field === "cpu" ? "processors" : "memory", layout.scale, field === "cpu" ? cpu ?? layout.scale : memory ?? layout.scale)}
+                aria-label={overAria(field === "cpu" ? "processors" : "memory", layout.scale, field === "cpu" ? cpu ?? layout.scale : memory ?? layout.scale, place)}
                 {...blockHandlers(overKey)}
               >
                 <span className="hrq-over-fill" aria-hidden="true" />
@@ -1464,7 +1479,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       {lane("memory", memRunning, "memoryBytes", hasMemRest, memoryDrawn)}
     </>;
   }, [mode, running, cpu, memory, cpuRunning, memRunning, cpuRoom, cpuTrim, room, coveredBy, layeredTotals, hasCpuRest, hasMemRest, keysByRun, tasks, now, liveUsage,
-    supported, activeKey, display.showGuide, display.showTotalBars, display.totalScope, blockHandlers, focus]);
+    supported, activeKey, display.showGuide, display.showTotalBars, display.totalScope, blockHandlers, focus, place]);
 
   // Says on the panel why free counts part of the asks, why held memory is not free for new runs, what is reserved,
   // and how far a bar passes this computer when it scales past capacity. Drawn after the lanes, so a new reading changes
@@ -1492,10 +1507,10 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     ].filter(Boolean).join(", ")
     : "";
   const cpuCapNote = cpuRunning.capFraction !== null
-    ? processorOverflowKey({ rail, scale: cpuRunning.scale, capacity: cpu, room: cpuRoom })
+    ? processorOverflowKey({ rail, scale: cpuRunning.scale, capacity: cpu, room: cpuRoom, place })
     : "";
   const memCapNote = memRunning.capFraction !== null && memory
-    ? memoryOverflowKey({ rail, scale: memRunning.scale, capacity: room ? room.totalBytes : memory, room, held: memHeld })
+    ? memoryOverflowKey({ rail, scale: memRunning.scale, capacity: room ? room.totalBytes : memory, room, held: memHeld, place })
     : "";
   const roomKeys = mode === "room" && display.showGuide && (hollowNow > 0 || heldUnusedNow > 0 || reservedKey || cpuCapNote || memCapNote) ? (
     <div className="hrq-note hrq-room-keys">
@@ -1516,7 +1531,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
           <i />
           {rail
             ? `Held unused: ${memoryLabel(heldUnusedNow)} · ${memoryLabel(room.ramUnusedBytes)} RAM unused`
-            : `Held memory: ${memoryLabel(heldUnusedNow)} asked but unused (${memoryLabel(room.ramUnusedBytes)} unused on this computer). Runs hold their whole ask, so it is not free.`}
+            : `Held memory: ${memoryLabel(heldUnusedNow)} asked but unused (${memoryLabel(room.ramUnusedBytes)} unused on ${place}). Runs hold their whole ask, so it is not free.`}
         </span>
       )}
       {reservedKey && (
@@ -1548,7 +1563,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       <>
         {!rail && display.showGuide && running.length > 0 && computer && (
           <p>
-            Each bar is this computer: {processorsLabel(computer.cpu)} and {memoryLabel(computer.memoryBytes)}.
+            Each bar is {place}: {processorsLabel(computer.cpu)} and {memoryLabel(computer.memoryBytes)}.
             {cpuRoom || room ? (
               <>
                 {cpuRoom && room
@@ -1579,7 +1594,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
           <p className="hrq-note">
             {rail
               ? "Computer size can’t be read; bars scale to asks."
-              : "This computer’s size can’t be read right now, so bars scale to what the runs asked for."}
+              : `${place[0].toUpperCase()}${place.slice(1)}’s size can’t be read right now, so bars scale to what the runs asked for.`}
           </p>
         )}
         {focusBox}
@@ -1590,7 +1605,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
             {roomKeys}
             {skipNote && (
               <p className="hrq-note hrq-skip-note">
-                Asks pass this computer’s {skipNote.sizes} because{" "}
+                Asks pass {place}’s {skipNote.sizes} because{" "}
                 {skipNote.named.map(({ before, key }) => (
                   <Fragment key={key}>
                     {before}
@@ -1964,7 +1979,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
 
   return (
     <div ref={areaRef} className={`hrq-blocks${rail ? " is-rail" : ""}`} style={mode === "zen" ? { ...numberColumns(running, usageByRun), "--hrq-zen-age-chars": zenAgeChars } as CSSProperties : undefined}>
-      {rail && (
+      {rail && totals && (
         <TotalBars
           scope={display.totalScope}
           visible={display.showTotalBars}

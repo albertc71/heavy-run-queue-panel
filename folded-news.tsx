@@ -11,7 +11,7 @@ import { stoppedSummary } from "./words.ts";
  * draw the summary. A start is kept here, not read from the line each time, because its run usually ends and leaves
  * the line within seconds, and the line still has two minutes to say.
  */
-export function FoldedNews({ summarize, runs, tasks, shown, unreadable, stoppedAt, collapsed }: {
+export function FoldedNews({ summarize, runs, tasks, shown, unreadable, stoppedAt, collapsed, computer, noQueue }: {
   summarize: NonNullable<PanelProps["rail"]>["summarize"] | undefined;
   runs: Run[];
   tasks: Map<string, TaskInfo>;
@@ -21,6 +21,10 @@ export function FoldedNews({ summarize, runs, tasks, shown, unreadable, stoppedA
   /** When the queue was last read, while the background process is stopped. */
   stoppedAt: number | undefined;
   collapsed: boolean;
+  /** The paired computer these runs are on; left out for the home's own. */
+  computer?: string;
+  /** Said in place of counts while a paired computer has no queue to count. */
+  noQueue?: string;
 }) {
   const [tick, setTick] = useState(0);
   const kept = useRef<Start>();
@@ -33,7 +37,8 @@ export function FoldedNews({ summarize, runs, tasks, shown, unreadable, stoppedA
   const key = start && tasks.get(start.taskId)?.key;
   if (start && key) keyed.current = { taskId: start.taskId, key };
   const keyOf = (id: string) => tasks.get(id)?.key ?? (keyed.current?.taskId === id ? keyed.current.key : undefined);
-  const parts = stoppedAt !== undefined ? stoppedSummary(stoppedAt, now) : shown || start ? foldedSummary(unreadable ? null : runs, now, start, keyOf) : null;
+  const parts = stoppedAt !== undefined ? stoppedSummary(stoppedAt, now)
+    : shown || start ? foldedSummary(unreadable ? null : runs, now, start, keyOf, computer, noQueue) : null;
   const said = parts && JSON.stringify(parts);
   useEffect(() => {
     summarize?.(said ? JSON.parse(said) : null);

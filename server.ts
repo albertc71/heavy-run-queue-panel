@@ -3,22 +3,15 @@ import { type BigIntStats, type FSWatcher, constants, watch } from "node:fs";
 import { hash } from "node:crypto";
 import { isUtf8 } from "node:buffer";
 import { open, readFile, stat } from "node:fs/promises";
-import { homedir, platform } from "node:os";
 import { join } from "node:path";
 import { withJournal, withinWindow } from "./journal.ts";
 import { DEFAULT_PACE_MS, FINISHED_KEY, type Finished, LINE_KEY, MAX_TIMEOUT_MS, type Reading, type Run, asRuns, finishedWindowMs, keptReading, paceToMs, packFinished } from "./line.ts";
+import { createPairedServer } from "./paired.server.ts";
+import { dataFolder, thisPlace } from "./place.server.ts";
 import { type HeldIdentity, asHeldIdentities, createUsageSampler, readingsSupported } from "./proc-usage.ts";
 import { DEFAULT_SECONDS, DISPLAY_KEYS, PACE_KEY, paceSeconds, parseSurfaceDisplay } from "./words.ts";
 
-/** Infinitary's data folder: INFINITARY_DATA when set, else this system's own place for it. */
-function dataFolder(): string {
-  if (process.env.INFINITARY_DATA) return process.env.INFINITARY_DATA;
-  if (platform() === "win32") return join(process.env.APPDATA || join(homedir(), "AppData", "Roaming"), "infinitary");
-  if (platform() === "darwin") return join(homedir(), "Library", "Application Support", "infinitary");
-  return join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "infinitary");
-}
-
-const FOLDER = join(dataFolder(), "load");
+const FOLDER = join(dataFolder(thisPlace()), "load");
 const HOLDS = join(FOLDER, "holds.json");
 const JOURNAL = join(FOLDER, "journal.jsonl");
 const JOURNAL_LIMIT = 1024 * 1024;
@@ -399,6 +392,7 @@ async function readRunningIdentities(): Promise<HeldIdentity[]> {
   }
 }
 
+const paired = createPairedServer();
 const usageSampler = createUsageSampler({ readHolds: readRunningIdentities });
 let currentPaceMs: number | undefined;
 
@@ -422,6 +416,7 @@ export const actions = {
   read: (_input: unknown, context: ServerContext) => readExplicit(context),
   usage: async (_input?: unknown, context?: ServerContext) => usageSampler.sample(await resolvePaceMs(context)),
   supported: () => readingsSupported(),
+  readPaired: (input: unknown, context: ServerContext) => paired.read(input, context),
   pace: async (input: unknown, context: ServerContext) => {
     const seconds = paceSeconds(input);
     if (seconds === undefined) throw new Error("Enter a number of seconds above 0.");
@@ -439,6 +434,8 @@ export const background: Record<string, BackgroundTask> = {
     everyMs: 60_000,
     run: async (context) => {
       follow(context);
+      // The queues other computers send have a watcher and a clock of their own; this only finds a receiver set up since.
+      void paired.follow(context);
       if (paceTimer) return;
       const saved = await context.db.get(PACE_KEY);
       if (paceTimer) return;
