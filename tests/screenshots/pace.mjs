@@ -305,8 +305,8 @@ try {
   const base = await snapshot();
   assert.deepEqual(base.rail.totals, ["6.0", "10.0"]);
   assert.deepEqual(base.list.totals, ["6.0", "10.0"]);
-  assert.equal(base.rail.lanes[0].heading, "4.8 free of 12");
-  assert.equal(base.rail.lanes[1].heading, "1.4 GB free of 16 GB");
+  assert.equal(base.rail.lanes[0].heading, "4.8 free for runs");
+  assert.equal(base.rail.lanes[1].heading, "1.4 GB free for runs");
 
   // Push changing host resources every 1.5 s and change run usage profile — NOTHING may move before 5 s!
   profile = { rateA: 3.5, gbA: 5.0, rateB: 2.5, gbB: 2.8 };
@@ -328,10 +328,10 @@ try {
   assert.equal(at5.scans, base.scans + 1, "two surfaces share one /proc scan at 5 s");
   assert.deepEqual(at5.rail.totals, ["9.6", "13.5"], "rail header totals updated at 5 s");
   assert.deepEqual(at5.list.totals, ["9.6", "13.5"], "list header totals updated at 5 s");
-  assert.equal(at5.rail.lanes[0].heading, "1.92 free of 12", "rail processors bar updated at 5 s");
-  assert.equal(at5.list.lanes[0].heading, "1.92 free of 12", "list processors bar updated at 5 s");
-  assert.equal(at5.rail.lanes[1].heading, "0 GB free of 16 GB", "rail memory bar updated at 5 s");
-  assert.equal(at5.list.lanes[1].heading, "0 GB free of 16 GB", "list memory bar updated at 5 s");
+  assert.equal(at5.rail.lanes[0].heading, "1.92 free for runs", "rail processors bar updated at 5 s");
+  assert.equal(at5.list.lanes[0].heading, "1.92 free for runs", "list processors bar updated at 5 s");
+  assert.equal(at5.rail.lanes[1].heading, "0 GB free for runs", "rail memory bar updated at 5 s");
+  assert.equal(at5.list.lanes[1].heading, "0 GB free for runs", "list memory bar updated at 5 s");
   assert.deepEqual(at5.rail.rows, [["3.5", "5.0"], ["2.5", "2.8"]], "rail run rows updated at 5 s");
   assert.deepEqual(at5.list.rows, [["3.5", "5.0"], ["2.5", "2.8"]], "list run rows updated at 5 s");
 
