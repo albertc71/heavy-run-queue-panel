@@ -163,6 +163,10 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
             computers={computers.list}
             selectedId={computers.effectiveId}
             onSelect={selectComputer}
+            open={menus.pickerOpen}
+            onOpenChange={menus.setPickerOpen}
+            onOpen={computers.flushFleet}
+            registerOverlay={menus.register.picker}
           />
           {computers.isPaired && computers.paired ? (
             <PairedRailView

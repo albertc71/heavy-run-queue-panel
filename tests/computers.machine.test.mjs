@@ -1,33 +1,46 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  computerDotTone,
   createComputerPacer,
+  filterComputers,
+  fleetAlertCounts,
   formatKeptComputer,
   hasPairedComputers,
   homeComputerResources,
+  meterTone,
   parseComputers,
   parseKeptComputer,
   resolveSelectedComputer,
   sameComputerResources,
+  sameComputerSummaryList,
+  sameFleetStructure,
   samePairedReading,
+  smoothMeter,
+  summarizeComputer,
 } from "../computers.ts";
 
-// Formal verification rules (per-window computer picker with home-only heavy-run queue):
-//   1. Bounded check on parseComputers and resolveSelectedComputer: all 0-, 1-, and 2-slot payloads over 25 candidate
-//      slot shapes (malformed null slot plus 4 ID shapes including home and blank ID across 6 reading shapes: fresh,
-//      partial memoryUsedBytes, invalid bounds, and unknown reasons) and 8 3-slot ID orderings (home first/middle/last,
-//      duplicate home, duplicate paired, paired-only without home, and blank ID without home) across all 216
-//      reading-state triples, each checked across all 4 window selections. Verifies home always binds strictly to the
-//      first valid computerId === null entry's fresh reading (or null when missing/invalid/unknown), never emits a
-//      deictic "this computer" home label, selecting a paired computer returns only that paired computer's fresh reading
-//      (or null when unknown/invalid, never home's numbers and never zero for a missing reading), and selecting an
-//      absent paired computer falls back cleanly to home.
+// Formal verification rules (per-window computer picker with home-only heavy-run queue, extended for fleet dropdown):
+//   1. Bounded check on parseComputers, resolveSelectedComputer, summarizeComputer, fleetAlertCounts, and
+//      filterComputers: all 0-, 1-, and 2-slot payloads over 25 candidate slot shapes, 8 3-slot ID orderings across
+//      all 216 reading-state triples, plus 10-computer fleets across all 10 home positions, duplicate/malformed
+//      entries, every selection exclusion, and filter queries. Verifies home always binds strictly to the first valid
+//      computerId === null entry's fresh reading (or null when missing/invalid/unknown), never emits a deictic
+//      "this computer" home label, selecting a paired computer returns only that paired computer's fresh reading
+//      (or null when unknown/invalid, never home's numbers and never zero for a missing reading), selecting an absent
+//      paired computer falls back cleanly to home, alert counts include only other machines with offline or pressure
+//      alerts (danger iff another machine is critical), and filtering preserves order.
 //   2. Bounded check on formatKeptComputer and parseKeptComputer: all 25 valid (id, dataRevision) combinations across
 //      5 ID shapes and 5 revision values round-trip cleanly, while all 24 corrupt inputs return null without throwing.
 //   3. Bounded check on createComputerPacer: all 1,331 length-3 action sequences across all 11 actions and all 6,561
 //      length-4 action sequences across the 9 core actions (7,892 sequences total). Verifies fresh updates never redraw
 //      a shown computer before the check interval elapses, switching immediately displays the target computer's latest
 //      reading without leaking the previous computer's numbers, and unknown readings or removal clear immediately.
+//   4. Bounded check on meterTone/smoothMeter and createComputerPacer's fleet pace gate: checks every integer reading
+//      on denominators 1..20 plus missing values against the 75%/90% bands, and explores all length-4 action sequences
+//      over the 7 core fleet actions (2,401 sequences) plus length-3 sequences over all 10 fleet actions (1,000
+//      sequences). Verifies routine CPU/RAM percentage updates wait for intervalMs, while structural/status transitions
+//      (add, remove, relabel, fresh/unknown, unknownReason, memoryPressure) and opening the dropdown flush immediately.
 
 const GB = 2 ** 30;
 
@@ -200,6 +213,63 @@ test("bounded check (Rule 1): strict computer isolation, ordering, deduplication
 
   const expectedCases = (1 + items.length + items.length ** 2 + idPermutations.length * READING_SHAPES.length ** 3) * SELECTIONS.length;
   assert.equal(checked, expectedCases);
+
+  // 10-computer fleet payloads across all 10 home insertion positions, with duplicates, malformed entries,
+  // missing memory readings, warning/critical memory pressure, and unknown reasons.
+  const basePaired = [
+    { computerId: "mac-air", label: "mac-air", reading: makeFresh({ cpu: 8, memoryBytes: 16 * GB, cpuUsed: 2.4, memoryUsedBytes: 9.2 * GB }, "normal") },
+    { computerId: "mac-studio", label: "mac-studio", reading: makeFresh({ cpu: 24, memoryBytes: 64 * GB, cpuUsed: 14.2, memoryUsedBytes: 54.8 * GB }, "warning") },
+    { computerId: "linux-build-01", label: "linux-build-01", reading: makeFresh({ cpu: 16, memoryBytes: 32 * GB, cpuUsed: 15.4, memoryUsedBytes: 24.6 * GB }) },
+    { computerId: "win-gpu-rig", label: "win-gpu-rig", reading: { status: "unknown", reason: "out-of-reach" } },
+    { computerId: "mac-mini-ci", label: "mac-mini-ci", reading: makeFresh({ cpu: 10, memoryBytes: 16 * GB, cpuUsed: 1.2, memoryUsedBytes: null }, "normal") },
+    { computerId: "dev-workstation-primary", label: "dev-workstation-primary", reading: makeFresh({ cpu: 16, memoryBytes: 64 * GB, cpuUsed: 6.8, memoryUsedBytes: 18.2 * GB }) },
+    { computerId: "mbp-m4-max", label: "mbp-m4-max", reading: makeFresh({ cpu: 16, memoryBytes: 48 * GB, cpuUsed: 11.5, memoryUsedBytes: 44.1 * GB }, "critical") },
+    { computerId: "ubuntu-arm-02", label: "ubuntu-arm-02", reading: makeFresh({ cpu: 8, memoryBytes: 16 * GB, cpuUsed: 0.6, memoryUsedBytes: 3.1 * GB }) },
+    { computerId: "win-test-vm", label: "win-test-vm", reading: { status: "unknown", reason: "stale" } },
+  ];
+  const homeSlot = { computerId: null, label: "this computer", reading: makeFresh({ cpu: 20, memoryBytes: 31 * GB, cpuUsed: 4, memoryUsedBytes: 22.9 * GB }) };
+  const queries = ["", "   ", "MAC", "win", "0", "workstation", "absent"];
+  let fleetChecks = 0;
+
+  for (let homePos = 0; homePos < 10; homePos++) {
+    const raw = [...basePaired];
+    raw.splice(homePos, 0, homeSlot);
+    // Inject a duplicate paired entry and malformed slot to prove 10 unique computers emerge with home first.
+    raw.splice(Math.min(raw.length, homePos + 2), 0, null, { computerId: "mac-studio", label: "dup", reading: { status: "unknown", reason: "stale" } });
+    const parsed = parseComputers({ computers: raw });
+    assert.equal(parsed.length, 10);
+    assert.equal(parsed[0].id, null);
+    assert.equal(parsed[0].label, "Home computer");
+    assert.deepEqual(parsed.slice(1).map((c) => c.id), basePaired.map((c) => c.computerId));
+
+    const summaries = parsed.map(summarizeComputer);
+    // Missing memoryUsedBytes on mac-mini-ci must stay null, never 0%.
+    const macMini = summaries.find((c) => c.id === "mac-mini-ci");
+    assert.equal(macMini.ramPct, null);
+    assert.equal(macMini.ramTone, "gap");
+    // Check alert counts and isolation across every excluded computer in the 10-machine fleet.
+    for (const active of summaries) {
+      const resolved = resolveSelectedComputer(parsed, active.id);
+      assert.equal(resolved.effectiveId, active.id);
+      assert.equal(resolved.home.resources.cpu, 20);
+      if (active.id === "win-gpu-rig" || active.id === "win-test-vm") {
+        assert.equal(resolved.selected.resources, null);
+        assert.equal(computerDotTone(active), "offline");
+      }
+      const alerts = fleetAlertCounts(summaries, active.id);
+      const expectedTotal = summaries.filter((c) => c.id !== active.id && c.alert !== "none").length;
+      const expectedDanger = summaries.some((c) => c.id !== active.id && c.alert === "critical");
+      assert.equal(alerts.total, expectedTotal);
+      assert.equal(alerts.danger, expectedDanger);
+      fleetChecks++;
+    }
+    for (const q of queries) {
+      const needle = q.trim().toLowerCase();
+      const expected = needle ? summaries.filter((c) => c.label.toLowerCase().includes(needle)) : summaries;
+      assert.deepEqual(filterComputers(summaries, q).map((c) => c.id), expected.map((c) => c.id));
+    }
+  }
+  assert.equal(fleetChecks, 100);
 });
 
 test("bounded check (Rule 2): per-window kept selection round-trips valid inputs and rejects corrupt shapes", () => {
@@ -428,4 +498,169 @@ test("bounded check (Rule 3): createComputerPacer holds pacing, switches immedia
     }
   }
   assert.equal(sequences, 11 ** 3 + core.length ** 4);
+});
+
+const FLEET_ACTIONS = [
+  "tickA",
+  "tickB",
+  "addThird",
+  "removeThird",
+  "relabelPaired",
+  "pairedUnknown",
+  "pairedWarn",
+  "openDropdown",
+  "stepShort",
+  "stepLong",
+];
+
+function buildFleetPayload(state) {
+  const computers = [
+    {
+      computerId: null,
+      label: "home-box",
+      reading: makeFresh(state.tick === "A" ? HOME_A : HOME_B),
+    },
+    {
+      computerId: "mac-air",
+      label: state.pairedLabel,
+      reading: state.pairedStatus === "unknown"
+        ? { status: "unknown", reason: "out-of-reach" }
+        : makeFresh(
+          state.tick === "A" ? PAIRED_A.resources : PAIRED_B.resources,
+          state.pairedPressure,
+        ),
+    },
+  ];
+  if (state.hasThird) {
+    computers.push({
+      computerId: "studio",
+      label: "mac-studio",
+      reading: makeFresh({ cpu: 24, memoryBytes: 64 * GB, cpuUsed: 12, memoryUsedBytes: 32 * GB }, "normal"),
+    });
+  }
+  return { computers };
+}
+
+function runFleetSequence(steps) {
+  const INTERVAL = 5_000;
+  const pacer = createComputerPacer({ intervalMs: INTERVAL, homeSynced: false });
+  let now = 200_000;
+  const state = {
+    tick: "A",
+    hasThird: false,
+    pairedLabel: "MacBook Air",
+    pairedStatus: "fresh",
+    pairedPressure: "normal",
+  };
+  let shownFleet = [];
+  let shownAt = null;
+  let timerAt = null;
+
+  const applyFleet = (effect, label) => {
+    if (effect.kind === "none") return false;
+    if (effect.kind === "cancel") { timerAt = null; return false; }
+    if (effect.kind === "wait") {
+      assert.ok(effect.delayMs > 0, `${label}: fleet wait positive`);
+      timerAt = now + effect.delayMs;
+      return false;
+    }
+    shownFleet = effect.value;
+    shownAt = now;
+    timerAt = null;
+    return true;
+  };
+
+  const init = pacer.receive(buildFleetPayload(state), now);
+  applyFleet(init.fleet, "fleet-init");
+  const expectedNow = () => parseComputers(buildFleetPayload(state)).map(summarizeComputer);
+
+  for (let i = 0; i < steps.length; i++) {
+    const step = steps[i];
+    const label = `fleet step ${i} (${steps.slice(0, i + 1).join(" -> ")})`;
+    const prevShown = shownFleet;
+    const prevAt = shownAt;
+
+    if (step === "openDropdown") {
+      const want = expectedNow();
+      const changed = !sameComputerSummaryList(prevShown, want);
+      const emitted = applyFleet(pacer.flushFleetNow(now), label);
+      assert.equal(emitted, changed, `${label}: dropdown open emits iff buffered fleet changed`);
+      assert.deepEqual(shownFleet, want, `${label}: dropdown open shows latest fleet immediately`);
+      continue;
+    }
+    if (step === "stepShort" || step === "stepLong") {
+      now += step === "stepShort" ? 2_000 : 5_000;
+      if (timerAt !== null && now >= timerAt) {
+        assert.ok(prevAt !== null && now - prevAt >= INTERVAL, `${label}: fleet timer never fires early`);
+        applyFleet(pacer.flushFleet(now), label);
+        assert.deepEqual(shownFleet, expectedNow(), `${label}: fleet timer flushes latest summaries`);
+      }
+      continue;
+    }
+
+    if (step === "tickA") state.tick = "A";
+    else if (step === "tickB") state.tick = "B";
+    else if (step === "addThird") state.hasThird = true;
+    else if (step === "removeThird") state.hasThird = false;
+    else if (step === "relabelPaired") state.pairedLabel = state.pairedLabel === "MacBook Air" ? "Laptop Air" : "MacBook Air";
+    else if (step === "pairedUnknown") state.pairedStatus = state.pairedStatus === "fresh" ? "unknown" : "fresh";
+    else if (step === "pairedWarn") {
+      state.pairedStatus = "fresh";
+      state.pairedPressure = state.pairedPressure === "normal" ? "warning" : "normal";
+    }
+
+    const want = expectedNow();
+    const structural = !sameFleetStructure(prevShown, want);
+    const out = pacer.receive(buildFleetPayload(state), now);
+    const emitted = applyFleet(out.fleet, label);
+    if (structural) {
+      assert.equal(emitted, true, `${label}: structural/status change flushes immediately`);
+      assert.deepEqual(shownFleet, want, `${label}: shown fleet matches new structure/status immediately`);
+    } else if (!sameComputerSummaryList(prevShown, want) && now - prevAt < INTERVAL) {
+      assert.equal(emitted, false, `${label}: routine percentage tick held before interval`);
+      assert.deepEqual(shownFleet, prevShown, `${label}: shown fleet unchanged before interval`);
+    } else if (emitted) {
+      assert.deepEqual(shownFleet, want, `${label}: emitted fleet matches latest readings`);
+    }
+  }
+}
+
+test("bounded check (Rule 4): meterTone bands match smoothMeter and fleet pace gate separates routine ticks from structural flushes", () => {
+  // Check every integer reading across denominators 1..20 plus missing values.
+  for (let total = 1; total <= 20; total++) {
+    for (let used = -5; used <= 25; used++) {
+      const result = smoothMeter(used, total);
+      assert.equal(result.tone, meterTone(result.percent));
+      const expected = used * 100 >= total * 90 ? "danger" : used * 100 >= total * 75 ? "warn" : "accent";
+      assert.equal(result.tone, expected);
+    }
+  }
+  for (const missing of [null, undefined, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    assert.equal(meterTone(missing), "gap");
+    assert.deepEqual(smoothMeter(missing, 16), { percent: null, tone: "gap" });
+  }
+
+  let sequences = 0;
+  // Length-4 sequences across the 7 core fleet actions (7^4 = 2,401).
+  const core = ["tickB", "addThird", "relabelPaired", "pairedUnknown", "pairedWarn", "openDropdown", "stepShort"];
+  for (const a of core) {
+    for (const b of core) {
+      for (const c of core) {
+        for (const d of core) {
+          runFleetSequence([a, b, c, d]);
+          sequences++;
+        }
+      }
+    }
+  }
+  // Length-3 sequences across all 10 fleet actions (10^3 = 1,000).
+  for (const a of FLEET_ACTIONS) {
+    for (const b of FLEET_ACTIONS) {
+      for (const c of FLEET_ACTIONS) {
+        runFleetSequence([a, b, c]);
+        sequences++;
+      }
+    }
+  }
+  assert.equal(sequences, core.length ** 4 + FLEET_ACTIONS.length ** 3);
 });

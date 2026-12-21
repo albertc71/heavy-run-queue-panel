@@ -1,6 +1,6 @@
 import type { PanelAskVia, PanelProps } from "@infinitary/contracts";
 import { focusWithRing, usePopoverPresence } from "@infinitary/ui";
-import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
 import { PACE_ASK, VIEW_ASK } from "./words.ts";
 
 /** The menu's place in the frame: under the header's buttons, its right edge near the panel's. */
@@ -9,6 +9,49 @@ export const MENU_RIGHT = 10;
 export const MENU_EDGE = 8;
 
 export type HeaderMenuId = typeof PACE_ASK | typeof VIEW_ASK;
+type OverlayId = HeaderMenuId | "picker";
+
+function overlayNeededHeight(root: HTMLElement, node: HTMLElement | null, fixedTop: boolean): number {
+  if (!node) return 0;
+  if (fixedTop) return MENU_TOP + node.offsetHeight + MENU_EDGE;
+  const rootRect = root.getBoundingClientRect();
+  const nodeRect = node.getBoundingClientRect();
+  return Math.max(0, Math.ceil(nodeRect.bottom - rootRect.top) + MENU_EDGE);
+}
+
+/** Reserves `minHeight` on a surface root while an in-frame anchored overlay (such as the full-list picker dropdown) is open. */
+export function useOverlayHeight(root: RefObject<HTMLDivElement | null>, open: boolean) {
+  const boxRef = useRef<HTMLElement | null>(null);
+  const apply = useCallback(() => {
+    const element = root.current;
+    if (!element) return;
+    const needed = overlayNeededHeight(element, boxRef.current, false);
+    element.style.minHeight = needed > 0 ? `${needed}px` : "";
+  }, [root]);
+
+  const register = useCallback((node: HTMLElement | null) => {
+    boxRef.current = node;
+    apply();
+  }, [apply]);
+
+  useEffect(() => {
+    const node = boxRef.current;
+    if (!open || !node) {
+      apply();
+      return;
+    }
+    const observer = new ResizeObserver(apply);
+    observer.observe(node);
+    apply();
+    return () => observer.disconnect();
+  }, [open, apply]);
+
+  useEffect(() => () => {
+    if (root.current) root.current.style.minHeight = "";
+  }, [root]);
+
+  return register;
+}
 
 /** Closed from the keyboard, focus goes to the panel's first interactive item or foot button. */
 export function focusPanel(root: HTMLElement | null) {
@@ -24,55 +67,66 @@ export function Check() {
   );
 }
 
-/** Single owner for header asks and panel minHeight across both header menus. */
+/** Single owner for header asks, picker mutual exclusion, and panel minHeight across rail overlays. */
 export function useHeaderMenus(asks: PanelProps["asks"], root: RefObject<HTMLDivElement | null>) {
   const [state, setState] = useState<{ active: HeaderMenuId | null; seq: number }>({ active: null, seq: 0 });
+  const [pickerOpen, setPickerOpenState] = useState(false);
   const stateRef = useRef(state);
   stateRef.current = state;
   const closedByBlur = useRef<{ id: HeaderMenuId | null; at: number }>({ id: null, at: 0 });
-  const boxes = useRef<Partial<Record<HeaderMenuId, HTMLElement | null>>>({});
-  const heights = useRef<Record<HeaderMenuId, number>>({ [PACE_ASK]: 0, [VIEW_ASK]: 0 });
+  const boxes = useRef<Partial<Record<OverlayId, HTMLElement | null>>>({});
+  const heights = useRef<Record<OverlayId, number>>({ [PACE_ASK]: 0, [VIEW_ASK]: 0, picker: 0 });
 
   const applyHeight = useCallback(() => {
     const element = root.current;
     if (!element) return;
-    const needed = Math.max(heights.current[PACE_ASK], heights.current[VIEW_ASK]);
-    element.style.minHeight = needed > 0 ? `${MENU_TOP + needed + MENU_EDGE}px` : "";
+    const needed = Math.max(heights.current[PACE_ASK], heights.current[VIEW_ASK], heights.current.picker);
+    element.style.minHeight = needed > 0 ? `${needed}px` : "";
   }, [root]);
 
-  const registerHeight = useCallback((id: HeaderMenuId, node: HTMLElement | null) => {
-    boxes.current[id] = node;
-    if (!node) {
+  const measureOverlay = useCallback((id: OverlayId) => {
+    const element = root.current;
+    const node = boxes.current[id] ?? null;
+    if (!element || !node) {
       heights.current[id] = 0;
-      applyHeight();
+      return;
     }
-  }, [applyHeight]);
+    heights.current[id] = overlayNeededHeight(element, node, id !== "picker");
+  }, [root]);
+
+  const registerHeight = useCallback((id: OverlayId, node: HTMLElement | null) => {
+    boxes.current[id] = node;
+    if (!node) heights.current[id] = 0;
+    else measureOverlay(id);
+    applyHeight();
+  }, [applyHeight, measureOverlay]);
 
   const registerPace = useCallback((node: HTMLElement | null) => registerHeight(PACE_ASK, node), [registerHeight]);
   const registerView = useCallback((node: HTMLElement | null) => registerHeight(VIEW_ASK, node), [registerHeight]);
+  const registerPicker = useCallback((node: HTMLElement | null) => registerHeight("picker", node), [registerHeight]);
 
   useEffect(() => {
     const observer = new ResizeObserver(() => {
-      heights.current[PACE_ASK] = boxes.current[PACE_ASK]?.offsetHeight ?? 0;
-      heights.current[VIEW_ASK] = boxes.current[VIEW_ASK]?.offsetHeight ?? 0;
+      for (const id of [PACE_ASK, VIEW_ASK, "picker"] as const) measureOverlay(id);
       applyHeight();
     });
-    for (const id of [PACE_ASK, VIEW_ASK] as const) {
+    for (const id of [PACE_ASK, VIEW_ASK, "picker"] as const) {
       const node = boxes.current[id];
       if (node) {
-        heights.current[id] = node.offsetHeight;
+        measureOverlay(id);
         observer.observe(node);
       }
     }
     applyHeight();
     return () => observer.disconnect();
-  }, [state.active, applyHeight]);
+  }, [state.active, pickerOpen, applyHeight, measureOverlay]);
 
   // One asks listener ensures an early buffered press for either menu is never dropped by the other.
   useEffect(
     () =>
       asks.subscribe((button: string, via: PanelAskVia) => {
         if (button !== PACE_ASK && button !== VIEW_ASK) return;
+        setPickerOpenState(false);
         const blurredSame = closedByBlur.current.id === button && Date.now() - closedByBlur.current.at < 400;
         if (via === "click" && (stateRef.current.active === button || blurredSame)) {
           setState((prev) => ({ active: null, seq: prev.seq }));
@@ -130,15 +184,22 @@ export function useHeaderMenus(asks: PanelProps["asks"], root: RefObject<HTMLDiv
     return true;
   }, []);
 
+  const setPickerOpen = useCallback((next: boolean) => {
+    if (next) setState((prev) => (prev.active === null ? prev : { active: null, seq: prev.seq }));
+    setPickerOpenState(next);
+  }, []);
+
   const closePace = useCallback((expectedSeq?: number) => closeMenu(PACE_ASK, expectedSeq), [closeMenu]);
   const closeView = useCallback((expectedSeq?: number) => closeMenu(VIEW_ASK, expectedSeq), [closeMenu]);
 
   return {
     active: state.active,
     seq: state.seq,
-    menuOpen: state.active !== null,
+    pickerOpen,
+    setPickerOpen,
+    menuOpen: state.active !== null || pickerOpen,
     close: { [PACE_ASK]: closePace, [VIEW_ASK]: closeView },
-    register: { [PACE_ASK]: registerPace, [VIEW_ASK]: registerView },
+    register: { [PACE_ASK]: registerPace, [VIEW_ASK]: registerView, picker: registerPicker },
   };
 }
 

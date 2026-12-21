@@ -9,6 +9,9 @@ export type ComputerResources = ComputerSize & {
 
 export type ComputerReadingStatus = "fresh" | "unknown";
 export type MemoryPressure = "normal" | "warning" | "critical";
+export type MeterTone = "accent" | "warn" | "danger" | "gap";
+export type ComputerDotTone = "accent" | "warn" | "danger" | "offline";
+export type ComputerAlertKind = "none" | "warning" | "critical" | "unknown";
 
 export type ComputerEntry = {
   /** Null for the home computer; non-empty string id for a paired work computer. */
@@ -24,6 +27,23 @@ export type ComputerEntry = {
 export type ComputerSummary = {
   id: string | null;
   label: string;
+  status: ComputerReadingStatus;
+  unknownReason?: string;
+  memoryPressure?: MemoryPressure;
+  cpuPct: number | null;
+  ramPct: number | null;
+  cpuTone: MeterTone;
+  ramTone: MeterTone;
+  alert: ComputerAlertKind;
+};
+
+export type FleetAlertCounts = {
+  total: number;
+  warning: number;
+  critical: number;
+  unknown: number;
+  danger: boolean;
+  title: string;
 };
 
 export type PairedReading = {
@@ -78,10 +98,129 @@ export function samePairedReading(a: PairedReading, b: PairedReading): boolean {
   return a.memoryPressure === b.memoryPressure && sameComputerResources(a.resources, b.resources);
 }
 
-export function sameComputerList(a: readonly ComputerSummary[], b: readonly ComputerSummary[]): boolean {
+export function meterTone(percent: number | null | undefined): MeterTone {
+  if (percent == null || !Number.isFinite(percent)) return "gap";
+  return percent >= 90 ? "danger" : percent >= 75 ? "warn" : "accent";
+}
+
+export function smoothMeter(used: number | null | undefined, total: number | null | undefined): { percent: number | null; tone: MeterTone } {
+  if (used == null || total == null || !Number.isFinite(used) || !Number.isFinite(total) || total <= 0) {
+    return { percent: null, tone: "gap" };
+  }
+  const percent = Math.max(0, Math.min(100, used / total * 100));
+  return { percent, tone: meterTone(percent) };
+}
+
+export function summarizeComputer(entry: ComputerEntry): ComputerSummary {
+  const cpuMeter = entry.status === "fresh" && entry.resources
+    ? smoothMeter(entry.resources.cpuUsed, entry.resources.cpu)
+    : { percent: null, tone: "gap" as MeterTone };
+  const ramMeter = entry.status === "fresh" && entry.resources
+    ? smoothMeter(entry.resources.memoryUsedBytes, entry.resources.memoryBytes)
+    : { percent: null, tone: "gap" as MeterTone };
+  const alert: ComputerAlertKind = entry.status === "unknown"
+    ? "unknown"
+    : entry.memoryPressure === "critical"
+      ? "critical"
+      : entry.memoryPressure === "warning"
+        ? "warning"
+        : "none";
+  return {
+    id: entry.id,
+    label: entry.label,
+    status: entry.status,
+    ...(entry.unknownReason !== undefined ? { unknownReason: entry.unknownReason } : {}),
+    ...(entry.memoryPressure !== undefined ? { memoryPressure: entry.memoryPressure } : {}),
+    cpuPct: cpuMeter.percent === null ? null : Math.round(cpuMeter.percent),
+    ramPct: ramMeter.percent === null ? null : Math.round(ramMeter.percent),
+    cpuTone: cpuMeter.tone,
+    ramTone: ramMeter.tone,
+    alert,
+  };
+}
+
+export function computerDotTone(computer: ComputerSummary): ComputerDotTone {
+  if (computer.status === "unknown") return "offline";
+  if (computer.memoryPressure === "critical" || computer.cpuTone === "danger" || computer.ramTone === "danger") {
+    return "danger";
+  }
+  if (computer.memoryPressure === "warning" || computer.cpuTone === "warn" || computer.ramTone === "warn") {
+    return "warn";
+  }
+  return "accent";
+}
+
+export function fleetAlertCounts(
+  computers: readonly ComputerSummary[],
+  excludeId?: string | null,
+): FleetAlertCounts {
+  let warning = 0;
+  let critical = 0;
+  let unknown = 0;
+  const parts: string[] = [];
+  for (const computer of computers) {
+    if (excludeId !== undefined && computer.id === excludeId) continue;
+    if (computer.alert === "none") continue;
+    if (computer.alert === "unknown") {
+      unknown++;
+      parts.push(`${computer.label}: ${unknownReadingLabel(computer.unknownReason)}`);
+    } else if (computer.alert === "critical") {
+      critical++;
+      parts.push(`${computer.label}: Memory pressure: critical`);
+    } else {
+      warning++;
+      parts.push(`${computer.label}: Memory pressure: warning`);
+    }
+  }
+  return {
+    total: warning + critical + unknown,
+    warning,
+    critical,
+    unknown,
+    danger: critical > 0,
+    title: parts.join("; "),
+  };
+}
+
+export function filterComputers(computers: readonly ComputerSummary[], query: string): ComputerSummary[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return [...computers];
+  return computers.filter((computer) => computer.label.toLowerCase().includes(needle));
+}
+
+export function sameComputerSummary(a: ComputerSummary, b: ComputerSummary): boolean {
+  return a.id === b.id
+    && a.label === b.label
+    && a.status === b.status
+    && a.unknownReason === b.unknownReason
+    && a.memoryPressure === b.memoryPressure
+    && a.cpuPct === b.cpuPct
+    && a.ramPct === b.ramPct
+    && a.cpuTone === b.cpuTone
+    && a.ramTone === b.ramTone
+    && a.alert === b.alert;
+}
+
+export function sameComputerSummaryList(a: readonly ComputerSummary[], b: readonly ComputerSummary[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
-    if (a[i].id !== b[i].id || a[i].label !== b[i].label) return false;
+    if (!sameComputerSummary(a[i], b[i])) return false;
+  }
+  return true;
+}
+
+/** Structural or status fields whose transitions bypass fleet metric pacing so alerts and membership appear immediately. */
+export function sameFleetStructure(a: readonly ComputerSummary[], b: readonly ComputerSummary[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].id !== b[i].id
+      || a[i].label !== b[i].label
+      || a[i].status !== b[i].status
+      || a[i].unknownReason !== b[i].unknownReason
+      || a[i].memoryPressure !== b[i].memoryPressure
+      || a[i].alert !== b[i].alert) {
+      return false;
+    }
   }
   return true;
 }
@@ -95,7 +234,7 @@ export function samePacerSnapshot(a: ComputerPacerSnapshot, b: ComputerPacerSnap
     && a.pairedLabel === b.pairedLabel
     && a.pairedStatus === b.pairedStatus
     && a.pairedUnknownReason === b.pairedUnknownReason
-    && sameComputerList(a.list, b.list);
+    && sameComputerSummaryList(a.list, b.list);
 }
 
 function normalizeId(value: unknown): string | null | undefined {
@@ -260,6 +399,7 @@ export type ComputerPacer = {
   receive: (payload: PanelComputerResources | null | undefined, now: number) => {
     home: PaceGateEffect<ComputerResources>;
     paired: PaceGateEffect<PairedReading>;
+    fleet: PaceGateEffect<ComputerSummary[]>;
     snapshot: ComputerPacerSnapshot;
   };
   select: (nextId: string | null, now: number) => {
@@ -269,18 +409,22 @@ export type ComputerPacer = {
   };
   flushHome: (now: number) => PaceGateEffect<ComputerResources>;
   flushPaired: (now: number) => PaceGateEffect<PairedReading>;
+  flushFleet: (now: number) => PaceGateEffect<ComputerSummary[]>;
+  flushFleetNow: (now: number) => PaceGateEffect<ComputerSummary[]>;
   setInterval: (nextMs: number, now: number) => {
     home: PaceGateEffect<ComputerResources>;
     paired: PaceGateEffect<PairedReading>;
+    fleet: PaceGateEffect<ComputerSummary[]>;
   };
   setHomeSynced: (synced: boolean, now: number) => PaceGateEffect<ComputerResources>;
   snapshot: () => ComputerPacerSnapshot;
 };
 
 /**
- * Coordinates two independent pace gates over one `computers.resources` stream: home resources stay on the
- * home queue's paced/synced cadence, while an active paired computer runs on its own standalone pace gate
- * and switches show the newly selected computer's latest reading immediately without leaking the previous one.
+ * Coordinates three independent pace gates over one `computers.resources` stream: home resources stay on the
+ * home queue's paced/synced cadence, an active paired computer runs on its own standalone pace gate while switches
+ * show the newly selected computer's latest reading immediately, and fleet summaries pace routine CPU/RAM
+ * percentage ticks to `intervalMs` while flushing structural/status transitions and dropdown opens immediately.
  */
 export function createComputerPacer(options: {
   intervalMs: number;
@@ -292,6 +436,7 @@ export function createComputerPacer(options: {
   let selectedId: string | null = normalizeId(options.initialSelectedId ?? null) ?? null;
   let hasSnapshot = false;
   let entries: ComputerEntry[] = [];
+  let latestSummaries: ComputerSummary[] = [];
   let activePairedId: string | null = null;
   let homeGate: PaceGate<ComputerResources> = createPaceGate({
     intervalMs,
@@ -303,9 +448,14 @@ export function createComputerPacer(options: {
     same: samePairedReading,
     synced: false,
   });
+  let fleetGate: PaceGate<ComputerSummary[]> = createPaceGate({
+    intervalMs,
+    same: sameComputerSummaryList,
+    synced: false,
+  });
 
   const buildSnapshot = (resolved: ResolvedComputerSelection): ComputerPacerSnapshot => {
-    const list = entries.map(({ id, label }) => ({ id, label }));
+    const list = fleetGate.shown() ?? latestSummaries;
     return {
       hasSnapshot,
       list,
@@ -326,10 +476,20 @@ export function createComputerPacer(options: {
     return pairedGate.receive(reading, now);
   };
 
+  const resetFleetGate = (summaries: ComputerSummary[], now: number): PaceGateEffect<ComputerSummary[]> => {
+    fleetGate = createPaceGate({ intervalMs, same: sameComputerSummaryList, synced: false });
+    return fleetGate.receive(summaries, now);
+  };
+
   return {
     receive(payload, now) {
       hasSnapshot = true;
       entries = parseComputers(payload);
+      latestSummaries = entries.map(summarizeComputer);
+      const shownFleet = fleetGate.shown();
+      const fleet = shownFleet === null || !sameFleetStructure(shownFleet, latestSummaries)
+        ? resetFleetGate(latestSummaries, now)
+        : fleetGate.receive(latestSummaries, now);
       const resolved = resolveSelectedComputer(entries, selectedId);
       const home = homeGate.receive(resolved.home?.resources ?? null, now);
       const nextPairedId = resolved.isPaired ? resolved.effectiveId : null;
@@ -344,7 +504,7 @@ export function createComputerPacer(options: {
       } else {
         paired = { kind: "none" };
       }
-      return { home, paired, snapshot: buildSnapshot(resolved) };
+      return { home, paired, fleet, snapshot: buildSnapshot(resolved) };
     },
 
     select(nextId, now) {
@@ -381,11 +541,23 @@ export function createComputerPacer(options: {
       return activePairedId !== null ? pairedGate.flush(now) : { kind: "none" };
     },
 
+    flushFleet(now) {
+      return fleetGate.flush(now);
+    },
+
+    flushFleetNow(now) {
+      if (!hasSnapshot) return { kind: "none" };
+      const shownFleet = fleetGate.shown();
+      if (shownFleet !== null && sameComputerSummaryList(shownFleet, latestSummaries)) return { kind: "none" };
+      return resetFleetGate(latestSummaries, now);
+    },
+
     setInterval(nextMs, now) {
       intervalMs = nextMs;
       return {
         home: homeGate.setInterval(nextMs, now),
         paired: activePairedId !== null ? pairedGate.setInterval(nextMs, now) : { kind: "none" },
+        fleet: fleetGate.setInterval(nextMs, now),
       };
     },
 

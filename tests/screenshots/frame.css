@@ -10,6 +10,7 @@
   --radius-xs: 3px;
   --radius-s: 6px;
   --radius-m: 10px;
+  --radius-pill: 999px;
   --dur-med: 0s;
   --ease-out: ease;
   --bg-1: #0a0e18;
@@ -23,6 +24,7 @@
   --accent: #7edcff;
   --accent-dim: #1d3042;
   --warn: #ffa54b;
+  --warn-dim: rgba(255, 162, 87, 0.14);
   --danger: #ff6b52;
   --danger-dim: rgba(255, 107, 82, 0.12);
   --shadow-2: 0 12px 32px #0004;

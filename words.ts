@@ -2,8 +2,11 @@ import type { PanelStore } from "@infinitary/contracts";
 export {
   type ComputerResources,
   type ComputerSize,
+  type MeterTone,
   homeComputerResources,
   homeComputerSize,
+  meterTone,
+  smoothMeter,
 } from "./computers.ts";
 import { type ComputerResources, type ComputerSize } from "./computers.ts";
 import {
@@ -242,14 +245,6 @@ const LONG_WAITS = 50;
 /** Long lists isolate changing graphics; nearby surfaces keep their layers to avoid repainting on small scrolls. */
 export function layersTotals(mode: ViewMode, display: SurfaceDisplaySetting, waiting: number, shown: boolean): boolean {
   return shown && display.showWaiting && waiting >= LONG_WAITS && (mode === "room" || (display.showTotalBars && display.totalScope === "computer"));
-}
-
-export function smoothMeter(used: number | null | undefined, total: number | null | undefined): { percent: number | null; tone: "accent" | "warn" | "danger" | "gap" } {
-  if (used == null || total == null || !Number.isFinite(used) || !Number.isFinite(total) || total <= 0) {
-    return { percent: null, tone: "gap" };
-  }
-  const percent = Math.max(0, Math.min(100, used / total * 100));
-  return { percent, tone: percent >= 90 ? "danger" : percent >= 75 ? "warn" : "accent" };
 }
 
 /** Earlier clocks saved milliseconds. Keep new values in seconds to avoid rounding or overflowing on save. */

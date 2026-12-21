@@ -137,8 +137,12 @@ run/room details, Ask-to-start-sooner CostBox, stale clears and waiting-to-runni
 interval chosen in the clock dropdown (default 5 s, custom intervals and reset to Default) rather than refreshing every
 1–2 seconds.
 
-Run `node computers.mjs` from this directory to check the per-window computer picker when paired work computers are
-present: single-computer setups hide the picker, multi-computer setups let each window switch between home and paired
-CPU and RAM totals without writing to the shared store or showing home's queue rows under a paired computer, unknown
-readings and macOS memory pressure render accurately, removing a paired computer falls back to home, and paired
-readings follow the chosen check interval while switching updates immediately. Pass a new directory name to keep pictures.
+Run `node computers.mjs` from this directory to check the per-window popover computer picker when paired work computers are
+present: single-computer setups hide the picker, multi-computer setups (2, 4, and 10 computers at 300/320 px rail and
+500/800 px full list) render a single compact selector bar with status dot, active name, Home tag, alert pill for other
+offline or pressure-warning machines, total count, and chevron; opening the anchored dropdown shows paced CPU and RAM
+percentages with micro-bars (unclipped via `minHeight`), filters at 6+ computers with two-step Escape and ArrowUp/ArrowDown
+keyboard selection, coordinates mutual exclusion with header menus and `menuOpen` popup suppression, isolates home's queue
+per window with zero shared-store writes, handles unknown readings, macOS memory pressure, and removal fallback, and paces
+routine fleet percentages to the check interval while flushing status changes and dropdown opens immediately. Pass a new
+directory name to keep pictures.
