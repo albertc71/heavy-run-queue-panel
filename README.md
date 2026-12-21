@@ -18,7 +18,7 @@ A personal side-rail panel for Infinitary that shows live resource usage, wait r
 
 - **Four views** — Switch between **Zen** (default), **Room map**, **Tiles**, and **Timeline** using the chart button in the header. Choose **Show in** for the rail, full list, or both, and tune each surface under the **Rail** and **Full list** tabs.
 - **CPU and RAM totals** — Matching smooth bars show **This computer** (default) or **Running only**; hide them separately on the rail and full list.
-- **Paired computer picker** — When paired work computers are connected, a single-row selector bar shows the active computer's status dot, name, `Home` tag, an alert pill counting other offline or pressure-warning machines, and the total count. Open the dropdown to compare paced CPU and RAM percentages across the fleet (with a filter input at 6 or more computers) and switch per window without affecting other windows. The heavy-run queue remains on the home computer until Infinitary exposes paired queues to panels.
+- **Paired computer picker** — When paired work computers are connected, a single-row selector bar shows the active computer's status dot, name, `Home` tag, an alert pill counting other offline or pressure-warning machines, and the total count. Open the dropdown to compare paced CPU and RAM percentages across the fleet (with a filter input at 6 or more computers) and switch per window without affecting other windows. The heavy-run queue remains on the home computer until Infinitary exposes paired queues to panels. With only one computer, the picker is hidden on both the rail and the full list and the layout stays unchanged.
 - **Zen usage style** — Choose **Text** (default) or **Meters** on running rows, separately for the rail and full list. Meters follow the **Run use** setting (**Meters**, **Recent trends**, or **On hover**).
 - **Room map** — Each bar is this computer. When what runs ask or hold, plus other apps where they use any, passes what this computer has, the outline still ends at the computer's size and the amount past it hangs outside as an orange dashed striped end; hover it for how far past the computer it is and what the bar counts, or keep it open to open the runs it covers.
 - **Live CPU and memory** — On Linux, see real usage against each run's request (checked every 5 seconds by default; adjustable with the clock button). Other systems show requests and computer totals.
@@ -37,6 +37,10 @@ A personal side-rail panel for Infinitary that shows live resource usage, wait r
 
 <p align="center">
   <img src="docs/details.webp" alt="Full list view with a waiting run's details pinned open, showing Memory now and Ask to start sooner" width="760">
+</p>
+
+<p align="center">
+  <img src="docs/computer-picker.webp" alt="Open computer picker dropdown on the side rail showing the active home computer, alert pill, filter box, and paced CPU and RAM percentages across ten fictional computers" width="320">
 </p>
 
 <details>
