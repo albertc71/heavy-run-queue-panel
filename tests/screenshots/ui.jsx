@@ -1,5 +1,14 @@
+import { useEffect, useState } from "react";
+
 // Only the host primitives needed by the static examples live here. The panel owns the views.
-export const useMinute = () => Date.now();
+export function useMinute() {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => tick((count) => count + 1), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  return Date.now();
+}
 export const useRestLabel = () => ({});
 export const usePopoverPresence = (open) => open;
 export const focusWithRing = (element) => element.focus({ focusVisible: true });

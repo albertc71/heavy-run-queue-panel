@@ -626,17 +626,17 @@ try {
     assert.equal(await frame.locator(".hrq-skip-note").count(), 0, `${id} skip note stays out when only other apps fill memory`);
   }
 
-  // Without every CPU reading the processors bar keeps what it drew before: the asks and a "not asked for" block, headed
+  // Without every CPU reading the processors bar keeps what it drew before: the asks and a "no reading" block, headed
   // with the asks' share, and no other apps or free, and the details do not mention them.
   async function processorFallback(frame, name) {
     const lane = frame.locator(".hrq-lane").nth(0);
     assert.equal(await lane.locator(".hrq-lane-s").innerText(), "7 of 12", `${name} processors heading`);
     assert.equal(await lane.locator(".hrq-seg.other").count(), 0, `${name} other apps`);
-    assert.equal(await lane.locator(".hrq-seg.rest").count(), 1, `${name} not asked for block`);
-    assert.equal(await lane.locator(".hrq-seg.rest").innerText(), "not asked for", `${name} fallback label`);
-    assert.equal(await lane.locator(".hrq-seg.rest").getAttribute("aria-label"), "Not asked for by running processors", name);
+    assert.equal(await lane.locator(".hrq-seg.rest").count(), 1, `${name} no reading block`);
+    assert.equal(await lane.locator(".hrq-seg.rest").innerText(), "no reading", `${name} fallback label`);
+    assert.equal(await lane.locator(".hrq-seg.rest").getAttribute("aria-label"), "No reading of the other processors", name);
     await lane.locator(".hrq-seg.rest").hover();
-    assert.match(await frame.getByRole("status").innerText(), /^Not asked for\s+5 processors of this computer’s 12 processors/, name);
+    assert.match(await frame.getByRole("status").innerText(), /^No reading\s+5 processors of this computer’s 12 processors not asked for/, name);
     await frame.page().mouse.move(0, 0);
   }
 
@@ -647,7 +647,7 @@ try {
     const lane = frame.locator(".hrq-lane").nth(1);
     assert.equal(await lane.locator(".hrq-lane-s").innerText(), "10 GB of 16 GB", id);
     assert.equal(await lane.locator(".hrq-seg.other").count(), 0);
-    assert.equal(await lane.locator(".hrq-seg.rest").innerText(), "not asked for");
+    assert.equal(await lane.locator(".hrq-seg.rest").innerText(), "no reading");
     // The run has no CPU reading either, so the processors bar keeps its fallback too.
     await processorFallback(frame, `no run reading ${id}`);
     await frame.getByRole("button", { name: /^QA-12\..*Waiting for/ }).first().click();

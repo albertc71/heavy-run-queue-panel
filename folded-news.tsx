@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { type Start, foldedSummary, keepStart, nextChangeIn } from "./folded.ts";
 import type { Run } from "./line.ts";
 import type { TaskInfo } from "./use-line.ts";
+import { stoppedSummary } from "./words.ts";
 
 /**
  * Says what the panel holds on its folded rail. It draws nothing and keeps its own clock, so a start line leaving
@@ -10,13 +11,15 @@ import type { TaskInfo } from "./use-line.ts";
  * draw the summary. A start is kept here, not read from the line each time, because its run usually ends and leaves
  * the line within seconds, and the line still has two minutes to say.
  */
-export function FoldedNews({ summarize, runs, tasks, shown, unreadable, collapsed }: {
+export function FoldedNews({ summarize, runs, tasks, shown, unreadable, stoppedAt, collapsed }: {
   summarize: NonNullable<PanelProps["rail"]>["summarize"] | undefined;
   runs: Run[];
   tasks: Map<string, TaskInfo>;
   /** Whether the panel has anything to say beyond a recent start; false clears the summary. */
   shown: boolean;
   unreadable: boolean;
+  /** When the queue was last read, while the background process is stopped. */
+  stoppedAt: number | undefined;
   collapsed: boolean;
 }) {
   const [tick, setTick] = useState(0);
@@ -30,7 +33,7 @@ export function FoldedNews({ summarize, runs, tasks, shown, unreadable, collapse
   const key = start && tasks.get(start.taskId)?.key;
   if (start && key) keyed.current = { taskId: start.taskId, key };
   const keyOf = (id: string) => tasks.get(id)?.key ?? (keyed.current?.taskId === id ? keyed.current.key : undefined);
-  const parts = shown || start ? foldedSummary(unreadable ? null : runs, now, start, keyOf) : null;
+  const parts = stoppedAt !== undefined ? stoppedSummary(stoppedAt, now) : shown || start ? foldedSummary(unreadable ? null : runs, now, start, keyOf) : null;
   const said = parts && JSON.stringify(parts);
   useEffect(() => {
     summarize?.(said ? JSON.parse(said) : null);

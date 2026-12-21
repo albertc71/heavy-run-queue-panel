@@ -344,7 +344,7 @@ try {
     const dialog = frame.getByRole("dialog");
     const openTask = dialog.getByRole("button", { name: "Open task" });
     await openTask.waitFor();
-    // While a reading is missing the processors bar keeps its ask-sized blocks and reads "not asked for" (as on main), which
+    // While a reading is missing the processors bar keeps its ask-sized blocks and reads "no reading", which
     // changes the height of the card. The host centres the full list, so its button is measured within the dialog to
     // isolate the idle paragraph; the rail's is measured in screen coordinates.
     const placed = async () => {

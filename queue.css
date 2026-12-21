@@ -5,6 +5,9 @@
 .hrq-key { font-family: var(--font-mono); font-size: var(--text-xs); white-space: nowrap; }
 .hrq-title { overflow: hidden; font-size: var(--text-sm); text-overflow: ellipsis; white-space: nowrap; }
 .hrq-ended { opacity: 0.6; }
+.hrq-stopped { padding: 8px 0 6px; }
+.hrq-stopped p, .hrq-card .hrq-stopped p { margin: 0; color: var(--fg-2); font-size: var(--text-sm); line-height: 1.4; }
+.hrq-stopped p:first-child, .hrq-card .hrq-stopped p:first-child { color: var(--fg-1); font-weight: 500; }
 .hrq-note { margin: 2px 0 4px; color: var(--fg-3); font-size: var(--text-xs); }
 .hrq-more {
   justify-self: start;
