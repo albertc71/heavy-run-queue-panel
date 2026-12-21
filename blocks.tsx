@@ -905,7 +905,7 @@ export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validK
   return { activeKey, pinned, tipRef, blockHandlers, dismiss, openKey };
 }
 
-export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, display, liveUsage, supported, computer: parentComputer, computerActive, resourceSync, asks, askHost, menuOpen = false, rootRef, layeredTotals, finished = null, onShowAllFinished, focus = NO_FOCUS, focusBox = null, paceMs = DEFAULT_PACE_MS }: {
+export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, display, liveUsage, supported, computer: parentComputer, computerActive, computerLabel, resourceSync, asks, askHost, menuOpen = false, rootRef, layeredTotals, finished = null, onShowAllFinished, focus = NO_FOCUS, focusBox = null, paceMs = DEFAULT_PACE_MS }: {
   mode: BlockMode;
   rail: boolean;
   runs: Run[];
@@ -919,6 +919,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   supported: boolean;
   computer?: ComputerResources | null;
   computerActive?: boolean;
+  computerLabel?: string;
   resourceSync?: ResourceSync;
   asks: Map<string, Target>;
   askHost: Host;
@@ -968,7 +969,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     deps: [mode, runs, tasks, display, supported, now, readAt, parentComputer?.cpu, parentComputer?.memoryBytes, finished],
   });
 
-  // The surface already reads capacity for Room map or the computer total, even before a reading arrives.
+  // The enclosing surface passes its paced home computer reading while active; subscribe here only when rendered standalone without one.
   const hasParentComputer = computerActive ?? (mode === "room" || (display.showTotalBars && display.totalScope === "computer"));
   const ownComputer = useComputerResources(reads, !hasParentComputer && activeKey !== null, paceMs, resourceSync);
   const computer = hasParentComputer ? (parentComputer ?? null) : ownComputer;
@@ -1942,6 +1943,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
           runs={live}
           usageByRunId={usageByRun}
           layered={layeredTotals && display.totalScope === "computer"}
+          computerLabel={computerLabel}
         />
       )}
       {mode === "zen" && renderZen()}

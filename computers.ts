@@ -1,0 +1,401 @@
+import type { PanelComputerResourceReading, PanelComputerResources } from "@infinitary/contracts";
+import { type PaceGate, type PaceGateEffect, createPaceGate } from "./line.ts";
+
+export type ComputerSize = { cpu: number; memoryBytes: number };
+export type ComputerResources = ComputerSize & {
+  cpuUsed: number | null;
+  memoryUsedBytes: number | null;
+};
+
+export type ComputerReadingStatus = "fresh" | "unknown";
+export type MemoryPressure = "normal" | "warning" | "critical";
+
+export type ComputerEntry = {
+  /** Null for the home computer; non-empty string id for a paired work computer. */
+  id: string | null;
+  label: string;
+  /** Fresh CPU and RAM totals for this computer alone; null when unknown or malformed. */
+  resources: ComputerResources | null;
+  status: ComputerReadingStatus;
+  unknownReason?: string;
+  memoryPressure?: MemoryPressure;
+};
+
+export type ComputerSummary = {
+  id: string | null;
+  label: string;
+};
+
+export type PairedReading = {
+  resources: ComputerResources;
+  memoryPressure?: MemoryPressure;
+};
+
+export type KeptComputer = {
+  computerId: string | null;
+  dataRevision?: number;
+};
+
+export type ResolvedComputerSelection = {
+  selected: ComputerEntry | null;
+  home: ComputerEntry | null;
+  effectiveId: string | null;
+  isPaired: boolean;
+  homeLabel: string;
+};
+
+export type ComputerPacerSnapshot = {
+  hasSnapshot: boolean;
+  list: ComputerSummary[];
+  hasPaired: boolean;
+  effectiveId: string | null;
+  isPaired: boolean;
+  homeLabel: string;
+  pairedLabel: string | null;
+  pairedStatus: ComputerReadingStatus | null;
+  pairedUnknownReason?: string;
+};
+
+const DEFAULT_HOME_LABEL = "Home computer";
+// Deictic host labels would misname the home computer inside a paired computer's window.
+const DEICTIC_HOME_LABELS = new Set(["this computer", "this mac", "this pc"]);
+const VALID_PRESSURES = new Set<MemoryPressure>(["normal", "warning", "critical"]);
+
+export function isDeicticHomeLabel(label: string): boolean {
+  return DEICTIC_HOME_LABELS.has(label.trim().toLowerCase());
+}
+
+const round = (n: number) => Math.round(Math.max(0, n) * 100) / 100;
+
+export function sameComputerResources(a: ComputerResources, b: ComputerResources): boolean {
+  return a.cpu === b.cpu
+    && a.memoryBytes === b.memoryBytes
+    && a.cpuUsed === b.cpuUsed
+    && a.memoryUsedBytes === b.memoryUsedBytes;
+}
+
+export function samePairedReading(a: PairedReading, b: PairedReading): boolean {
+  return a.memoryPressure === b.memoryPressure && sameComputerResources(a.resources, b.resources);
+}
+
+export function sameComputerList(a: readonly ComputerSummary[], b: readonly ComputerSummary[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].id !== b[i].id || a[i].label !== b[i].label) return false;
+  }
+  return true;
+}
+
+export function samePacerSnapshot(a: ComputerPacerSnapshot, b: ComputerPacerSnapshot): boolean {
+  return a.hasSnapshot === b.hasSnapshot
+    && a.hasPaired === b.hasPaired
+    && a.effectiveId === b.effectiveId
+    && a.isPaired === b.isPaired
+    && a.homeLabel === b.homeLabel
+    && a.pairedLabel === b.pairedLabel
+    && a.pairedStatus === b.pairedStatus
+    && a.pairedUnknownReason === b.pairedUnknownReason
+    && sameComputerList(a.list, b.list);
+}
+
+function normalizeId(value: unknown): string | null | undefined {
+  if (value === null) return null;
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+export function parseComputerReading(reading: PanelComputerResourceReading | null | undefined): {
+  resources: ComputerResources | null;
+  status: ComputerReadingStatus;
+  unknownReason?: string;
+  memoryPressure?: MemoryPressure;
+} {
+  if (!reading || typeof reading !== "object") {
+    return { resources: null, status: "unknown", unknownReason: "unavailable" };
+  }
+  if (reading.status !== "fresh") {
+    const reason = "reason" in reading && typeof reading.reason === "string" && reading.reason.trim()
+      ? reading.reason.trim()
+      : "unavailable";
+    return { resources: null, status: "unknown", unknownReason: reason };
+  }
+  const observation = reading.observation;
+  const cpu = observation?.cpu?.logicalCpus;
+  const idle = observation?.cpu?.idleFraction;
+  const memoryBytes = observation?.memory?.totalBytes;
+  if (!Number.isFinite(cpu) || cpu <= 0 || !Number.isFinite(memoryBytes) || memoryBytes <= 0) {
+    return { resources: null, status: "unknown", unknownReason: "invalid" };
+  }
+  const cpuUsed = Number.isFinite(idle) && idle >= 0 && idle <= 1
+    ? round(Math.max(0, Math.min(cpu, cpu * (1 - idle))))
+    : null;
+  const rawMem = reading.memoryUsedBytes;
+  const memoryUsedBytes = typeof rawMem === "number" && Number.isFinite(rawMem) && rawMem >= 0 && rawMem <= memoryBytes
+    ? rawMem
+    : null;
+  const rawPressure = observation?.memory?.memoryPressure;
+  const memoryPressure = typeof rawPressure === "string" && VALID_PRESSURES.has(rawPressure as MemoryPressure)
+    ? rawPressure as MemoryPressure
+    : undefined;
+  return {
+    resources: { cpu, memoryBytes, cpuUsed, memoryUsedBytes },
+    status: "fresh",
+    memoryPressure,
+  };
+}
+
+/**
+ * Parses `computers.resources` with the home computer (`computerId === null`) first and paired work computers
+ * following in host order, deduplicated by id. Malformed entries are ignored so one bad item never hides others.
+ */
+export function parseComputers(value: PanelComputerResources | null | undefined): ComputerEntry[] {
+  const rawList = value?.computers;
+  if (!Array.isArray(rawList)) return [];
+  let home: ComputerEntry | null = null;
+  const paired: ComputerEntry[] = [];
+  const seenPaired = new Set<string>();
+  for (const item of rawList) {
+    if (!item || typeof item !== "object") continue;
+    const id = normalizeId((item as { computerId?: unknown }).computerId);
+    if (id === undefined) continue;
+    if (id === null) {
+      if (home !== null) continue;
+    } else {
+      if (seenPaired.has(id)) continue;
+      seenPaired.add(id);
+    }
+    const rawLabel = (item as { label?: unknown }).label;
+    const trimmed = typeof rawLabel === "string" ? rawLabel.trim() : "";
+    const label = id === null
+      ? (trimmed && !isDeicticHomeLabel(trimmed) ? trimmed : DEFAULT_HOME_LABEL)
+      : (trimmed || id);
+    const parsed = parseComputerReading((item as { reading?: PanelComputerResourceReading }).reading);
+    const entry: ComputerEntry = { id, label, ...parsed };
+    if (id === null) home = entry;
+    else paired.push(entry);
+  }
+  return home ? [home, ...paired] : paired;
+}
+
+export function homeComputerResources(value: PanelComputerResources | null | undefined): ComputerResources | null {
+  const home = parseComputers(value).find((computer) => computer.id === null);
+  return home?.resources ?? null;
+}
+
+export function homeComputerSize(value: PanelComputerResources | null | undefined): ComputerSize | null {
+  const resources = homeComputerResources(value);
+  return resources ? { cpu: resources.cpu, memoryBytes: resources.memoryBytes } : null;
+}
+
+export function hasPairedComputers(computers: readonly { id: string | null }[]): boolean {
+  return computers.some((computer) => computer.id !== null);
+}
+
+/**
+ * Resolves a window's computer selection against the current computer list.
+ * Home (`null`) always binds strictly to the `computerId === null` entry. Selecting a paired computer
+ * returns that paired entry alone (with `resources: null` when unknown, never substituting home's reading),
+ * and falls back to home only when that paired computer is absent from `computers`.
+ */
+export function resolveSelectedComputer(
+  computers: readonly ComputerEntry[],
+  pickedId: string | null,
+): ResolvedComputerSelection {
+  const home = computers.find((computer) => computer.id === null) ?? null;
+  const homeLabel = home?.label ?? DEFAULT_HOME_LABEL;
+  const target = normalizeId(pickedId);
+  if (target !== null && target !== undefined) {
+    const matched = computers.find((computer) => computer.id === target) ?? null;
+    if (matched) {
+      return { selected: matched, home, effectiveId: matched.id, isPaired: true, homeLabel };
+    }
+  }
+  return { selected: home, home, effectiveId: null, isPaired: false, homeLabel };
+}
+
+export function unknownReadingLabel(reason?: string): string {
+  switch (reason) {
+    case "out-of-reach": return "Out of reach";
+    case "stale": return "Readings are stale";
+    case "timeout": return "Timed out";
+    case "unsupported": return "Readings unsupported";
+    case "missing": return "No reading yet";
+    case "invalid": return "Readings unreadable";
+    default: return "Readings unavailable";
+  }
+}
+
+export function parseKeptComputer(value: unknown): KeptComputer | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  if (!("computerId" in record)) return null;
+  const computerId = normalizeId(record.computerId);
+  if (computerId === undefined) return null;
+  if ("dataRevision" in record && record.dataRevision !== undefined) {
+    const rev = record.dataRevision;
+    if (typeof rev !== "number" || !Number.isInteger(rev) || rev < 0) return null;
+    return { computerId, dataRevision: rev };
+  }
+  return { computerId };
+}
+
+export function formatKeptComputer(computerId: string | null, dataRevision?: number): KeptComputer {
+  const normalized = normalizeId(computerId);
+  const safeId = normalized === undefined ? null : normalized;
+  if (typeof dataRevision === "number" && Number.isInteger(dataRevision) && dataRevision >= 0) {
+    return { computerId: safeId, dataRevision };
+  }
+  return { computerId: safeId };
+}
+
+function pairedReadingOf(entry: ComputerEntry | null): PairedReading | null {
+  if (!entry || entry.id === null || entry.status !== "fresh" || !entry.resources) return null;
+  return entry.memoryPressure !== undefined
+    ? { resources: entry.resources, memoryPressure: entry.memoryPressure }
+    : { resources: entry.resources };
+}
+
+export type ComputerPacer = {
+  receive: (payload: PanelComputerResources | null | undefined, now: number) => {
+    home: PaceGateEffect<ComputerResources>;
+    paired: PaceGateEffect<PairedReading>;
+    snapshot: ComputerPacerSnapshot;
+  };
+  select: (nextId: string | null, now: number) => {
+    home: PaceGateEffect<ComputerResources>;
+    paired: PaceGateEffect<PairedReading>;
+    snapshot: ComputerPacerSnapshot;
+  };
+  flushHome: (now: number) => PaceGateEffect<ComputerResources>;
+  flushPaired: (now: number) => PaceGateEffect<PairedReading>;
+  setInterval: (nextMs: number, now: number) => {
+    home: PaceGateEffect<ComputerResources>;
+    paired: PaceGateEffect<PairedReading>;
+  };
+  setHomeSynced: (synced: boolean, now: number) => PaceGateEffect<ComputerResources>;
+  snapshot: () => ComputerPacerSnapshot;
+};
+
+/**
+ * Coordinates two independent pace gates over one `computers.resources` stream: home resources stay on the
+ * home queue's paced/synced cadence, while an active paired computer runs on its own standalone pace gate
+ * and switches show the newly selected computer's latest reading immediately without leaking the previous one.
+ */
+export function createComputerPacer(options: {
+  intervalMs: number;
+  homeSynced?: boolean;
+  initialSelectedId?: string | null;
+}): ComputerPacer {
+  let intervalMs = options.intervalMs;
+  let homeSynced = !!options.homeSynced;
+  let selectedId: string | null = normalizeId(options.initialSelectedId ?? null) ?? null;
+  let hasSnapshot = false;
+  let entries: ComputerEntry[] = [];
+  let activePairedId: string | null = null;
+  let homeGate: PaceGate<ComputerResources> = createPaceGate({
+    intervalMs,
+    same: sameComputerResources,
+    synced: homeSynced,
+  });
+  let pairedGate: PaceGate<PairedReading> = createPaceGate({
+    intervalMs,
+    same: samePairedReading,
+    synced: false,
+  });
+
+  const buildSnapshot = (resolved: ResolvedComputerSelection): ComputerPacerSnapshot => {
+    const list = entries.map(({ id, label }) => ({ id, label }));
+    return {
+      hasSnapshot,
+      list,
+      hasPaired: hasPairedComputers(list),
+      effectiveId: resolved.effectiveId,
+      isPaired: resolved.isPaired,
+      homeLabel: resolved.homeLabel,
+      pairedLabel: resolved.isPaired ? resolved.selected!.label : null,
+      pairedStatus: resolved.isPaired ? resolved.selected!.status : null,
+      pairedUnknownReason: resolved.isPaired ? resolved.selected!.unknownReason : undefined,
+    };
+  };
+
+  const resetPairedGate = (entry: ComputerEntry | null, now: number): PaceGateEffect<PairedReading> => {
+    pairedGate = createPaceGate({ intervalMs, same: samePairedReading, synced: false });
+    const reading = pairedReadingOf(entry);
+    if (!reading) return { kind: "emit", value: null };
+    return pairedGate.receive(reading, now);
+  };
+
+  return {
+    receive(payload, now) {
+      hasSnapshot = true;
+      entries = parseComputers(payload);
+      const resolved = resolveSelectedComputer(entries, selectedId);
+      const home = homeGate.receive(resolved.home?.resources ?? null, now);
+      const nextPairedId = resolved.isPaired ? resolved.effectiveId : null;
+      let paired: PaceGateEffect<PairedReading>;
+      if (nextPairedId !== activePairedId) {
+        activePairedId = nextPairedId;
+        paired = nextPairedId === null
+          ? (pairedGate = createPaceGate({ intervalMs, same: samePairedReading, synced: false }), { kind: "emit", value: null })
+          : resetPairedGate(resolved.selected, now);
+      } else if (nextPairedId !== null) {
+        paired = pairedGate.receive(pairedReadingOf(resolved.selected), now);
+      } else {
+        paired = { kind: "none" };
+      }
+      return { home, paired, snapshot: buildSnapshot(resolved) };
+    },
+
+    select(nextId, now) {
+      const normalized = normalizeId(nextId);
+      selectedId = normalized === undefined ? null : normalized;
+      const resolved = resolveSelectedComputer(entries, selectedId);
+      const nextPairedId = resolved.isPaired ? resolved.effectiveId : null;
+      if (nextPairedId === activePairedId) {
+        return { home: { kind: "none" }, paired: { kind: "none" }, snapshot: buildSnapshot(resolved) };
+      }
+      activePairedId = nextPairedId;
+      if (nextPairedId !== null) {
+        return {
+          home: { kind: "none" },
+          paired: resetPairedGate(resolved.selected, now),
+          snapshot: buildSnapshot(resolved),
+        };
+      }
+      // Returning from a paired computer to home immediately displays home's latest reading.
+      pairedGate = createPaceGate({ intervalMs, same: samePairedReading, synced: false });
+      homeGate = createPaceGate({ intervalMs, same: sameComputerResources, synced: homeSynced });
+      const homeResources = resolved.home?.resources ?? null;
+      const home: PaceGateEffect<ComputerResources> = homeResources
+        ? homeGate.receive(homeResources, now)
+        : { kind: "emit", value: null };
+      return { home, paired: { kind: "emit", value: null }, snapshot: buildSnapshot(resolved) };
+    },
+
+    flushHome(now) {
+      return homeGate.flush(now);
+    },
+
+    flushPaired(now) {
+      return activePairedId !== null ? pairedGate.flush(now) : { kind: "none" };
+    },
+
+    setInterval(nextMs, now) {
+      intervalMs = nextMs;
+      return {
+        home: homeGate.setInterval(nextMs, now),
+        paired: activePairedId !== null ? pairedGate.setInterval(nextMs, now) : { kind: "none" },
+      };
+    },
+
+    setHomeSynced(nextSynced, now) {
+      homeSynced = nextSynced;
+      return homeGate.setSynced(nextSynced, now);
+    },
+
+    snapshot() {
+      return buildSnapshot(resolveSelectedComputer(entries, selectedId));
+    },
+  };
+}

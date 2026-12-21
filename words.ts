@@ -1,4 +1,11 @@
-import type { PanelComputerResources, PanelStore } from "@infinitary/contracts";
+import type { PanelStore } from "@infinitary/contracts";
+export {
+  type ComputerResources,
+  type ComputerSize,
+  homeComputerResources,
+  homeComputerSize,
+} from "./computers.ts";
+import { type ComputerResources, type ComputerSize } from "./computers.ts";
 import {
   DEFAULT_FINISHED_WINDOW,
   DEFAULT_PACE_MS,
@@ -290,34 +297,6 @@ const processors = processorsLabel;
 export const memoryLabel = gb;
 
 export type CapacityField = "cpu" | "memoryBytes";
-
-export type ComputerSize = { cpu: number; memoryBytes: number };
-export type ComputerResources = ComputerSize & {
-  cpuUsed: number | null;
-  memoryUsedBytes: number | null;
-};
-
-export function homeComputerResources(value: PanelComputerResources | null | undefined): ComputerResources | null {
-  const home = value?.computers.find((computer) => computer.computerId === null);
-  if (!home || home.reading.status !== "fresh") return null;
-  const cpu = home.reading.observation.cpu.logicalCpus;
-  const idle = home.reading.observation.cpu.idleFraction;
-  const memoryBytes = home.reading.observation.memory.totalBytes;
-  if (!Number.isFinite(cpu) || cpu <= 0 || !Number.isFinite(memoryBytes) || memoryBytes <= 0) return null;
-  const cpuUsed = Number.isFinite(idle) && idle >= 0 && idle <= 1
-    ? round(Math.max(0, Math.min(cpu, cpu * (1 - idle))))
-    : null;
-  const rawMem = home.reading.memoryUsedBytes;
-  const memoryUsedBytes = typeof rawMem === "number" && Number.isFinite(rawMem) && rawMem >= 0 && rawMem <= memoryBytes
-    ? rawMem
-    : null;
-  return { cpu, memoryBytes, cpuUsed, memoryUsedBytes };
-}
-
-export function homeComputerSize(value: PanelComputerResources | null | undefined): ComputerSize | null {
-  const resources = homeComputerResources(value);
-  return resources ? { cpu: resources.cpu, memoryBytes: resources.memoryBytes } : null;
-}
 
 export type RunningTotals = {
   cpuUsed: number | null;

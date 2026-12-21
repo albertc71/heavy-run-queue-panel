@@ -1,5 +1,19 @@
 import type { PanelComputerResources, PanelProps, PanelStore, PanelTaskBoard, PanelTaskDetail } from "@infinitary/contracts";
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ComputerPacer,
+  type ComputerPacerSnapshot,
+  type ComputerReadingStatus,
+  type ComputerSummary,
+  type MemoryPressure,
+  type PairedReading,
+  createComputerPacer,
+  formatKeptComputer,
+  parseKeptComputer,
+  sameComputerResources,
+  samePacerSnapshot,
+  samePairedReading,
+} from "./computers.ts";
 import { type FinishedView, finishedView } from "./finished.ts";
 import { type Focus, LAST_VIEWED_KEY, type LastViewed, focusOf, lastViewedUnder, parseLastViewed } from "./focus.ts";
 import {
@@ -247,11 +261,37 @@ export function priorityOf(task?: TaskInfo): string | undefined {
 
 export type { ComputerResources, ComputerSize };
 
-const sameResources = (a: ComputerResources, b: ComputerResources) =>
-  a.cpu === b.cpu
-  && a.memoryBytes === b.memoryBytes
-  && a.cpuUsed === b.cpuUsed
-  && a.memoryUsedBytes === b.memoryUsedBytes;
+export type SurfacePairedComputer = {
+  id: string;
+  label: string;
+  resources: ComputerResources | null;
+  status: ComputerReadingStatus;
+  unknownReason?: string;
+  memoryPressure?: MemoryPressure;
+};
+
+export type SurfaceComputers = {
+  hasSnapshot: boolean;
+  list: ComputerSummary[];
+  hasPaired: boolean;
+  effectiveId: string | null;
+  isPaired: boolean;
+  homeLabel: string;
+  paired: SurfacePairedComputer | null;
+};
+
+const EMPTY_PACER_SNAPSHOT: ComputerPacerSnapshot = {
+  hasSnapshot: false,
+  list: [],
+  hasPaired: false,
+  effectiveId: null,
+  isPaired: false,
+  homeLabel: "Home computer",
+  pairedLabel: null,
+  pairedStatus: null,
+};
+
+const sameResources = sameComputerResources;
 
 /**
  * The user's chosen check interval in milliseconds, loaded from the panel store and kept current as PaceMenu
@@ -371,6 +411,213 @@ export function useComputerResources(
   }, [active, synced, register]);
 
   return active ? resources : null;
+}
+
+/** Per-window choice backed by rail.kept/keep rather than the shared PanelStore so switching in one window never flips another. */
+export function usePickedRailComputer(rail: PanelProps["rail"]): [string | null, (nextId: string | null) => void] {
+  const [pickedId, setPickedId] = useState<string | null>(() => parseKeptComputer(rail?.kept)?.computerId ?? null);
+  const selectComputer = useCallback((nextId: string | null) => {
+    const formatted = formatKeptComputer(nextId);
+    setPickedId(formatted.computerId);
+    void rail?.keep?.(formatted)?.catch?.(() => undefined);
+  }, [rail]);
+  return [pickedId, selectComputer];
+}
+
+/**
+ * Per-card choice backed by card.kept/keep; card.data applies only on first open or when card.revision
+ * advances so paging away from the card and returning never overwrites the card's own pick.
+ */
+export function usePickedCardComputer(card: PanelProps["card"]): [string | null, (nextId: string | null) => void] {
+  const revision = card?.revision ?? 0;
+  const [pickedId, setPickedId] = useState<string | null>(() => {
+    const kept = parseKeptComputer(card?.kept);
+    const fromData = parseKeptComputer(card?.data);
+    if (kept !== null && (kept.dataRevision === undefined || kept.dataRevision === revision || fromData === null)) {
+      return kept.computerId;
+    }
+    return fromData?.computerId ?? null;
+  });
+  const appliedRevision = useRef<number>((() => parseKeptComputer(card?.kept)?.dataRevision ?? revision)());
+  useEffect(() => {
+    if (!card || revision <= appliedRevision.current) return;
+    appliedRevision.current = revision;
+    const fromData = parseKeptComputer(card.data);
+    if (fromData === null) return;
+    setPickedId(fromData.computerId);
+    void card.keep?.(formatKeptComputer(fromData.computerId, revision))?.catch?.(() => undefined);
+  }, [card, revision, card?.data]);
+  const selectComputer = useCallback((nextId: string | null) => {
+    const formatted = formatKeptComputer(nextId, card ? revision : undefined);
+    setPickedId(formatted.computerId);
+    void card?.keep?.(formatted)?.catch?.(() => undefined);
+  }, [card, revision]);
+  return [pickedId, selectComputer];
+}
+
+/**
+ * Reads `computers.resources` once for a surface, pacing home and any selected paired computer independently
+ * so home queue calculations always bind strictly to home (`computerId === null`) while switching computers
+ * shows the newly selected computer's latest reading immediately.
+ */
+function useSurfaceComputers({ reads, active, selectedId, intervalMs, initialHomeSynced }: {
+  reads: PanelProps["reads"];
+  active: boolean;
+  selectedId: string | null;
+  intervalMs: number;
+  initialHomeSynced: boolean;
+}): {
+  home: ComputerResources | null;
+  computers: SurfaceComputers;
+  bindHomeSync: (synced: boolean, register: (flush: (at: number) => void) => () => void) => (() => void) | undefined;
+} {
+  const [home, setHome] = useState<ComputerResources | null>(null);
+  const [pairedReading, setPairedReading] = useState<PairedReading | null>(null);
+  const [snapshot, setSnapshot] = useState<ComputerPacerSnapshot>(EMPTY_PACER_SNAPSHOT);
+  const intervalRef = useRef(intervalMs);
+  intervalRef.current = intervalMs;
+  const selectedRef = useRef(selectedId);
+  selectedRef.current = selectedId;
+  const homeSyncedRef = useRef(initialHomeSynced);
+  homeSyncedRef.current = initialHomeSynced;
+
+  const controllerRef = useRef<{
+    pacer: ComputerPacer;
+    applyHome: (effect: PaceGateEffect<ComputerResources>) => void;
+    applyPaired: (effect: PaceGateEffect<PairedReading>) => void;
+    applySnapshot: (next: ComputerPacerSnapshot) => void;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!active) {
+      setHome(null);
+      setPairedReading(null);
+      setSnapshot(EMPTY_PACER_SNAPSHOT);
+      return;
+    }
+    let live = true;
+    let stopHomeWait: (() => void) | undefined;
+    let stopPairedWait: (() => void) | undefined;
+    const pacer = createComputerPacer({
+      intervalMs: intervalRef.current,
+      homeSynced: homeSyncedRef.current,
+      initialSelectedId: selectedRef.current,
+    });
+    const clearHomeWait = () => { stopHomeWait?.(); stopHomeWait = undefined; };
+    const clearPairedWait = () => { stopPairedWait?.(); stopPairedWait = undefined; };
+
+    const applyHome = (effect: PaceGateEffect<ComputerResources>) => {
+      if (!live || effect.kind === "none") return;
+      clearHomeWait();
+      if (effect.kind === "cancel") return;
+      if (effect.kind === "emit") {
+        const next = effect.value;
+        setHome((prev) => (prev && next && sameComputerResources(prev, next) ? prev : next));
+        return;
+      }
+      stopHomeWait = scheduleAfter(() => {
+        stopHomeWait = undefined;
+        if (live) applyHome(pacer.flushHome(monotonicNow()));
+      }, Math.ceil(effect.delayMs));
+    };
+
+    const applyPaired = (effect: PaceGateEffect<PairedReading>) => {
+      if (!live || effect.kind === "none") return;
+      clearPairedWait();
+      if (effect.kind === "cancel") return;
+      if (effect.kind === "emit") {
+        const next = effect.value;
+        setPairedReading((prev) => (prev && next && samePairedReading(prev, next) ? prev : next));
+        return;
+      }
+      stopPairedWait = scheduleAfter(() => {
+        stopPairedWait = undefined;
+        if (live) applyPaired(pacer.flushPaired(monotonicNow()));
+      }, Math.ceil(effect.delayMs));
+    };
+
+    const applySnapshot = (next: ComputerPacerSnapshot) => {
+      if (!live) return;
+      setSnapshot((prev) => (samePacerSnapshot(prev, next) ? prev : next));
+    };
+
+    controllerRef.current = { pacer, applyHome, applyPaired, applySnapshot };
+    const stop = reads.subscribe("computers.resources", (value: PanelComputerResources) => {
+      if (!live) return;
+      const out = pacer.receive(value, monotonicNow());
+      applyHome(out.home);
+      applyPaired(out.paired);
+      applySnapshot(out.snapshot);
+    });
+    return () => {
+      live = false;
+      clearHomeWait();
+      clearPairedWait();
+      controllerRef.current = null;
+      stop();
+      setHome(null);
+      setPairedReading(null);
+      setSnapshot(EMPTY_PACER_SNAPSHOT);
+    };
+  }, [reads, active]);
+
+  useEffect(() => {
+    const controller = controllerRef.current;
+    if (!active || !controller) return;
+    const out = controller.pacer.select(selectedId, monotonicNow());
+    controller.applyHome(out.home);
+    controller.applyPaired(out.paired);
+    controller.applySnapshot(out.snapshot);
+  }, [active, selectedId]);
+
+  useEffect(() => {
+    const controller = controllerRef.current;
+    if (!active || !controller) return;
+    const out = controller.pacer.setInterval(intervalMs, monotonicNow());
+    controller.applyHome(out.home);
+    controller.applyPaired(out.paired);
+  }, [active, intervalMs]);
+
+  const bindHomeSync = useCallback((synced: boolean, register: (flush: (at: number) => void) => () => void) => {
+    homeSyncedRef.current = synced;
+    const controller = controllerRef.current;
+    if (!active || !controller) return undefined;
+    controller.applyHome(controller.pacer.setHomeSynced(synced, monotonicNow()));
+    if (!synced) return undefined;
+    return register((at) => controller.applyHome(controller.pacer.flushHome(at)));
+  }, [active]);
+
+  const paired = useMemo<SurfacePairedComputer | null>(() => {
+    if (!active || !snapshot.isPaired || !snapshot.effectiveId || !snapshot.pairedLabel) return null;
+    return {
+      id: snapshot.effectiveId,
+      label: snapshot.pairedLabel,
+      resources: pairedReading?.resources ?? null,
+      status: snapshot.pairedStatus ?? "unknown",
+      unknownReason: snapshot.pairedUnknownReason,
+      memoryPressure: pairedReading?.memoryPressure,
+    };
+  }, [active, snapshot.isPaired, snapshot.effectiveId, snapshot.pairedLabel, snapshot.pairedStatus, snapshot.pairedUnknownReason, pairedReading]);
+
+  const computers = useMemo<SurfaceComputers>(() => active ? {
+    hasSnapshot: snapshot.hasSnapshot,
+    list: snapshot.list,
+    hasPaired: snapshot.hasPaired,
+    effectiveId: snapshot.effectiveId,
+    isPaired: snapshot.isPaired,
+    homeLabel: snapshot.homeLabel,
+    paired,
+  } : {
+    hasSnapshot: false,
+    list: [],
+    hasPaired: false,
+    effectiveId: null,
+    isPaired: false,
+    homeLabel: "Home computer",
+    paired: null,
+  }, [active, snapshot, paired]);
+
+  return { home: active ? home : null, computers, bindHomeSync };
 }
 
 export function useViewSetting(store: PanelStore, onReady?: (ready: boolean) => void): ViewSetting {
@@ -665,13 +912,20 @@ export function useLiveUsage(
  * Coordinates the chosen check interval, per-run usage polling and computer-resource readings for one surface
  * so processors, memory, other apps, totals and run rows refresh together on the same schedule.
  */
-export function useSurfaceReadings({ reads, invoke, store, usageActive, computerActive }: {
+export function useSurfaceReadings({ reads, invoke, store, usageActive, computerActive, selectedComputerId = null }: {
   reads: PanelProps["reads"];
   invoke: PanelProps["invoke"];
   store: PanelStore;
   usageActive: boolean;
   computerActive: boolean;
-}): { paceMs: number; liveUsage: LiveUsage | null; computer: ComputerResources | null; resourceSync: ResourceSync } {
+  selectedComputerId?: string | null;
+}): {
+  paceMs: number;
+  liveUsage: LiveUsage | null;
+  computer: ComputerResources | null;
+  resourceSync: ResourceSync;
+  computers: SurfaceComputers;
+} {
   const loadedPaceMs = usePaceMs(store);
   const paceMs = loadedPaceMs ?? DEFAULT_PACE_MS;
   const flushersRef = useRef(new Set<(at: number) => void>());
@@ -684,10 +938,22 @@ export function useSurfaceReadings({ reads, invoke, store, usageActive, computer
       flushersRef.current.delete(fn);
     };
   }, []);
-  const liveUsage = useLiveUsage(invoke, usageActive, loadedPaceMs, onUsageTick);
-  const resourceSync = useMemo<ResourceSync>(() => ({ active: usageActive, register: registerFlush }), [usageActive, registerFlush]);
-  const computer = useComputerResources(reads, computerActive, paceMs, resourceSync);
-  return { paceMs, liveUsage, computer, resourceSync };
+  const { home: computer, computers, bindHomeSync } = useSurfaceComputers({
+    reads,
+    active: computerActive,
+    selectedId: selectedComputerId,
+    intervalMs: paceMs,
+    initialHomeSynced: usageActive && selectedComputerId === null,
+  });
+  // Pause home /proc polling while a paired computer is selected (or while restoring a kept paired pick).
+  const effectiveUsageActive = usageActive && !computers.isPaired && !(selectedComputerId !== null && !computers.hasSnapshot);
+  const liveUsage = useLiveUsage(invoke, effectiveUsageActive, loadedPaceMs, onUsageTick);
+  const resourceSync = useMemo<ResourceSync>(
+    () => ({ active: effectiveUsageActive, register: registerFlush }),
+    [effectiveUsageActive, registerFlush],
+  );
+  useEffect(() => bindHomeSync(effectiveUsageActive, registerFlush), [bindHomeSync, effectiveUsageActive, registerFlush]);
+  return { paceMs, liveUsage, computer, resourceSync, computers };
 }
 
 /**
