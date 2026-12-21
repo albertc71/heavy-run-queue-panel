@@ -536,6 +536,9 @@ try {
   // focus on its action in the pinned details, focus moves on to the action still listed instead of falling to the page.
   for (const id of ["rail", "list"]) {
     const live = await open({ totalGb: 9.5, memoryUsedGb: 7.6 });
+    // Each surface asks for usage once per check, so at the default 5 s pace read()'s wait for two asks takes up to the
+    // whole 5 s timeout.
+    await live.evaluate(() => window.queueStore.set("pace", { seconds: 0.2 }));
     const frame = live.locator(`#${id}`);
     const bar = lane(frame, 1).locator(".hrq-bar");
     assert.equal(await bar.locator(".hrq-over").count(), 0, `${id} fits before the reading`);

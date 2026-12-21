@@ -92,6 +92,14 @@ or tile that clips it, when a mark overlaps its key, when a Timeline lane is und
 extent, when the page or the rail scrolls sideways, when an urgent mark takes a different width from a Normal one, or when a
 run's own button does not name its priority.
 
+Run `node labels.mjs` from this directory to check the Room map's bar labels in the same offline Chromium. It draws one
+running run that asked for 4 processors and 8.5 GB and uses 0.07 and 8 GB, on a computer with 20 processors (2.2 in use)
+and 31 GB (23.7 GB in use), on the rail at every even width from 300 to 440 px, then again with 1.2 processors in use.
+It fails when a block hides its label although the words fit inside it, draws words that do not fit or that reach past
+its edge, draws them without their padding although the padding fits, or hides the other-apps block's label before
+giving way to "other". It also fails when no width draws "other" or the run's key in a block too narrow for the words
+with their padding, none draws them with their padding again, or none hides "other".
+
 Run `node rings.mjs` from this directory to check that a run's ring lies inside the panel. In Zen (text and meters),
 Room map, Tiles and Timeline with **Finished runs** on, and in Timeline again with one run admitted and another ended a
 second before the clock, on the rail at 300, 320 and 440 px and in the full list at 800 and 500 px, it hovers, pins and

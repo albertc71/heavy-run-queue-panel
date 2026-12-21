@@ -494,6 +494,22 @@ function RestDetails({ kind, layout, computer, pinned }: {
 /** A covered block no wider than this shows too little of itself to point at, so the end's pinned details open it instead. */
 const COVERED_VISIBLE_PX = 2;
 
+/**
+ * The room inside a bar block's border and what its label takes with and without its padding, unrounded: whole-pixel
+ * widths such as offsetWidth can round words that fit by a few tenths of a pixel to a pixel too wide.
+ */
+function blockRoom(seg: HTMLElement): number {
+  const style = getComputedStyle(seg);
+  return seg.getBoundingClientRect().width - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth);
+}
+function labelWidths(label: HTMLElement): { padded: number; words: number } {
+  const style = getComputedStyle(label);
+  const words = label.getBoundingClientRect().width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  // A tight label draws no padding, so its usual padding comes from --hrq-seg-pad (queue.css). Taking data-tight off to
+  // measure the padded label and putting it back would lay the block out twice and repaint it on every reading.
+  return { words, padded: words + 2 * (parseFloat(style.getPropertyValue("--hrq-seg-pad")) || 0) };
+}
+
 const COVERED_REST_LABELS: Record<string, string> = {
   "rest:cpu": "Not asked for",
   "rest:memoryBytes": "Not asked for",
@@ -1059,7 +1075,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   const hasCpuRest = mode === "room" && running.length > 0 && !cpuRoom && cpuRunning.scaledToCapacity && cpuRunning.totalAsked < cpuRunning.scale;
   const hasMemRest = mode === "room" && running.length > 0 && !room && memRunning.scaledToCapacity && memRunning.totalAsked < memRunning.scale;
 
-  // Both Room map bars always stay on one line; mute segment labels that don't fit (and shorten "other apps" to "other").
+  // Both Room map bars always stay on one line; a block's label gives up its padding before it hides, and the other-apps
+  // block shortens "other apps" to "other" first.
   useLayoutEffect(() => {
     const area = areaRef.current;
     if (!area || mode !== "room") return;
@@ -1083,15 +1100,23 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
           }
         }
         bar.querySelectorAll<HTMLElement>(".hrq-seg[data-block-key]").forEach((seg) => {
-          // The other-apps block holds a short label too, "other", for when "other apps" is the wider one.
+          // The other-apps block holds a short label too, "other", for when "other apps" is the wider one. Padded
+          // "other" is preferred to unpadded "other apps", which would touch the block's edges.
           delete seg.dataset.short;
           const full = seg.querySelector<HTMLElement>(".hrq-seg-txt");
           if (!full) return;
           const short = seg.querySelector<HTMLElement>(".hrq-seg-short");
-          if (short && full.offsetWidth > seg.clientWidth) seg.dataset.short = "true";
-          const label = seg.dataset.short ? short! : full;
-          if (label.offsetWidth > seg.clientWidth) seg.dataset.mute = "true";
+          const room = blockRoom(seg);
+          let label = full;
+          if (short && labelWidths(full).padded > room) {
+            seg.dataset.short = "true";
+            label = short;
+          }
+          const { padded, words } = labelWidths(label);
+          if (words > room) seg.dataset.mute = "true";
           else delete seg.dataset.mute;
+          if (words <= room && padded > room) seg.dataset.tight = "true";
+          else delete seg.dataset.tight;
         });
       });
       setCoveredBy((current) => (JSON.stringify(current) === JSON.stringify(covered) ? current : covered));
