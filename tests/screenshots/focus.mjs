@@ -47,7 +47,19 @@ async function open(flags = {}, { drawsFinished = true } = {}) {
   }
   return page;
 }
-const setMode = (page, view) => page.evaluate((view) => window.queueStore.set("view", { view, where: "both" }), view);
+// The panel draws a new view in a task React's scheduler posts as a page message, and a DevTools call such as the next
+// drawing can run before that task. A message posted from the page after it arrives after the render, and a second one
+// after the effects that render posts in turn.
+const setMode = async (page, view) => {
+  await page.evaluate((view) => window.queueStore.set("view", { view, where: "both" }), view);
+  for (let message = 0; message < 2; message++) {
+    await page.evaluate(() => new Promise((done) => {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => done();
+      channel.port2.postMessage(null);
+    }));
+  }
+};
 const setApp = (page, patch) => page.evaluate((patch) => window.setView(patch), patch);
 const lastViewed = (page) => page.evaluate(() => window.queueStore.get("lastViewed"));
 const norm = (text) => text.replace(/\s+/g, " ").trim();
