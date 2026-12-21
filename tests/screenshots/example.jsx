@@ -211,6 +211,8 @@ let liveUsage = longKeys ? {
   },
 };
 
+// What server.ts answers on a system that gives no run readings.
+if (window.givesNoReadings) liveUsage = { at: nowAt, supported: false, runs: {}, history: {} };
 if (missingReading) delete liveUsage.runs.b;
 if (missingCpu) liveUsage.runs.a = { ...liveUsage.runs.a, cpu: null, windowMs: null };
 
@@ -328,7 +330,7 @@ async function invoke(name) {
       ])),
     };
   }
-  if (name === "supported") return true;
+  if (name === "supported") return liveUsage.supported;
   throw new Error(`Unexpected command: ${name}`);
 }
 

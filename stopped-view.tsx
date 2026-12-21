@@ -6,10 +6,10 @@ const NO_RUNS: Run[] = [];
 const NO_USAGE: Record<string, RunUsage | undefined> = {};
 
 /** Stands in place of the runs, or of their counts beside a paired computer, while the background process is stopped. */
-export function StoppedNotice({ at, now }: { at: number; now: number }) {
+export function StoppedNotice({ at, now, on }: { at: number; now: number; on?: string }) {
   return (
     <div className="hrq-stopped">
-      <p>{stoppedLabel(at, now)}</p>
+      <p>{stoppedLabel(at, now, on)}</p>
       <p>{STOPPED_STEP}</p>
     </div>
   );

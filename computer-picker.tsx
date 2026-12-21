@@ -345,7 +345,7 @@ export function PairedComputerNotice({ pairedLabel, homeLabel, runningCount, wai
           {parts.join(", ")} on {homeNameInSentence(homeLabel)}.
         </p>
       )}
-      {stoppedAt !== undefined && <StoppedNotice at={stoppedAt} now={now} />}
+      {stoppedAt !== undefined && <StoppedNotice at={stoppedAt} now={now} on={homeNameInSentence(homeLabel)} />}
       <Button size="sm" variant="secondary" onClick={onShowHome}>
         {homeButtonLabel(homeLabel)}
       </Button>

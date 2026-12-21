@@ -46,7 +46,7 @@ proportion, with "other" on the rail and "other apps" in the list, or when hover
 say the idle part is free because Infinitary counts processors from use, name the share Infinitary keeps back, memory and
 the line's order. It fails when the key line under the bars does not read the hollow sentence (shorter on the rail). It
 checks that the list's guide covers both bars, that a missing run CPU or computer CPU in use reads "no reading" and
-"7 of 12" while the memory bar keeps its room, that the ended run, once hidden, moves its 0.1 into other apps with free
+"7 of 12" while the memory bar keeps its room, that a system without run readings keeps "not asked for", that the ended run, once hidden, moves its 0.1 into other apps with free
 unchanged, and that a 0.3-processor other-apps block draws no label.
 
 It also fails when the Room map's memory bar does not read "2.8 GB free for runs" with its other-apps and free

@@ -8,9 +8,8 @@ const MIN = 60_000;
 const now = new Date(2026, 11, 21, 22, 48).getTime();
 const plain = (text) => text.replace(/\s+/g, " ");
 
-// Asked for: the panel counts as stopped only when its call for readings is refused and the saved queue is over two
-// minutes old. A computer that slept, a long check interval or a window out of contact
-// must keep its runs. Every pairing of an answered or refused call, what the store then holds, and the reading's age.
+// Asked for: the panel counts as stopped only when its background process refuses to answer and the saved queue is over
+// two minutes old. A computer that slept, a long check interval or a window out of contact must keep its runs. Every pairing of an answered or refused call, what the store then holds, and the reading's age.
 test("the queue is called stopped only when a call is refused, the store still holds that reading, and it is over two minutes old", async () => {
   const ages = [-5 * MIN, 0, 2 * MIN - 1, 2 * MIN, 2 * MIN + 1, 41 * MIN, 26 * 60 * MIN];
   const asked = new Set();

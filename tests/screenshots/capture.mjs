@@ -656,6 +656,19 @@ try {
     await unread.keyboard.press("Escape");
   }
 
+  // Asked for: "no reading" is for a reading that has not come yet. A system that never gives them keeps the old label.
+  const without = await variant({ givesNoReadings: true });
+  for (const [id, frame] of [["rail", without.locator("#rail")], ["list", without.locator("#list")]]) {
+    for (const [index, field] of [[0, "processors"], [1, "memory"]]) {
+      const rest = frame.locator(".hrq-lane").nth(index).locator(".hrq-seg.rest");
+      await rest.getByText("not asked for", { exact: true }).waitFor();
+      assert.equal(await rest.getAttribute("aria-label"), `Not asked for by running ${field}`, id);
+      await rest.hover();
+      assert.match(await frame.getByRole("status").innerText(), /^Not asked for\s/, `${id} ${field} details`);
+      await without.mouse.move(0, 0);
+    }
+  }
+
   // One run's CPU reading, or the computer's CPU in use, is missing while every memory reading is here: the processors
   // bar falls back alone and the memory bar keeps its room. A missing reading is never read as zero, which would make
   // other apps or free look larger. The list's guide then explains asks for the processors bar and holds for memory.

@@ -268,7 +268,8 @@ function readTime(at: number, now: number): string {
     ? clock(at)
     : `${clock(at)}, ${new Date(at).toLocaleDateString([], { day: "numeric", month: "short" })}`;
 }
-export const stoppedLabel = (at: number, now: number) => `Stopped. Queue last read at ${readTime(at, now)}`;
+/** `on` names the home computer where another computer's name is also in view. */
+export const stoppedLabel = (at: number, now: number, on?: string) => `Stopped${on ? ` on ${on}` : ""}. Queue last read at ${readTime(at, now)}`;
 /** The dot and Retry are Infinitary's own, in the panel's header; no panel can press them. */
 export const STOPPED_STEP = "Press the orange dot beside Heavy-run queue, then Retry.";
 /** The folded header's words; the time is said on rest, as the title leaves room for a word or two. */

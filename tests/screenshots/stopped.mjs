@@ -146,10 +146,14 @@ async function program() {
 }
 const holds = (runs) => writeFile(join(data, "load", "holds.json"), JSON.stringify(runs));
 
+// The pages run in a zone where it is about midday, so moving their clocks on never reaches another day, which the panel
+// would name beside the time. Etc/GMT names count hours west, so Etc/GMT-5 is five hours ahead.
+const ahead = 12 - new Date().getUTCHours();
+const ZONE = ahead === 0 ? "Etc/GMT" : `Etc/GMT${ahead > 0 ? "-" : "+"}${Math.abs(ahead)}`;
 const browser = await chromium.launch();
 const errors = [];
 async function open(surface) {
-  const page = await browser.newPage({ viewport: { width: surface === "list" ? 900 : 460, height: 760 }, deviceScaleFactor: 2, locale: "en-US", timezoneId: "UTC", offline: true });
+  const page = await browser.newPage({ viewport: { width: surface === "list" ? 900 : 460, height: 760 }, deviceScaleFactor: 2, locale: "en-US", timezoneId: ZONE, offline: true });
   page.setDefaultTimeout(8_000);
   page.on("pageerror", (error) => errors.push(error.message));
   await page.exposeFunction("hostStore", store);
@@ -169,7 +173,7 @@ const picture = async (page, name) => {
 };
 const words = async (locator) => (await locator.innerText()).replace(/\s+/g, " ").trim();
 const lastRead = () => new Date(saved.get("line:2").at)
-  .toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "UTC" }).replace(/\s+/g, " ");
+  .toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: ZONE }).replace(/\s+/g, " ");
 // Picks a paired computer in the panel's own picker, whose queue the panel cannot read.
 async function pickLaptop(page) {
   await page.evaluate(() => window.pair(true));
@@ -258,7 +262,7 @@ try {
       await pickLaptop(page);
       const said = page.locator(".hrq-comp-notice");
       await picture(page, `stopped-paired-${name}`);
-      assert.equal(await words(said.locator(".hrq-stopped")), notice, `${name}: the paired view says home's queue stopped`);
+      assert.equal(await words(said.locator(".hrq-stopped")), notice.replace("Stopped.", "Stopped on Workstation."), `${name}: the paired view says home's queue stopped`);
       assert.equal(await said.getByText(/running|waiting/).count(), 0, `${name}: no old count beside it`);
       assert.equal(await words(page.locator(".hrq-total-bars")), "CPU 2.0 / 8.0 RAM 9.2 / 16.0 GB", `${name}: the paired computer's totals stay`);
       await page.evaluate(() => window.pair(false));
