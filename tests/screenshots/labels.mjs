@@ -74,6 +74,8 @@ try {
   await page.evaluate((flags) => Object.assign(window, flags), reading);
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
   await page.evaluate(() => window.queueStore.set("view", { view: "room", where: "both" }));
+  // The panel draws a new computer reading at its next check, 5 s apart by default, which is as long as a wait may take.
+  await page.evaluate(() => window.queueStore.set("pace", { seconds: 0.02 }));
   const rail = page.locator("#rail");
   await rail.locator(".hrq-seg.other").first().waitFor();
   assert.deepEqual(await rail.locator(".hrq-lane-s").allInnerTexts(), [cpuInUse[0][1], "6.8 GB free for runs"], "the reading's headings");
