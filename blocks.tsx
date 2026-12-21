@@ -505,13 +505,9 @@ function blockRoom(seg: HTMLElement): number {
 function labelWidths(label: HTMLElement): { padded: number; words: number } {
   const style = getComputedStyle(label);
   const words = label.getBoundingClientRect().width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-  // A tight label draws no padding, so its usual padding comes from --hrq-seg-pad (queue.css).
+  // A tight label draws no padding, so its usual padding comes from --hrq-seg-pad (queue.css). Taking data-tight off to
+  // measure the padded label and putting it back would lay the block out twice and repaint it on every reading.
   return { words, padded: words + 2 * (parseFloat(style.getPropertyValue("--hrq-seg-pad")) || 0) };
-}
-/** Sets or removes a block's flag only when it changes: an attribute taken off and put back still repaints the block. */
-function flag(seg: HTMLElement, name: "mute" | "tight", on: boolean): void {
-  if (on && seg.dataset[name] !== "true") seg.dataset[name] = "true";
-  else if (!on && name in seg.dataset) delete seg.dataset[name];
 }
 
 const COVERED_REST_LABELS: Record<string, string> = {
@@ -1117,8 +1113,10 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
             label = short;
           }
           const { padded, words } = labelWidths(label);
-          flag(seg, "mute", words > room);
-          flag(seg, "tight", words <= room && padded > room);
+          if (words > room) seg.dataset.mute = "true";
+          else delete seg.dataset.mute;
+          if (words <= room && padded > room) seg.dataset.tight = "true";
+          else delete seg.dataset.tight;
         });
       });
       setCoveredBy((current) => (JSON.stringify(current) === JSON.stringify(covered) ? current : covered));
