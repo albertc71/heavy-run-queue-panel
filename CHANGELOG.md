@@ -1,0 +1,79 @@
+# Changelog
+
+Notable changes to the Heavy-run queue panel. Released versions are also on the
+[releases page](https://github.com/albertc71/heavy-run-queue-panel/releases).
+
+## Unreleased
+
+- Adds a per-window computer picker for the CPU and RAM totals when work computers are paired: a single-row bar with a dropdown showing each computer's status, CPU and RAM, and alerts for other offline or memory-pressured computers, with a filter at 6 or more. The queue stays the home computer's, and a single-computer setup is unchanged (#58, #59).
+- Draws a **Room map** bar label whenever its words fit the block, so narrower rails no longer show blank blocks (#61).
+- Adds a computer picker picture to the README, refreshes three others and documents the single-computer layout (#60).
+
+## 1.4.0 - 2026-12-21
+
+### Views and Room map
+- Keeps **Zen** as the default view and removes the redundant **Table** view, leaving four views (**Zen**, **Room map**, **Tiles**, and **Timeline**) (#53).
+- Lets each surface show Zen CPU and RAM usage as **Text** (default) or **Meters** (#53).
+- Places priority marks before task keys (#53).
+- Draws asks past this computer's size on the **Room map** as an orange dashed striped end outside each bar's outline (to the same scale, at least 6 px wide) on both the side rail and full list, replacing the two small ticks. Hovering says how far past the computer the bar goes and what it counts; keeping it open lists the runs it covers and opens each one by mouse or keyboard (#55).
+
+### Fixes
+- Keeps a hovered, pinned, or keyboard-focused run's ring inside its own box so rows and tiles along the panel edge keep all four sides, gives Zen rows matching 5 px side padding so times stay clear, and keeps Timeline segments ending a moment before now a pixel short of the edge (#54).
+
+### Docs and tests
+- Refreshes the README to picture all four views (adding `docs/rail-room.webp`), clarify the **Rail** and **Full list** tabs and **Show in** placement choices, use exact labels for total scopes (**This computer** and **Running only**), **Zen** usage style (**Text** and **Meters**), **Run use** modes (**Meters**, **Recent trends**, and **On hover**), and **Finished runs** windows (**1 h** default up to **All kept**), describe the Room map overflow end, and list **Up** and **Down** arrow navigation in the view menu (#57).
+- Refreshes documentation WebP screenshots and removes `docs/rail-table.webp` (#53).
+- Adds offline renderer checks for focus rings (`rings.mjs`) and Room map overflow ends (`over-end.mjs`), and updates Room map pacing heading assertions (#54, #55, #56).
+
+## 1.3.0 - 2026-12-20
+
+### Zen view and smooth resource bars
+- Adds **Zen** as the default view on the side rail and full list, with compact running and waiting rows and live run details (#51).
+- Replaces text-only CPU and RAM totals with matching smooth bars across all five views (**Zen**, **Room map**, **Tiles**, **Timeline**, and **Table**) (#51).
+- Lets each surface show totals for this computer or running runs, or hide them separately (#51).
+- Keeps saved display settings and hides an empty rail after settings load (#51).
+
+### Docs
+- Updates the README for the five views and matching CPU and RAM total bars (#51).
+- Replaces five unreferenced pre-Zen PNG screenshots in `docs/` with current lossless WebP captures (`view-menu.webp`, `pace.webp`, and `ask-sooner.webp`) from the offline screenshot renderer, and refreshes existing WebP views (#51, #52).
+
+## 1.2.0 - 2026-12-19
+
+### Views and layout
+- Adds a chart view switch in the panel header to move between **Room map** (default), **Tiles**, **Timeline**, and **Table**, and moves the check-pace menu into the header with custom refresh intervals.
+- Keeps Room map bars on one line, shows running requests as asks with idle ends, adds other apps and free room on the processors bar, and clarifies free memory.
+- Adds optional **Reserved room** display and lists waiting runs with requests, reasons, and totals; shows the rail's full-list link only when tasks are hidden.
+- Shows running and waiting counts, the longest wait, and recent run starts on the folded rail header.
+
+### Live usage and history
+- Shows live CPU and memory usage on Linux alongside requests, paced to your chosen check interval, with per-surface display options.
+- Adds **Finished runs** (off until switched on) with peak memory and a configurable lookback window set per surface.
+- Shows memory room and whether a waiting run fits now in its details.
+
+### Focus and run actions
+- Follows the focused project and highlights the task on screen.
+- Offers **Ask to start sooner** from pinned waiting run details, shows what skipping the wait would cost, and marks runs that started by skipping the wait.
+- Keeps keyboard focus on **Open task** when a pinned run starts.
+
+### Fixes and performance
+- Labels the live CPU overflow key on the Room map by drawn CPU use (or use plus other apps when shown) when all idle ends disappear, keeping the asks fallback when live readings are missing and leaving the memory overflow key unchanged.
+- Fixes urgent marks, legend copy, timeline scrolling, full task key display, one-decimal alignment, matching meter lengths, and block detail sizing inside the full list.
+- Reduces temporary Linux sampling allocations, skips unchanged rows on live updates, parses less journal history, and avoids repainting whole waiting lists when only totals change.
+
+### Docs
+- Simplifies the README and refreshes documentation screenshots from fictional tasks.
+
+## 1.1.0 - 2026-12-16
+
+- Groups running and waiting runs by task on the side rail (`×N` count and longest wait) and in the full list (`Heavy-run queue · this computer`).
+- Replaces the two request buttons with one **Ask to start sooner** button opening three explained choices; nothing is sent until you send it.
+- Adds a **⋯** check-pace menu on the rail (**Check every** 5 seconds by default, or 15 seconds, 30 seconds, or minute), reads about a second after `load/holds.json` changes, skips the journal when nothing runs or waits, and reads `load/journal.jsonl` in one pass.
+- Names closed tasks instead of showing raw IDs, keeps readings slightly ahead of the window clock, and hides the rail two minutes after the line empties.
+
+## 1.0.0 - 2026-12-08
+
+First public version of the Heavy-run queue panel for Infinitary.
+
+- The side rail shows the heavy runs going now and the first three waiting in line, with why the first one waits.
+- The whole-line card shows the line's order, each run's declared size, the free room the line last found, and a table of every run.
+- It only reads the app's saved heavy-run line and journal; it never starts, stops or reorders a run.
