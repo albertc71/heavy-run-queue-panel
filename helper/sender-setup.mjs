@@ -1,12 +1,12 @@
 // Sets up, checks and removes the sender on a Mac or Linux computer. install-sender.mjs starts it.
-import { lstat, readFile, rm } from "node:fs/promises";
+import { readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { isObject } from "../line.ts";
 import { isComputerId } from "../paired.ts";
 import { dataFolder, thisPlace } from "../place.server.ts";
-import { HOST_ALIAS, createCollector, openConnection } from "./queue-sender.mjs";
+import { HOST_ALIAS, OTHER_KEY, REFUSED, createCollector, openConnection } from "./queue-sender.mjs";
 import {
   Stop, installScripts, keyPair, must, plainPath, publicKey, removeFolder, removeUnit, run, stableNode, start, startUnit,
   userUnit, writeWhole,
@@ -18,7 +18,7 @@ const FILES = [
 ];
 const UNIT = "herq-queue-sender.service";
 const AGENT = "herq.queue-sender";
-/** Long enough to try a name that does not answer and then an address. */
+/** Long enough for the sender's longest pause, a name that does not answer and then an address. */
 const CONNECT_WITHIN_MS = 25_000;
 /** The home's own copy of its installer; its place is the same on every home. */
 const HOME_INSTALLER = "~/.local/libexec/herq-queue-helper/helper/install-receiver.sh";
@@ -38,7 +38,7 @@ const own = {
   agent: join(place.home, "Library", "LaunchAgents", `${AGENT}.plist`),
 };
 const say = (words) => console.log(words);
-const exists = (path) => lstat(path).then(() => true, () => false);
+const exists = (path) => stat(path).then(() => true, () => false);
 const readJson = (path) => readFile(path, "utf8").then(JSON.parse).catch(() => null);
 
 const xml = (text) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
@@ -140,7 +140,7 @@ async function outcome(withinMs) {
     if (status?.state === "connected" || refused(status) || Date.now() > until) return status;
   }
 }
-const refused = (status) => /Permission denied/.test(status?.said ?? "");
+const refused = (status) => REFUSED.test(status?.said ?? "");
 
 /** macOS can keep a background service off the local network while a program in Terminal gets through. */
 async function onlyServiceBlocked(config) {
@@ -149,23 +149,26 @@ async function onlyServiceBlocked(config) {
     const connection = openConnection(config, folder, host);
     const answer = await connection.answer();
     const words = await connection.close();
-    if (answer || /Permission denied/.test(words ?? "")) return true;
+    if (answer || REFUSED.test(words ?? "")) return true;
   }
   return false;
 }
 
 /** The one next step, or nothing when the queue arrives. */
-async function nextStep(config, status) {
+async function nextStep(config, status, mayBeBlocked = true) {
   if (status?.state === "connected") return "";
   const said = status?.said ?? "it gave no answer";
   if (refused(status)) {
     return `Now run this on the home computer:\n  ${HOME_INSTALLER} add ${config.computer} '${await keyPair(own.key)}'`;
   }
-  if (/Host key verification failed|IDENTIFICATION HAS CHANGED/.test(said)) return `The home computer's key has changed. ${HOW}`;
-  if (await onlyServiceBlocked(config)) {
+  if (OTHER_KEY.test(said)) return `The home computer's key has changed. ${HOW}`;
+  if (mayBeBlocked && await onlyServiceBlocked(config)) {
+    // The home may have become reachable only just now, while the service still pauses. Only one that stays out is blocked.
+    const later = await outcome(CONNECT_WITHIN_MS);
+    if (later?.state === "connected" || refused(later)) return nextStep(config, later, false);
     return "macOS keeps the sender off your local network. Allow node in System Settings, Privacy & Security, Local Network.";
   }
-  return `Can't reach the home computer: ${said}\nOn the home computer, run:\n  ${HOME_INSTALLER} check ${config.computer}`;
+  return `Can't reach the home computer: ${said}\nBoth computers have to be on the same network. If they are, run this on the home computer:\n  ${HOME_INSTALLER} check ${config.computer}`;
 }
 
 async function install(args) {
@@ -177,6 +180,7 @@ async function install(args) {
   await writeWhole(own.config, JSON.stringify({ v: 1, ...config }, null, 2));
   await rm(own.status, { force: true });
   await startService();
+  say("Connecting to the home computer. This can take a minute.");
   const status = await outcome(CONNECT_WITHIN_MS);
   const step = await nextStep(config, status);
   say(step || "This computer's queue is arriving on the home computer.");
@@ -192,7 +196,8 @@ async function check(args) {
   const runs = await serviceRuns();
   const step = runs ? await nextStep(config, await outcome(0)) : "";
   const lines = [
-    [runs, runs ? "The sender is running." : `The sender is not running. Start it again with:\n      ${mac ? `launchctl kickstart -k ${agent}` : `systemctl --user restart ${UNIT}`}`],
+    // Setting it up again also helps where a restart cannot: its Node may be gone, or a Mac may no longer know the service.
+    [runs, runs ? "The sender is running." : `The sender is not running. Start it again with:\n      '${join(own.app, "helper", "install-sender.mjs")}'`],
     [queue.state === "ok", queue.state === "ok" ? "This computer's queue can be read." : "This computer's queue can't be read. An Infinitary update may have changed how it saves it."],
     [id === config.computer, id === config.computer ? "The home computer knows this computer." : `This computer is connected to a home computer under another name now. ${HOW}`],
     ...(runs ? [[!step, step ? step.replaceAll("\n", "\n    ") : "The queue is arriving on the home computer."]] : []),

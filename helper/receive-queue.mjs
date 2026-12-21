@@ -3,6 +3,7 @@
 // The home's authorized_keys file runs it for a sender's key, with that key's computer id: the id comes from there
 // alone, so a sender can only ever write its own computer's queue. It runs nothing and reads nothing a sender names.
 import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { join } from "node:path";
@@ -98,7 +99,8 @@ async function main(args) {
   await receive({ folder, computerId, input: process.stdin, say: (line) => process.stdout.write(`${line}\n`) });
 }
 
-if (import.meta.filename === process.argv[1]) {
+// Node gives this file's real path, while the command that starts it may lead through a symbolic link.
+if (process.argv[1] && import.meta.filename === realpathSync(process.argv[1])) {
   main(process.argv.slice(2)).then(() => process.exit(0), (error) => {
     process.stderr.write(`${error.message}\n`);
     process.exit(65);

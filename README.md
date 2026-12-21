@@ -81,11 +81,11 @@ Choose the computer in the picker. While its queue is not arriving, the panel sh
 1. **Home computer** — install the receiver. If its firewall blocks port 28722, open it.
 2. **The other computer** — install the sender. It prints one more line to run on the home computer.
 
-The home computer has to run Linux for now, and the other one macOS or Linux. Both need Git and Node 24 or later. The [helper's guide](helper/README.md) says how to check it, remove it, and what it opens.
+The home computer has to run Linux for now, and the other one macOS or Linux. Both have to be on the same network, and need Git and Node 24 or later. The [helper's guide](helper/README.md) says how to check it, remove it, and what it opens.
 
 ## Privacy and permissions
 
-Personal panels run as your own code without Infinitary checking them. Review `server.ts` and `proc-usage.ts` before installing.
+Personal panels run as your own code without Infinitary checking them. Review `server.ts`, `proc-usage.ts` and the files ending in `.server.ts` before installing.
 
 - Reads `load/holds.json` and, while a run is saved or **Finished runs** is on, up to the last 1 MiB of `load/journal.jsonl` from Infinitary's data folder.
 - On Linux, reads `/proc` status and memory counters for matched running process groups while a surface has active runs (never command arguments or environments, and never written to disk).

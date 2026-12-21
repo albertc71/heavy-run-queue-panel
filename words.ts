@@ -929,7 +929,7 @@ export function pairedNotice({ status, setup, label, homeLabel, outOfReach }: {
   const step = (words: string): PairedNotice => ({ text: words, ...(setup?.command ? { command: setup.command } : {}) });
   switch (setup?.step) {
     case "home-unsupported": return { text: `${label}’s queue can’t show here yet: only a Linux home computer can receive it.` };
-    case "install-receiver": return step(`To see ${label}’s queue here, run this on ${home}:`);
+    case "install-receiver": return step(`${label} can send its queue here if it runs macOS or Linux and is on the same network. Run this on ${home}:`);
     case "start-receiver": return step(`The queue receiver on ${home} isn’t running. Run this on ${home}:`);
     case "open-firewall": return step(`${capital(home)}’s firewall blocks other computers’ queues. Run this on ${home}:`);
     case "install-sender": return step(`${label} isn’t sending its queue yet. Run this on ${label} (Mac or Linux), then the line it prints on ${home}:`);

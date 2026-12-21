@@ -1,61 +1,20 @@
 import assert from "node:assert/strict";
-import { chmod, lstat, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, stat, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
-import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { createPairedServer } from "../paired.server.ts";
-import { homeAddress, readReceiverState } from "../receiver.server.ts";
-import { command, computer, freePort, infinitary, readText, until } from "./helper-fixtures.mjs";
+import { readReceiverState } from "../receiver.server.ts";
+import {
+  ID, RECEIVER, command, computer, connected, freePort, gone, infinitary, lineWith, missing, nearby, readText, setUp, until,
+} from "./helper-fixtures.mjs";
 import { serverContext } from "./paired-fixtures.mjs";
 
 // The helper's installers, run as the panel and the guide show them, between two temporary homes over real SSH.
 // The sources are the accepted plan and the request that came with it: tell people "what command they need to run",
 // for "a seamless setup". Service managers are stand-ins; see helper-fixtures.mjs for what that leaves out.
 
-const ID = "4b1c9a52-7d2e-4f0a-9a3e-0c5d8b6f1e27";
-const RECEIVER = "~/.local/libexec/herq-queue-helper/helper/install-receiver.sh";
-const SENDER = "~/.local/share/herq-queue-helper/app/helper/install-sender.mjs";
-const MAC_SENDER = "~/Library/Application\\ Support/herq-queue-helper/app/helper/install-sender.mjs";
-
-const missing = async () => {
-  if (process.platform !== "linux") return "the receiver runs on Linux";
-  for (const [program, args] of [["ssh", ["-V"]], ["git", ["--version"]]]) if ((await command(program, args, process.env)).code) return `${program} is missing`;
-  if (!(await Promise.all(["/usr/sbin/sshd", "/usr/bin/sshd"].map((path) => lstat(path).then(() => true, () => false)))).includes(true)) return "OpenSSH's server is missing";
-  return !homeAddress(await readText("/proc/net/route"), networkInterfaces()) && "this computer is on no network";
-};
 const skip = await missing();
-
-/** The receiver here answers on this computer alone, so a command's address is swapped for that one. */
-const nearby = (shown) => shown.replace(/--to ([^@ ]+)@\S+/, "--to $1@127.0.0.1");
-const lineWith = (text, words) => text.split("\n").find((line) => line.includes(words))?.trim();
-const gone = (path) => lstat(path).then(() => false, () => true);
-
-/** Both computers with the queue arriving. */
-async function connected(t, { mac = false, holds = [] } = {}) {
-  const home = await computer(t);
-  const work = await computer(t, { mac });
-  const files = await infinitary(work.home, ID, mac ? { data: join(work.home, "Library", "Application Support", "infinitary") } : {});
-  await files.holds(holds);
-  const port = await freePort();
-  const { context } = serverContext();
-  const server = createPairedServer(home.place);
-  const read = () => server.read({ computerId: ID }, context);
-  const follow = async (side, line) => {
-    const result = await side.sh(line);
-    assert.equal(result.code, 0, `${line}\n${result.out}${result.err}`);
-    return result.out;
-  };
-  return { home, work, files, port, read, follow };
-}
-
-async function setUp(t, options) {
-  const both = await connected(t, options);
-  await both.follow(both.home, `${(await both.read()).setup.command} --port ${both.port}`);
-  const said = await both.follow(both.work, nearby((await both.read()).setup.command));
-  await both.follow(both.home, lineWith(said, " add "));
-  return { ...both, said };
-}
 
 test("following the panel's commands one by one brings the other computer's queue in", { skip }, async (t) => {
   const at = Date.now() - 60_000;
@@ -87,37 +46,14 @@ test("the sender's command refuses to run on a computer the panel did not name",
   assert.equal(await gone(join(other.home, ".local/share/herq-queue-helper")), true);
 });
 
-test("each check says what is wrong and the command that puts it right", { skip }, async (t) => {
-  const { home, work, follow } = await setUp(t);
-  const check = async (side, words) => {
-    const { code, out } = await side.sh(`${words} check`);
-    return { code, fixes: out.split("\n").filter((line) => line.startsWith("Fix")), out };
-  };
-  assert.deepEqual([(await check(home, RECEIVER)).code, (await check(work, SENDER)).code], [0, 0]);
-
-  // A stopped service, on each side: the check's own command starts it again.
-  for (const [side, words, service] of [[home, RECEIVER, "herq-queue-receiver.service"], [work, SENDER, "herq-queue-sender.service"]]) {
-    await follow(side, `systemctl --user disable --now ${service}`);
-    const { code, fixes, out } = await check(side, words);
-    assert.equal(code, 1);
-    assert.match(fixes[0], /not running/);
-    await follow(side, lineWith(out, "systemctl --user restart"));
-    assert.equal((await check(side, words)).fixes.some((line) => /not running/.test(line)), false);
-  }
-
-  // A computer whose key was taken away: both sides give the command that adds it again.
-  await follow(home, `${RECEIVER} remove ${ID}`);
-  assert.match((await check(home, RECEIVER)).out, /No computer is added yet/);
-  const refused = await until(async () => {
-    const { out } = await check(work, SENDER);
-    return lineWith(out, " add ");
+test("setup works where the account's own folder is a symbolic link", { skip }, async (t) => {
+  const { read } = await setUp(t, {
+    prepare: ({ home, work }) => Promise.all([home, work].map(async (side) => {
+      await mkdir(join(side.home, "moved"));
+      await symlink(join(side.home, "moved"), join(side.home, ".local"));
+    })),
   });
-  await follow(home, refused);
-  assert.ok(await until(async () => (await check(work, SENDER)).code === 0));
-
-  // A home that was set up anew has another key, which the sender must not accept by itself.
-  await follow(home, `rm ~/.config/herq-queue-helper/host_ed25519* && systemctl --user disable herq-queue-receiver.service && ${RECEIVER} --port $(sed -n 's/^Port //p' ~/.config/herq-queue-helper/sshd_config)`);
-  assert.ok(await until(async () => /The home computer's key has changed/.test((await check(work, SENDER)).out)));
+  assert.equal((await read()).queue.status, "live");
 });
 
 test("a sender's key can only send that computer's queue, and wrong keys lock nobody out", { skip }, async (t) => {
@@ -188,28 +124,4 @@ test("an install that cannot work says why and leaves nothing for the panel to b
   assert.equal(open.code, 1);
   assert.match(open.err, new RegExp(`Run: chmod go-w ${home.home}`));
   assert.equal(await readReceiverState(home.place), null);
-});
-
-test("removing both sides leaves nothing of them behind", { skip }, async (t) => {
-  const { home, work, follow } = await setUp(t);
-  assert.match(await follow(work, `${SENDER} uninstall`), new RegExp(`install-receiver\\.sh remove ${ID}`));
-  await follow(home, `${RECEIVER} uninstall`);
-  for (const side of [home, work]) {
-    const { out } = await side.sh("find ~/.config ~/.local ~/run ~/services -name '*herq*' 2>/dev/null; ls ~/services");
-    assert.equal(out, "");
-  }
-  // Infinitary's own files on the sending computer stay.
-  assert.deepEqual((await readdir(join(work.home, ".config/infinitary/work"))).sort(), ["home.json", "load", "running.lock"]);
-});
-
-test("a Mac's sender runs as its account's own launch agent, from a folder with a space in its name", { skip }, async (t) => {
-  const { work, read, follow } = await setUp(t, { mac: true });
-  assert.equal((await read()).queue.status, "live");
-  const agent = join(work.home, "Library/LaunchAgents/herq.queue-sender.plist");
-  const text = await readFile(agent, "utf8");
-  for (const key of ["RunAtLoad", "KeepAlive"]) assert.match(text, new RegExp(`<key>${key}</key>\\s*<true/>`));
-  assert.ok(text.includes(`<string>${work.home}/Library/Application Support/herq-queue-helper/app/helper/queue-sender.mjs</string>`));
-  assert.match(await follow(work, `${MAC_SENDER} check`), /OK {2}The queue is arriving on the home computer\./);
-  await follow(work, `${MAC_SENDER} uninstall`);
-  assert.deepEqual([await gone(agent), await gone(join(work.home, "Library/Application Support/herq-queue-helper"))], [true, true]);
 });

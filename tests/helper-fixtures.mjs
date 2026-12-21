@@ -1,10 +1,13 @@
+import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { rmSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, cp, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
-import { tmpdir } from "node:os";
+import { networkInterfaces, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { receiverPaths } from "../receiver.server.ts";
+import { createPairedServer } from "../paired.server.ts";
+import { homeAddress, receiverPaths } from "../receiver.server.ts";
+import { serverContext } from "./paired-fixtures.mjs";
 
 // Two computers in temporary folders, for the helper's own installers: each has a home folder, its own services and
 // Infinitary's saved files. OpenSSH, ssh-keygen and git are the real ones.
@@ -34,7 +37,7 @@ export const freePort = () => new Promise((resolve) => {
  */
 const MANAGER = `
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 const [, , ...args] = process.argv;
 const pids = join(process.env.HOME, "services");
@@ -63,7 +66,7 @@ const start = (name, program, words) => {
   child.unref();
 };
 if (basename(process.argv[1]).startsWith("systemctl")) {
-  if (args[0] !== "--user") process.exit(3);
+  if (args[0] !== "--user") process.exit(args[1] === "firewalld" && existsSync(join(process.env.HOME, "firewalld")) ? 0 : 3);
   const [, verb] = args;
   const name = args.at(-1);
   if (verb === "is-active") process.exit(alive(name) ? 0 : 3);
@@ -120,12 +123,15 @@ export async function computer(t, { mac = false } = {}) {
 }
 
 let repository;
-/** The files as someone would clone them, committed once per test run. */
+/** The files as someone would clone them, with their present content, committed once per test run. */
 function published() {
   repository ??= (async () => {
     const folder = await mkdtemp(join(tmpdir(), "queue-published-"));
     process.on("exit", () => rmSync(folder, { recursive: true, force: true }));
     await cp(REPO, folder, { recursive: true, filter: (path) => !/\/(\.git|node_modules|docs|tests)$/.test(path) });
+    // Whoever clones gets the modes git recorded, which are not the disk's where git is told to ignore those.
+    const { out } = await command("git", ["-C", REPO, "ls-files", "--stage"], process.env);
+    for (const [, mode, path] of out.matchAll(/^(\d+) \S+ 0\t(helper\/.*)$/gm)) await chmod(join(folder, path), mode === "100755" ? 0o755 : 0o644);
     const git = (...args) => command("git", ["-C", folder, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], process.env);
     await git("init", "-q");
     await git("add", "-A");
@@ -159,3 +165,48 @@ export const until = async (read, within = 15_000) => {
 };
 
 export const readText = (path) => readFile(path, "utf8").catch(() => "");
+
+export const ID = "4b1c9a52-7d2e-4f0a-9a3e-0c5d8b6f1e27";
+export const RECEIVER = "~/.local/libexec/herq-queue-helper/helper/install-receiver.sh";
+export const SENDER = "~/.local/share/herq-queue-helper/app/helper/install-sender.mjs";
+export const MAC_SENDER = "~/Library/Application\\ Support/herq-queue-helper/app/helper/install-sender.mjs";
+
+/** Why this computer cannot run both sides here, or false. */
+export const missing = async () => {
+  if (process.platform !== "linux") return "the receiver runs on Linux";
+  for (const [program, args] of [["ssh", ["-V"]], ["git", ["--version"]]]) if ((await command(program, args, process.env)).code) return `${program} is missing`;
+  if (!(await Promise.all(["/usr/sbin/sshd", "/usr/bin/sshd"].map((path) => lstat(path).then(() => true, () => false)))).includes(true)) return "OpenSSH's server is missing";
+  return !homeAddress(await readText("/proc/net/route"), networkInterfaces()) && "this computer is on no network";
+};
+
+/** The receiver here answers on this computer alone, so a command's address is swapped for that one. */
+export const nearby = (shown) => shown.replace(/--to ([^@ ]+)@\S+/, "--to $1@127.0.0.1");
+export const lineWith = (text, words) => text.split("\n").find((line) => line.includes(words))?.trim();
+export const gone = (path) => lstat(path).then(() => false, () => true);
+
+/** Both computers with the queue arriving. */
+export async function connected(t, { mac = false, holds = [], prepare = async () => {} } = {}) {
+  const home = await computer(t);
+  const work = await computer(t, { mac });
+  await prepare({ home, work });
+  const files = await infinitary(work.home, ID, mac ? { data: join(work.home, "Library", "Application Support", "infinitary") } : {});
+  await files.holds(holds);
+  const port = await freePort();
+  const { context } = serverContext();
+  const server = createPairedServer(home.place);
+  const read = () => server.read({ computerId: ID }, context);
+  const follow = async (side, line) => {
+    const result = await side.sh(line);
+    assert.equal(result.code, 0, `${line}\n${result.out}${result.err}`);
+    return result.out;
+  };
+  return { home, work, files, port, read, follow };
+}
+
+export async function setUp(t, options) {
+  const both = await connected(t, options);
+  await both.follow(both.home, `${(await both.read()).setup.command} --port ${both.port}`);
+  const said = await both.follow(both.work, nearby((await both.read()).setup.command));
+  await both.follow(both.home, lineWith(said, " add "));
+  return { ...both, said };
+}

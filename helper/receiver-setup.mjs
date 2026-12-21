@@ -1,6 +1,6 @@
 // Sets up, checks and removes the home's receiver: an SSH service of its own, run by this account, that lets each
 // allowed computer do one thing, which is to send its queue. install-receiver.sh starts it.
-import { lstat, readFile, readdir, rm, stat } from "node:fs/promises";
+import { readFile, readdir, rm, stat } from "node:fs/promises";
 import { connect } from "node:net";
 import { hostname, userInfo } from "node:os";
 import { dirname, join } from "node:path";
@@ -20,6 +20,7 @@ const FILES = [
   "line.ts", "paired.ts", "place.server.ts", "receiver.server.ts",
   "helper/install-receiver.sh", "helper/receiver-setup.mjs", "helper/receive-queue.mjs", "helper/setup.mjs",
 ];
+/** Longer than the sender's longest pause between two tries, which is 10 seconds. */
 const FIRST_QUEUE_WITHIN_MS = 15_000;
 const START_WITHIN_MS = 5_000;
 
@@ -32,7 +33,7 @@ const own = {
   unit: userUnit(place.home, place.env, RECEIVER_UNIT),
 };
 const say = (words) => console.log(words);
-const exists = (path) => lstat(path).then(() => true, () => false);
+const exists = (path) => stat(path).then(() => true, () => false);
 
 async function findSshd() {
   const places = ["/usr/sbin", "/usr/bin", "/sbin", "/usr/local/sbin", ...(place.env.PATH ?? "").split(":")];
@@ -178,6 +179,12 @@ async function firewallLine(port, firewall) {
   return "";
 }
 
+/** What takes back the command `firewallLine` gave, for someone who ran it. */
+async function closingLine(port, firewall) {
+  if ((await run("systemctl", ["is-active", "firewalld"])).ok) return `sudo firewall-cmd --permanent --remove-port=${port}/tcp && sudo firewall-cmd --reload`;
+  return firewall === "open" || firewall === "unknown" ? ufwCommand(port, (await readHomeAddress(place))?.network, "delete allow") : "";
+}
+
 async function install(args) {
   const { username } = userInfo();
   const before = await readReceiverState(place);
@@ -234,8 +241,8 @@ async function add([id, ...rest]) {
   const replaced = keys.has(id) && keys.get(id) !== key;
   keys.set(id, key);
   await writeKeys(keys);
-  await writeState(await stateOf(state.port, keys));
   if (replaced) await dropConnections(id);
+  await writeState({ ...state, computers: [...keys.keys()] });
   say(`Added ${id}. Waiting for its queue.`);
   for (const until = Date.now() + FIRST_QUEUE_WITHIN_MS; Date.now() < until; await wait(300)) {
     if (arrives(await newest(id))) return say("Its queue has arrived.");
@@ -248,10 +255,11 @@ async function remove([id, ...rest]) {
   if (!isComputerId(id) || rest.length) throw new Stop("Usage: install-receiver.sh remove <computer>");
   const state = await installed();
   const keys = await readKeys();
-  const known = keys.delete(id);
+  keys.delete(id);
   await writeKeys(keys);
-  await writeState(await stateOf(state.port, keys));
-  if (known) await dropConnections(id);
+  // At once and every time: what comes later could fail, and a second try finds the key already gone.
+  await dropConnections(id);
+  await writeState({ ...state, computers: [...keys.keys()] });
   say(`${id} can no longer send its queue here.`);
 }
 
@@ -277,32 +285,36 @@ async function check([id, ...rest]) {
   else if (firewall === "open") line(true, `The firewall lets port ${port} through.`);
 
   const asked = id === undefined ? [...keys.keys()] : [id];
+  let arriving = asked.length > 0;
   for (const computer of asked) {
     const queue = saved.get(computer);
+    if (keys.has(computer) && arrives(queue)) {
+      line(true, `${computer}: its queue arrived ${Math.max(0, Math.round((Date.now() - queue.receivedAt) / 1_000))} seconds ago.`);
+      continue;
+    }
+    arriving = false;
     if (!keys.has(computer)) line(false, `${computer} is not added. On that Mac or Linux computer, run:\n      ${installSenderCommand(state.sendTo, computer)}`);
-    else if (arrives(queue)) line(true, `${computer}: its queue arrived ${Math.max(0, Math.round((Date.now() - queue.receivedAt) / 1_000))} seconds ago.`);
-    else {
-      line(false, `${computer}: ${queue ? "its queue stopped arriving" : "no queue has arrived"}. On that computer, run:
+    else line(false, `${computer}: ${queue ? "its queue stopped arriving" : "no queue has arrived"}. On that computer, run:
       Mac:    ~/Library/Application\\ Support/herq-queue-helper/app/helper/install-sender.mjs check
       Linux:  ~/.local/share/herq-queue-helper/app/helper/install-sender.mjs check
     If there is no such file, run this there instead:\n      ${installSenderCommand(state.sendTo, computer)}`);
-      if (closed && firewall !== "blocked" && firewall !== "open") say(`    ${closed.replaceAll("\n", "\n    ")}`);
-    }
   }
   if (!asked.length) say(`    No computer is added yet. On a Mac or Linux computer, run:\n      ${installSenderCommand(state.sendTo)}`);
+  // A sender behind a closed port never gets as far as being added, so this may not wait for that.
+  if (!arriving && closed && firewall !== "blocked" && firewall !== "open") say(`    ${closed.replaceAll("\n", "\n    ")}`);
   return wrong ? 1 : 0;
 }
 
 async function uninstall(args) {
   if (args.length) throw new Stop("Usage: install-receiver.sh uninstall");
   const state = await readReceiverState(place);
-  const opened = state && await firewallOf(state.port, place) === "open";
+  const closing = state && await closingLine(state.port, await firewallOf(state.port, place));
   // The panel stops offering the receiver before anything of it goes.
   await rm(paths.state, { force: true });
   await removeUnit(own.unit, RECEIVER_UNIT);
   for (const folder of [paths.config, paths.runtime, paths.scripts]) await removeFolder(folder);
   say("The queue receiver is removed.");
-  if (opened) say(`If you opened port ${state.port} for it, close it again:\n  sudo ufw status numbered, then sudo ufw delete <number>`);
+  if (closing) say(`If you opened port ${state.port} for it, close it again:\n  ${closing}`);
 }
 
 await start(async ([command = "install", ...args]) => {

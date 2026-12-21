@@ -291,7 +291,7 @@ try {
 
   // 2. No receiver: one line, the exact command and its Copy, with the computer's own CPU and memory kept.
   await pick(rail, "mac-air");
-  await until(() => notice(rail), "To see MacBook Air’s queue here, run this on Workstation:", "the first step names the home");
+  await until(() => notice(rail), "MacBook Air can send its queue here if it runs macOS or Linux and is on the same network. Run this on Workstation:", "the first step names the home");
   const install = await command(rail);
   assert.match(install, /helper\/install-receiver\.sh"$/);
   assert.deepEqual(await rail.locator(".hrq-total-value").allInnerTexts(), ["2.4 / 8.0", "9.2 / 16.0 GB"]);

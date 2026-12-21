@@ -37,8 +37,8 @@ for (const platform of ["win32", "darwin"]) {
 
 test("a home without a receiver is told to install it", async (t) => {
   assert.deepEqual(await lineFor(t), {
-    text: "To see MacBook Air’s queue here, run this on Workstation:",
-    command: `${FETCH}"$d/helper/install-receiver.sh"`,
+    text: "MacBook Air can send its queue here if it runs macOS or Linux and is on the same network. Run this on Workstation:",
+    command: `${FETCH}bash "$d/helper/install-receiver.sh"`,
   });
 });
 

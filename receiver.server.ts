@@ -133,13 +133,13 @@ export async function readHomeAddress({ root }: Place): Promise<HomeAddress | un
   return homeAddress(route, networkInterfaces());
 }
 
-export const ufwCommand = (port: number, network: string | undefined) =>
-  network ? `sudo ufw allow from ${network} to any port ${port} proto tcp` : `sudo ufw allow ${port}/tcp`;
+export const ufwCommand = (port: number, network: string | undefined, verb: "allow" | "delete allow" = "allow") =>
+  network ? `sudo ufw ${verb} from ${network} to any port ${port} proto tcp` : `sudo ufw ${verb} ${port}/tcp`;
 
 /** Fetches this repository into a new temporary folder and runs one of its scripts, so it works again on a second try. */
 const fetched = (script: string) => `d=$(mktemp -d) && git clone -q --depth 1 ${SOURCE} "$d" && ${script}`;
 
-export const installReceiverCommand = fetched('"$d/helper/install-receiver.sh"');
+export const installReceiverCommand = fetched('bash "$d/helper/install-receiver.sh"');
 /** Naming the computer lets the sender's installer refuse to run on a different one. */
 export const installSenderCommand = (sendTo: string, computerId?: string) =>
   fetched(`node "$d/helper/install-sender.mjs" ${computerId ? `--computer ${computerId} ` : ""}${sendTo}`);

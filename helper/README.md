@@ -8,7 +8,7 @@ Shows another computer's heavy-run queue in the panel. The other computer sends 
 | Needs | OpenSSH's server, Git, Node 24 or later | OpenSSH's client, Git, Node 24 or later |
 | Installs | A receiver on port 28722 | A sender that starts by itself |
 
-Run everything as yourself. Only opening the firewall, or installing OpenSSH where it is missing, needs an administrator.
+Both computers have to be on the same network. Run everything as yourself. Only opening the firewall, or installing OpenSSH where it is missing, needs an administrator.
 
 ## Set up
 
@@ -17,7 +17,7 @@ Choose the other computer in the panel's picker. It shows each command in turn, 
 1. On the home computer, install the receiver:
 
    ```sh
-   d=$(mktemp -d) && git clone -q --depth 1 https://github.com/albertc71/heavy-run-queue-panel "$d" && "$d/helper/install-receiver.sh"
+   d=$(mktemp -d) && git clone -q --depth 1 https://github.com/albertc71/heavy-run-queue-panel "$d" && bash "$d/helper/install-receiver.sh"
    ```
 
    It prints the firewall command when one is needed, then the exact command for step 2.
@@ -26,6 +26,8 @@ Choose the other computer in the panel's picker. It shows each command in turn, 
 3. On the home computer, run that line. The queue arrives within seconds.
 
 On a Mac, macOS may ask whether node may find devices on your local network. Choose **Allow**.
+
+On Linux, the sender and the receiver normally stop when you sign out and start again when you sign in.
 
 Run step 1 again to update the receiver. To update the sender, run step 2 again.
 
@@ -53,7 +55,7 @@ Each line starts with `OK`, or with `Fix` and the command to run.
 
 ## Remove
 
-Run the same script with `uninstall` in place of `check`, on each computer. To stop one computer and keep the others, run this on the home computer:
+Run the same script with `uninstall` in place of `check`, on each computer. On the home computer it also prints the command that closes the firewall port again. To stop one computer and keep the others, run this on the home computer:
 
 ```sh
 ~/.local/libexec/herq-queue-helper/helper/install-receiver.sh remove <computer>

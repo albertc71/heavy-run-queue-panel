@@ -2,7 +2,7 @@
 // Sends this computer's heavy-run queue to the home computer over SSH, on every change and every few seconds.
 // It only reads Infinitary's saved queue, and works on a Mac and on Linux.
 import { spawn } from "node:child_process";
-import { watch } from "node:fs";
+import { realpathSync, watch } from "node:fs";
 import { open, readFile, stat, writeFile } from "node:fs/promises";
 import { uptime } from "node:os";
 import { join } from "node:path";
@@ -22,6 +22,10 @@ const RETRY_MAX_MS = 10_000;
 /** A gap this long between two rounds means the computer slept, and the connection from before it is dead. */
 const SLEPT_MS = 20_000;
 export const HOST_ALIAS = "herq-queue-home";
+/** What ssh says when the home itself answered and does not know this computer's key. */
+export const REFUSED = /Permission denied/;
+/** What ssh says when another host key than the pinned one answered. */
+export const OTHER_KEY = /Host key verification failed|IDENTIFICATION HAS CHANGED/;
 
 const missing = (error) => error.code === "ENOENT";
 
@@ -230,12 +234,16 @@ export function followChanges(folder) {
   };
 }
 
-/** Sends until stopped, trying the home's addresses in turn. `tell` hears only when what happens changes. */
+/**
+ * Sends until stopped. Each round tries every address of the home before it pauses, starting with the one the home last
+ * answered on: a name that finds nothing must not hold back the address that works. `tell` hears only when what happens
+ * changes.
+ */
 export async function sendQueue({ config, folder, stopped, tell, send = sendOver }) {
   const collect = createCollector(config.data);
   const changes = followChanges(join(config.data, "work", "load"));
   stopped.addEventListener("abort", changes.close, { once: true });
-  let at = 0;
+  let hosts = config.hosts;
   let pause = RETRY_MIN_MS;
   let last;
   const now = async (state, said) => {
@@ -244,21 +252,31 @@ export async function sendQueue({ config, folder, stopped, tell, send = sendOver
     await tell({ state, at: Date.now(), ...(said ? { said } : {}) });
   };
   while (!stopped.aborted) {
-    let taken = 0;
-    const said = await send({
-      config, folder, host: config.hosts[at % config.hosts.length], collect, changes, stopped,
-      took: () => { if (taken++ === 0) void now("connected", ""); },
-    });
-    if (stopped.aborted) break;
-    await now("retrying", said || (taken ? "the connection ended" : "the home computer did not answer"));
+    let taken = false;
+    let said = "";
+    for (const host of hosts) {
+      const words = await send({
+        config, folder, host, collect, changes, stopped,
+        took: () => { if (!taken) void now("connected", ""); taken = true; },
+      }) || (taken ? "the connection ended" : "the home computer did not answer");
+      if (stopped.aborted) return;
+      // Another key at one address says more than silence at the next.
+      if (taken || !OTHER_KEY.test(said)) said = words;
+      // The home's key is pinned, so a refusal comes from the home itself and its other addresses would say the same.
+      if (taken || REFUSED.test(words)) {
+        hosts = [host, ...config.hosts.filter((other) => other !== host)];
+        break;
+      }
+    }
+    await now("retrying", said);
     if (taken) pause = RETRY_MIN_MS;
-    else at++;
     await wait(pause, undefined, { signal: stopped }).catch(() => {});
     if (!taken) pause = Math.min(RETRY_MAX_MS, pause * 2);
   }
 }
 
-if (import.meta.filename === process.argv[1]) {
+// Node gives this file's real path, while the command that starts it may lead through a symbolic link.
+if (process.argv[1] && import.meta.filename === realpathSync(process.argv[1])) {
   const folder = process.argv[2];
   const stop = new AbortController();
   for (const signal of ["SIGTERM", "SIGINT"]) process.on(signal, () => { stop.abort(); setTimeout(() => process.exit(0), 200); });

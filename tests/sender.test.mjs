@@ -6,7 +6,7 @@ import test from "node:test";
 import { createCollector, lineOf, sendQueue } from "../helper/queue-sender.mjs";
 import { unpackFinished } from "../line.ts";
 import { MESSAGE_LIMIT_BYTES, parseMessage } from "../paired.ts";
-import { infinitary, until } from "./helper-fixtures.mjs";
+import { infinitary, readText, until } from "./helper-fixtures.mjs";
 import { GB, MIN, exited, admit, release, text } from "./journal-fixtures.mjs";
 import { RECEIVE_QUEUE } from "./paired-fixtures.mjs";
 
@@ -73,18 +73,33 @@ test("a queue over 256 KiB gives up its finished runs first, then its last runs,
   assert.equal(cut.runs.filter((item) => item.state === "running").length, 20, "what runs now is kept");
 });
 
-/** Puts a program named ssh first on the PATH that hands the queue to the home's receiver without a network. */
+/**
+ * Puts a program named ssh first on the PATH that hands the queue to the home's receiver without a network. It keeps
+ * the hosts it was asked for; a name ending in .local leads nowhere, and 192.0.2.66 has another host key.
+ */
 async function direct(t, home) {
   const bin = join(home, "bin");
   const folder = join(home, "received");
   await mkdir(bin);
-  await writeFile(join(bin, "ssh"), `#!/usr/bin/env bash\n[ -e "${home}/offline" ] && { echo "connect to host: No route to host" >&2; exit 255; }\necho "Welcome"\nexec "${process.execPath}" "${RECEIVE_QUEUE}" --folder "${folder}" ${ID}\n`);
+  await writeFile(join(bin, "ssh"), `#!/usr/bin/env bash
+fail() { echo "$1" >&2; exit 255; }
+host="\${@: -1}"; host="\${host#*@}"
+echo "$host" >> "${home}/asked"
+case "$host" in
+  *.local) fail "ssh: Could not resolve hostname $host";;
+  192.0.2.66) fail "Host key verification failed.";;
+esac
+[ -e "${home}/offline" ] && fail "connect to host: No route to host"
+[ -e "${home}/refuses" ] && fail "alex@$host: Permission denied (publickey)."
+echo "Welcome"
+exec "${process.execPath}" "${RECEIVE_QUEUE}" --folder "${folder}" ${ID}\n`);
   await chmod(join(bin, "ssh"), 0o755);
   const before = process.env.PATH;
   process.env.PATH = `${bin}${delimiter}${before}`;
   t.after(() => { process.env.PATH = before; });
   const names = () => readdir(folder).then((all) => all.filter((name) => name.endsWith(".json")), () => []);
-  return { folder, newest: async () => Math.max(0, ...(await names()).map((name) => Number(name.split(".")[1]))) };
+  const asked = async () => (await readText(join(home, "asked"))).trim().split("\n");
+  return { folder, asked, newest: async () => Math.max(0, ...(await names()).map((name) => Number(name.split(".")[1]))) };
 }
 
 test("a change reaches the home at once, and the sender says only when its connection changes", async (t) => {
@@ -125,4 +140,38 @@ test("a sender whose clock was set back still replaces its last queue", async (t
   assert.ok(await until(async () => await received.newest() > ahead));
   stop.abort();
   await done;
+});
+
+test("an address that leads nowhere holds back neither the one that works nor what it answered", async (t) => {
+  const { home, files } = await sending(t);
+  const received = await direct(t, home);
+  await files.holds([]);
+  const said = [];
+  const stop = new AbortController();
+  t.after(() => stop.abort());
+  await writeFile(join(home, "refuses"), "");
+  const config = { user: "alex", hosts: ["home.local", "192.0.2.10"], port: 28722, data: files.data };
+  const done = sendQueue({ config, folder: home, stopped: stop.signal, tell: async ({ state, said: words }) => { said.push(words ? `${state}: ${words}` : state); } });
+  // The home now has the refusal's next step to show, so the key is added there while the sender keeps trying.
+  assert.ok(await until(async () => (await received.asked()).length === 3));
+  await rm(join(home, "refuses"));
+  assert.ok(await until(received.newest));
+  stop.abort();
+  await done;
+  assert.deepEqual(said, ["retrying: alex@192.0.2.10: Permission denied (publickey).", "connected"]);
+  assert.deepEqual(await received.asked(), ["home.local", "192.0.2.10", "192.0.2.10", "192.0.2.10"]);
+});
+
+test("another host key at one address is what the sender says, not the silence at the next", async (t) => {
+  const { home, files } = await sending(t);
+  const received = await direct(t, home);
+  const said = [];
+  const stop = new AbortController();
+  t.after(() => stop.abort());
+  const config = { user: "alex", hosts: ["192.0.2.66", "home.local"], port: 28722, data: files.data };
+  const done = sendQueue({ config, folder: home, stopped: stop.signal, tell: async ({ state, said: words }) => { said.push(`${state}: ${words}`); } });
+  assert.ok(await until(async () => (await received.asked()).length === 4));
+  stop.abort();
+  await done;
+  assert.deepEqual(said, ["retrying: Host key verification failed."]);
 });
