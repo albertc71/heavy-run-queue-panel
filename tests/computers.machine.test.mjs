@@ -8,15 +8,12 @@ import {
   formatKeptComputer,
   hasPairedComputers,
   homeComputerResources,
-  meterTone,
   parseComputers,
   parseKeptComputer,
   resolveSelectedComputer,
   sameComputerResources,
   sameComputerSummaryList,
-  sameFleetStructure,
   samePairedReading,
-  smoothMeter,
   summarizeComputer,
 } from "../computers.ts";
 
@@ -36,11 +33,11 @@ import {
 //      length-4 action sequences across the 9 core actions (7,892 sequences total). Verifies fresh updates never redraw
 //      a shown computer before the check interval elapses, switching immediately displays the target computer's latest
 //      reading without leaking the previous computer's numbers, and unknown readings or removal clear immediately.
-//   4. Bounded check on meterTone/smoothMeter and createComputerPacer's fleet pace gate: checks every integer reading
-//      on denominators 1..20 plus missing values against the 75%/90% bands, and explores all length-4 action sequences
-//      over the 7 core fleet actions (2,401 sequences) plus length-3 sequences over all 10 fleet actions (1,000
-//      sequences). Verifies routine CPU/RAM percentage updates wait for intervalMs, while structural/status transitions
-//      (add, remove, relabel, fresh/unknown, unknownReason, memoryPressure) and opening the dropdown flush immediately.
+//   4. Bounded check on createComputerPacer's fleet pace gate: explores all length-4 action sequences over the 7 core
+//      fleet actions (2,401 sequences) plus length-3 sequences over all 10 fleet actions (1,000 sequences). Derives
+//      structural expectations independently from the test state transitions and verifies routine CPU/RAM percentage
+//      updates wait for intervalMs, while structural/status transitions (add, remove, relabel, fresh/unknown,
+//      memoryPressure) and opening the dropdown flush immediately. (Meter tone bands live in tests/smooth-meter.test.mjs.)
 
 const GB = 2 ** 30;
 
@@ -598,6 +595,7 @@ function runFleetSequence(steps) {
       continue;
     }
 
+    const prevState = { ...state };
     if (step === "tickA") state.tick = "A";
     else if (step === "tickB") state.tick = "B";
     else if (step === "addThird") state.hasThird = true;
@@ -610,7 +608,11 @@ function runFleetSequence(steps) {
     }
 
     const want = expectedNow();
-    const structural = !sameFleetStructure(prevShown, want);
+    // Derive structural changes independently from the test's own state transition rather than sameFleetStructure.
+    const structural = prevState.hasThird !== state.hasThird
+      || prevState.pairedLabel !== state.pairedLabel
+      || prevState.pairedStatus !== state.pairedStatus
+      || prevState.pairedPressure !== state.pairedPressure;
     const out = pacer.receive(buildFleetPayload(state), now);
     const emitted = applyFleet(out.fleet, label);
     if (structural) {
@@ -625,20 +627,7 @@ function runFleetSequence(steps) {
   }
 }
 
-test("bounded check (Rule 4): meterTone bands match smoothMeter and fleet pace gate separates routine ticks from structural flushes", () => {
-  // Check every integer reading across denominators 1..20 plus missing values.
-  for (let total = 1; total <= 20; total++) {
-    for (let used = -5; used <= 25; used++) {
-      const result = smoothMeter(used, total);
-      assert.equal(result.tone, meterTone(result.percent));
-      const expected = used * 100 >= total * 90 ? "danger" : used * 100 >= total * 75 ? "warn" : "accent";
-      assert.equal(result.tone, expected);
-    }
-  }
-  for (const missing of [null, undefined, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
-    assert.equal(meterTone(missing), "gap");
-    assert.deepEqual(smoothMeter(missing, 16), { percent: null, tone: "gap" });
-  }
+test("bounded check (Rule 4): fleet pace gate separates routine ticks from structural flushes and dropdown opens", () => {
 
   let sequences = 0;
   // Length-4 sequences across the 7 core fleet actions (7^4 = 2,401).

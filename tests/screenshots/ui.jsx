@@ -2,7 +2,7 @@
 export const useMinute = () => Date.now();
 export const useRestLabel = () => ({});
 export const usePopoverPresence = (open) => open;
-export const focusWithRing = (element) => element.focus();
+export const focusWithRing = (element) => element.focus({ focusVisible: true });
 
 export function Empty({ children }) {
   return <span>{children}</span>;

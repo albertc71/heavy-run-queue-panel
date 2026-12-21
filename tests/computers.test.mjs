@@ -278,6 +278,18 @@ test("meterTone, summarizeComputer, computerDotTone, fleetAlertCounts, and filte
 // Stated intent (picker redesign): the third fleet pace gate holds routine CPU/RAM percentage ticks
 // until intervalMs while flushing structural/status transitions and dropdown opens immediately.
 test("createComputerPacer fleet gate paces routine ticks and flushes status changes and dropdown opens immediately", () => {
+  // Single-computer setups emit no routine fleet updates and schedule no background fleet timer.
+  const singlePacer = createComputerPacer({ intervalMs: 5_000, homeSynced: false });
+  const s0 = singlePacer.receive({
+    computers: [{ computerId: null, label: "home-box", reading: freshReading(12, 0.5, 16, 10) }],
+  }, 10_000);
+  assert.equal(s0.fleet.kind, "cancel");
+  const s1 = singlePacer.receive({
+    computers: [{ computerId: null, label: "home-box", reading: freshReading(12, 0.25, 16, 12) }],
+  }, 11_000);
+  assert.equal(s1.fleet.kind, "cancel");
+  assert.equal(singlePacer.flushFleetNow(11_500).kind, "none");
+
   const pacer = createComputerPacer({ intervalMs: 5_000, homeSynced: false });
   const payload = (homeIdle, pairedIdle, pairedReading, extra = [], pairedLabel = "MacBook Air") => ({
     computers: [
@@ -295,7 +307,7 @@ test("createComputerPacer fleet gate paces routine ticks and flushes status chan
   const t1 = pacer.receive(payload(0.25, 0.5), 11_000);
   assert.equal(t1.fleet.kind, "wait");
   assert.equal(t1.fleet.delayMs, 4_000);
-  assert.deepEqual(t1.snapshot.list.map((c) => c.cpuPct), [50, 25]);
+  assert.equal("list" in t1.snapshot, false);
 
   // Early timer wakeup before 5 s keeps waiting instead of redrawing.
   const early = pacer.flushFleet(12_000);

@@ -386,8 +386,8 @@
 
 /* Live resource totals, meters, sparklines, Now/ask table and customize panel */
 .hrq-card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.hrq-card-top[hidden] { display: none; }
 .hrq-card-top.has-picker { align-items: center; }
-.hrq-card-top > .button { flex: none; }
 .hrq-card-top .hrq-total-bars { flex: 1; min-width: 0; }
 .hrq-card-top:has(.hrq-total-bars) { border-bottom: 1px solid var(--line-1); padding-bottom: 8px; }
 .hrq-card-totals { margin-bottom: 8px; }

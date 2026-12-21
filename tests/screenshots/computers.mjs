@@ -445,10 +445,13 @@ try {
   await checkBoxGeometry(list, "list-500-10");
   await snap(list, "after-list-10-500");
 
-  // Open 10-computer dropdown on rail (300 px) and full list (800 px): verify geometry, metrics, unknown labels, and filter.
+  // Open 10-computer dropdown on rail (300 px) and full list (800 px): verify geometry, ARIA roles, metrics, unknown labels, and filter.
   await page.evaluate(() => window.lab.patchHarness({ railWidth: 300, listWidth: 800 }));
   await settle();
+  assert.equal(await rail.locator(".hrq-comp-trig").getAttribute("aria-haspopup"), "dialog", "trigger announces dialog popup");
   await openDropdown(rail);
+  const dialogId = await rail.locator(".hrq-comp-pop").getAttribute("id");
+  assert.ok(dialogId && (await rail.locator(".hrq-comp-trig").getAttribute("aria-controls")) === dialogId, "aria-controls references open dialog");
   assert.equal(await rail.locator(".hrq-comp-search").count(), 1, "10 computers: filter input shown");
   assert.equal(await rail.locator(".hrq-comp-search").evaluate((el) => document.activeElement === el), true, "search input focused on open");
   assert.deepEqual(await rail.locator(".hrq-comp-pop-head span").allInnerTexts(), ["COMPUTER", "CPU", "RAM", ""]);
@@ -472,6 +475,7 @@ try {
   await rail.locator(".hrq-comp-search").fill("zzz");
   await settle();
   assert.equal(await rail.locator(".hrq-comp-empty").innerText(), "No computers match “zzz”.");
+  assert.equal(await rail.locator('[role="listbox"] .hrq-comp-empty').count(), 0, "empty status sits outside role=listbox");
   await page.keyboard.press("Escape");
   await settle();
   assert.equal(await rail.locator(".hrq-comp-pop").count(), 1, "first Escape clears query and keeps dropdown open");
@@ -496,7 +500,42 @@ try {
   assert.equal(await rail.locator(".hrq-comp-alert-pill").innerText(), "3", "excluding lone critical leaves 3 alerts");
   assert.equal(await rail.locator(".hrq-comp-alert-pill.is-danger").count(), 0, "alert pill downgrades to warn when critical machine is selected");
   assert.equal(await rail.locator(".hrq-comp-pop").count(), 0, "Enter closes dropdown");
+  assert.equal(await rail.locator(".hrq-comp-trig").evaluate((el) => el.matches(":focus-visible")), true, "Enter pick keeps visible focus ring on trigger");
   await rail.getByRole("button", { name: "Show home-box’s queue" }).click();
+  await settle();
+
+  // Long active hostname truncates with ellipsis on the 300 px rail without widening the frame.
+  await page.evaluate(() => {
+    const longFleet = window.lab.fleet.map((entry) =>
+      entry.computerId === "dev-workstation-primary"
+        ? { ...entry, label: "engineering-linux-workstation-primary-01" }
+        : entry);
+    window.lab.pushComputers(longFleet);
+  });
+  await settle();
+  await openDropdown(rail);
+  await rail.locator(".hrq-comp-search").fill("engineering-linux");
+  await settle();
+  await rail.locator('.hrq-comp-opt[data-computer-id="dev-workstation-primary"]').click();
+  await settle();
+  assert.equal(await rail.locator(".hrq-comp-trig-name").innerText(), "engineering-linux-workstation-primary-01");
+  assert.equal(await rail.locator(".hrq-comp-trig").evaluate((el) => el.matches(":focus-visible")), false, "mouse pick leaves no forced focus ring on trigger");
+  const longCheck = await rail.evaluate((rootEl) => {
+    const section = rootEl.querySelector(":scope > section");
+    const nameEl = section.querySelector(".hrq-comp-trig-name");
+    const cs = getComputedStyle(nameEl);
+    return {
+      truncated: nameEl.scrollWidth > nameEl.clientWidth,
+      textOverflow: cs.textOverflow,
+      overflowX: section.scrollWidth - section.clientWidth,
+    };
+  });
+  assert.equal(longCheck.truncated, true, "long active hostname truncates inside 300 px rail trigger");
+  assert.equal(longCheck.textOverflow, "ellipsis", "long active hostname uses ellipsis");
+  assert.ok(longCheck.overflowX <= 1, `long active hostname does not widen frame (${longCheck.overflowX}px)`);
+  await snap(rail, "after-rail-10-long");
+  await rail.getByRole("button", { name: "Show home-box’s queue" }).click();
+  await page.evaluate(() => window.lab.pushComputers(window.lab.fleet.slice(0, 10)));
   await settle();
 
   // Open dropdown on full list and capture.
@@ -520,6 +559,9 @@ try {
   assert.equal(await rail.getByRole("dialog").count(), 1, "run details popup pinned on rail");
   await openDropdown(rail);
   assert.equal(await rail.locator(".hrq-tip").count(), 0, "menuOpen suppresses run popup on rail");
+  await rail.locator(".hrq-zen-row").last().hover({ force: true });
+  await settle();
+  assert.equal(await rail.locator(".hrq-tip").count(), 0, "menuOpen suppresses hover popup while rail dropdown is open");
   assert.equal(await rail.locator(".hrq-comp-pop").count(), 1);
   const minHeightOpen = await rail.locator(".hrq").evaluate((el) => parseFloat(el.style.minHeight) || 0);
   assert.ok(minHeightOpen > 200, `rail minHeight reserved while dropdown open (${minHeightOpen}px)`);
@@ -544,12 +586,15 @@ try {
   await settle();
   assert.equal(await rail.locator(".hrq").evaluate((el) => el.style.minHeight), "", "closing overlays clears rail minHeight");
 
-  // Full list menuOpen suppression & minHeight reservation.
+  // Full list menuOpen suppression (pinned and hovered) & minHeight reservation.
   await list.locator(".hrq-zen-row").first().click();
   await settle();
   assert.equal(await list.locator(".hrq-tip").count(), 1, "run details popup pinned on list");
   await openDropdown(list);
   assert.equal(await list.locator(".hrq-tip").count(), 0, "menuOpen suppresses run popup on list");
+  await list.locator(".hrq-zen-row").last().hover({ force: true });
+  await settle();
+  assert.equal(await list.locator(".hrq-tip").count(), 0, "menuOpen suppresses hover popup while list dropdown is open");
   assert.ok(await list.locator(".hrq-card").evaluate((el) => (parseFloat(el.style.minHeight) || 0) > 200), "list minHeight reserved while dropdown open");
   await closeDropdown(list);
   assert.equal(await list.locator(".hrq-card").evaluate((el) => el.style.minHeight), "", "closing dropdown clears list minHeight");
@@ -616,7 +661,7 @@ try {
   await settle();
   assert.deepEqual(await totalsOf(rail), ["—", "—"], "out-of-reach clears paired bars immediately");
   assert.equal(await rail.locator(".hrq-comp-status").innerText(), "Out of reach");
-  assert.equal(await rail.locator(".hrq-comp-trig-dot, .hrq-comp-dot.is-offline").first().count(), 1);
+  assert.equal(await rail.locator(".hrq-comp-trig .hrq-comp-dot.is-offline").count(), 1, "trigger dot turns offline when paired machine is out of reach");
   await snap(rail, "after-rail-paired-unknown");
 
   for (const [reason, expectedText] of [["stale", "Readings are stale"], ["missing", "No reading yet"]]) {
@@ -656,17 +701,48 @@ try {
   await settle();
   assert.equal(await rail.locator(".hrq-comp-pressure.is-critical").innerText(), "Memory pressure: critical");
 
-  // Removing paired computer falls back cleanly to home and hides picker.
+  // Removing the last paired computer while the dropdown is open closes it and clears menuOpen/minHeight on both surfaces.
+  await openDropdown(rail);
   await page.evaluate(() => {
     window.lab.pushComputers([
       { computerId: null, label: "Workstation", reading: window.lab.fresh(12, 0.35, 16, 11.4) },
     ]);
   });
   await settle();
-  assert.equal(await rail.locator(".hrq-comp-pick").count(), 0, "picker hides when paired computer leaves");
+  assert.equal(await rail.locator(".hrq-comp-pick").count(), 0, "rail picker hides when paired computer leaves");
+  assert.equal(await list.locator(".hrq-comp-pick").count(), 0, "list picker hides when paired computer leaves");
   assert.equal(await rail.locator(".hrq-comp-notice").count(), 0, "paired notice clears on fallback");
   assert.ok(await rail.locator(".hrq-zen-row").count() > 0, "home queue rows restored on fallback");
   assert.deepEqual(await totalsOf(rail), ["7.8 / 12.0", "11.4 / 16.0 GB"]);
+  assert.equal(await rail.locator(".hrq").evaluate((el) => el.style.minHeight), "", "rail minHeight cleared after last paired leaves");
+  await rail.locator(".hrq-zen-row").first().click();
+  await settle();
+  assert.equal(await rail.locator(".hrq-tip").count(), 1, "rail menuOpen cleared so run details open after last paired leaves");
+  await page.keyboard.press("Escape");
+  await settle();
+
+  // Repeat with the full-list dropdown open while the last paired computer leaves.
+  await page.evaluate(() => {
+    window.lab.pushComputers([
+      { computerId: null, label: "Workstation", reading: window.lab.fresh(12, 0.35, 16, 11.4) },
+      { computerId: "mac-air", label: "MacBook Air", reading: window.lab.fresh(8, 0.70, 16, 9.2, "normal") },
+    ]);
+  });
+  await settle();
+  await openDropdown(list);
+  await page.evaluate(() => {
+    window.lab.pushComputers([
+      { computerId: null, label: "Workstation", reading: window.lab.fresh(12, 0.35, 16, 11.4) },
+    ]);
+  });
+  await settle();
+  assert.equal(await list.locator(".hrq-comp-pick").count(), 0, "list picker hides when paired computer leaves while open");
+  assert.equal(await list.locator(".hrq-card").evaluate((el) => el.style.minHeight), "", "list minHeight cleared after last paired leaves");
+  await list.locator(".hrq-zen-row").first().click();
+  await settle();
+  assert.equal(await list.locator(".hrq-tip").count(), 1, "list menuOpen cleared so run details open after last paired leaves");
+  await page.keyboard.press("Escape");
+  await settle();
 
   // Deictic home label ("this computer") normalizes to "Home computer".
   await page.evaluate(() => {

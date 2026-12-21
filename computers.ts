@@ -66,7 +66,6 @@ export type ResolvedComputerSelection = {
 
 export type ComputerPacerSnapshot = {
   hasSnapshot: boolean;
-  list: ComputerSummary[];
   hasPaired: boolean;
   effectiveId: string | null;
   isPaired: boolean;
@@ -233,8 +232,7 @@ export function samePacerSnapshot(a: ComputerPacerSnapshot, b: ComputerPacerSnap
     && a.homeLabel === b.homeLabel
     && a.pairedLabel === b.pairedLabel
     && a.pairedStatus === b.pairedStatus
-    && a.pairedUnknownReason === b.pairedUnknownReason
-    && sameComputerSummaryList(a.list, b.list);
+    && a.pairedUnknownReason === b.pairedUnknownReason;
 }
 
 function normalizeId(value: unknown): string | null | undefined {
@@ -454,20 +452,16 @@ export function createComputerPacer(options: {
     synced: false,
   });
 
-  const buildSnapshot = (resolved: ResolvedComputerSelection): ComputerPacerSnapshot => {
-    const list = fleetGate.shown() ?? latestSummaries;
-    return {
-      hasSnapshot,
-      list,
-      hasPaired: hasPairedComputers(list),
-      effectiveId: resolved.effectiveId,
-      isPaired: resolved.isPaired,
-      homeLabel: resolved.homeLabel,
-      pairedLabel: resolved.isPaired ? resolved.selected!.label : null,
-      pairedStatus: resolved.isPaired ? resolved.selected!.status : null,
-      pairedUnknownReason: resolved.isPaired ? resolved.selected!.unknownReason : undefined,
-    };
-  };
+  const buildSnapshot = (resolved: ResolvedComputerSelection): ComputerPacerSnapshot => ({
+    hasSnapshot,
+    hasPaired: hasPairedComputers(entries),
+    effectiveId: resolved.effectiveId,
+    isPaired: resolved.isPaired,
+    homeLabel: resolved.homeLabel,
+    pairedLabel: resolved.isPaired ? resolved.selected!.label : null,
+    pairedStatus: resolved.isPaired ? resolved.selected!.status : null,
+    pairedUnknownReason: resolved.isPaired ? resolved.selected!.unknownReason : undefined,
+  });
 
   const resetPairedGate = (entry: ComputerEntry | null, now: number): PaceGateEffect<PairedReading> => {
     pairedGate = createPaceGate({ intervalMs, same: samePairedReading, synced: false });
@@ -487,9 +481,14 @@ export function createComputerPacer(options: {
       entries = parseComputers(payload);
       latestSummaries = entries.map(summarizeComputer);
       const shownFleet = fleetGate.shown();
-      const fleet = shownFleet === null || !sameFleetStructure(shownFleet, latestSummaries)
-        ? resetFleetGate(latestSummaries, now)
-        : fleetGate.receive(latestSummaries, now);
+      const fleetVisible = hasPairedComputers(latestSummaries);
+      const wasFleetVisible = shownFleet !== null && hasPairedComputers(shownFleet);
+      // Skip routine fleet emissions when no paired computer is present so single-computer setups never add extra renders.
+      const fleet: PaceGateEffect<ComputerSummary[]> = !fleetVisible && !wasFleetVisible
+        ? (fleetGate = createPaceGate({ intervalMs, same: sameComputerSummaryList, synced: false }), { kind: "cancel" })
+        : shownFleet === null || !sameFleetStructure(shownFleet, latestSummaries)
+          ? resetFleetGate(latestSummaries, now)
+          : fleetGate.receive(latestSummaries, now);
       const resolved = resolveSelectedComputer(entries, selectedId);
       const home = homeGate.receive(resolved.home?.resources ?? null, now);
       const nextPairedId = resolved.isPaired ? resolved.effectiveId : null;
@@ -546,7 +545,7 @@ export function createComputerPacer(options: {
     },
 
     flushFleetNow(now) {
-      if (!hasSnapshot) return { kind: "none" };
+      if (!hasSnapshot || !hasPairedComputers(latestSummaries)) return { kind: "none" };
       const shownFleet = fleetGate.shown();
       if (shownFleet !== null && sameComputerSummaryList(shownFleet, latestSummaries)) return { kind: "none" };
       return resetFleetGate(latestSummaries, now);

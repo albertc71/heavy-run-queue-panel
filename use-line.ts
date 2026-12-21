@@ -284,7 +284,6 @@ export type SurfaceComputers = {
 
 const EMPTY_PACER_SNAPSHOT: ComputerPacerSnapshot = {
   hasSnapshot: false,
-  list: [],
   hasPaired: false,
   effectiveId: null,
   isPaired: false,

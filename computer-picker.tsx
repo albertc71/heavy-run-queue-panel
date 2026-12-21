@@ -89,6 +89,7 @@ export function ComputerPicker({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const dialogId = useId();
   const listboxId = useId();
   const showFilter = computers.length >= FILTER_THRESHOLD;
   const showFilterRef = useRef(showFilter);
@@ -165,11 +166,15 @@ export function ComputerPicker({
     onOpenChange(true);
   };
 
-  const pick = (id: string | null) => {
+  const pick = (id: string | null, viaKeyboard: boolean) => {
     onSelect(id);
     setQuery("");
     onOpenChange(false);
-    if (triggerRef.current) focusWithRing(triggerRef.current);
+    const trigger = triggerRef.current;
+    if (!trigger) return;
+    // Match header menus: ring focus only on keyboard activation so mouse picks leave no stray outline.
+    if (viaKeyboard) focusWithRing(trigger);
+    else trigger.focus();
   };
 
   const onDialogKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -196,9 +201,9 @@ export function ComputerPicker({
         ref={triggerRef}
         type="button"
         className="hrq-comp-trig"
-        aria-haspopup="listbox"
+        aria-haspopup="dialog"
         aria-expanded={open}
-        aria-controls={open ? listboxId : undefined}
+        aria-controls={open ? dialogId : undefined}
         aria-label={triggerAriaLabel}
         title={active.label}
         onClick={toggle}
@@ -223,6 +228,7 @@ export function ComputerPicker({
 
       {open && (
         <div
+          id={dialogId}
           ref={setPopNode}
           className="hrq-comp-pop"
           role="dialog"
@@ -246,47 +252,49 @@ export function ComputerPicker({
             <span>RAM</span>
             <span />
           </div>
-          <div ref={listRef} id={listboxId} className="hrq-comp-pop-list" role="listbox" aria-label="Computers">
-            {visible.length === 0 ? (
-              <div className="hrq-comp-empty" role="status">
-                No computers match “{trimmedQuery}”.
-              </div>
-            ) : visible.map((computer) => {
-              const selected = computer.id === active.id;
-              const statusNote = computer.status === "unknown"
-                ? ` · ${unknownReadingLabel(computer.unknownReason)}`
-                : computer.memoryPressure === "warning" || computer.memoryPressure === "critical"
-                  ? ` · Memory pressure: ${computer.memoryPressure}`
-                  : "";
-              return (
-                <button
-                  key={computer.id ?? "__home__"}
-                  type="button"
-                  className="hrq-comp-opt"
-                  role="option"
-                  aria-selected={selected}
-                  data-computer-id={computer.id ?? "__home__"}
-                  title={`${computer.label}${statusNote}`}
-                  onClick={() => pick(computer.id)}
-                >
-                  <span className="hrq-comp-item-main">
-                    <span className={dotClass(computerDotTone(computer))} aria-hidden="true" />
-                    <span className="hrq-comp-item-name">{computer.label}</span>
-                    {computer.id === null && <span className="hrq-comp-home-tag">Home</span>}
-                  </span>
-                  {computer.status === "unknown" ? (
-                    <span className="hrq-comp-item-unknown">{unknownReadingLabel(computer.unknownReason)}</span>
-                  ) : (
-                    <>
-                      <MetricCell pct={computer.cpuPct} tone={computer.cpuTone} />
-                      <MetricCell pct={computer.ramPct} tone={computer.ramTone} />
-                    </>
-                  )}
-                  <span className="hrq-comp-check">{selected ? <Check /> : null}</span>
-                </button>
-              );
-            })}
-          </div>
+          {visible.length === 0 ? (
+            <div className="hrq-comp-empty" role="status">
+              No computers match “{trimmedQuery}”.
+            </div>
+          ) : (
+            <div ref={listRef} id={listboxId} className="hrq-comp-pop-list" role="listbox" aria-label="Computers">
+              {visible.map((computer) => {
+                const selected = computer.id === active.id;
+                const statusNote = computer.status === "unknown"
+                  ? ` · ${unknownReadingLabel(computer.unknownReason)}`
+                  : computer.memoryPressure === "warning" || computer.memoryPressure === "critical"
+                    ? ` · Memory pressure: ${computer.memoryPressure}`
+                    : "";
+                return (
+                  <button
+                    key={computer.id ?? "__home__"}
+                    type="button"
+                    className="hrq-comp-opt"
+                    role="option"
+                    aria-selected={selected}
+                    data-computer-id={computer.id ?? "__home__"}
+                    title={`${computer.label}${statusNote}`}
+                    onClick={(event) => pick(computer.id, event.detail === 0)}
+                  >
+                    <span className="hrq-comp-item-main">
+                      <span className={dotClass(computerDotTone(computer))} aria-hidden="true" />
+                      <span className="hrq-comp-item-name">{computer.label}</span>
+                      {computer.id === null && <span className="hrq-comp-home-tag">Home</span>}
+                    </span>
+                    {computer.status === "unknown" ? (
+                      <span className="hrq-comp-item-unknown">{unknownReadingLabel(computer.unknownReason)}</span>
+                    ) : (
+                      <>
+                        <MetricCell pct={computer.cpuPct} tone={computer.cpuTone} />
+                        <MetricCell pct={computer.ramPct} tone={computer.ramTone} />
+                      </>
+                    )}
+                    <span className="hrq-comp-check">{selected ? <Check /> : null}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
     </div>

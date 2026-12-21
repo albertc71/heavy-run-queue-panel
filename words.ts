@@ -2,10 +2,8 @@ import type { PanelStore } from "@infinitary/contracts";
 export {
   type ComputerResources,
   type ComputerSize,
-  type MeterTone,
   homeComputerResources,
   homeComputerSize,
-  meterTone,
   smoothMeter,
 } from "./computers.ts";
 import { type ComputerResources, type ComputerSize } from "./computers.ts";
