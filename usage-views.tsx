@@ -21,13 +21,14 @@ import {
   runNumbers,
 } from "./words.ts";
 
-export function TotalBars({ scope, visible, computer, runs, usageByRunId, layered }: {
+export function TotalBars({ scope, visible, computer, runs, usageByRunId, layered, computerLabel }: {
   scope: TotalScope;
   visible: boolean;
   computer: ComputerResources | null;
   runs: Run[];
   usageByRunId: Record<string, RunUsage | undefined>;
   layered?: boolean;
+  computerLabel?: string;
 }) {
   if (!visible) return null;
   const totals = scope === "running" ? computeRunningTotals(runs, usageByRunId) : null;
@@ -35,7 +36,10 @@ export function TotalBars({ scope, visible, computer, runs, usageByRunId, layere
     { label: "CPU", used: totals ? totals.cpuUsed : computer?.cpuUsed, total: totals ? totals.cpuAsked : computer?.cpu, unit: "" },
     { label: "RAM", used: totals ? totals.memoryUsedBytes : computer?.memoryUsedBytes, total: totals ? totals.memoryAskedBytes : computer?.memoryBytes, unit: " GB" },
   ];
-  return <div className={`hrq-total-bars${layered ? " is-layered" : ""}`} role="region" aria-label={scope === "computer" ? "This computer resource total" : "Running tasks resource total"}>
+  const areaLabel = scope === "computer"
+    ? (computerLabel ? `${computerLabel} resource total` : "This computer resource total")
+    : "Running tasks resource total";
+  return <div className={`hrq-total-bars${layered ? " is-layered" : ""}`} role="region" aria-label={areaLabel}>
     {rows.map(({ label, used, total, unit }) => {
       const meter = smoothMeter(used, total);
       const display = (value: number | null | undefined) => qty1(value == null ? value : unit ? value / 2 ** 30 : value);

@@ -18,6 +18,7 @@ A personal side-rail panel for Infinitary that shows live resource usage, wait r
 
 - **Four views** — Switch between **Zen** (default), **Room map**, **Tiles**, and **Timeline** using the chart button in the header. Choose **Show in** for the rail, full list, or both, and tune each surface under the **Rail** and **Full list** tabs.
 - **CPU and RAM totals** — Matching smooth bars show **This computer** (default) or **Running only**; hide them separately on the rail and full list.
+- **Paired computer picker** — When paired work computers are connected, pick any computer per window to view its live CPU and RAM totals (and macOS memory pressure or reach status) without switching other windows. The heavy-run queue remains on the home computer until Infinitary exposes paired queues to panels.
 - **Zen usage style** — Choose **Text** (default) or **Meters** on running rows, separately for the rail and full list. Meters follow the **Run use** setting (**Meters**, **Recent trends**, or **On hover**).
 - **Room map** — Each bar is this computer. When what runs ask or hold, plus other apps where they use any, passes what this computer has, the outline still ends at the computer's size and the amount past it hangs outside as an orange dashed striped end; hover it for how far past the computer it is and what the bar counts, or keep it open to open the runs it covers.
 - **Live CPU and memory** — On Linux, see real usage against each run's request (checked every 5 seconds by default; adjustable with the clock button). Other systems show requests and computer totals.
@@ -74,7 +75,7 @@ Personal panels run as your own code without Infinitary checking them. Review `s
 
 - Reads `load/holds.json` and, while a run is saved or **Finished runs** is on, up to the last 1 MiB of `load/journal.jsonl` from Infinitary's data folder.
 - On Linux, reads `/proc` status and memory counters for matched running process groups while a surface has active runs (never command arguments or environments, and never written to disk).
-- Reads this computer's resources, task details, and (when a project is focused) the board's project keys from Infinitary.
+- Reads computer resources (this computer and any paired work computers), task details, and (when a project is focused) the board's project keys from Infinitary.
 - Does not send messages by itself.
 
 ## Shortcuts and commands

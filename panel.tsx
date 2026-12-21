@@ -3,6 +3,8 @@ import { Empty, useMinute } from "@infinitary/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BlockView } from "./blocks.tsx";
 import { taskRequests } from "./cards/requests.ts";
+import { ComputerPicker, PairedRailView } from "./computer-picker.tsx";
+import { formatKeptComputer } from "./computers.ts";
 import { FocusBoxView } from "./focus-box.tsx";
 import { shownFinished } from "./finished-view.tsx";
 import { type Ended } from "./line.ts";
@@ -16,6 +18,7 @@ import {
   useFinishedView,
   useFocus,
   useLine,
+  usePickedRailComputer,
   useReadOnEnable,
   useReadingsSupported,
   useRunSections,
@@ -68,25 +71,28 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
   const root = useRef<HTMLDivElement>(null);
   const surface = useSurfaceVisible(root);
   const seen = surface.seen && !rail?.collapsed;
-  const computerActive = !unreadable && runs.length > 0 && (mode === "room" || (display.showTotalBars && display.totalScope === "computer"));
+  const [pickedComputerId, selectComputer] = usePickedRailComputer(rail);
+  const computerActive = !unreadable;
   // Readings are asked for while the rail can be seen and shows a live run. The server measures every run still
   // holding its place, so ended runs get readings while a live one is shown beside them, and none without one.
-  const { paceMs, liveUsage, computer, resourceSync } = useSurfaceReadings({
+  const { paceMs, liveUsage, computer, resourceSync, computers } = useSurfaceReadings({
     reads,
     invoke,
     store,
     usageActive: !unreadable && live.length > 0 && seen,
     computerActive,
+    selectedComputerId: pickedComputerId,
   });
   const supported = useReadingsSupported(invoke, liveUsage);
 
-  // Most runs last seconds, so the panel stays up for two minutes after the last one leaves.
-  const visible = unreadable || runs.length > 0;
+  // Most runs last seconds, so the panel stays up for two minutes after the last one leaves, or while inspecting a paired computer.
+  const visible = unreadable || runs.length > 0 || computers.isPaired;
   const shown = useRef(false);
   const loaded = line !== null;
+  const waitingForKeptComputer = pickedComputerId !== null && !computers.hasSnapshot;
   // Depend on whether a reading has loaded, not on the reading. A new object arrives on every saved reading, at least once a minute, and would restart the hide timer.
   useEffect(() => {
-    if (!rail || !line || !viewReady || !displayReady) return;
+    if (!rail || !line || !viewReady || !displayReady || waitingForKeptComputer) return;
     if (visible) {
       shown.current = true;
       rail.show(true);
@@ -96,11 +102,17 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
     if (!shown.current) return hide();
     const timer = setTimeout(hide, LINGER);
     return () => clearTimeout(timer);
-  }, [rail, loaded, visible, viewReady, displayReady]);
+  }, [rail, loaded, visible, viewReady, displayReady, waitingForKeptComputer]);
 
-  const openLine = () => void cards.emit({ id: CARD_ID, view: "line", title: CARD_TITLE, width: "wide" });
+  const openLine = () => void cards.emit({
+    id: CARD_ID,
+    view: "line",
+    title: CARD_TITLE,
+    width: "wide",
+    data: formatKeptComputer(computers.effectiveId),
+  });
   const layeredTotals = layersTotals(mode, display, waiting.length, surface.pageShown && surface.near && !rail?.collapsed);
-  const stale = line && !unreadable ? staleLabel(line.at, now) : undefined;
+  const stale = line && !unreadable && !computers.isPaired ? staleLabel(line.at, now) : undefined;
   const menus = useHeaderMenus(asks, root);
 
   // One tree in every state, so header menus stay open while the first reading arrives.
@@ -134,32 +146,48 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
       />
       {!line || unreadable ? <Empty>{line ? UNREADABLE : READING}</Empty> : (
         <>
-          <BlockView
-            mode={mode}
-            rail
-            runs={runs}
-            tasks={tasks}
-            now={now}
-            readAt={line.at ?? now}
-            reads={reads}
-            point={point}
-            display={display}
-            liveUsage={liveUsage}
-            supported={supported}
-            computer={computer}
-            computerActive={computerActive}
-            resourceSync={resourceSync}
-            asks={requests}
-            askHost={host}
-            menuOpen={menus.menuOpen}
-            rootRef={root}
-            layeredTotals={layeredTotals}
-            finished={finished}
-            onShowAllFinished={openLine}
-            focus={focus}
-            focusBox={focusBox}
-            paceMs={paceMs}
+          <ComputerPicker
+            computers={computers.list}
+            selectedId={computers.effectiveId}
+            onSelect={selectComputer}
           />
+          {computers.isPaired && computers.paired ? (
+            <PairedRailView
+              paired={computers.paired}
+              homeLabel={computers.homeLabel}
+              runningCount={live.length}
+              waitingCount={waiting.length}
+              onShowHome={() => selectComputer(null)}
+            />
+          ) : (
+            <BlockView
+              mode={mode}
+              rail
+              runs={runs}
+              tasks={tasks}
+              now={now}
+              readAt={line.at ?? now}
+              reads={reads}
+              point={point}
+              display={display}
+              liveUsage={liveUsage}
+              supported={supported}
+              computer={computer}
+              computerActive={computerActive}
+              computerLabel={computers.hasPaired ? computers.homeLabel : undefined}
+              resourceSync={resourceSync}
+              asks={requests}
+              askHost={host}
+              menuOpen={menus.menuOpen}
+              rootRef={root}
+              layeredTotals={layeredTotals}
+              finished={finished}
+              onShowAllFinished={openLine}
+              focus={focus}
+              focusBox={focusBox}
+              paceMs={paceMs}
+            />
+          )}
           {stale && <div className="hrq-note">{stale}</div>}
         </>
       )}

@@ -136,3 +136,9 @@ Run `node pace.mjs` from this directory to check that every reading and redraw p
 run/room details, Ask-to-start-sooner CostBox, stale clears and waiting-to-running transitions) follows the check
 interval chosen in the clock dropdown (default 5 s, custom intervals and reset to Default) rather than refreshing every
 1–2 seconds.
+
+Run `node computers.mjs` from this directory to check the per-window computer picker when paired work computers are
+present: single-computer setups hide the picker, multi-computer setups let each window switch between home and paired
+CPU and RAM totals without writing to the shared store or showing home's queue rows under a paired computer, unknown
+readings and macOS memory pressure render accurately, removing a paired computer falls back to home, and paired
+readings follow the chosen check interval while switching updates immediately. Pass a new directory name to keep pictures.
