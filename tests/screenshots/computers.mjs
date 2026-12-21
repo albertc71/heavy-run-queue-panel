@@ -153,7 +153,10 @@ const bundle = await build({
         const [state, setState] = useState({
           railWidth: 320,
           listWidth: 800,
+          showRail: true,
+          showList: true,
           showRail2: false,
+          railMountKey: 1,
           rail2MountKey: 1,
           listMountKey: 1,
           cardData: null,
@@ -185,25 +188,29 @@ const bundle = await build({
 
         return <>
           <style>{frame}</style>
-          <aside id="rail" style={{ width: state.railWidth }}>
-            <header>{manifest.title}
-              {manifest.header.map(({ id, label, icon }) => (
-                <button key={id} aria-label={label}><Icon name={icon} /></button>
-              ))}
-              <Icon name="down" />
-            </header>
-            <section><Panel {...base} rail={makeRail("rail")} /></section>
-          </aside>
+          {state.showRail && (
+            <aside id="rail" style={{ width: state.railWidth }}>
+              <header>{manifest.title}
+                {manifest.header.map(({ id, label, icon }) => (
+                  <button key={id} aria-label={label}><Icon name={icon} /></button>
+                ))}
+                <Icon name="down" />
+              </header>
+              <section><Panel key={state.railMountKey} {...base} rail={makeRail("rail")} /></section>
+            </aside>
+          )}
           {state.showRail2 && (
             <aside id="rail2" style={{ width: 320 }}>
               <header>{manifest.title}<Icon name="down" /></header>
               <section><Panel key={state.rail2MountKey} {...base} rail={makeRail("rail2")} /></section>
             </aside>
           )}
-          <article id="list" style={{ width: state.listWidth }}>
-            <header>{manifest.cards.line.title}<span>×</span></header>
-            <section><LineCard key={state.listMountKey} {...base} card={card} /></section>
-          </article>
+          {state.showList && (
+            <article id="list" style={{ width: state.listWidth }}>
+              <header>{manifest.cards.line.title}<span>×</span></header>
+              <section><LineCard key={state.listMountKey} {...base} card={card} /></section>
+            </article>
+          )}
         </>;
       }
 
@@ -454,7 +461,23 @@ try {
   assert.ok(await rail.locator(".hrq-zen-row").count() > 0, "home queue rows restored on fallback");
   assert.deepEqual(await totalsOf(rail), ["7.8 / 12.0", "11.4 / 16.0 GB"]);
 
-  // Restore both computers and test "Show Workstation’s queue" button.
+  // A deictic home label ("this computer") must never appear in the picker; it normalizes to "Home computer".
+  await page.evaluate(() => {
+    window.lab.pushComputers([
+      { computerId: null, label: "this computer", reading: window.lab.fresh(12, 0.35, 16, 11.4) },
+      { computerId: "mac-air", label: "MacBook Air", reading: window.lab.fresh(8, 0.70, 16, 9.2, "normal") },
+    ]);
+  });
+  await settle();
+  assert.deepEqual(await rail.locator(".hrq-comp-pick button").allInnerTexts(), ["Home computer", "MacBook Air"], "picker never shows deictic 'this computer'");
+  await rail.getByRole("button", { name: "MacBook Air", exact: true }).click();
+  await settle();
+  const deicticNotice = (await rail.locator(".hrq-comp-notice").innerText()).replace(/\s+/g, " ");
+  assert.match(deicticNotice, /Infinitary only shares the home computer’s heavy-run queue with panels right now\./);
+  assert.equal(await rail.getByRole("button", { name: "Show home computer’s queue", exact: true }).count(), 1);
+  await rail.getByRole("button", { name: "Show home computer’s queue", exact: true }).click();
+  await settle();
+
   await page.evaluate(() => {
     window.lab.pushComputers([
       { computerId: null, label: "Workstation", reading: window.lab.fresh(12, 0.35, 16, 11.4) },
@@ -462,6 +485,9 @@ try {
     ]);
   });
   await settle();
+
+  // Restore both computers and test "Show Workstation’s queue" button.
+  assert.equal(await rail.locator(".hrq-comp-notice").count(), 0, "re-pairing does not auto-jump back after unpairing cleared stale pick");
   await rail.getByRole("button", { name: "MacBook Air", exact: true }).click();
   await settle();
   await rail.getByRole("button", { name: "Show Workstation’s queue" }).click();
@@ -584,8 +610,36 @@ try {
 
   // Subscription count stays 1 per mounted surface (2 total for rail + list).
   assert.equal(await page.evaluate(() => window.lab.resourceReaders()), 2, "one computers.resources subscription per surface");
+
+  // Hidden rail with an empty queue holds zero computers.resources subscriptions, subscribes when runs appear,
+  // stays subscribed through the two-minute linger, and unsubscribes once rail.show(false) hides it.
+  await page.evaluate(async () => {
+    window.railKept.rail = null;
+    window.railShown.rail = [];
+    await window.lab.setLineEmpty(true);
+    window.lab.patchHarness({ showList: false, railMountKey: 2 });
+  });
+  await settle();
+  assert.equal(await page.evaluate(() => window.lab.resourceReaders()), 0, "hidden empty rail holds zero computers.resources subscriptions");
+  assert.ok(await page.evaluate(() => window.railShown.rail.some(([shown]) => shown === false)), "empty rail calls rail.show(false)");
+
+  await page.evaluate(() => window.lab.setLineEmpty(false));
+  await settle();
+  assert.equal(await page.evaluate(() => window.lab.resourceReaders()), 1, "active rail subscribes to computers.resources");
+
+  await page.evaluate(async () => {
+    window.railShown.rail = [];
+    await window.lab.setLineEmpty(true);
+  });
+  await settle();
+  assert.equal(await page.evaluate(() => window.lab.resourceReaders()), 1, "lingering rail stays subscribed during two-minute grace period");
+  await page.clock.runFor(2 * 60_000 + 50);
+  await settle();
+  assert.ok(await page.evaluate(() => window.railShown.rail.some(([shown]) => shown === false)), "linger expiry calls rail.show(false)");
+  assert.equal(await page.evaluate(() => window.lab.resourceReaders()), 0, "hidden rail after linger drops computers.resources subscription");
+
   assert.deepEqual(errors, []);
-  console.log("computers journey passed: single-computer unchanged, paired picker & home-only queue, unknown/pressure/fallback, per-window independence, and pacing.");
+  console.log("computers journey passed: single-computer unchanged, paired picker & home-only queue, unknown/pressure/fallback, per-window independence, hidden-rail subscription gating, and pacing.");
 } finally {
   await browser.close();
 }

@@ -1,6 +1,6 @@
 import type { PanelProps } from "@infinitary/contracts";
 import { Button, Empty, useMinute } from "@infinitary/ui";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { BlockView } from "../blocks.tsx";
 import { ComputerPicker, PairedComputerNotice, PairedComputerStatus } from "../computer-picker.tsx";
 import { FocusBoxView } from "../focus-box.tsx";
@@ -73,6 +73,12 @@ export default function LineCard({ store, invoke, reads, point, view, card }: Pa
     selectedComputerId: pickedComputerId,
   });
   const supported = useReadingsSupported(invoke, liveUsage);
+
+  useEffect(() => {
+    if (computers.hasSnapshot && pickedComputerId !== null && !computers.list.some((c) => c.id === pickedComputerId)) {
+      selectComputer(null);
+    }
+  }, [computers.hasSnapshot, computers.list, pickedComputerId, selectComputer]);
 
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [editSurface, setEditSurface] = useState<SurfaceName>("list");

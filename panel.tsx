@@ -72,7 +72,9 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
   const surface = useSurfaceVisible(root);
   const seen = surface.seen && !rail?.collapsed;
   const [pickedComputerId, selectComputer] = usePickedRailComputer(rail);
-  const computerActive = !unreadable;
+  // Tracks whether the rail has shown and has not yet hidden after its linger period so a hidden empty rail holds no resource subscription.
+  const [railState, setRailState] = useState<"initial" | "shown" | "hidden">("initial");
+  const computerActive = !unreadable && (runs.length > 0 || pickedComputerId !== null || railState === "shown");
   // Readings are asked for while the rail can be seen and shows a live run. The server measures every run still
   // holding its place, so ended runs get readings while a live one is shown beside them, and none without one.
   const { paceMs, liveUsage, computer, resourceSync, computers } = useSurfaceReadings({
@@ -85,6 +87,13 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
   });
   const supported = useReadingsSupported(invoke, liveUsage);
 
+  // Clear a stale paired selection once the host confirms that computer is no longer paired so an empty rail can hide and drop its subscription.
+  useEffect(() => {
+    if (computers.hasSnapshot && pickedComputerId !== null && !computers.list.some((c) => c.id === pickedComputerId)) {
+      selectComputer(null);
+    }
+  }, [computers.hasSnapshot, computers.list, pickedComputerId, selectComputer]);
+
   // Most runs last seconds, so the panel stays up for two minutes after the last one leaves, or while inspecting a paired computer.
   const visible = unreadable || runs.length > 0 || computers.isPaired;
   const shown = useRef(false);
@@ -95,10 +104,14 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
     if (!rail || !line || !viewReady || !displayReady || waitingForKeptComputer) return;
     if (visible) {
       shown.current = true;
+      setRailState("shown");
       rail.show(true);
       return;
     }
-    const hide = () => rail.show(false, "No heavy runs");
+    const hide = () => {
+      setRailState("hidden");
+      rail.show(false, "No heavy runs");
+    };
     if (!shown.current) return hide();
     const timer = setTimeout(hide, LINGER);
     return () => clearTimeout(timer);

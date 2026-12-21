@@ -56,8 +56,14 @@ export type ComputerPacerSnapshot = {
   pairedUnknownReason?: string;
 };
 
-const DEFAULT_HOME_LABEL = "This computer";
+const DEFAULT_HOME_LABEL = "Home computer";
+// Deictic host labels would misname the home computer inside a paired computer's window.
+const DEICTIC_HOME_LABELS = new Set(["this computer", "this mac", "this pc"]);
 const VALID_PRESSURES = new Set<MemoryPressure>(["normal", "warning", "critical"]);
+
+export function isDeicticHomeLabel(label: string): boolean {
+  return DEICTIC_HOME_LABELS.has(label.trim().toLowerCase());
+}
 
 const round = (n: number) => Math.round(Math.max(0, n) * 100) / 100;
 
@@ -160,9 +166,10 @@ export function parseComputers(value: PanelComputerResources | null | undefined)
       seenPaired.add(id);
     }
     const rawLabel = (item as { label?: unknown }).label;
-    const label = typeof rawLabel === "string" && rawLabel.trim()
-      ? rawLabel.trim()
-      : (id === null ? DEFAULT_HOME_LABEL : id);
+    const trimmed = typeof rawLabel === "string" ? rawLabel.trim() : "";
+    const label = id === null
+      ? (trimmed && !isDeicticHomeLabel(trimmed) ? trimmed : DEFAULT_HOME_LABEL)
+      : (trimmed || id);
     const parsed = parseComputerReading((item as { reading?: PanelComputerResourceReading }).reading);
     const entry: ComputerEntry = { id, label, ...parsed };
     if (id === null) home = entry;

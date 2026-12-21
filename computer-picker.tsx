@@ -14,11 +14,15 @@ const NO_RUNS: Run[] = [];
 const NO_USAGE: Record<string, RunUsage | undefined> = {};
 
 function homePossessive(homeLabel: string): string {
-  return homeLabel === "This computer" ? "this computer’s" : `${homeLabel}’s`;
+  return homeLabel === "Home computer" ? "the home computer’s" : `${homeLabel}’s`;
+}
+
+function homeButtonLabel(homeLabel: string): string {
+  return homeLabel === "Home computer" ? "Show home computer’s queue" : `Show ${homeLabel}’s queue`;
 }
 
 function homeNameInSentence(homeLabel: string): string {
-  return homeLabel === "This computer" ? "this computer" : homeLabel;
+  return homeLabel === "Home computer" ? "the home computer" : homeLabel;
 }
 
 export function ComputerPicker({ computers, selectedId, onSelect }: {
@@ -85,7 +89,7 @@ export function PairedComputerNotice({ pairedLabel, homeLabel, runningCount, wai
         </p>
       )}
       <Button size="sm" variant="secondary" onClick={onShowHome}>
-        Show {possessive} queue
+        {homeButtonLabel(homeLabel)}
       </Button>
     </section>
   );

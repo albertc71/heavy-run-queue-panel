@@ -286,7 +286,7 @@ const EMPTY_PACER_SNAPSHOT: ComputerPacerSnapshot = {
   hasPaired: false,
   effectiveId: null,
   isPaired: false,
-  homeLabel: "This computer",
+  homeLabel: "Home computer",
   pairedLabel: null,
   pairedStatus: null,
 };
@@ -440,18 +440,18 @@ export function usePickedCardComputer(card: PanelProps["card"]): [string | null,
   });
   const appliedRevision = useRef<number>((() => parseKeptComputer(card?.kept)?.dataRevision ?? revision)());
   useEffect(() => {
-    if (!card || card.revision <= appliedRevision.current) return;
-    appliedRevision.current = card.revision;
+    if (!card || revision <= appliedRevision.current) return;
+    appliedRevision.current = revision;
     const fromData = parseKeptComputer(card.data);
     if (fromData === null) return;
     setPickedId(fromData.computerId);
-    void card.keep?.(formatKeptComputer(fromData.computerId, card.revision))?.catch?.(() => undefined);
-  }, [card, card?.revision, card?.data]);
+    void card.keep?.(formatKeptComputer(fromData.computerId, revision))?.catch?.(() => undefined);
+  }, [card, revision, card?.data]);
   const selectComputer = useCallback((nextId: string | null) => {
-    const formatted = formatKeptComputer(nextId, card?.revision);
+    const formatted = formatKeptComputer(nextId, card ? revision : undefined);
     setPickedId(formatted.computerId);
     void card?.keep?.(formatted)?.catch?.(() => undefined);
-  }, [card]);
+  }, [card, revision]);
   return [pickedId, selectComputer];
 }
 
@@ -613,7 +613,7 @@ function useSurfaceComputers({ reads, active, selectedId, intervalMs, initialHom
     hasPaired: false,
     effectiveId: null,
     isPaired: false,
-    homeLabel: "This computer",
+    homeLabel: "Home computer",
     paired: null,
   }, [active, snapshot, paired]);
 

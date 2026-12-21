@@ -76,16 +76,18 @@ test("parseComputers puts home first, preserves paired order, deduplicates IDs, 
   assert.deepEqual(homeComputerSize(payload), { cpu: 12, memoryBytes: 16 * GB });
 });
 
-// Stated intent: single-computer setups never enable the picker and default blank home labels cleanly.
-test("single-computer feed defaults blank home label and reports no paired computers", () => {
-  const parsed = parseComputers({
-    computers: [{ computerId: null, label: "", reading: freshReading(12, 0.5, 16, undefined) }],
-  });
-  assert.equal(parsed.length, 1);
-  assert.equal(parsed[0].id, null);
-  assert.equal(parsed[0].label, "This computer");
-  assert.equal(parsed[0].resources.memoryUsedBytes, null);
-  assert.equal(hasPairedComputers(parsed), false);
+// Stated intent: single-computer setups never enable the picker and normalize blank/deictic home labels to "Home computer".
+test("single-computer feed normalizes blank and deictic home labels and reports no paired computers", () => {
+  for (const label of ["", "   ", "this computer", "This computer", "This Mac", "This PC"]) {
+    const parsed = parseComputers({
+      computers: [{ computerId: null, label, reading: freshReading(12, 0.5, 16, undefined) }],
+    });
+    assert.equal(parsed.length, 1);
+    assert.equal(parsed[0].id, null);
+    assert.equal(parsed[0].label, "Home computer", `normalizes ${JSON.stringify(label)}`);
+    assert.equal(parsed[0].resources.memoryUsedBytes, null);
+    assert.equal(hasPairedComputers(parsed), false);
+  }
 });
 
 // Stated intent: selecting an unknown paired computer never substitutes home's numbers; removing it falls back to home.

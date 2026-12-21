@@ -13,20 +13,21 @@ import {
 } from "../computers.ts";
 
 // Formal verification rules (per-window computer picker with home-only heavy-run queue):
-//   1. Bounded check on parseComputers and resolveSelectedComputer: for every host computers.resources payload up to
-//      3 slots (home present or absent in any position, duplicate IDs, malformed entries, and every reading state:
-//      fresh, partial memoryUsedBytes, invalid bounds, and unknown reasons) and every window selection, home always
-//      binds strictly to the first valid computerId === null entry's fresh reading (or null when missing/invalid/unknown);
-//      selecting a paired computer present in the payload returns only that paired computer's fresh reading (or null
-//      when unknown/invalid, never home's numbers and never zero for a missing reading); and selecting an absent paired
-//      computer falls back cleanly to home.
-//   2. Bounded check on formatKeptComputer and parseKeptComputer: saving any valid selection (null or non-empty string
-//      id, with optional non-negative integer dataRevision) and parsing it back gives back the exact normalized selection
-//      and revision, while every malformed or corrupt input returns null without throwing.
-//   3. Bounded check on createComputerPacer: across every action sequence up to length 5 (fresh home/paired updates,
-//      stale/unknown transitions, paired removal, computer switches, and short/long time steps), fresh updates never
-//      redraw a shown computer before the check interval elapses, switching immediately displays the target computer's
-//      latest reading without leaking the previous computer's numbers, and unknown readings or removal clear immediately.
+//   1. Bounded check on parseComputers and resolveSelectedComputer: all 0-, 1-, and 2-slot payloads over 25 candidate
+//      slot shapes (malformed null slot plus 4 ID shapes including home and blank ID across 6 reading shapes: fresh,
+//      partial memoryUsedBytes, invalid bounds, and unknown reasons) and 8 3-slot ID orderings (home first/middle/last,
+//      duplicate home, duplicate paired, paired-only without home, and blank ID without home) across all 216
+//      reading-state triples, each checked across all 4 window selections. Verifies home always binds strictly to the
+//      first valid computerId === null entry's fresh reading (or null when missing/invalid/unknown), never emits a
+//      deictic "this computer" home label, selecting a paired computer returns only that paired computer's fresh reading
+//      (or null when unknown/invalid, never home's numbers and never zero for a missing reading), and selecting an
+//      absent paired computer falls back cleanly to home.
+//   2. Bounded check on formatKeptComputer and parseKeptComputer: all 25 valid (id, dataRevision) combinations across
+//      5 ID shapes and 5 revision values round-trip cleanly, while all 24 corrupt inputs return null without throwing.
+//   3. Bounded check on createComputerPacer: all 1,331 length-3 action sequences across all 11 actions and all 6,561
+//      length-4 action sequences across the 9 core actions (7,892 sequences total). Verifies fresh updates never redraw
+//      a shown computer before the check interval elapses, switching immediately displays the target computer's latest
+//      reading without leaking the previous computer's numbers, and unknown readings or removal clear immediately.
 
 const GB = 2 ** 30;
 
@@ -97,13 +98,12 @@ const READING_SHAPES = [
 const ID_SHAPES = [null, "mac-a", "mac-b", "   "];
 const SELECTIONS = [null, "mac-a", "mac-b", "absent-mac"];
 
-test("bounded check (Rule 1): strict computer isolation, ordering, deduplication, and home fallback up to 3 slots", () => {
-  // Build representative candidate items across IDs and reading shapes (including malformed slot).
+test("bounded check (Rule 1): strict computer isolation, ordering, deduplication, non-deictic home label, and fallback", () => {
   const items = [
     null,
     ...ID_SHAPES.flatMap((computerId) =>
       READING_SHAPES.map((shape) => ({
-        item: { computerId, label: computerId === null ? "Home" : `Label ${computerId}`, reading: shape.raw },
+        item: { computerId, label: computerId === null ? "this computer" : `Label ${computerId}`, reading: shape.raw },
         normId: computerId === null ? null : computerId.trim() || undefined,
         expected: shape.expected,
         status: shape.status,
@@ -111,8 +111,8 @@ test("bounded check (Rule 1): strict computer isolation, ordering, deduplication
     ),
   ];
 
-  // Exhaustively check all 0-, 1-, and 2-slot payloads over the full item space, plus a structured 3-slot sweep
-  // covering every ordering of [home, mac-a, mac-b] with every pair of reading states.
+  // Exhaustively check all 0-, 1-, and 2-slot payloads over the 25 candidate slot shapes, plus 8 3-slot ID orderings
+  // (both with home and paired-only without home) across all 6^3 = 216 reading-state triples.
   let checked = 0;
 
   const verifyPayload = (slotDefs) => {
@@ -140,6 +140,9 @@ test("bounded check (Rule 1): strict computer isolation, ordering, deduplication
       assert.equal(parsed[i].status, expectedOrder[i].status);
       assert.deepEqual(parsed[i].resources, expectedOrder[i].expected);
       assert.ok(parsed[i].label.length > 0);
+      if (parsed[i].id === null) {
+        assert.notEqual(parsed[i].label.toLowerCase(), "this computer");
+      }
     }
     assert.equal(hasPairedComputers(parsed), expectedPaired.length > 0);
     assert.deepEqual(homeComputerResources(payload), expectedHome ? expectedHome.expected : null);
@@ -152,7 +155,6 @@ test("bounded check (Rule 1): strict computer isolation, ordering, deduplication
         assert.equal(resolved.isPaired, true);
         assert.equal(resolved.effectiveId, matchedPaired.normId);
         assert.deepEqual(resolved.selected?.resources ?? null, matchedPaired.expected);
-        // Never substitute home's numbers when the selected paired computer has no fresh reading.
         if (matchedPaired.expected === null) assert.equal(resolved.selected?.resources, null);
       } else {
         assert.equal(resolved.isPaired, false);
@@ -169,13 +171,16 @@ test("bounded check (Rule 1): strict computer isolation, ordering, deduplication
     for (const b of items) verifyPayload([a, b]);
   }
 
-  // Every 3-slot ordering of (home, mac-a, mac-b) and duplicate/malformed variants across all reading states.
+  // 8 3-slot ID orderings: with home in every position, duplicates, and paired-only / blank-id without home.
   const idPermutations = [
     [null, "mac-a", "mac-b"],
     ["mac-a", null, "mac-b"],
     ["mac-a", "mac-b", null],
     ["mac-a", "mac-a", null],
     [null, null, "mac-a"],
+    ["mac-a", "mac-b", "mac-c"],
+    ["mac-a", "mac-b", "mac-a"],
+    ["mac-a", "   ", "mac-b"],
   ];
   for (const perm of idPermutations) {
     for (const r0 of READING_SHAPES) {
@@ -184,7 +189,7 @@ test("bounded check (Rule 1): strict computer isolation, ordering, deduplication
           const rs = [r0, r1, r2];
           verifyPayload(perm.map((computerId, idx) => ({
             item: { computerId, label: computerId === null ? "" : `Box ${computerId}`, reading: rs[idx].raw },
-            normId: computerId,
+            normId: computerId === null ? null : computerId.trim() || undefined,
             expected: rs[idx].expected,
             status: rs[idx].status,
           })));
@@ -193,7 +198,8 @@ test("bounded check (Rule 1): strict computer isolation, ordering, deduplication
     }
   }
 
-  assert.ok(checked > 6_000, `checked ${checked} payload-selection pairs`);
+  const expectedCases = (1 + items.length + items.length ** 2 + idPermutations.length * READING_SHAPES.length ** 3) * SELECTIONS.length;
+  assert.equal(checked, expectedCases);
 });
 
 test("bounded check (Rule 2): per-window kept selection round-trips valid inputs and rejects corrupt shapes", () => {
@@ -398,8 +404,8 @@ function runPacerSequence(steps) {
 }
 
 test("bounded check (Rule 3): createComputerPacer holds pacing, switches immediately, and never leaks across computers", () => {
-  // Exhaustively explore all length-3 action sequences (11^3 = 1,331) plus every length-4 switch/stale/pace sequence
-  // over core actions (8^4 = 4,096) so every interaction of pacing, switches, stale clears, and paired removal runs.
+  // Exhaustively explore all length-3 action sequences (11^3 = 1,331) plus every length-4 sequence over the 9 core
+  // actions (9^4 = 6,561; 7,892 total) so every interaction of pacing, switches, stale clears, and paired removal runs.
   let sequences = 0;
   for (const a of PACER_ACTIONS) {
     for (const b of PACER_ACTIONS) {

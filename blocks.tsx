@@ -969,7 +969,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     deps: [mode, runs, tasks, display, supported, now, readAt, parentComputer?.cpu, parentComputer?.memoryBytes, finished],
   });
 
-  // The surface already reads capacity for Room map or the computer total, even before a reading arrives.
+  // The enclosing surface passes its paced home computer reading while active; subscribe here only when rendered standalone without one.
   const hasParentComputer = computerActive ?? (mode === "room" || (display.showTotalBars && display.totalScope === "computer"));
   const ownComputer = useComputerResources(reads, !hasParentComputer && activeKey !== null, paceMs, resourceSync);
   const computer = hasParentComputer ? (parentComputer ?? null) : ownComputer;

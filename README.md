@@ -67,7 +67,7 @@ To update, copy the newer files over the same folder and reopen Infinitary if th
 
 </details>
 
-The panel stays hidden while the queue is empty on its first reading. If work is active or waiting and it does not appear, quit and reopen Infinitary.
+The panel stays hidden while the queue is empty on its first reading, unless this window kept a paired computer selected in the picker. If work is active or waiting and it does not appear, quit and reopen Infinitary.
 
 ## Privacy and permissions
 
