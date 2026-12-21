@@ -3,8 +3,10 @@ import { Button, Empty, useMinute } from "@infinitary/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BlockView } from "../blocks.tsx";
 import { ComputerPicker, PairedComputerNotice, PairedComputerStatus } from "../computer-picker.tsx";
+import { type ComputerSummary } from "../computers.ts";
 import { FocusBoxView } from "../focus-box.tsx";
 import { type Ended, type Run, type RunUsage } from "../line.ts";
+import { useOverlayHeight } from "../menu-popover.tsx";
 import styles from "../queue.css";
 import { SurfaceDisplayEditor, TotalBars } from "../usage-views.tsx";
 import {
@@ -39,6 +41,7 @@ import {
 import { taskRequests } from "./requests.ts";
 
 const NO_FINISHED: Ended[] = [];
+const NO_COMPUTERS: ComputerSummary[] = [];
 const NO_RUNS: Run[] = [];
 const NO_USAGE: Record<string, RunUsage | undefined> = {};
 
@@ -80,6 +83,8 @@ export default function LineCard({ store, invoke, reads, point, view, card }: Pa
     }
   }, [computers.hasSnapshot, computers.list, pickedComputerId, selectComputer]);
 
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const registerPicker = useOverlayHeight(cardRoot, pickerOpen);
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [editSurface, setEditSurface] = useState<SurfaceName>("list");
   const [saving, setSaving] = useState(false);
@@ -115,48 +120,55 @@ export default function LineCard({ store, invoke, reads, point, view, card }: Pa
   const host = useMemo(() => ({ invoke, reads, point }), [invoke, reads, point]);
   const stale = line && !computers.isPaired ? staleLabel(line.at, now) : undefined;
   const usageByRun = liveUsage?.runs ?? {};
+  const pairedTotals = computers.isPaired && computers.paired ? (
+    <TotalBars
+      scope="computer"
+      visible
+      computer={computers.paired.resources}
+      runs={NO_RUNS}
+      usageByRunId={NO_USAGE}
+      computerLabel={computers.paired.label}
+    />
+  ) : null;
+  const homeTotals = runs.length > 0 && display.showTotalBars ? (
+    <TotalBars
+      scope={display.totalScope}
+      visible={display.showTotalBars}
+      computer={computer}
+      runs={live}
+      usageByRunId={usageByRun}
+      layered={display.totalScope === "computer" && layersTotals(mode, display, waiting.length, pageShown && near)}
+      computerLabel={computers.hasPaired ? computers.homeLabel : undefined}
+    />
+  ) : null;
+  const shownTotals = pairedTotals ?? homeTotals;
 
   return (
     <div className="hrq-card" ref={cardRoot}>
       <style>{styles}</style>
-      {line && !unreadable && (
-        <>
-          <ComputerPicker
-            computers={computers.list}
-            selectedId={computers.effectiveId}
-            onSelect={selectComputer}
-          />
-          <div className="hrq-card-top">
-            {computers.isPaired && computers.paired ? (
-              <TotalBars
-                scope="computer"
-                visible
-                computer={computers.paired.resources}
-                runs={NO_RUNS}
-                usageByRunId={NO_USAGE}
-                computerLabel={computers.paired.label}
-              />
-            ) : runs.length > 0 ? (
-              <TotalBars
-                scope={display.totalScope}
-                visible={display.showTotalBars}
-                computer={computer}
-                runs={live}
-                usageByRunId={usageByRun}
-                layered={display.totalScope === "computer" && layersTotals(mode, display, waiting.length, pageShown && near)}
-                computerLabel={computers.hasPaired ? computers.homeLabel : undefined}
-              />
-            ) : <span />}
-            <Button
-              size="sm"
-              variant="secondary"
-              aria-expanded={customizeOpen}
-              onClick={() => setCustomizeOpen((open) => !open)}
-            >
-              {customizeOpen ? "Done customizing" : "Customize"}
-            </Button>
-          </div>
-        </>
+      {/* Keep ComputerPicker mounted even when no paired computer exists so leaving the last one clears pickerOpen and menuOpen. */}
+      <div className={`hrq-card-top${computers.hasPaired ? " has-picker" : ""}`} hidden={!line || unreadable}>
+        <ComputerPicker
+          computers={!line || unreadable ? NO_COMPUTERS : computers.list}
+          selectedId={computers.effectiveId}
+          onSelect={selectComputer}
+          open={pickerOpen}
+          onOpenChange={setPickerOpen}
+          onOpen={computers.flushFleet}
+          registerOverlay={registerPicker}
+        />
+        {!computers.hasPaired && (runs.length > 0 ? homeTotals : <span />)}
+        <Button
+          size="sm"
+          variant="secondary"
+          aria-expanded={customizeOpen}
+          onClick={() => setCustomizeOpen((open) => !open)}
+        >
+          {customizeOpen ? "Done customizing" : "Customize"}
+        </Button>
+      </div>
+      {line && !unreadable && computers.hasPaired && shownTotals && (
+        <div className="hrq-card-totals">{shownTotals}</div>
       )}
 
       {customizeOpen && (
@@ -269,6 +281,7 @@ export default function LineCard({ store, invoke, reads, point, view, card }: Pa
           resourceSync={resourceSync}
           asks={asks}
           askHost={host}
+          menuOpen={pickerOpen}
           rootRef={cardRoot}
           layeredTotals={layersTotals(mode, display, waiting.length, pageShown && near)}
           finished={finished}

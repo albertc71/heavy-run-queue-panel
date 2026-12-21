@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { BlockView } from "./blocks.tsx";
 import { taskRequests } from "./cards/requests.ts";
 import { ComputerPicker, PairedRailView } from "./computer-picker.tsx";
-import { formatKeptComputer } from "./computers.ts";
+import { type ComputerSummary, formatKeptComputer } from "./computers.ts";
 import { FocusBoxView } from "./focus-box.tsx";
 import { shownFinished } from "./finished-view.tsx";
 import { type Ended } from "./line.ts";
@@ -41,6 +41,7 @@ import {
 } from "./words.ts";
 
 const NO_FINISHED: Ended[] = [];
+const NO_COMPUTERS: ComputerSummary[] = [];
 const LINGER = 2 * 60_000;
 
 export default function Panel({ store, invoke, reads, asks, rail, cards, point, view }: PanelProps) {
@@ -157,13 +158,18 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
         onClose={menus.close[VIEW_ASK]}
         registerHeight={menus.register[VIEW_ASK]}
       />
+      {/* Keep ComputerPicker mounted across unreadable/empty states so its close effect clears menus.pickerOpen. */}
+      <ComputerPicker
+        computers={!line || unreadable ? NO_COMPUTERS : computers.list}
+        selectedId={computers.effectiveId}
+        onSelect={selectComputer}
+        open={menus.pickerOpen}
+        onOpenChange={menus.setPickerOpen}
+        onOpen={computers.flushFleet}
+        registerOverlay={menus.register.picker}
+      />
       {!line || unreadable ? <Empty>{line ? UNREADABLE : READING}</Empty> : (
         <>
-          <ComputerPicker
-            computers={computers.list}
-            selectedId={computers.effectiveId}
-            onSelect={selectComputer}
-          />
           {computers.isPaired && computers.paired ? (
             <PairedRailView
               paired={computers.paired}

@@ -11,6 +11,7 @@ import {
   formatKeptComputer,
   parseKeptComputer,
   sameComputerResources,
+  sameComputerSummaryList,
   samePacerSnapshot,
   samePairedReading,
 } from "./computers.ts";
@@ -278,11 +279,11 @@ export type SurfaceComputers = {
   isPaired: boolean;
   homeLabel: string;
   paired: SurfacePairedComputer | null;
+  flushFleet: () => void;
 };
 
 const EMPTY_PACER_SNAPSHOT: ComputerPacerSnapshot = {
   hasSnapshot: false,
-  list: [],
   hasPaired: false,
   effectiveId: null,
   isPaired: false,
@@ -473,6 +474,7 @@ function useSurfaceComputers({ reads, active, selectedId, intervalMs, initialHom
 } {
   const [home, setHome] = useState<ComputerResources | null>(null);
   const [pairedReading, setPairedReading] = useState<PairedReading | null>(null);
+  const [fleet, setFleet] = useState<ComputerSummary[]>([]);
   const [snapshot, setSnapshot] = useState<ComputerPacerSnapshot>(EMPTY_PACER_SNAPSHOT);
   const intervalRef = useRef(intervalMs);
   intervalRef.current = intervalMs;
@@ -485,6 +487,7 @@ function useSurfaceComputers({ reads, active, selectedId, intervalMs, initialHom
     pacer: ComputerPacer;
     applyHome: (effect: PaceGateEffect<ComputerResources>) => void;
     applyPaired: (effect: PaceGateEffect<PairedReading>) => void;
+    applyFleet: (effect: PaceGateEffect<ComputerSummary[]>) => void;
     applySnapshot: (next: ComputerPacerSnapshot) => void;
   } | null>(null);
 
@@ -492,12 +495,14 @@ function useSurfaceComputers({ reads, active, selectedId, intervalMs, initialHom
     if (!active) {
       setHome(null);
       setPairedReading(null);
+      setFleet([]);
       setSnapshot(EMPTY_PACER_SNAPSHOT);
       return;
     }
     let live = true;
     let stopHomeWait: (() => void) | undefined;
     let stopPairedWait: (() => void) | undefined;
+    let stopFleetWait: (() => void) | undefined;
     const pacer = createComputerPacer({
       intervalMs: intervalRef.current,
       homeSynced: homeSyncedRef.current,
@@ -505,6 +510,7 @@ function useSurfaceComputers({ reads, active, selectedId, intervalMs, initialHom
     });
     const clearHomeWait = () => { stopHomeWait?.(); stopHomeWait = undefined; };
     const clearPairedWait = () => { stopPairedWait?.(); stopPairedWait = undefined; };
+    const clearFleetWait = () => { stopFleetWait?.(); stopFleetWait = undefined; };
 
     const applyHome = (effect: PaceGateEffect<ComputerResources>) => {
       if (!live || effect.kind === "none") return;
@@ -536,27 +542,45 @@ function useSurfaceComputers({ reads, active, selectedId, intervalMs, initialHom
       }, Math.ceil(effect.delayMs));
     };
 
+    const applyFleet = (effect: PaceGateEffect<ComputerSummary[]>) => {
+      if (!live || effect.kind === "none") return;
+      clearFleetWait();
+      if (effect.kind === "cancel") return;
+      if (effect.kind === "emit") {
+        const next = effect.value ?? [];
+        setFleet((prev) => (sameComputerSummaryList(prev, next) ? prev : next));
+        return;
+      }
+      stopFleetWait = scheduleAfter(() => {
+        stopFleetWait = undefined;
+        if (live) applyFleet(pacer.flushFleet(monotonicNow()));
+      }, Math.ceil(effect.delayMs));
+    };
+
     const applySnapshot = (next: ComputerPacerSnapshot) => {
       if (!live) return;
       setSnapshot((prev) => (samePacerSnapshot(prev, next) ? prev : next));
     };
 
-    controllerRef.current = { pacer, applyHome, applyPaired, applySnapshot };
+    controllerRef.current = { pacer, applyHome, applyPaired, applyFleet, applySnapshot };
     const stop = reads.subscribe("computers.resources", (value: PanelComputerResources) => {
       if (!live) return;
       const out = pacer.receive(value, monotonicNow());
       applyHome(out.home);
       applyPaired(out.paired);
+      applyFleet(out.fleet);
       applySnapshot(out.snapshot);
     });
     return () => {
       live = false;
       clearHomeWait();
       clearPairedWait();
+      clearFleetWait();
       controllerRef.current = null;
       stop();
       setHome(null);
       setPairedReading(null);
+      setFleet([]);
       setSnapshot(EMPTY_PACER_SNAPSHOT);
     };
   }, [reads, active]);
@@ -576,7 +600,14 @@ function useSurfaceComputers({ reads, active, selectedId, intervalMs, initialHom
     const out = controller.pacer.setInterval(intervalMs, monotonicNow());
     controller.applyHome(out.home);
     controller.applyPaired(out.paired);
+    controller.applyFleet(out.fleet);
   }, [active, intervalMs]);
+
+  const flushFleet = useCallback(() => {
+    const controller = controllerRef.current;
+    if (!active || !controller) return;
+    controller.applyFleet(controller.pacer.flushFleetNow(monotonicNow()));
+  }, [active]);
 
   const bindHomeSync = useCallback((synced: boolean, register: (flush: (at: number) => void) => () => void) => {
     homeSyncedRef.current = synced;
@@ -601,12 +632,13 @@ function useSurfaceComputers({ reads, active, selectedId, intervalMs, initialHom
 
   const computers = useMemo<SurfaceComputers>(() => active ? {
     hasSnapshot: snapshot.hasSnapshot,
-    list: snapshot.list,
+    list: fleet,
     hasPaired: snapshot.hasPaired,
     effectiveId: snapshot.effectiveId,
     isPaired: snapshot.isPaired,
     homeLabel: snapshot.homeLabel,
     paired,
+    flushFleet,
   } : {
     hasSnapshot: false,
     list: [],
@@ -615,7 +647,8 @@ function useSurfaceComputers({ reads, active, selectedId, intervalMs, initialHom
     isPaired: false,
     homeLabel: "Home computer",
     paired: null,
-  }, [active, snapshot, paired]);
+    flushFleet,
+  }, [active, snapshot, fleet, paired, flushFleet]);
 
   return { home: active ? home : null, computers, bindHomeSync };
 }

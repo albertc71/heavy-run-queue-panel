@@ -1,14 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  computerDotTone,
   createComputerPacer,
+  filterComputers,
+  fleetAlertCounts,
   formatKeptComputer,
   hasPairedComputers,
   homeComputerResources,
   homeComputerSize,
+  meterTone,
   parseComputers,
   parseKeptComputer,
   resolveSelectedComputer,
+  smoothMeter,
+  summarizeComputer,
   unknownReadingLabel,
 } from "../computers.ts";
 
@@ -188,4 +194,167 @@ test("createComputerPacer paces paired updates, switches immediately, and clears
   assert.equal(back.home.kind, "emit");
   assert.equal(back.home.value.cpuUsed, 9);
   assert.equal(back.snapshot.isPaired, false);
+});
+
+// Stated intent (picker redesign): meterTone owns the 75/90% bands shared with smoothMeter,
+// summarizeComputer never turns missing memory into 0%, fleetAlertCounts excludes the active computer,
+// and filterComputers matches trimmed case-insensitive substrings in order.
+test("meterTone, summarizeComputer, computerDotTone, fleetAlertCounts, and filterComputers follow picker rules", () => {
+  assert.equal(meterTone(0), "accent");
+  assert.equal(meterTone(74.99), "accent");
+  assert.equal(meterTone(75), "warn");
+  assert.equal(meterTone(89.99), "warn");
+  assert.equal(meterTone(90), "danger");
+  assert.equal(meterTone(100), "danger");
+  assert.equal(meterTone(null), "gap");
+  assert.equal(meterTone(Number.NaN), "gap");
+  assert.deepEqual(smoothMeter(15, 20), { percent: 75, tone: "warn" });
+  assert.deepEqual(smoothMeter(null, 20), { percent: null, tone: "gap" });
+
+  const entries = parseComputers({
+    computers: [
+      { computerId: null, label: "home-box", reading: freshReading(20, 0.8, 31, 22.9) },
+      { computerId: "mac-air", label: "mac-air", reading: freshReading(8, 0.7, 16, 9.2, "normal") },
+      { computerId: "mac-studio", label: "mac-studio", reading: freshReading(24, 1 - 14.2 / 24, 64, 54.8, "warning") },
+      { computerId: "linux-build-01", label: "linux-build-01", reading: freshReading(16, 1 - 15.4 / 16, 32, 24.6) },
+      { computerId: "win-gpu-rig", label: "win-gpu-rig", reading: unknownReading("out-of-reach") },
+      { computerId: "no-mem", label: "no-mem", reading: freshReading(8, 0.5, 16, undefined) },
+      { computerId: "mbp-m4-max", label: "mbp-m4-max", reading: freshReading(16, 1 - 11.5 / 16, 48, 44.1, "critical") },
+      { computerId: "win-test-vm", label: "win-test-vm", reading: unknownReading("stale") },
+    ],
+  });
+  const summaries = entries.map(summarizeComputer);
+  assert.equal(summaries[0].cpuPct, 20);
+  assert.equal(summaries[0].ramPct, 74);
+  assert.equal(summaries[0].cpuTone, "accent");
+  assert.equal(summaries[0].ramTone, "accent");
+  assert.equal(summaries[0].alert, "none");
+  assert.equal(computerDotTone(summaries[0]), "accent");
+
+  assert.equal(summaries[2].ramPct, 86);
+  assert.equal(summaries[2].ramTone, "warn");
+  assert.equal(summaries[2].alert, "warning");
+  assert.equal(computerDotTone(summaries[2]), "warn");
+
+  // High utilization alone colors the dot without incrementing the offline/pressure alert pill.
+  assert.equal(summaries[3].cpuPct, 96);
+  assert.equal(summaries[3].cpuTone, "danger");
+  assert.equal(summaries[3].ramPct, 77);
+  assert.equal(summaries[3].ramTone, "warn");
+  assert.equal(summaries[3].alert, "none");
+  assert.equal(computerDotTone(summaries[3]), "danger");
+
+  assert.equal(summaries[4].cpuPct, null);
+  assert.equal(summaries[4].ramPct, null);
+  assert.equal(summaries[4].alert, "unknown");
+  assert.equal(computerDotTone(summaries[4]), "offline");
+
+  assert.equal(summaries[5].cpuPct, 50);
+  assert.equal(summaries[5].ramPct, null);
+  assert.equal(summaries[5].ramTone, "gap");
+
+  const homeAlerts = fleetAlertCounts(summaries, null);
+  assert.equal(homeAlerts.total, 4);
+  assert.equal(homeAlerts.warning, 1);
+  assert.equal(homeAlerts.critical, 1);
+  assert.equal(homeAlerts.unknown, 2);
+  assert.equal(homeAlerts.danger, true);
+  assert.equal(
+    homeAlerts.title,
+    "mac-studio: Memory pressure: warning; win-gpu-rig: Out of reach; mbp-m4-max: Memory pressure: critical; win-test-vm: Readings are stale",
+  );
+
+  // Excluding the lone critical machine downgrades the alert pill from danger to warning.
+  const criticalExcluded = fleetAlertCounts(summaries, "mbp-m4-max");
+  assert.equal(criticalExcluded.total, 3);
+  assert.equal(criticalExcluded.critical, 0);
+  assert.equal(criticalExcluded.danger, false);
+
+  assert.deepEqual(filterComputers(summaries, "   ").map((c) => c.label), summaries.map((c) => c.label));
+  assert.deepEqual(filterComputers(summaries, "  WIN ").map((c) => c.label), ["win-gpu-rig", "win-test-vm"]);
+  assert.deepEqual(filterComputers(summaries, "does-not-exist"), []);
+});
+
+// Stated intent (picker redesign): the third fleet pace gate holds routine CPU/RAM percentage ticks
+// until intervalMs while flushing structural/status transitions and dropdown opens immediately.
+test("createComputerPacer fleet gate paces routine ticks and flushes status changes and dropdown opens immediately", () => {
+  // Single-computer setups emit no routine fleet updates and schedule no background fleet timer.
+  const singlePacer = createComputerPacer({ intervalMs: 5_000, homeSynced: false });
+  const s0 = singlePacer.receive({
+    computers: [{ computerId: null, label: "home-box", reading: freshReading(12, 0.5, 16, 10) }],
+  }, 10_000);
+  assert.equal(s0.fleet.kind, "cancel");
+  const s1 = singlePacer.receive({
+    computers: [{ computerId: null, label: "home-box", reading: freshReading(12, 0.25, 16, 12) }],
+  }, 11_000);
+  assert.equal(s1.fleet.kind, "cancel");
+  assert.equal(singlePacer.flushFleetNow(11_500).kind, "none");
+
+  const pacer = createComputerPacer({ intervalMs: 5_000, homeSynced: false });
+  const payload = (homeIdle, pairedIdle, pairedReading, extra = [], pairedLabel = "MacBook Air") => ({
+    computers: [
+      { computerId: null, label: "home-box", reading: freshReading(12, homeIdle, 16, 10) },
+      { computerId: "mac-air", label: pairedLabel, reading: pairedReading ?? freshReading(8, pairedIdle, 16, 8, "normal") },
+      ...extra,
+    ],
+  });
+
+  const t0 = pacer.receive(payload(0.5, 0.75), 10_000);
+  assert.equal(t0.fleet.kind, "emit");
+  assert.deepEqual(t0.fleet.value.map((c) => c.cpuPct), [50, 25]);
+
+  // Routine CPU update 1 s later is held by the 5 s fleet gate.
+  const t1 = pacer.receive(payload(0.25, 0.5), 11_000);
+  assert.equal(t1.fleet.kind, "wait");
+  assert.equal(t1.fleet.delayMs, 4_000);
+
+  // Early timer wakeup before 5 s keeps waiting instead of redrawing.
+  const early = pacer.flushFleet(12_000);
+  assert.equal(early.kind, "wait");
+  assert.equal(early.delayMs, 3_000);
+
+  // Opening the dropdown flushes buffered percentages immediately and resets the interval window.
+  const opened = pacer.flushFleetNow(12_500);
+  assert.equal(opened.kind, "emit");
+  assert.deepEqual(opened.value.map((c) => c.cpuPct), [75, 50]);
+
+  // Opening again with nothing buffered emits nothing.
+  assert.equal(pacer.flushFleetNow(12_600).kind, "none");
+
+  // Another routine update right after flush waits a full 5 s.
+  const t2 = pacer.receive(payload(0.1, 0.25), 13_500);
+  assert.equal(t2.fleet.kind, "wait");
+  assert.equal(t2.fleet.delayMs, 4_000);
+
+  // Shortening the pace to 2 s flushes at 14_500 (2 s after the 12_500 commit).
+  const iv = pacer.setInterval(2_000, 14_000);
+  assert.equal(iv.fleet.kind, "wait");
+  assert.equal(iv.fleet.delayMs, 500);
+  const flushed = pacer.flushFleet(14_500);
+  assert.equal(flushed.kind, "emit");
+  assert.deepEqual(flushed.value.map((c) => c.cpuPct), [90, 75]);
+
+  // Structural/status changes flush immediately even 100 ms after the last emit.
+  const added = pacer.receive(payload(0.1, 0.25, undefined, [{ computerId: "studio", label: "Studio", reading: freshReading(24, 0.5, 64, 32) }]), 14_600);
+  assert.equal(added.fleet.kind, "emit");
+  assert.equal(added.fleet.value.length, 3);
+
+  const relabeled = pacer.receive(payload(0.1, 0.25, undefined, [{ computerId: "studio", label: "Mac Studio", reading: freshReading(24, 0.5, 64, 32) }]), 14_700);
+  assert.equal(relabeled.fleet.kind, "emit");
+  assert.equal(relabeled.fleet.value[2].label, "Mac Studio");
+
+  const pressure = pacer.receive(payload(0.1, 0.25, freshReading(8, 0.25, 16, 14, "warning"), [{ computerId: "studio", label: "Mac Studio", reading: freshReading(24, 0.5, 64, 32) }]), 14_800);
+  assert.equal(pressure.fleet.kind, "emit");
+  assert.equal(pressure.fleet.value[1].memoryPressure, "warning");
+  assert.equal(pressure.fleet.value[1].alert, "warning");
+
+  const unknown = pacer.receive(payload(0.1, 0.25, unknownReading("out-of-reach"), [{ computerId: "studio", label: "Mac Studio", reading: freshReading(24, 0.5, 64, 32) }]), 14_900);
+  assert.equal(unknown.fleet.kind, "emit");
+  assert.equal(unknown.fleet.value[1].status, "unknown");
+  assert.equal(unknown.fleet.value[1].cpuPct, null);
+
+  const removed = pacer.receive(payload(0.1, 0.25, unknownReading("stale")), 15_000);
+  assert.equal(removed.fleet.kind, "emit");
+  assert.equal(removed.fleet.value.length, 2);
+  assert.equal(removed.fleet.value[1].unknownReason, "stale");
 });

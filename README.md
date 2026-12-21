@@ -18,7 +18,7 @@ A personal side-rail panel for Infinitary that shows live resource usage, wait r
 
 - **Four views** — Switch between **Zen** (default), **Room map**, **Tiles**, and **Timeline** using the chart button in the header. Choose **Show in** for the rail, full list, or both, and tune each surface under the **Rail** and **Full list** tabs.
 - **CPU and RAM totals** — Matching smooth bars show **This computer** (default) or **Running only**; hide them separately on the rail and full list.
-- **Paired computer picker** — When paired work computers are connected, pick any computer per window to view its live CPU and RAM totals (and macOS memory pressure or reach status) without switching other windows. The heavy-run queue remains on the home computer until Infinitary exposes paired queues to panels.
+- **Paired computer picker** — When paired work computers are connected, a single-row selector bar shows the active computer's status dot, name, `Home` tag, an alert pill counting other offline or pressure-warning machines, and the total count. Open the dropdown to compare paced CPU and RAM percentages across the fleet (with a filter input at 6 or more computers) and switch per window without affecting other windows. The heavy-run queue remains on the home computer until Infinitary exposes paired queues to panels.
 - **Zen usage style** — Choose **Text** (default) or **Meters** on running rows, separately for the rail and full list. Meters follow the **Run use** setting (**Meters**, **Recent trends**, or **On hover**).
 - **Room map** — Each bar is this computer. When what runs ask or hold, plus other apps where they use any, passes what this computer has, the outline still ends at the computer's size and the amount past it hangs outside as an orange dashed striped end; hover it for how far past the computer it is and what the bar counts, or keep it open to open the runs it covers.
 - **Live CPU and memory** — On Linux, see real usage against each run's request (checked every 5 seconds by default; adjustable with the clock button). Other systems show requests and computer totals.
@@ -81,7 +81,7 @@ Personal panels run as your own code without Infinitary checking them. Review `s
 ## Shortcuts and commands
 
 - **Show heavy-run details** command (or the list button) opens the full list card.
-- **Tab** moves between runs and controls; **Up** or **Down** moves between choices in the view menu; **Enter** or **Space** selects or pins details; **Escape** closes menus or pinned details.
+- **Tab** moves between runs and controls; **Up** or **Down** moves between choices in the view menu or computer dropdown; **Enter** or **Space** selects or pins details; **Escape** clears a computer filter query first, then closes menus, dropdowns, or pinned details.
 
 ## Development
 
