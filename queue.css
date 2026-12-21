@@ -256,8 +256,13 @@
 }
 .hrq-seg.run { background: var(--accent-dim); border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); }
 .hrq-seg.rest { color: var(--fg-3); font-family: var(--font-ui); justify-content: center; }
-.hrq-seg-txt { flex: none; padding: 0 5px; white-space: nowrap; }
+.hrq-seg-txt { --hrq-seg-pad: 5px; flex: none; padding: 0 var(--hrq-seg-pad); white-space: nowrap; }
 .hrq-bar .hrq-seg[data-mute="true"] { color: transparent; }
+/* Words that fit their block only without their padding: blocks.tsx sets data-tight after measuring, and the words sit
+   centred in what room is left, so a narrow block keeps its label instead of hiding it. The padding goes but
+   --hrq-seg-pad stays, which blocks.tsx reads to tell when the words fit with their padding again. */
+.hrq-bar .hrq-seg[data-tight="true"] { justify-content: center; }
+.hrq-bar .hrq-seg[data-tight="true"] .hrq-seg-txt { padding: 0; }
 .hrq-seg-fill { position: absolute; inset: auto 0 0; height: 3px; background: var(--accent); pointer-events: none; transition: width var(--dur-med) var(--ease-out); }
 .hrq-seg-fill.excess { background: var(--warn); }
 .hrq-seg-fill.gap { height: 0; background: none; border-bottom: 1px dashed var(--fg-3); }
@@ -587,7 +592,7 @@
 
 /* Room: the Room map's other-apps stripes and free gap on the processors and memory bars, and the waiting details' Memory now bar. */
 .hrq-room { display: flex; gap: 2px; height: 100%; min-width: 4px; }
-.hrq-seg.other .hrq-seg-txt { padding: 0 2px; }
+.hrq-seg.other .hrq-seg-txt { --hrq-seg-pad: 2px; }
 /* "other" stands in for "other apps" in a block too narrow for it; blocks.tsx sets data-short after measuring. */
 .hrq-seg.other .hrq-seg-short, .hrq-seg.other[data-short="true"] .hrq-seg-txt:not(.hrq-seg-short) { display: none; }
 .hrq-seg.other[data-short="true"] .hrq-seg-short { display: block; }
@@ -608,7 +613,7 @@
   border: 1px dashed var(--fg-3);
   background: repeating-linear-gradient(45deg, transparent 0 5px, var(--line-2) 5px 6px);
 }
-.hrq-seg.reserved .hrq-seg-txt { padding: 0 2px; }
+.hrq-seg.reserved .hrq-seg-txt { --hrq-seg-pad: 2px; }
 .hrq-seg.run .hrq-seg-txt { position: relative; z-index: 1; }
 /* The idle part of a processors ask: hollow, in the bar's own colour, so it reads as free inside the block's outline. */
 .hrq-seg-idle { position: absolute; top: 0; bottom: 0; right: 0; background: var(--bg-2); border-left: 1px dashed color-mix(in srgb, var(--accent) 55%, transparent); pointer-events: none; }

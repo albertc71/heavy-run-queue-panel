@@ -33,6 +33,10 @@ if (longKeys) {
   tasks.push(task(longKeys.normal, "Ordinary task", "Ordinary", 2));
   tasks.push(task(longKeys.running, "Running long key", "Running long", 0));
 }
+// labels.mjs sets this to draw one running run alone, { key, ask: [cpu, gb], use: [cpu, gb] }, beside the computer that
+// logicalCpus, idleFraction, totalGb and memoryUsedGb describe.
+const singleRun = window.singleRun;
+if (singleRun) tasks.push(task(singleRun.key, "Package the release", "Release package", 2));
 // capture.mjs sets this to draw a run that started by skipping the wait beside two that did not. "urgent-long" makes
 // its task urgent and gives it a name too long for its row.
 const skipped = window.skippedWait;
@@ -142,6 +146,7 @@ if (longKeys) {
     { id: "n", taskId: longKeys.normal, state: "waiting", joined: ago(1), demand: demand(1, 2) },
   ];
 }
+if (singleRun) line.runs = [{ id: "s", taskId: singleRun.key, state: "running", joined: ago(20), admitted: ago(19), demand: demand(...singleRun.ask) }];
 const observation = uneven
   ? { cpu: { logicalCpus: 20, idleFraction: 0.9 }, memory: { totalBytes: 31 * GB } }
   : { cpu: { logicalCpus: window.logicalCpus ?? 12, idleFraction: 0.35 }, memory: { totalBytes: (window.totalGb ?? 16) * GB } };
@@ -176,6 +181,11 @@ let liveUsage = longKeys ? {
   at: nowAt,
   supported: true,
   runs: { r: use(1.5, 2.1) },
+  history: {},
+} : singleRun ? {
+  at: nowAt,
+  supported: true,
+  runs: { s: use(...singleRun.use) },
   history: {},
 } : uneven ? {
   at: nowAt,
