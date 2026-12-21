@@ -266,6 +266,8 @@ export default function LineCard({ store, invoke, reads, point, view, card }: Pa
             homeLabel={computers.homeLabel}
             runningCount={live.length}
             waitingCount={waiting.length}
+            stoppedAt={stoppedAt}
+            now={now}
             onShowHome={() => selectComputer(null)}
           />
         </div>

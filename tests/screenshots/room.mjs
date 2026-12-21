@@ -357,14 +357,15 @@ try {
     assert.match(await sentence(), /^0\.9 of the 4 processors it asked for are idle\. Infinitary counts processors from use, so the bar shows them as free\.$/, `${id} all of the hollow is free`);
     // Each step moves the clock on, answers the next poll with the reading, and waits for it to be drawn.
     async function step(change, expected, state) {
-      const before = await pinned.evaluate(() => window.usageAsked());
+      const before = await pinned.evaluate((id) => window.usageAsked(id), id);
       if (change.idle !== undefined) await pinned.evaluate((idle) => window.setResources(11.4, idle), change.idle);
       if (change.usage) {
         at += 200;
         await pinned.clock.setFixedTime(new Date(at));
         await pinned.evaluate(([at, usage]) => window.setUsage(at, usage), [at, change.usage]);
       }
-      await pinned.waitForFunction((before) => window.usageAsked() >= before + 2, before);
+      // The surface's second ask comes a pace after the first was answered and drawn.
+      await pinned.waitForFunction(([id, before]) => window.usageAsked(id) >= before + 2, [id, before]);
       await pinned.evaluate(() => new Promise((done) => requestAnimationFrame(() => setTimeout(done))));
       if (expected) assert.match(await sentence(), expected, `${id} ${state}`);
       assert.deepEqual(await placed(), home, `${id} Open task stays where it was: ${state}`);
@@ -546,12 +547,14 @@ try {
     await live.keyboard.press("Enter");
     await frame.getByRole("dialog").waitFor();
     const read = async (at, bytes) => {
-      const asked = await live.evaluate(() => window.usageAsked());
+      const asked = await live.evaluate((id) => window.usageAsked(id), id);
       await live.clock.setFixedTime(new Date(at));
       await live.evaluate(([at, bytes]) => window.setUsage(at, { a: { memoryBytes: bytes } }), [at, bytes]);
-      await live.waitForFunction((asked) => window.usageAsked() >= asked + 2, asked);
+      await live.waitForFunction(([id, asked]) => window.usageAsked(id) >= asked + 2, [id, asked]);
     };
     const at = Date.parse("2025-01-01T17:15:00Z") + 200;
+    // Each reading is one pace after the last. A longer jump would let the shown reading expire first, and the bar drawn
+    // without readings takes the end, its details and their focus away.
     await read(at, 20 * 2 ** 30);
     await bar.locator(".hrq-over").waitFor();
     await live.waitForFunction(() => document.activeElement?.classList.contains("hrq-over"));
@@ -568,7 +571,7 @@ try {
     let tabs = 0;
     while ((await label()) !== "DOC-2" && tabs++ < 40) await live.keyboard.press("Tab");
     assert.equal(await label(), "DOC-2", `${id} focus is on the covered run's action`);
-    await read(at + 5000, 7 * 2 ** 30);
+    await read(at + 200, 7 * 2 ** 30);
     await live.waitForFunction(() => document.querySelector('[role="group"][aria-label="Covered blocks"]')?.querySelectorAll("button").length === 1);
     assert.equal(await label(), "UI-5", `${id} focus moves to the action still listed when its own is removed`);
     assert.equal(await tip.evaluate((el) => el.contains(document.activeElement)), true, `${id} focus stays inside the details`);
@@ -576,7 +579,7 @@ try {
     // focus goes to the visible block that the focused action stood for, in the same bar.
     const listed = await live.evaluate(() => document.activeElement?.dataset.coveredKey);
     assert.ok(listed, `${id} the focused action names the covered block`);
-    await read(at + 10000, 4.8 * 2 ** 30);
+    await read(at + 400, 4.8 * 2 ** 30);
     await bar.locator(".hrq-over").waitFor({ state: "detached" });
     await frame.getByRole("dialog").waitFor({ state: "detached" });
     assert.equal(await live.evaluate(() => document.activeElement?.dataset.blockKey ?? document.activeElement?.tagName), listed, `${id} focus goes to the revealed block when the end and its details are gone`);

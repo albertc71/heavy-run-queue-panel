@@ -13,6 +13,7 @@ const plain = (text) => text.replace(/\s+/g, " ");
 // must keep its runs. Every pairing of an answered or refused call, what the store then holds, and the reading's age.
 test("the queue is called stopped only when a call is refused, the store still holds that reading, and it is over two minutes old", async () => {
   const ages = [-5 * MIN, 0, 2 * MIN - 1, 2 * MIN, 2 * MIN + 1, 41 * MIN, 26 * 60 * MIN];
+  const asked = new Set();
   let tried = 0;
   for (const answers of [true, false]) {
     for (const age of ages) {
@@ -28,7 +29,11 @@ test("the queue is called stopped only when a call is refused, the store still h
         for (const [holds, get] of Object.entries(stores)) {
           const refused = await askRefused({
             store: { get: (key) => key === LINE_KEY ? get() : undefined },
-            invoke: async () => { if (!answers) throw new Error("refused"); return { at: now, runs: {} }; },
+            invoke: async (action) => {
+              asked.add(action);
+              if (!answers) throw new Error("refused");
+              return true;
+            },
           });
           const expected = !answers && holds === "same" && age > 120_000;
           assert.equal(isStopped(at, refused ?? undefined, now), expected, JSON.stringify({ answers, holds, age, unreadable }));
@@ -39,6 +44,8 @@ test("the queue is called stopped only when a call is refused, the store still h
     }
   }
   assert.equal(tried, 112);
+  // Found in review: "usage" scans every process, and a working panel with a long check interval is asked each minute.
+  assert.deepEqual([...asked], ["supported"], "asking costs no scan");
   assert.equal(isStopped(undefined, undefined, now), false, "a queue never read has not stopped");
 });
 

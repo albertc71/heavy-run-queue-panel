@@ -5,7 +5,7 @@ import { type ComputerResources, STOPPED_STEP, stoppedLabel } from "./words.ts";
 const NO_RUNS: Run[] = [];
 const NO_USAGE: Record<string, RunUsage | undefined> = {};
 
-/** Stands in place of the runs while the background process is stopped. */
+/** Stands in place of the runs, or of their counts beside a paired computer, while the background process is stopped. */
 export function StoppedNotice({ at, now }: { at: number; now: number }) {
   return (
     <div className="hrq-stopped">

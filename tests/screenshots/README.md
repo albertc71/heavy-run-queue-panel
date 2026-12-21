@@ -131,7 +131,7 @@ It also stops the background process behind a folded panel and fails when the he
 Run `node stopped.mjs` from this directory, on Linux, to check what the panel says when its background process stops. It
 runs `server.ts` in a process of its own (`queue-server.mjs`) over a temporary data folder with two real programs in it,
 draws the rail, the full list and a folded rail, then kills that process and moves the pages' clocks on. It fails when an
-old run, count or bar stays, when the last reading's time or the Retry step is missing, when the CPU and RAM totals go,
+old run, count or bar stays, when the last reading's time or the Retry step is missing, also with a paired computer picked, when the CPU and RAM totals go,
 stop following the computer or read zero under **Running only**, when a stopped panel with an empty saved queue hides,
 when a process that still answers behind an old queue is called stopped, or when the queue does not come back once the
 process runs again. It also checks that a bar whose first reading has not come reads "no reading". The window, its orange

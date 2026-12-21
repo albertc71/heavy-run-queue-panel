@@ -48,8 +48,14 @@ const bundle = await build({
     };
     const watchers = new Set();
     let idle = 0.7;
-    const computer = () => ({ computers: [{ computerId: null, reading: { status: "fresh", ageMs: 400, memoryUsedBytes: 14.2 * ${GB},
-      observation: { cpu: { logicalCpus: 20, idleFraction: idle }, memory: { totalBytes: 31 * ${GB} } } } }] });
+    let paired = [];
+    const reading = (logicalCpus, idleFraction, totalGb, usedGb) => ({ status: "fresh", ageMs: 400, memoryUsedBytes: usedGb * ${GB},
+      observation: { cpu: { logicalCpus, idleFraction }, memory: { totalBytes: totalGb * ${GB} } } });
+    const computer = () => ({ computers: [{ computerId: null, label: "Workstation", reading: reading(20, idle, 31, 14.2) }, ...paired] });
+    window.pair = (on) => {
+      paired = on ? [{ computerId: "laptop", label: "Laptop", reading: reading(8, 0.75, 16, 9.2) }] : [];
+      for (const receive of watchers) receive(computer());
+    };
     window.setIdle = (next) => { idle = next; for (const receive of watchers) receive(computer()); };
     const reads = {
       subscribe(name, args, receive) {
@@ -164,6 +170,13 @@ const picture = async (page, name) => {
 const words = async (locator) => (await locator.innerText()).replace(/\s+/g, " ").trim();
 const lastRead = () => new Date(saved.get("line:2").at)
   .toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "UTC" }).replace(/\s+/g, " ");
+// Picks a paired computer in the panel's own picker, whose queue the panel cannot read.
+async function pickLaptop(page) {
+  await page.evaluate(() => window.pair(true));
+  await page.locator(".hrq-comp-trig").click();
+  await page.locator(".hrq-comp-opt", { hasText: "Laptop" }).click();
+  await page.locator(".hrq-comp-notice").waitFor();
+}
 const drawnRuns = (page) => page.getByText(/APP-7|DOC-2|QA-12/).count();
 
 try {
@@ -218,6 +231,10 @@ try {
     await rail.waitForTimeout(500);
     await picture(rail, "stopped-rail");
     await picture(list, "stopped-list");
+    for (const [name, page] of [["rail", rail], ["list", list]]) {
+      await pickLaptop(page);
+      await picture(page, `stopped-paired-${name}`);
+    }
     console.log("Baseline pictures taken; folded header:", JSON.stringify(await counts()));
   } else {
     const notice = `Stopped. Queue last read at ${lastRead()} Press the orange dot beside Heavy-run queue, then Retry.`;
@@ -235,6 +252,19 @@ try {
     await folded.waitForFunction(() => window.summaries.at(-1)?.[0].text === "Stopped");
     assert.deepEqual((await counts()).map((part) => ({ ...part, text: part.text.replace(/\s+/g, " ") })),
       [{ text: "Stopped", strong: true }, { text: `last read ${lastRead()}`, onRest: true }]);
+
+    // Found in review: with a paired computer picked, the stopped queue's counts left and nothing said why.
+    for (const [name, page] of [["rail", rail], ["list", list]]) {
+      await pickLaptop(page);
+      const said = page.locator(".hrq-comp-notice");
+      await picture(page, `stopped-paired-${name}`);
+      assert.equal(await words(said.locator(".hrq-stopped")), notice, `${name}: the paired view says home's queue stopped`);
+      assert.equal(await said.getByText(/running|waiting/).count(), 0, `${name}: no old count beside it`);
+      assert.equal(await words(page.locator(".hrq-total-bars")), "CPU 2.0 / 8.0 RAM 9.2 / 16.0 GB", `${name}: the paired computer's totals stay`);
+      await page.evaluate(() => window.pair(false));
+      await said.waitFor({ state: "detached" });
+      await page.locator(".hrq-stopped").waitFor();
+    }
 
     // Running only sums the runs shown, and none are; its zeros would read as an idle computer.
     const display = { totalScope: "running", showFinished: true };

@@ -182,6 +182,8 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
               homeLabel={computers.homeLabel}
               runningCount={live.length}
               waitingCount={waiting.length}
+              stoppedAt={stoppedAt}
+              now={now}
               onShowHome={() => selectComputer(null)}
             />
           ) : stopped ? (
