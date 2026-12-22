@@ -71,7 +71,7 @@ Each line starts with `OK`, or with `Fix` and the command to run.
 
 Run the same script with `uninstall` in place of `check`, on each computer. On the home computer it also prints the commands that close the firewall port again: one for each ufw rule that lets it in. Rules that also open other ports come last, on their own.
 
-On Debian and Ubuntu, only an administrator may read ufw's rules. The home computer then prints the command for the network it is on now, or one for each network when it uses a VPN. If it was on another network before, run `sudo ufw show added` and delete each rule for the port with `sudo ufw delete` and the words after `ufw`.
+On Debian and Ubuntu, only an administrator may read ufw's rules. The home computer then prints one command for each network it is on now. If it was on another network before, run `sudo ufw show added` and delete each rule for the port with `sudo ufw delete` and the words after `ufw`.
 
 To stop one computer and keep the others, run this on the home computer:
 
@@ -91,6 +91,7 @@ The numbers cannot show every difference. A run that was already waiting before 
 
 - The receiver is an SSH service of its own, run by your account. The computer's own SSH service is not used or changed.
 - It accepts only the keys you add. Each key can only send its own computer's queue: no commands, terminal, files or forwarding, and no password.
+- The suggested ufw command lets in each network that the home computer's own network cards are on, and the VPN's when its traffic goes through one. To keep one out, such as a network for guests, leave out its `sudo ufw allow` part.
 - A wrong or missing key is refused and never locks a computer out.
 - The sender trusts only the home computer's own host key, and its private key never leaves it.
 - A message holds task keys, times, wait reasons, and the CPU and memory runs asked for or reached. Received queues stay in memory-backed storage until you sign out.
