@@ -9,6 +9,7 @@ import test from "node:test";
 import { LINE_KEY } from "../line.ts";
 import { PACE_KEY } from "../words.ts";
 
+// Asked for: a queue panel ten times faster that uses less memory. A quicker refresh still never saves an older queue.
 const wall = Date.parse("2026-12-17T11:59:00.000Z");
 const demand = { cpu: 2, memoryBytes: 2 * 2 ** 30 };
 const wait = { id: "a91a7", taskId: "MILL-71", joined: wall - 5_000, state: "waiting", demand };
@@ -22,6 +23,8 @@ async function setup(t, { watching = false, exists = true, pace = 5 } = {}) {
   const load = join(data, "load");
   const holds = join(load, "holds.json");
   const journal = join(load, "journal.jsonl");
+  // Stays set, as in pace.test.mjs: every background run looks here for a queue receiver, never in this account's settings.
+  process.env.XDG_CONFIG_HOME = data;
   const previous = process.env.INFINITARY_DATA;
   process.env.INFINITARY_DATA = data;
   let server;
