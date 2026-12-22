@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { copyFile, mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
-import { readHomeAddress, readReceiverState } from "../receiver.server.ts";
+import { readHomeAddress, readReceiverState, ufwAllows } from "../receiver.server.ts";
+import { ufwRules } from "./paired-fixtures.mjs";
 import { ID, RECEIVER, SENDER, command, connected, gone, lineWith, missing, readText, setUp, until } from "./helper-fixtures.mjs";
 
 // The helper's checks and its removal, run as the guide shows them, on two temporary homes joined over real SSH.
@@ -90,6 +92,7 @@ test("removing both sides leaves nothing of them behind", { skip }, async (t) =>
   assert.deepEqual((await readdir(join(work.home, ".config/infinitary/work"))).sort(), ["home.json", "load", "running.lock"]);
 });
 
+const commandsIn = (text, prefix) => text.split("\n").map((line) => line.trim()).filter((line) => line.startsWith(prefix));
 // Debian's openssh-server package makes the folder /etc/ufw too, on a computer without ufw.
 const hasUfw = !(await gone("/etc/default/ufw"));
 /** ufw is on and its rules are out of reach, as on the many systems where only an administrator may read them. */
@@ -134,16 +137,78 @@ test("a home whose default route is a VPN gives its own network's address before
   for (const shown of [lineWith(out, "install-sender.mjs"), (await read()).setup.command]) assert.match(shown, / --to [^@ ]+@192\.168\.1\.20,10\.0\.0\.7 /);
 });
 
-for (const [firewall, change, prefix, opens, undoes, unfit] of [
-  ["firewalld", hasUfw ? "mount -t tmpfs none /etc/ufw" : "true", "sudo firewall-cmd", / --add-port=(\d+)\/tcp /, ["--add-port", "--remove-port"], cannotSetApart],
-  ["ufw", HIDDEN_RULES, "sudo ufw", / to any port (\d+) /, ["ufw allow", "ufw delete allow"], cannotHideRules],
+// Asked for: uninstall names each saved rule that lets the port in. Where the rules cannot be read it can only guess, so
+// it also gives the command that lists them.
+for (const [firewall, change, prefix, opens, undoes, rest, unfit] of [
+  ["firewalld", hasUfw ? "mount -t tmpfs none /etc/ufw" : "true", "sudo firewall-cmd", / --add-port=(\d+)\/tcp /, ["--add-port", "--remove-port"], [], cannotSetApart],
+  ["ufw", HIDDEN_RULES, "sudo ufw", / to any port (\d+) /, ["ufw allow", "ufw delete allow"], ["sudo ufw show added"], cannotHideRules],
 ]) {
   test(`removing a receiver gives the ${firewall} command that takes back the one its setup gave`, { skip: unfit }, async (t) => {
     const { home, port, read } = await connected(t);
     if (firewall === "firewalld") await writeFile(join(home.home, "firewalld"), "");
-    const said = async (line) => lineWith((await apart(home.env, change, line)).out, prefix);
-    const opening = await said(`${(await read()).setup.command} --port ${port}`);
+    const said = async (line) => commandsIn((await apart(home.env, change, line)).out, prefix);
+    const [opening] = await said(`${(await read()).setup.command} --port ${port}`);
     assert.equal(opens.exec(opening)?.[1], String(port), opening);
-    assert.equal(await said(`${RECEIVER} uninstall`), opening.replace(...undoes));
+    assert.deepEqual(await said(`${RECEIVER} uninstall`), [opening.replace(...undoes), ...rest]);
   });
 }
+
+/** The real ufw as an administrator runs it, on the saved rules in one folder. It is off, so it only edits those. */
+const UFW = ["--map-root-user", "--mount", "--net", "bash", "-c", 'mount -t tmpfs none /run && mount --bind "$0" /etc/ufw && PATH="$PATH:/usr/sbin" exec "$@"'];
+const cannotRunUfw = cannotHideRules || ((await command("unshare", [...UFW, "/etc/ufw", "ufw", "version"], process.env)).code ? "ufw is missing" : false);
+async function savedRules(t, ...tuples) {
+  const folder = await mkdtemp(join(tmpdir(), "queue-ufw-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  await mkdir(join(folder, "applications.d"));
+  // ufw refuses to start without its own rules files, and reads nothing from them here.
+  const files = { "ufw.conf": "ENABLED=no\nLOGLEVEL=low\n", "user.rules": ufwRules(...tuples), "user6.rules": "", "before.rules": "", "before6.rules": "", "after.rules": "", "after6.rules": "" };
+  for (const [name, text] of Object.entries(files)) await writeFile(join(folder, name), text);
+  return folder;
+}
+
+// Asked for: a delete command for each saved rule that lets the receiver's port in, so that running it closes the port
+// also after the home changed networks. A rule that opens more than the port may serve something else.
+test("a home that moved is given a command for each saved rule of its port, which the real ufw takes", { skip: cannotRunUfw }, async (t) => {
+  const { home, port, read, follow } = await connected(t);
+  const [ssh, oldNetwork, newNetwork, several, lan] = [
+    "allow tcp 22 0.0.0.0/0 any 0.0.0.0/0 in", `allow tcp ${port} 0.0.0.0/0 any 192.168.1.0/24 in comment=5175657565`, `allow tcp ${port} 0.0.0.0/0 any 10.0.0.0/24 in`,
+    `allow tcp 443,${port} 0.0.0.0/0 any 0.0.0.0/0 in`, "allow any any 0.0.0.0/0 any 192.168.1.0/24 in",
+  ];
+  const folder = await savedRules(t, ssh, oldNetwork, newNetwork, several, lan);
+  await writeFile(join(home.home, "bin", "sudo"), `#!/usr/bin/env bash\nexec unshare ${UFW.map((word) => `'${word}'`).join(" ")} '${folder}' "$@"\n`, { mode: 0o755 });
+  const left = async () => [...(await readText(join(folder, "user.rules"))).matchAll(/^### tuple ### (.*)$/gm)].map(([, tuple]) => tuple);
+
+  await follow(home, `${(await read()).setup.command} --port ${port}`);
+  const { out } = await apart(home.env, `mount --bind '${folder}' /etc/ufw`, `${RECEIVER} uninstall`);
+  const [own, wider] = out.split(`Rules that let in port ${port} and more.`).map((part) => commandsIn(part, "sudo ufw"));
+  for (const line of own) await follow(home, line);
+  assert.deepEqual(await left(), [ssh, several, lan], out);
+  for (const line of wider) await follow(home, line);
+  assert.deepEqual(await left(), [ssh], out);
+});
+
+// The rule: a saved rule's delete command names that rule in the words ufw itself has for it, whatever parts the rule
+// has. `ufw show added` is ufw's own list of those words. This tries every combination of the parts below, and an app
+// name in place of either port. ufw never holds two rules that differ in the action or logging alone, so each of those
+// gets a list of its own.
+test("every kind of saved rule is deleted in ufw's own words for it", { skip: cannotRunUfw }, async (t) => {
+  const [ANY, PORT] = ["0.0.0.0/0", 28722];
+  const every = (...parts) => parts.reduce((all, part) => all.flatMap((words) => part.map((word) => [...words, word])), [[]]).map((words) => words.join(" "));
+  const [to, from] = [[ANY, "192.0.2.10", "192.0.2.0/24"], [ANY, "198.51.100.7", "198.51.100.0/24"]];
+  const ports = [`tcp ${PORT}`, "tcp 28000:29000", `tcp 22,${PORT}`, "tcp any", `any ${PORT}`, "any any"];
+  const [names, direction] = [["Queues", "My%20Queues"], ["in", "in_eth0"]];
+  const rules = [
+    ...every(ports, to, ["any", "500"], from, direction),
+    ...every([`tcp ${PORT}`], to, ["any", "500"], from, names, ["-"], direction),
+    ...every([`tcp ${PORT}`, "tcp any"], to, [PORT], from, ["-"], names, direction),
+    ...every([`tcp ${PORT}`], to, [PORT], from, names, names, direction),
+  ];
+  const cases = await Promise.all(every(["allow", "limit"], ["", "_log", "_log-all"]).map(async (action) => {
+    const saved = rules.map((rule) => `${action.replace(" ", "")} ${rule}`);
+    const { out, err } = await command("unshare", [...UFW, await savedRules(t, ...saved), "ufw", "show", "added"], process.env);
+    const own = out.split("\n").filter((line) => line.startsWith("ufw "));
+    assert.deepEqual(ufwAllows(ufwRules(...saved), PORT).map(({ deletion }) => deletion), own.map((line) => `sudo ufw delete ${line.slice("ufw ".length)}`), err);
+    return own.length;
+  }));
+  assert.deepEqual(cases, Array(6).fill(432));
+});

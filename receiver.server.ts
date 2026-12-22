@@ -74,12 +74,19 @@ export async function receiverRuns(state: ReceiverState, { root }: Place): Promi
   }
 }
 
+export type UfwRule = {
+  source: string;
+  /** Whether the rule is for this port alone, as one opened for the receiver is. */
+  portAlone: boolean;
+  /** Takes the rule back. */
+  deletion: string;
+};
+
 /**
- * The source of each ufw rule that could let the port in. `file` is ufw's own saved rules, one `### tuple ###` line
- * per rule: action, protocol, port, destination, source port, source, two app names when it has any, direction, and a
- * comment.
+ * Each ufw rule that could let the port in. `file` is ufw's own saved rules, one `### tuple ###` line per rule: action,
+ * protocol, port, destination, source port, source, two app names when it has any, direction, and a comment.
  */
-export function ufwAllows(file: string, port: number): string[] {
+export function ufwAllows(file: string, port: number): UfwRule[] {
   return file.split("\n").flatMap((line) => {
     const words = /^### tuple ### (.+)$/.exec(line)?.[1].split(" ").filter((word) => !word.startsWith("comment=")) ?? [];
     const [action, protocol, ports, , , source] = words;
@@ -88,11 +95,43 @@ export function ufwAllows(file: string, port: number): string[] {
     return ports === "any" || ports.split(",").some((part) => {
       const [from, to = from] = part.split(":").map(Number);
       return port >= from && port <= to;
-    }) ? [source] : [];
+    }) ? [{ source, portAlone: ports === String(port) && words.length < 8, deletion: `sudo ufw delete ${ufwWords(words)}` }] : [];
   });
 }
 
+const ANYWHERE = "0.0.0.0/0";
+const appName = (saved = "-") => saved === "-" ? "" : saved.includes("%20") ? `'${saved.replaceAll("%20", " ")}'` : saved;
+
+/**
+ * A saved incoming rule in the words `ufw show added` gives it, which `ufw delete` takes. ufw finds a rule only when
+ * every part but its comment is named: also the logging, the network card and the app.
+ */
+function ufwWords([action, protocol, ports, to, sourcePort, from, ...rest]: string[]): string {
+  const [verb, logging] = action.split("_");
+  const card = rest.at(-1)!.slice("in_".length);
+  const [toApp, fromApp] = [appName(rest.at(-3)), appName(rest.at(-2))];
+  const what = (app: string, port: string) => app ? `app ${app}` : port === "any" ? "" : `port ${port}`;
+  const side = (word: string, address: string, named: string) =>
+    address === ANYWHERE && !named ? "" : `${word} ${address === ANYWHERE ? "any" : address} ${named}`.trimEnd();
+  const [source, target] = [side("from", from, what(fromApp, sourcePort)), side("to", to, what(toApp, ports))];
+  const proto = protocol === "any" || toApp || fromApp ? "" : protocol;
+  const words = !card && !source && to === ANYWHERE && target
+    ? [verb, logging, toApp || (proto ? `${ports}/${proto}` : ports)]
+    : [verb, card && `in on ${card}`, logging, source, target || (source || card ? "" : "to any"), proto && `proto ${proto}`];
+  return words.filter(Boolean).join(" ");
+}
+
 export type Firewall = "open" | "blocked" | "unknown" | "none";
+
+/** One of ufw's settings files, empty when there is none and null when only an administrator may read it. */
+const readUfw = ({ root }: Place, path: string) =>
+  readFile(join(root, "etc", path), "utf8").catch((error) => error.code === "ENOENT" ? "" : null);
+
+/** The saved ufw rules that could let the port in, or undefined when they cannot be read. */
+export async function savedUfwAllows(port: number, place: Place): Promise<UfwRule[] | undefined> {
+  const rules = await readUfw(place, "ufw/user.rules");
+  return rules ? ufwAllows(rules, port) : undefined;
+}
 
 /**
  * What ufw's files say about the port. `blocked` only when ufw is on, drops by default, its readable rules hold no
@@ -100,20 +139,19 @@ export type Firewall = "open" | "blocked" | "unknown" | "none";
  * since they were saved: something other than ufw may let the port in, or another network this home is also on. On many
  * systems only an administrator may read the rules, and then nothing is claimed.
  */
-export async function firewallOf(port: number, { root }: Place, lastArrival = 0, network?: string, now = Date.now()): Promise<Firewall> {
-  const read = (path: string) => readFile(join(root, "etc", path), "utf8").catch((error) => error.code === "ENOENT" ? "" : null);
-  const conf = await read("ufw/ufw.conf");
+export async function firewallOf(port: number, place: Place, lastArrival = 0, network?: string, now = Date.now()): Promise<Firewall> {
+  const conf = await readUfw(place, "ufw/ufw.conf");
   if (conf === null) return "unknown";
   if (!/^ENABLED=["']?yes/m.test(conf)) return "none";
-  const [defaults, rules] = await Promise.all([read("default/ufw"), read("ufw/user.rules")]);
+  const [defaults, rules] = await Promise.all([readUfw(place, "default/ufw"), savedUfwAllows(port, place)]);
   if (defaults && /^DEFAULT_INPUT_POLICY=["']?ACCEPT/m.test(defaults)) return "open";
   if (!rules || !defaults) return "unknown";
-  const sources = ufwAllows(rules, port);
+  const sources = rules.map(({ source }) => source);
   if (sources.some((source) => !network || covers(source, network))) return "open";
   // Rules for other networks alone explain a queue that came before this home moved, unless it is still arriving.
   const elsewhere = network && sources.length > 0 && !sources.some((source) => covers(network, source));
   if (elsewhere && !leaseLeftMs(lastArrival, now)) return "blocked";
-  const saved = await Promise.all(["ufw/ufw.conf", "default/ufw", "ufw/user.rules"].map((path) => stat(join(root, "etc", path))));
+  const saved = await Promise.all(["ufw/ufw.conf", "default/ufw", "ufw/user.rules"].map((path) => stat(join(place.root, "etc", path))));
   return lastArrival > Math.max(...saved.map(({ mtimeMs }) => mtimeMs)) ? "open" : "blocked";
 }
 
