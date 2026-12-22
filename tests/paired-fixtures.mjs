@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
 import { receiverPaths } from "../receiver.server.ts";
 
 // A home computer with a receiver's files in a temporary folder, and queues shaped as the sender writes them.
@@ -11,7 +12,7 @@ import { receiverPaths } from "../receiver.server.ts";
 export const GB = 2 ** 30;
 /** When the home received a queue in these tests. */
 export const RECEIVED_AT = Date.parse("2026-01-15T12:30:00.000Z");
-export const RECEIVE_QUEUE = new URL("../helper/receive-queue.mjs", import.meta.url).pathname;
+export const RECEIVE_QUEUE = fileURLToPath(new URL("../helper/receive-queue.mjs", import.meta.url));
 export const HOST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILq9q6FlbzYfjmAGrPJeulvhxMj3USJNAhB5ihsxHoHf";
 export const SEND_TO = `--to alex@workstation.local,192.0.2.10 --port 28722 --host-key '${HOST_KEY}'`;
 
