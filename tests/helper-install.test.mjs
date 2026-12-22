@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, stat, symlink, writeFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { chmod, mkdir, readFile, stat, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import test from "node:test";
@@ -33,6 +34,25 @@ test("following the panel's commands one by one brings the other computer's queu
   assert.match(await follow(home, third), /Its queue has arrived\./);
   const { queue, setup } = await read();
   assert.deepEqual([queue.status, queue.runs.map(({ taskId }) => taskId), setup], ["live", ["MILL-1"], undefined]);
+});
+
+// Reported from a paired computer's queue: the panel "doesn't show the actual consumed cpu and ram". The sender runs from
+// its own copy of these files, so one missing from that copy would keep it from starting.
+test("an installed sender says what a running program uses, and the home's panel gets it", { skip }, async (t) => {
+  const busy = spawn(process.execPath, ["-e", "const end=Date.now()+60000;while(Date.now()<end);"], { detached: true, stdio: "ignore" });
+  t.after(() => busy.kill("SIGKILL"));
+  const stat = await readFile(`/proc/${busy.pid}/stat`, "utf8");
+  const at = Date.now() - 60_000;
+  const { read } = await setUp(t, { holds: [{
+    id: "a", taskId: "MILL-1", joined: at, admitted: at, state: "running", demand: { cpu: 6, memoryBytes: 1024 ** 3 },
+    pid: busy.pid, started: `linux:${stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]}`,
+  }] });
+  const used = await until(async () => {
+    const reading = (await read()).queue.use?.runs.a;
+    return reading?.cpu ? reading : undefined;
+  });
+  // It never rests, so it uses one processor, less what a crowded computer takes from it.
+  assert.ok(used?.cpu > 0.3 && used.cpu < 1.2 && used.memoryBytes > 10 * 1024 ** 2, JSON.stringify(used));
 });
 
 test("the sender's command refuses to run on a computer the panel did not name", { skip }, async (t) => {

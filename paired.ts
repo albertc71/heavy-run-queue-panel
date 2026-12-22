@@ -1,5 +1,6 @@
 import {
-  type Block, type Finished, type Packed, type Run, asBasis, asDemand, asRuns, isObject, isTime, sections, unpackFinished,
+  type Block, type Finished, type LiveUsage, type Packed, type Run, type RunUsage, asBasis, asDemand, asRuns, asRunUsage, isObject,
+  isTime, sections, unpackFinished, usageFreshMs,
 } from "./line.ts";
 
 /**
@@ -8,9 +9,11 @@ import {
  */
 
 export const RECEIVER_PORT = 28722;
-/** One message, newline left out. The sender leaves out finished runs, then waiting ones, to stay under it. */
+/** One message, newline left out. The sender leaves out finished runs, then what runs use, then waiting ones, to stay under it. */
 export const MESSAGE_LIMIT_BYTES = 256 * 1024;
 export const SEND_EVERY_MS = 5_000;
+/** The longest time a sent CPU figure may cover. A change sends early with the last reading, so two can be over 5 s apart. */
+export const USE_WINDOW_MS = usageFreshMs(SEND_EVERY_MS);
 /** A queue is shown as current for at most this long after the home received it. */
 export const LEASE_MS = 25_000;
 /** A window asks again this long before the lease ends, so a queue still arriving never flickers. */
@@ -55,6 +58,14 @@ export function newestSeq(names: readonly string[], computerId: string): number 
 export type SenderState = "ok" | "incomplete" | "unreadable" | "command-off";
 const SENDER_STATES = new Set<unknown>(["ok", "incomplete", "unreadable", "command-off"]);
 
+/** What each running run used when the sender last looked, by run id. */
+export type Use = {
+  /** When it was read, on the sending computer's clock: a little after sampledAt, as the sender looks once it began a message. */
+  at: number;
+  runs: Record<string, Omit<RunUsage, "at">>;
+  endedLeftOut?: true;
+};
+
 export type Message = {
   v: 1;
   /**
@@ -68,6 +79,8 @@ export type Message = {
   /** Whether Infinitary was running there, so the saved queue is still being kept up to date. */
   verified: boolean;
   runs: Run[];
+  /** Absent while nothing runs, from a system that gives no readings, and from a sender older than this field. */
+  use?: Use;
   finished?: Packed;
 };
 
@@ -104,6 +117,24 @@ export function asPairedRuns(value: unknown): Run[] | null {
   });
 }
 
+/** What a sender's own reading says of the runs it sends as running. */
+export function useOf(usage: LiveUsage, runs: readonly Run[]): Use | undefined {
+  if (!usage.supported || !runs.some((run) => run.state === "running")) return undefined;
+  return asUse(usage, runs);
+}
+
+/** A malformed reading drops that run's reading alone, and never the queue it came with. */
+function asUse(value: unknown, runs: readonly Run[]): Use | undefined {
+  if (!isObject(value) || !isTime(value.at) || !isObject(value.runs)) return undefined;
+  const { at, runs: readings, endedLeftOut } = value;
+  const kept = runs.flatMap(({ id, state }) => {
+    const raw = id !== undefined && state === "running" && Object.hasOwn(readings as object, id) ? (readings as Record<string, unknown>)[id] : undefined;
+    const reading = isObject(raw) ? asRunUsage({ ...raw, at }, at, USE_WINDOW_MS) : null;
+    return reading ? [[id, { cpu: reading.cpu, windowMs: reading.windowMs, memoryBytes: reading.memoryBytes }] as const] : [];
+  });
+  return { at, runs: Object.fromEntries(kept), ...(endedLeftOut === true ? { endedLeftOut } : {}) };
+}
+
 /** Only the fields named here are kept, so nothing else a sender adds reaches the home's files or the panel. */
 export function parseMessage(value: unknown): Message | null {
   if (!isObject(value) || value.v !== 1 || !isTime(value.seq) || value.seq < 1 || !isTime(value.sampledAt)) return null;
@@ -112,6 +143,7 @@ export function parseMessage(value: unknown): Message | null {
   if (!SENDER_STATES.has(value.state) || typeof value.verified !== "boolean") return null;
   const runs = asPairedRuns(value.runs);
   if (!runs || (value.finished !== undefined && !unpackFinished(value.finished))) return null;
+  const use = asUse(value.use, runs);
   return {
     v: 1,
     seq: value.seq,
@@ -119,6 +151,7 @@ export function parseMessage(value: unknown): Message | null {
     state: value.state as SenderState,
     verified: value.verified,
     runs,
+    ...(use ? { use } : {}),
     ...(value.finished !== undefined ? { finished: value.finished as Packed } : {}),
   };
 }
@@ -208,6 +241,8 @@ export type PairedQueue = {
   /** When the home last received this queue; absent while nothing has arrived. */
   receivedAt?: number;
   runs?: Run[];
+  /** What the runs use, on the home's clock; absent when the sender gives none. */
+  use?: LiveUsage;
   finished?: Packed;
 };
 
@@ -280,10 +315,14 @@ export function shownCounts(asked: Asked | null, mono: number, wall: number): Pa
     : { id: count.id, status: "unavailable", remainingMs: 0 });
 }
 
-/** When the window has to look again: before the first lease ends while queues arrive, otherwise at the slower pace. */
-export function nextAskMs(answer: PairedAnswer): number {
+/**
+ * When the window has to look again: before the first lease ends while queues arrive, otherwise at the slower pace. What
+ * runs use is new in every message and wakes no window, so a window that draws it looks at its check interval.
+ */
+export function nextAskMs(answer: PairedAnswer, paceMs: number): number {
   const leases = [answer.queue, ...answer.counts].flatMap((item) => item && item.remainingMs > 0 ? [item.remainingMs] : []);
-  return leases.length ? Math.min(RECHECK_MS * 2, Math.max(1_000, Math.min(...leases) - RENEW_BEFORE_MS)) : RECHECK_MS;
+  const drawsUse = answer.queue?.use ? Math.max(SEND_EVERY_MS, paceMs) : Infinity;
+  return leases.length ? Math.min(RECHECK_MS * 2, drawsUse, Math.max(1_000, Math.min(...leases) - RENEW_BEFORE_MS)) : RECHECK_MS;
 }
 
 export function finishedOf(queue: PairedQueue | null): Finished | undefined {

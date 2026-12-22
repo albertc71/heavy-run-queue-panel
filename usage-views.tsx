@@ -56,7 +56,7 @@ export function TotalBars({ scope, visible, computer, runs, usageByRunId, layere
   </div>;
 }
 
-function RunMath({ mode, value, asked, now, ask, points, metric, nowAt, paceMs }: {
+function RunMath({ mode, value, asked, now, ask, points, metric, nowAt, paceMs, maxGapMs }: {
   mode: RunDisplayMode;
   value: number | null;
   asked: number;
@@ -66,6 +66,7 @@ function RunMath({ mode, value, asked, now, ask, points, metric, nowAt, paceMs }
   metric: "cpu" | "ram";
   nowAt: number;
   paceMs: number;
+  maxGapMs?: number;
 }) {
   const gap = value === null || !Number.isFinite(value);
   const excess = !gap && value > asked;
@@ -79,7 +80,7 @@ function RunMath({ mode, value, asked, now, ask, points, metric, nowAt, paceMs }
   );
 
   if (mode === "trends") {
-    const { path, dots } = buildTrendShapes(points ?? [], metric, asked, nowAt, paceMs);
+    const { path, dots } = buildTrendShapes(points ?? [], metric, asked, nowAt, paceMs, maxGapMs);
     return (
       <span className="hrq-math">
         <span className={`hrq-trend${cls ? ` ${cls}` : ""}`} aria-hidden="true">
@@ -145,20 +146,22 @@ export function pairColumns(run: Run, usage: RunUsage | undefined): CSSPropertie
  * A run's CPU and RAM, each against what it asked for, in the surface's display style.
  * Each cell carries its CPU or RAM label; a table whose headings name the columns hides them by style.
  */
-export function RunPair({ run, usage, points, nowAt, mode, paceMs = DEFAULT_PACE_MS }: {
+export function RunPair({ run, usage, points, nowAt, mode, paceMs = DEFAULT_PACE_MS, maxGapMs }: {
   run: Run;
   usage: RunUsage | undefined;
   points: UsagePoint[] | undefined;
   nowAt: number;
   mode: RunDisplayMode;
+  /** How often the points come, and the longest gap a trend's line still joins. */
   paceMs?: number;
+  maxGapMs?: number;
 }) {
   return (
     <>
       {runNumbers(run, usage).map(({ metric, label, ...numbers }) => (
         <span key={metric} className="hrq-cell" data-metric={metric}>
           <span className="hrq-cell-l">{label}</span>
-          <RunMath mode={mode} {...numbers} points={points} metric={metric} nowAt={nowAt} paceMs={paceMs} />
+          <RunMath mode={mode} {...numbers} points={points} metric={metric} nowAt={nowAt} paceMs={paceMs} maxGapMs={maxGapMs} />
         </span>
       ))}
     </>

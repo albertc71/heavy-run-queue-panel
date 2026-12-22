@@ -171,6 +171,6 @@ dropdown opens immediately. Pass a new directory name to keep pictures.
 Run `node paired.mjs` from this directory to check another computer's queue in place of the home's, on ten fictional Mac,
 Linux and Windows computers: its own runs and names in every view, counts in the menu and on the closed bar at 300 px without
 overflow, queues that are last saved, incomplete, unreadable or turned off, a queue that stops arriving and comes back, each
-setup line with its command and **Copy**, two windows on two computers, and a home whose own queue cannot be read. It also
+setup line with its command and **Copy**, what a Mac's runs use with its other apps and free room, two windows on two computers, and a home whose own queue cannot be read. It also
 checks a home queue that may not be whole, as on Windows: the line above its runs, no claim that it is empty, also with
 **Finished runs** on, and a rail that stays. Pass a new directory name to keep pictures.

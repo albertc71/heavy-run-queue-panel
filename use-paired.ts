@@ -47,13 +47,14 @@ const nativeAsked = (native: NativeReading, id: string | null): Asked => {
  * Other computers' queues for one window. It asks only while a paired computer is chosen or the computer menu is open,
  * so the home's own queue costs nothing more. Each window asks for its own choice and keeps its own answer.
  */
-export function usePairedLines({ invoke, store, selectedId, menuOpen, hasPaired, native }: {
+export function usePairedLines({ invoke, store, selectedId, menuOpen, hasPaired, native, paceMs }: {
   invoke: PanelProps["invoke"];
   store: PanelStore;
   selectedId: string | null;
   menuOpen: boolean;
   hasPaired: boolean;
   native: NativeReading | null;
+  paceMs: number;
 }): PairedLines {
   const [asked, setAsked] = useState<Asked | null>(null);
   const [failed, setFailed] = useState(false);
@@ -103,7 +104,7 @@ export function usePairedLines({ invoke, store, selectedId, menuOpen, hasPaired,
         const answer = value as PairedAnswer;
         setAsked({ answer, forId: selectedId, mono, wall });
         setFailed(false);
-        if (mine === latest) askIn(nextAskMs(answer));
+        if (mine === latest) askIn(nextAskMs(answer, paceMs));
       }).catch(() => { if (live && mine === latest) setFailed(true); });
     };
     ask();
@@ -117,7 +118,7 @@ export function usePairedLines({ invoke, store, selectedId, menuOpen, hasPaired,
       document.removeEventListener("visibilitychange", ask);
       for (const event of ["focus", "pageshow", "online"]) window.removeEventListener(event, ask);
     };
-  }, [active, selectedId, invoke, store]);
+  }, [active, selectedId, invoke, store, paceMs]);
 
   const mono = performance.now();
   const wall = Date.now();

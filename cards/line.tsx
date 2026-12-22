@@ -26,7 +26,7 @@ import {
   useTasks,
   useViewSetting,
 } from "../use-line.ts";
-import { mayMissRuns } from "../paired.ts";
+import { SEND_EVERY_MS, USE_WINDOW_MS, mayMissRuns } from "../paired.ts";
 import { usePairedLines } from "../use-paired.ts";
 import {
   CARD_ID,
@@ -92,7 +92,7 @@ export default function LineCard({ store, invoke, reads, point, view, card, card
 
   const [pickerOpen, setPickerOpen] = useState(false);
   const lines = usePairedLines({
-    invoke, store, selectedId: computers.effectiveId, menuOpen: pickerOpen, hasPaired: computers.hasPaired, native: computers.native,
+    invoke, store, selectedId: computers.effectiveId, menuOpen: pickerOpen, hasPaired: computers.hasPaired, native: computers.native, paceMs,
   });
   const paired = computers.isPaired ? computers.paired : null;
   // From here on, `runs` are those of the computer this card shows.
@@ -284,8 +284,10 @@ export default function LineCard({ store, invoke, reads, point, view, card, card
               {...blocks}
               readAt={lines.queue?.receivedAt ?? now}
               display={pairedDisplay}
-              liveUsage={null}
-              supported={false}
+              liveUsage={lines.queue?.use ?? null}
+              supported={!!lines.queue?.use}
+              trendPaceMs={SEND_EVERY_MS}
+              trendGapMs={USE_WINDOW_MS}
               computer={paired.resources}
             />
           )}
