@@ -3,6 +3,7 @@ import { copyFile, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
+import { readStatus } from "../helper/queue-sender.mjs";
 import { readHomeAddress, readReceiverState, ufwAllows } from "../receiver.server.ts";
 import { ufwRules } from "./paired-fixtures.mjs";
 import { ID, RECEIVER, SENDER, command, connected, gone, lineWith, missing, readText, setUp, until } from "./helper-fixtures.mjs";
@@ -72,11 +73,12 @@ test("the sender's check gives a command that also works when the Node it used i
 
 test("removing a computer ends its open connection, also while the home is on no network", { skip: cannotSetApart }, async (t) => {
   const { home, work } = await setUp(t);
-  const state = async () => JSON.parse(await readText(join(work.home, ".local/share/herq-queue-helper/status.json"))).state;
-  assert.equal(await state(), "connected");
+  const says = (state) => until(async () => (await readStatus(join(work.home, ".local/share/herq-queue-helper")))?.state === state, 5_000);
+  // The home has the queue a moment before the sender hears so.
+  assert.ok(await says("connected"));
   const removed = await offline(home.env, `${RECEIVER} remove ${ID}`);
   assert.deepEqual([removed.code, removed.out.trim()], [0, `${ID} can no longer send its queue here.`], removed.err);
-  assert.ok(await until(async () => await state() === "retrying", 5_000), "the removed computer still sends over its open connection");
+  assert.ok(await says("retrying"), "the removed computer still sends over its open connection");
   assert.deepEqual([(await readReceiverState(home.place)).computers, await readdir(home.paths.queues)], [[], []]);
 });
 

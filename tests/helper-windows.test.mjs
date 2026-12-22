@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { readStatus } from "../helper/queue-sender.mjs";
 import { ID, RECEIVER, computer, connected, gone, infinitary, lineWith, missing, nearby, readText, setUp, until } from "./helper-fixtures.mjs";
 import { admit, text, wait } from "./journal-fixtures.mjs";
 
@@ -116,7 +118,7 @@ test("without Windows' OpenSSH client the setup stops with the one command that 
   const work = await computer(t, { system: "win32" });
   await infinitary(work.home, ID, { data: join(work.home, "AppData", "Roaming", "infinitary") });
   await rm(join(work.home, "Windows", "System32", "OpenSSH", "ssh.exe"));
-  const { code, out, err } = await work.sh(`node "${new URL("../helper/install-sender.mjs", import.meta.url).pathname}"`);
+  const { code, out, err } = await work.sh(`node "${fileURLToPath(new URL("../helper/install-sender.mjs", import.meta.url))}"`);
   assert.deepEqual([code, out, err], [1, "", `${NO_SSH}\n`]);
   assert.equal(await gone(folderOf(work.home)), true);
 });
@@ -127,8 +129,8 @@ test("a sender whose OpenSSH client was removed stops, and its check gives the c
   await both.follow(both.work, nearby((await both.read()).setup.command));
   await rm(join(both.work.home, "Windows", "System32", "OpenSSH", "ssh.exe"));
   const status = await until(async () => {
-    const found = JSON.parse(await readText(join(folderOf(both.work.home), "status.json")) || "{}");
-    return found.state === "stopped" && found;
+    const found = await readStatus(folderOf(both.work.home));
+    return found?.state === "stopped" && found;
   });
   assert.equal(status.said, NO_SSH);
   const { code, out } = await both.work.sh(`node "${installerOf(both.work.home)}" check`);
