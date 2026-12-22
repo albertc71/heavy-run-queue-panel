@@ -10,6 +10,9 @@ import { DEFAULT_SECONDS, PACE_KEY, paceSeconds } from "../words.ts";
 async function clock(t, initial) {
   const folder = mkdtempSync(join(tmpdir(), "queue-pace-"));
   t.after(() => rmdirSync(folder));
+  // Unlike its queue folder, the server looks up the queue receiver's settings on every background run, and a run can
+  // outlast its test. This stays set so that none of them reads the receiver installed for this account.
+  process.env.XDG_CONFIG_HOME = folder;
   const previous = process.env.INFINITARY_DATA;
   process.env.INFINITARY_DATA = folder;
   let server;
