@@ -10,6 +10,7 @@ import { createPairedServer } from "../paired.server.ts";
 import { homeAddress, receiverPaths } from "../receiver.server.ts";
 import { cleanUp } from "./clean-up.mjs";
 import { serverContext } from "./paired-fixtures.mjs";
+import { getconf } from "./proc-fixtures.mjs";
 
 // Two computers in temporary folders, for the helper's own installers: each has a home folder, its own services and
 // Infinitary's saved files. OpenSSH, ssh-keygen and git are the real ones.
@@ -268,8 +269,8 @@ export async function assertRealUse(pid, read) {
   const count = async () => {
     const stat = await readText(`/proc/${pid}/stat`);
     const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ").map(Number);
-    // Linux counts time in hundredths of a second and memory in pages of 4 KiB.
-    counters.push({ at: Date.now(), seconds: (fields[11] + fields[12]) / 100, bytes: fields[21] * 4_096 });
+    // Linux counts time in hundredths of a second, and memory in pages whose size differs between computers.
+    counters.push({ at: Date.now(), seconds: (fields[11] + fields[12]) / 100, bytes: fields[21] * getconf("PAGESIZE") });
   };
   const use = await until(async () => {
     await count();
