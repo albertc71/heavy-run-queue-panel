@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { build } from "esbuild-wasm";
 import { chromium } from "playwright";
 import { FINISHED_KEY, packFinished } from "../../line.ts";
+import { SIGNAL_KEY } from "../../paired.ts";
 
 // Reported: the bars sometimes read "not asked for" with no other-apps block. The panel's background process had been
 // stopped, and the panel went on drawing the last queue it saved. Asked for: while it is stopped, hide the old runs on the
@@ -106,7 +107,10 @@ const store = (op, key, value) => {
 const REFUSED = "Its background work ended on its own, so the app stopped it; Retry it from its panel once it is fixed.";
 let server;
 async function start() {
-  const child = fork(join(import.meta.dirname, "queue-server.mjs"), { env: { ...process.env, INFINITARY_DATA: data } });
+  const child = fork(join(import.meta.dirname, "queue-server.mjs"), {
+    // A receiver installed on the computer this runs on would change the setup line.
+    env: { ...process.env, INFINITARY_DATA: data, XDG_CONFIG_HOME: data, XDG_RUNTIME_DIR: data },
+  });
   const waiting = new Map();
   const ready = Promise.withResolvers();
   let calls = 0;
@@ -227,10 +231,16 @@ try {
   assert.equal(await slept.getByText(/^Stopped/).count(), 0);
   await close(slept);
 
+  const setup = await open("rail");
+  if (!baseline) {
+    await pickLaptop(setup);
+    await setup.locator(".hrq-command").waitFor();
+  }
+
   await server.kill();
   await rail.waitForTimeout(500);
   assert.ok(await drawnRuns(rail) > 0, "a refusal alone, before two minutes, hides nothing");
-  for (const page of [rail, list, folded]) await page.clock.fastForward(4 * MIN);
+  for (const page of [rail, list, folded, setup]) await page.clock.fastForward(4 * MIN);
   if (baseline) {
     await rail.waitForTimeout(500);
     await picture(rail, "stopped-rail");
@@ -257,18 +267,31 @@ try {
     assert.deepEqual((await counts()).map((part) => ({ ...part, text: part.text.replace(/\s+/g, " ") })),
       [{ text: "Stopped", strong: true }, { text: `last read ${lastRead()}`, onRest: true }]);
 
-    // Found in review: with a paired computer picked, the stopped queue's counts left and nothing said why.
+    // Found in review: with a paired computer picked, the stopped queue's counts left and nothing said why. The same
+    // process reads the queues other computers send, so a setup line or "no queue yet" would name a cause nobody knows.
+    const pairedNotice = `${notice.replace("Stopped.", "Stopped on Workstation.")} Show Workstation’s queue`;
+    await setup.locator(".hrq-stopped").waitFor();
+    assert.equal(await words(setup.locator(".hrq-comp-notice")), pairedNotice, "the setup line leaves");
+    await close(setup);
+    saved.set(SIGNAL_KEY, { v: 1, revision: 1, computers: [["laptop", "live", 1, 0]] });
     for (const [name, page] of [["rail", rail], ["list", list]]) {
       await pickLaptop(page);
       const said = page.locator(".hrq-comp-notice");
       await picture(page, `stopped-paired-${name}`);
-      assert.equal(await words(said.locator(".hrq-stopped")), notice.replace("Stopped.", "Stopped on Workstation."), `${name}: the paired view says home's queue stopped`);
+      assert.equal(await words(said), pairedNotice, `${name}: the paired view says home's queue stopped, and no more`);
       assert.equal(await said.getByText(/running|waiting/).count(), 0, `${name}: no old count beside it`);
       assert.equal(await words(page.locator(".hrq-total-bars")), "CPU 2.0 / 8.0 RAM 9.2 / 16.0 GB", `${name}: the paired computer's totals stay`);
+      await page.locator(".hrq-comp-trig").click();
+      assert.deepEqual(await page.locator(".hrq-comp-item-queue").allInnerTexts(), ["stopped", "queue unavailable"], `${name}: the menu counts nothing`);
       await page.evaluate(() => window.pair(false));
       await said.waitFor({ state: "detached" });
       await page.locator(".hrq-stopped").waitFor();
     }
+    saved.delete(SIGNAL_KEY);
+    await pickLaptop(folded);
+    await folded.waitForTimeout(300);
+    assert.equal((await counts())[0].text, "Stopped", "the folded header says so for a paired computer too");
+    await folded.evaluate(() => window.pair(false));
 
     // Running only sums the runs shown, and none are; its zeros would read as an idle computer.
     const display = { totalScope: "running", showFinished: true };

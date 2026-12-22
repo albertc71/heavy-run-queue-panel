@@ -17,7 +17,8 @@ export type NativeReading = { queues: NativeQueues; mono: number; wall: number }
 export type PairedLines = {
   /** Whether any computer may send its queue here, so the computer menu shows counts. */
   configured: boolean;
-  counts: ReadonlyMap<string, PairedCount>;
+  /** A computer's count for the menu; undefined while its queue has never come. */
+  countOf: (id: string) => PairedCount | undefined;
   /** The chosen computer's queue; null until the first answer about that computer. */
   queue: PairedQueue | null;
   /** The next step while its queue is not arriving. */
@@ -138,15 +139,17 @@ export function usePairedLines({ invoke, store, selectedId, menuOpen, hasPaired,
     return () => clearInterval(timer);
   }, [leased]);
 
+  const refused = failed && !queue;
   const runs = queue && listsRuns(queue.status) ? queue.runs ?? NO_RUNS : NO_RUNS;
   const finished = useMemo(() => finishedOf(queue), [queue]);
   return {
     configured: signalled || !!sent || !!shared,
-    counts,
+    // Without an answer nobody can say that none ever came.
+    countOf: (id) => counts.get(id) ?? (refused ? { id, status: "unavailable", remainingMs: 0 } : undefined),
     queue,
     // A lease that ended here may still wait for the server's word on why.
     setup: queue && !listsRuns(queue.status) && asked?.forId === selectedId ? asked.answer.setup : undefined,
-    failed: failed && !queue,
+    failed: refused,
     runs,
     finished,
   };

@@ -157,7 +157,7 @@ export default function LineCard({ store, invoke, reads, point, view, card, card
   ) : null;
   const shownTotals = paired ? <PairedTotals paired={paired} /> : homeTotals;
   const queueCounts = lines.configured ? (id: string | null) => id !== null
-    ? queueCountLabel(lines.counts.get(id))
+    ? queueCountLabel(lines.countOf(id))
     : stopped ? "stopped" : unreadable ? "queue unreadable" : !line ? "reading queue" : queueCountLabel({ status: "live", running: home.live.length, waiting: home.waiting.length }) : null;
   // The view above a paired computer's runs always draws its totals, so its bars leave the sizes out.
   const pairedDisplay = useMemo(() => ({ ...display, showTotalBars: true, totalScope: "computer" as const }), [display]);
@@ -180,7 +180,7 @@ export default function LineCard({ store, invoke, reads, point, view, card, card
           onOpen={computers.flushFleet}
           registerOverlay={registerPicker}
           queueCounts={queueCounts}
-          queueNote={paired && lines.configured ? queueNoteLabel(lines.counts.get(paired.id)) : undefined}
+          queueNote={paired && lines.configured ? queueNoteLabel(lines.countOf(paired.id)) : undefined}
         />
         {!computers.hasPaired && (stopped || home.runs.length > 0 ? homeTotals : <span />)}
         <Button

@@ -148,7 +148,7 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
   const layeredTotals = layersTotals(mode, display, home.waiting.length, surface.pageShown && surface.near && !rail?.collapsed);
   const stale = line && !stopped && !unreadable && !computers.isPaired ? staleLabel(line.at, now) : undefined;
   const queueCounts = lines.configured ? (id: string | null) => id !== null
-    ? queueCountLabel(lines.counts.get(id))
+    ? queueCountLabel(lines.countOf(id))
     : stopped ? "stopped" : unreadable ? "queue unreadable" : !line ? "reading queue" : queueCountLabel({ status: "live", running: home.live.length, waiting: home.waiting.length }) : null;
   const queue = paired && lines.queue;
   const blocks = {
@@ -200,7 +200,7 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
         onOpen={computers.flushFleet}
         registerOverlay={menus.register.picker}
         queueCounts={queueCounts}
-        queueNote={paired && lines.configured ? queueNoteLabel(lines.counts.get(paired.id)) : undefined}
+        queueNote={paired && lines.configured ? queueNoteLabel(lines.countOf(paired.id)) : undefined}
       />
       {paired ? (
         <PairedQueueView paired={paired} homeLabel={computers.homeLabel} lines={lines} stoppedAt={stoppedAt} now={now} onShowHome={() => selectComputer(null)} totals>
