@@ -117,6 +117,22 @@ test("a home whose firewall lets in another network alone is told to open the po
   }
 });
 
+/** A home on a network of its own and on a VPN that its default route goes through. */
+const WITH_VPN = "mount -t tmpfs none /run && export PATH=$PATH:/usr/sbin:/sbin && ip link set lo up"
+  + " && ip link add lan0 type dummy && ip addr add 192.168.1.20/24 dev lan0 && ip link set lan0 up"
+  + " && ip link add vpn0 type dummy && ip addr add 10.0.0.7/24 dev vpn0 && ip link set vpn0 up && ip route add default dev vpn0"
+  // Neither is a real network card, so the system's own list of them is replaced by one in which the first is.
+  + " && mount -t tmpfs none /sys/class/net && mkdir -p /sys/class/net/lan0/device /sys/class/net/vpn0";
+const cannotMakeVpn = cannotSetApart || ((await apart(process.env, WITH_VPN, "true", "--net")).code ? "this account cannot make network interfaces" : false);
+
+// Asked for: on such a home the sender's install command names an address the other computer can reach.
+test("a home whose default route is a VPN gives its own network's address before the VPN's", { skip: cannotMakeVpn }, async (t) => {
+  const { home, port, read } = await connected(t);
+  const { code, out, err } = await apart(home.env, WITH_VPN, `${(await read()).setup.command} --port ${port}`, "--net");
+  assert.equal(code, 0, err);
+  for (const shown of [lineWith(out, "install-sender.mjs"), (await read()).setup.command]) assert.match(shown, / --to [^@ ]+@192\.168\.1\.20,10\.0\.0\.7 /);
+});
+
 for (const [firewall, change, prefix, opens, undoes, unfit] of [
   ["firewalld", hasUfw ? "mount -t tmpfs none /etc/ufw" : "true", "sudo firewall-cmd", / --add-port=(\d+)\/tcp /, ["--add-port", "--remove-port"], cannotSetApart],
   ["ufw", HIDDEN_RULES, "sudo ufw", / to any port (\d+) /, ["ufw allow", "ufw delete allow"], cannotHideRules],

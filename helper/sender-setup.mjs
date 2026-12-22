@@ -20,8 +20,8 @@ const FILES = [
 ];
 const UNIT = "herq-queue-sender.service";
 const AGENT = "herq.queue-sender";
-/** Long enough for the sender's longest pause, a name that does not answer and then an address. */
-const CONNECT_WITHIN_MS = 25_000;
+/** Long enough for the sender's longest pause and then a try of each address, which ssh gives up after 5 seconds. */
+const connectWithinMs = ({ hosts }) => 20_000 + 5_000 * hosts.length;
 /** The home's own copy of its installer; its place is the same on every home. */
 const HOME_INSTALLER = "~/.local/libexec/herq-queue-helper/helper/install-receiver.sh";
 
@@ -195,7 +195,7 @@ async function nextStep(config, status, mayBeBlocked = true) {
   if (OTHER_KEY.test(said)) return `The home computer's key has changed. ${HOW}`;
   if (mayBeBlocked && await onlyServiceBlocked(config)) {
     // The home may have become reachable only just now, while the service still pauses. Only one that stays out is blocked.
-    const later = await outcome(CONNECT_WITHIN_MS);
+    const later = await outcome(connectWithinMs(config));
     if (later?.state === "connected" || refused(later)) return nextStep(config, later, false);
     return "macOS keeps the sender off your local network. Allow node in System Settings, Privacy & Security, Local Network.";
   }
@@ -218,7 +218,7 @@ async function install(args) {
   await rm(own.status, { force: true });
   await startService(config);
   say("Connecting to the home computer. This can take a minute.");
-  const status = await outcome(CONNECT_WITHIN_MS);
+  const status = await outcome(connectWithinMs(config));
   const step = await nextStep(config, status);
   say(step || "This computer's queue is arriving on the home computer.");
   return step && !refused(status) ? 1 : 0;

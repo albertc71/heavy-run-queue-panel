@@ -1,4 +1,4 @@
-import { readFile, stat } from "node:fs/promises";
+import { readFile, readdir, stat } from "node:fs/promises";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { isObject } from "./line.ts";
@@ -143,6 +143,28 @@ export function homeAddress(route: string, interfaces: ReturnType<typeof network
 export async function readHomeAddress({ root }: Place): Promise<HomeAddress | undefined> {
   const route = await readFile(join(root, "proc", "net", "route"), "utf8").catch(() => "");
   return homeAddress(route, networkInterfaces());
+}
+
+/** Whether a network interface sends through a network card: its own, or one below it, as a bridge, bond or VLAN has. */
+async function hasCard(name: string, place: Place): Promise<boolean> {
+  const parts = await readdir(join(place.root, "sys/class/net", name)).catch(() => []);
+  if (parts.includes("device")) return true;
+  const below = parts.filter((part) => part.startsWith("lower_")).map((part) => hasCard(part.slice("lower_".length), place));
+  return (await Promise.all(below)).includes(true);
+}
+
+/**
+ * This computer's IPv4 addresses for another computer to try in turn: those on its own network cards, then the default
+ * route's when that leaves through anything else. A VPN's address reaches only computers on the same VPN, and the
+ * address of a bridge for containers or virtual machines reaches none, so that one is left out.
+ */
+export async function readSendAddresses(place: Place): Promise<string[]> {
+  const main = (await readHomeAddress(place))?.address;
+  const cards = await Promise.all(Object.entries(networkInterfaces()).map(async ([name, addresses = []]) =>
+    await hasCard(name, place) ? addresses.filter(({ family }) => family === "IPv4").map(({ address }) => address) : []));
+  const own = cards.flat();
+  if (!main) return own;
+  return own.includes(main) ? [main, ...own.filter((address) => address !== main)] : [...own, main];
 }
 
 export const ufwCommand = (port: number, network: string | undefined, verb: "allow" | "delete allow" = "allow") =>
