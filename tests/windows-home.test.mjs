@@ -28,7 +28,6 @@ const mine = (work) => {
 };
 const SECOND = 1_000;
 const LOG_EVERY = 1_000;
-const PACE = 5_000;
 
 let imports = 0;
 
@@ -90,13 +89,15 @@ async function startOn(home, { settings = {}, turns = () => 0 } = {}) {
     },
     log: () => {},
   };
-  const timer = (ms) => [...home.timers].find((each) => each.ms === ms);
+  // A look that took its time leaves less than the whole second until the next.
+  const clock = () => [...home.timers].find(({ ms }) => ms <= LOG_EVERY);
   return {
-    store, timer, armed: false,
+    store, clock, armed: false,
     saved: () => store.get(LINE_KEY),
     write: (...lines) => mine(() => appendFileSync(home.log, text(...lines))),
-    fire: (ms) => {
-      const due = timer(ms);
+    tick: () => {
+      const due = clock();
+      assert.ok(due, "a clock looks at the log within a second");
       home.timers.delete(due);
       return due.fn();
     },
@@ -134,11 +135,10 @@ const ACTS = {
     run: (server) => Promise.all([server.ask("usage"), server.ask("supported"), server.ask("readPaired", { computerId: "mac" })]),
     looks: () => false,
   },
-  "a new check interval": { arms: true, run: (server) => server.ask("pace", { seconds: 5 }), looks: () => false },
+  "a check interval of an hour": { arms: true, run: (server) => server.ask("pace", { seconds: 3_600 }), looks: () => false },
   // Only the first one looks, while no check interval runs yet. One set at the same moment can take that look's place.
   "the host's minute": { arms: true, run: (server) => server.minute(), looks: (server, overlap) => !overlap && !server.armed },
-  "the log clock": { can: (server) => server.timer(LOG_EVERY), run: (server) => server.fire(LOG_EVERY), looks: () => true },
-  "the check interval": { can: (server) => server.timer(PACE), run: (server) => server.fire(PACE), looks: () => true },
+  "the clock": { can: (server) => server.clock(), run: (server) => server.tick(), looks: () => true },
 };
 const MOVES = Object.keys(ACTS).flatMap((act) => [{ act, writes: false }, { act, writes: true }]);
 const ORDERS = MOVES.flatMap((one) => MOVES.flatMap((two) => MOVES.map((three) => [one, two, three])));
@@ -207,8 +207,8 @@ test("1 and 2: after every order of three overlapping acts the saved queue is no
         assert.ok(allowed.includes(saved), `${wordsOf(order)}: saved ${saved}`);
       }
       await server.minute();
-      await server.fire(LOG_EVERY);
-      assert.deepEqual(told(server.saved()), expected(STEPS[step]), `${wordsOf(order)}; then the log clock`);
+      await server.tick();
+      assert.deepEqual(told(server.saved()), expected(STEPS[step]), `${wordsOf(order)}; then the clock`);
     });
     if (done) orders++;
   }
@@ -225,7 +225,7 @@ test("a queue whose first run nobody names for five seconds says it may not be w
   await server.minute();
   assert.deepEqual([ids(server.saved()), server.saved().incomplete], [["a"], undefined]);
   home.now += 5 * SECOND;
-  await server.fire(LOG_EVERY);
+  await server.tick();
   assert.deepEqual([ids(server.saved()), server.saved().incomplete], [["a"], true]);
 });
 
@@ -237,12 +237,12 @@ test("a log that stays gone is unreadable, never an empty queue, and the queue c
   renameSync(home.log, `${home.log}.away`);
   const seen = [];
   for (let look = 0; look < 5; look++) {
-    await server.fire(LOG_EVERY);
+    await server.tick();
     seen.push("unreadable" in server.saved() ? "unreadable" : ids(server.saved()).join());
   }
   assert.deepEqual(seen, ["a,b", "a,b", "a,b", "a,b", "unreadable"]);
   renameSync(`${home.log}.away`, home.log);
-  await server.fire(LOG_EVERY);
+  await server.tick();
   assert.deepEqual(told(server.saved()), expected(STEPS[1]));
 });
 
@@ -263,8 +263,21 @@ test("Finished runs come from the log too, and leave with the option", async (t)
   assert.equal(server.store.has(FINISHED_KEY), false);
 });
 
-// Kept from the change that sped up saved queue refreshes: an unchanged log is gone through once, however often it is looked at.
-test("a log nothing was added to is gone through once, and a line from after a look counts at the next one", async (t) => {
+test("a line Infinitary writes while a look is under way has its reason in that same look", async (t) => {
+  const home = windowsHome(t);
+  const server = await startOn(home);
+  const { open } = files;
+  t.mock.method(files, "open", (...args) => {
+    home.now += SECOND;
+    server.write(...STEPS[1].lines(home.now));
+    return open(...args);
+  }, { times: 1 });
+  syncBuiltinESMExports();
+  const { runs } = await server.ask("read");
+  assert.deepEqual(runs.map(({ id, basis }) => [id, basis]), [["a", "capacity"], ["b", undefined]]);
+});
+
+test("a log nothing was added to is gone through once, and lines ahead of a clock that was set back count once it has passed them", async (t) => {
   const home = windowsHome(t);
   const server = await startOn(home);
   server.write(...STEPS[1].lines(home.now + SECOND));

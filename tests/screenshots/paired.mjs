@@ -5,9 +5,11 @@ import { dirname, join } from "node:path";
 import { build } from "esbuild-wasm";
 import { chromium } from "playwright";
 import { save } from "../../helper/receive-queue.mjs";
+import { FINISHED_KEY, packFinished } from "../../line.ts";
 import { SIGNAL_KEY } from "../../paired.ts";
 import { createPairedServer } from "../../paired.server.ts";
 import { receiverPaths } from "../../receiver.server.ts";
+import { DISPLAY_KEYS } from "../../words.ts";
 import { SEND_TO } from "../paired-fixtures.mjs";
 
 // Asked for: choosing another computer shows that computer's own heavy runs, or one short line saying why its queue is
@@ -533,6 +535,37 @@ try {
       await pass(50_000);
     }
   };
+  /** With Finished runs on the views are drawn without any other run, and only a whole queue may call a section empty. */
+  const withFinishedRuns = async () => {
+    const left = now - 2 * MIN;
+    const { value: finished } = packFinished({ window: Infinity, runs: [
+      { id: "f1", taskId: "DOC-2", demand: { cpu: 2, memoryBytes: 3 * GB }, joined: left - 9 * MIN, admitted: left - 8 * MIN, stopped: left, left },
+    ] });
+    const show = (value, display) => page.evaluate(([entries]) => { for (const [key, saved] of entries) window.lab.put(key, saved); },
+      [[[FINISHED_KEY, value], ...Object.values(DISPLAY_KEYS).map((key) => [key, display])]]);
+    const inEveryView = async (empty, whose) => {
+      for (const mode of ["room", "tiles", "timeline", "zen"]) {
+        await page.evaluate((view) => window.lab.view(view), mode);
+        for (const frame of [rail, list]) {
+          const text = await until(() => words(frame), (found) => found.includes("DOC-2"), `${whose} finished run shows in ${mode}`);
+          assert.deepEqual(text.match(/nothing running|nothing waiting|no heavy runs/gi) ?? [], empty, `${whose} queue in ${mode}: ${text}`);
+          assert.deepEqual(await overflow(frame), []);
+        }
+      }
+    };
+    await show(finished, { showFinished: true });
+    await inEveryView([], "an incomplete home");
+    await picture(rail, "home-incomplete-finished-rail");
+    await picture(list, "home-incomplete-finished-list");
+    await home({ runs: [] });
+    await inEveryView(["Nothing running", "Nothing waiting"], "a whole home");
+    await deliver("win-gpu-rig", [], { state: "incomplete", finished });
+    for (const frame of [rail, list]) await pick(frame, "win-gpu-rig");
+    await inEveryView([], "another computer's incomplete");
+    await picture(rail, "paired-incomplete-finished-rail");
+    for (const frame of [rail, list]) await pick(frame, null);
+    await show(undefined, undefined);
+  };
   for (const computers of [10, 1]) {
     await page.evaluate((count) => window.lab.fleet(count), computers);
     await home({});
@@ -561,6 +594,7 @@ try {
     await until(folded, ["0 run · 0 wait, incomplete"], "the folded header does not say there are none");
     await picture(rail, `home-incomplete-none-rail-${computers}`);
     await picture(list, `home-incomplete-none-list-${computers}`);
+    if (computers > 1) await withFinishedRuns();
     await lingers({ runs: [] });
     assert.match(await words(list), /No heavy runs right now/);
     assert.equal(await page.evaluate(() => window.railShown.rail), false, "a whole empty queue hides the rail as before");

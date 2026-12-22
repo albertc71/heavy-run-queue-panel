@@ -11,7 +11,7 @@ import { type Ended } from "./line.ts";
 import { FoldedNews } from "./folded-news.tsx";
 import { useHeaderMenus } from "./menu-popover.tsx";
 import { PaceMenu } from "./pace.tsx";
-import { listsRuns } from "./paired.ts";
+import { listsRuns, mayMissRuns } from "./paired.ts";
 import { PairedQueueView } from "./paired-view.tsx";
 import styles from "./queue.css";
 import { StoppedNotice, StoppedTotals } from "./stopped-view.tsx";
@@ -157,6 +157,7 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
   const blocks = {
     mode, rail: true, runs, tasks, now, reads, point, computerActive, asks: requests, askHost: host, menuOpen: menus.menuOpen,
     rootRef: root, finished, onShowAllFinished: openLine, focus, focusBox, paceMs,
+    incomplete: paired ? !!queue && mayMissRuns(queue.status) : incomplete,
   };
 
   // One tree in every state, so header menus stay open while the first reading arrives.

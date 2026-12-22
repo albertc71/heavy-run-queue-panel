@@ -167,7 +167,8 @@ test("a reader that starts on a trimmed log says incomplete until Infinitary's n
 test("a missing log is not an empty queue, half a line waits for its rest, and a log that stays unreadable is said to be", async (t) => {
   const log = await logFile(t);
   const read = createLogReader(log.path);
-  assert.deepEqual(await read(true), { state: "incomplete", runs: [], text: "", unwritten: true });
+  const { at, ...missing } = await read(true);
+  assert.deepEqual(missing, { state: "incomplete", runs: [], text: "", unwritten: true });
   const line = text(wait("a", "APP-1", log.first));
   await appendFile(log.path, line.slice(0, 40));
   assert.deepEqual((await read(true)).runs, []);

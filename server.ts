@@ -6,7 +6,7 @@ import { open, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { withJournal, withinWindow } from "./journal.ts";
 import { DEFAULT_PACE_MS, FINISHED_KEY, type Finished, LINE_KEY, MAX_TIMEOUT_MS, type Reading, type Run, asRuns, finishedWindowMs, keptReading, paceToMs, packFinished } from "./line.ts";
-import { type LogReader, type LogReading, createLogReader } from "./log-queue.server.ts";
+import { type LogReader, createLogDetails, createLogReader } from "./log-queue.server.ts";
 import { createPairedServer } from "./paired.server.ts";
 import { dataFolder, thisPlace } from "./place.server.ts";
 import { type HeldIdentity, asHeldIdentities, createUsageSampler, readingsSupported } from "./proc-usage.ts";
@@ -20,13 +20,14 @@ const JOURNAL_LIMIT = 1024 * 1024;
 const WATCH_DELAY = 25;
 /** ms. A thrown-away background read is repeated at once only after this long without a publication. */
 const REREAD_QUIET = 100;
-/** ms. How soon a change shows on Windows, where nothing may watch the folder. */
+/** ms. The longest check interval on Windows, where nothing may watch the folder. */
 const LOG_EVERY = 1_000;
 /**
  * On Windows the queue comes from Infinitary's log alone. A program there that has holds.json open, or watches its
  * folder, can make Infinitary's next save fail, and Infinitary then starts no heavy run until it restarts.
  */
 const readLog = PLACE.platform === "win32" ? createLogReader(JOURNAL) : undefined;
+const detailsOf = createLogDetails();
 
 type Stamp = BigIntStats | null | undefined;
 type Clock = { wall: number; monotonic: number };
@@ -42,8 +43,6 @@ type Read = {
   history?: History;
   journalWords?: string;
   finished?: Finished;
-  /** What the log said, where the reading comes from it. */
-  log?: LogReading;
   /** Whether a surface showed Finished when the line was read; absent where the journal was never asked for. */
   wanted?: boolean;
 };
@@ -131,30 +130,15 @@ async function finishedWanted(context: ServerContext): Promise<number | undefine
   }
 }
 
-/** What the log's text told about the runs, so that a log nothing was added to is not gone through again. */
-let details: { text: string; count: number; window?: number; runs: Run[]; finished?: Finished } | undefined;
-
-function detailsOf({ text, runs }: LogReading, at: number, window?: number): { runs: Run[]; finished?: Finished } {
-  // The same text can only lose runs, so the same count means the same runs.
-  if (details?.text === text && details.count === runs.length && details.window === window) {
-    return { runs: details.runs, finished: details.finished && withinWindow(details.finished, at) };
-  }
-  const found = withJournal(runs, text, at, window);
-  // A line written after `at` counts only from the next look on.
-  details = found.stableFrom !== undefined && found.stableFrom <= at
-    ? { text, count: runs.length, window, runs: found.runs, finished: found.finished } : undefined;
-  return found;
-}
-
 async function readFromLog(read: LogReader, context: ServerContext): Promise<Read> {
   const window = await finishedWanted(context);
-  const at = Date.now();
   // Infinitary runs this process, so it is running.
   const log = await read(true);
-  const base = { holds: null, log, wanted: window !== undefined };
+  const { at } = log;
+  const base = { holds: null, wanted: window !== undefined };
   if (log.state === "unreadable") return { ...base, reading: { at, unreadable: true }, lineWords: "heavy-run log could not be read" };
   if (log.unwritten) return { ...base, reading: { at, runs: [] }, lineWords: "heavy-run log not written yet: no heavy runs" };
-  const { runs, finished } = detailsOf(log, at, window);
+  const { runs, finished } = detailsOf(log, window);
   const incomplete = log.state === "incomplete";
   return {
     ...base, ...(finished ? { finished } : {}),
@@ -251,8 +235,6 @@ async function readLine(mine: number, context: ServerContext): Promise<Read> {
 
 let publishing: Promise<unknown> = Promise.resolve();
 let latestPublished = 0;
-/** What the log said for the queue published last. A look whose queue was passed over must not count as shown. */
-let shownLog: LogReading | undefined;
 // Monotonic, so a wall clock change neither holds back nor forces a re-read.
 let publishedAt = -Infinity;
 let lastLineWords = "";
@@ -315,7 +297,6 @@ function publish(context: ServerContext, mine: number, outcome: Read, moved?: ()
       }
     }
     latestPublished = mine;
-    shownLog = outcome.log;
     if (!keptReading(stored, reading)) {
       lastLineWords = say(context, lastLineWords, outcome.lineWords);
       if (journalWords) lastJournalWords = say(context, lastJournalWords, journalWords);
@@ -376,25 +357,8 @@ let watcher: FSWatcher | undefined;
 let soon: ReturnType<typeof setTimeout> | undefined;
 let paceTimer: ReturnType<typeof setTimeout> | undefined;
 
-let following = false;
-
-function followLog(read: LogReader, context: ServerContext) {
-  if (following) return;
-  following = true;
-  const next = () => {
-    const timer = setTimeout(async () => {
-      const { state, text, runs } = await read(true);
-      if (state !== shownLog?.state || text !== shownLog.text || runs.length !== shownLog.runs.length) await refresh(context);
-      next();
-    }, LOG_EVERY);
-    timer.unref?.();
-  };
-  next();
-}
-
 function follow(context: ServerContext) {
-  if (readLog) return followLog(readLog, context);
-  if (watcher) return;
+  if (readLog || watcher) return;
   try {
     const active = watch(FOLDER, (event, name) => {
       if (watcher !== active) return;
@@ -427,7 +391,7 @@ function follow(context: ServerContext) {
 
 function arm(context: ServerContext, seconds: number) {
   if (paceTimer) clearTimeout(paceTimer);
-  const period = paceToMs(seconds);
+  const period = Math.min(paceToMs(seconds), readLog ? LOG_EVERY : Infinity);
   function schedule(remaining: number) {
     // Node turns a timeout beyond the signed 32-bit limit into a 1 ms timeout.
     const delay = Math.min(remaining, MAX_TIMEOUT_MS);

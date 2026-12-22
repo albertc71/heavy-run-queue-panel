@@ -3,7 +3,8 @@
 // The log is a record Infinitary never depends on, so reading it can stop nothing.
 import type { BigIntStats } from "node:fs";
 import { open } from "node:fs/promises";
-import { type Demand, type Run, asDemand, isObject, isTime } from "./line.ts";
+import { withJournal, withinWindow } from "./journal.ts";
+import { type Demand, type Finished, type Run, asDemand, isObject, isTime } from "./line.ts";
 
 /** How long Infinitary keeps the place of a waiting run that ended: longer when an app restart ended it. */
 const KEPT_PLACE_MS = 2 * 60_000;
@@ -227,6 +228,8 @@ function parse(line: string): unknown {
 }
 
 export type LogReading = {
+  /** Taken after the read, so every line in `text` is from before it. */
+  at: number;
   state: "ok" | "incomplete" | "unreadable";
   runs: Run[];
   /** The whole lines of the log, for what else it tells about these runs. */
@@ -277,22 +280,42 @@ export function createLogReader(path: string, failures = FAILED_READS): LogReade
     for (const line of lines) queue.apply(line);
   }
 
-  async function read(running: boolean, now: number): Promise<LogReading> {
+  async function read(running: boolean, now?: number): Promise<LogReading> {
     try {
       await take();
       failed = 0;
     } catch (error) {
       if (queue || (error as { code?: string }).code !== "ENOENT") failed++;
     }
-    if (failed >= failures) return { state: "unreadable", runs: [], text: "", unwritten: false };
-    if (running) queue?.settle(now);
-    return { state: queue?.whole() ? "ok" : "incomplete", runs: queue?.runs() ?? [], text, unwritten: !queue && !failed };
+    const at = now ?? Date.now();
+    if (failed >= failures) return { at, state: "unreadable", runs: [], text: "", unwritten: false };
+    if (running) queue?.settle(at);
+    return { at, state: queue?.whole() ? "ok" : "incomplete", runs: queue?.runs() ?? [], text, unwritten: !queue && !failed };
   }
 
   // Two reads at once would each find the same new lines and count them twice.
-  return (running, now = Date.now()) => {
+  return (running, now) => {
     const next = last.then(() => read(running, now));
     last = next;
     return next;
+  };
+}
+
+/**
+ * What the log's text adds to its runs: why each waits or started, and the runs that finished within `window`. A log
+ * nothing was added to is not gone through again.
+ */
+export function createLogDetails(): (log: LogReading, window?: number) => { runs: Run[]; finished?: Finished } {
+  let kept: { text: string; count: number; window?: number; runs: Run[]; finished?: Finished } | undefined;
+  return ({ at, text, runs }, window) => {
+    // The same text can only lose runs, so the same count means the same runs.
+    if (kept?.text === text && kept.count === runs.length && kept.window === window) {
+      return { runs: kept.runs, finished: kept.finished && withinWindow(kept.finished, at) };
+    }
+    const found = withJournal(runs, text, at, window);
+    // Lines from after `at`, which a clock that was set back leaves, count only once it has passed them.
+    kept = found.stableFrom !== undefined && found.stableFrom <= at
+      ? { text, count: runs.length, window, runs: found.runs, finished: found.finished } : undefined;
+    return found;
   };
 }

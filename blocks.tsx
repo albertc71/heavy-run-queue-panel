@@ -937,7 +937,7 @@ export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validK
   return { activeKey, pinned, tipRef, blockHandlers, dismiss, openKey };
 }
 
-export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, display, liveUsage, supported, computer: parentComputer, computerActive, computerLabel, resourceSync, asks, askHost, menuOpen = false, rootRef, layeredTotals, finished = null, onShowAllFinished, focus = NO_FOCUS, focusBox = null, paceMs = DEFAULT_PACE_MS, totals = true }: {
+export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, display, liveUsage, supported, computer: parentComputer, computerActive, computerLabel, resourceSync, asks, askHost, menuOpen = false, rootRef, layeredTotals, finished = null, onShowAllFinished, focus = NO_FOCUS, focusBox = null, paceMs = DEFAULT_PACE_MS, totals = true, incomplete = false }: {
   mode: BlockMode;
   rail: boolean;
   runs: Run[];
@@ -968,6 +968,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   paceMs?: number;
   /** False where the surface draws the rail's total bars itself. */
   totals?: boolean;
+  /** Whether runs may be missing, so a section without any must not say that there are none. */
+  incomplete?: boolean;
 }) {
   const place = useContext(Place);
   const { live, ended, waiting } = useMemo(() => sections(runs), [runs]);
@@ -1234,7 +1236,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
 
   const roomWaiting = useMemo(() => {
     if (mode !== "room" || !display.showWaiting) return null;
-    if (!waiting.length) return <Empty>{NOTHING_WAITING}</Empty>;
+    if (!waiting.length) return !incomplete && <Empty>{NOTHING_WAITING}</Empty>;
     const total = totalDemand(waiting);
     return (
       <div className="hrq-waits" role="region" aria-label="Waiting requests">
@@ -1277,7 +1279,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
         </div>
       </div>
     );
-  }, [mode, waiting, keysByRun, tasks, now, waitingKey, display.showNames, display.showWaiting, blockHandlers, focus]);
+  }, [mode, waiting, keysByRun, tasks, now, waitingKey, display.showNames, display.showWaiting, blockHandlers, focus, incomplete]);
 
   const roomLanes = useMemo(() => {
     if (mode !== "room" || !running.length) return null;
@@ -1599,7 +1601,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
         )}
         {focusBox}
         <SectionHeading name="Running" count={live.length} />
-        {running.length === 0 ? <Empty>{NOTHING_RUNNING}</Empty> : (
+        {running.length === 0 ? !incomplete && <Empty>{NOTHING_RUNNING}</Empty> : (
           <>
             {roomLanes}
             {roomKeys}
@@ -1710,13 +1712,13 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
         {!rail && display.showGuide && <p>One block per run. A block grows with the memory its run asked for.</p>}
         {focusBox}
         <SectionHeading name="Running" count={live.length} />
-        {running.length === 0 ? <Empty>{NOTHING_RUNNING}</Empty> : (
+        {running.length === 0 ? !incomplete && <Empty>{NOTHING_RUNNING}</Empty> : (
           <div className="hrq-tiles">{runningTiles}</div>
         )}
         {display.showWaiting ? (
           <>
             <SectionHeading name="Waiting" count={waiting.length} order={!rail && display.showGuide ? "longest wait first" : undefined} />
-            {waiting.length === 0 ? <Empty>{NOTHING_WAITING}</Empty> : (
+            {waiting.length === 0 ? !incomplete && <Empty>{NOTHING_WAITING}</Empty> : (
               <div className="hrq-tiles">{waitingTiles}</div>
             )}
           </>
@@ -1856,13 +1858,13 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
         {focusBox}
         <div className="hrq-tl" style={numberColumns(running, usageByRun)}>
           <div className="hrq-tl-sec"><SectionHeading name="Running" count={live.length} /></div>
-          {running.length === 0 ? <div className="hrq-tl-sec"><Empty>{NOTHING_RUNNING}</Empty></div> : runningLanes}
+          {running.length === 0 ? !incomplete && <div className="hrq-tl-sec"><Empty>{NOTHING_RUNNING}</Empty></div> : runningLanes}
           {display.showWaiting && (
             <>
               <div className="hrq-tl-sec">
                 <SectionHeading name="Waiting" count={waiting.length} order={!rail && display.showGuide ? "longest wait first" : undefined} />
               </div>
-              {waiting.length === 0 ? <div className="hrq-tl-sec"><Empty>{NOTHING_WAITING}</Empty></div> : waitingLanes}
+              {waiting.length === 0 ? !incomplete && <div className="hrq-tl-sec"><Empty>{NOTHING_WAITING}</Empty></div> : waitingLanes}
             </>
           )}
           <span />
@@ -1904,8 +1906,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   const renderZen = () => <>
     {focusBox}
     <SectionHeading name="Running" count={live.length} />
-    {running.length ? running.map(zenRow) : <Empty>{NOTHING_RUNNING}</Empty>}
-    {display.showWaiting ? <><SectionHeading name="Waiting" count={waiting.length} />{waiting.length ? waiting.map(zenRow) : <Empty>{NOTHING_WAITING}</Empty>}</> : !running.length && waiting.length > 0 ? <Empty>Waiting runs hidden ({waiting.length})</Empty> : null}
+    {running.length ? running.map(zenRow) : !incomplete && <Empty>{NOTHING_RUNNING}</Empty>}
+    {display.showWaiting ? <><SectionHeading name="Waiting" count={waiting.length} />{waiting.length ? waiting.map(zenRow) : !incomplete && <Empty>{NOTHING_WAITING}</Empty>}</> : !running.length && waiting.length > 0 ? <Empty>Waiting runs hidden ({waiting.length})</Empty> : null}
     {pinnedTips}
     {finishedSection}
   </>;
