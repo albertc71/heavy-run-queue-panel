@@ -407,6 +407,23 @@ try {
     if (["win-gpu-rig", "dev-primary", "mac-mini-ci"].includes(id)) await picture(rail, `state-${id}`);
   }
 
+  // Its Infinitary is closed while its queue is not known to be whole: both are said, also when nothing is left to list.
+  const closed = { state: "incomplete", verified: false, behind: 9_000 };
+  await pick(rail, "win-gpu-rig");
+  await pass(1_000);
+  await deliver("win-gpu-rig", [], closed);
+  await until(() => words(rail), (text) => /Last saved: Infinitary isn’t running on win-gpu-rig\. The queue may be missing runs or still show ended ones\./.test(text) && !/no heavy runs/i.test(text), "a closed computer's queue that is not whole says both");
+  await pass(1_000);
+  await deliver("win-gpu-rig", [run("w1", "WIN-2", "running", 5, 8, 12), run("w2", "DOC-2", "waiting", 4, 8, 12)], closed);
+  await until(() => words(rail), (text) => /still show ended ones\.[^]*Installer build/.test(text), "its runs show below the same line");
+  assert.deepEqual(await overflow(rail), []);
+  await picture(rail, "state-win-gpu-rig-closed");
+  await open(rail);
+  assert.equal((await rows())["win-gpu-rig"], "last saved 1 run · 1 wait, incomplete");
+  assert.deepEqual(await overflow(rail), [], "the longest count fits 300 px");
+  await picture(rail, "rail-menu-closed");
+  await page.keyboard.press("Escape");
+
   // 7. Two windows on two computers and the full list at home: each keeps its own.
   await page.evaluate(() => window.lab.patch({ second: true }));
   await settle();

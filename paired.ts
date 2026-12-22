@@ -141,21 +141,25 @@ export function leaseLeftMs(receivedAt: number, now: number, heldMs = 0): number
 
 /**
  * `live`: arriving, from a computer where Infinitary runs. `last-saved`: what its Infinitary last saved, not known to
- * be current. `waiting`: allowed, but nothing has arrived. `unavailable`: it arrived before and stopped.
+ * be current. `incomplete` and `last-saved-incomplete`: the same two, but not known to be the whole queue. `waiting`:
+ * allowed, but nothing has arrived. `unavailable`: it arrived before and stopped.
  */
-export type PairedStatus = "live" | "last-saved" | "incomplete" | "unreadable" | "command-off" | "waiting" | "unavailable";
+export type PairedStatus =
+  | "live" | "last-saved" | "incomplete" | "last-saved-incomplete" | "unreadable" | "command-off" | "waiting" | "unavailable";
 
-const LISTED = new Set<PairedStatus>(["live", "last-saved", "incomplete"]);
+const LISTED = new Set<PairedStatus>(["live", "last-saved", "incomplete", "last-saved-incomplete"]);
 /** Whether the status comes with runs to draw. Every other status says why there are none, never that there are none. */
 export const listsRuns = (status: PairedStatus) => LISTED.has(status);
+
+const listedStatus = (current: boolean, whole: boolean): PairedStatus =>
+  current ? whole ? "live" : "incomplete" : whole ? "last-saved" : "last-saved-incomplete";
 
 export function statusOf(saved: Saved | undefined, remainingMs: number): PairedStatus {
   if (!saved) return "waiting";
   if (remainingMs === 0) return "unavailable";
   const { state, verified } = saved.message;
   if (state === "unreadable" || state === "command-off") return state;
-  if (!verified) return "last-saved";
-  return state === "incomplete" ? "incomplete" : "live";
+  return listedStatus(verified, state !== "incomplete");
 }
 
 /** What to add to the sender's times to read them on the home's clock; kept while it moves less than the slack, so rows do not jitter. */
@@ -318,7 +322,7 @@ function nativeQueue(entry: unknown, now: number, before: PairedQueue | undefine
   }
   return {
     id: entry.computerId.trim(),
-    status: status === "unknown" ? "last-saved" : runs.length === listed.length ? "live" : "incomplete",
+    status: listedStatus(status === "fresh", runs.length === listed.length),
     remainingMs: LEASE_MS,
     runs: steadyRuns(runs, before?.runs),
   };

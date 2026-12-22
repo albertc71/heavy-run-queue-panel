@@ -949,11 +949,14 @@ export function pairedCaveat({ status, label, why, none }: {
   why?: "not-running" | "out-of-reach";
   none: boolean;
 }): string {
-  if (status === "incomplete") return `${label}’s queue may be missing runs or still show ended ones.`;
-  if (status !== "last-saved") return "";
-  const saved = none ? "Last saved with no heavy runs" : "Last saved";
-  if (!why) return `${saved}, so it may have changed since.`;
-  return `${saved}: Infinitary ${why === "not-running" ? `isn’t running on ${label}` : `can’t reach ${label}`}.`;
+  const partly = "may be missing runs or still show ended ones.";
+  if (status === "incomplete") return `${label}’s queue ${partly}`;
+  if (status !== "last-saved" && status !== "last-saved-incomplete") return "";
+  const whole = status === "last-saved";
+  const saved = none && whole ? "Last saved with no heavy runs" : "Last saved";
+  const since = !why ? `${saved}, so it may have changed since.`
+    : `${saved}: Infinitary ${why === "not-running" ? `isn’t running on ${label}` : `can’t reach ${label}`}.`;
+  return whole ? since : `${since} The queue ${partly}`;
 }
 
 /** A computer's runs in the computer menu, or why there is no count. */
@@ -961,6 +964,7 @@ export function queueCountLabel(count: Pick<PairedCount, "status" | "running" | 
   switch (count?.status) {
     case "last-saved": return `last saved ${countWords(count)}`;
     case "incomplete": return `${countWords(count)}, incomplete`;
+    case "last-saved-incomplete": return `last saved ${countWords(count)}, incomplete`;
     case "unavailable": return "queue unavailable";
     case "unreadable": return "queue unreadable";
     case "command-off": return "heavy runs off";
@@ -972,7 +976,8 @@ export function queueCountLabel(count: Pick<PairedCount, "status" | "running" | 
 export function queueNoteLabel(count: Pick<PairedCount, "status" | "running" | "waiting"> | undefined): string {
   switch (count?.status) {
     case "live": return countWords(count);
-    case "last-saved": return "last saved";
+    case "last-saved":
+    case "last-saved-incomplete": return "last saved";
     case "incomplete": return "incomplete";
     case "unavailable": return "unavailable";
     case "unreadable": return "unreadable";
