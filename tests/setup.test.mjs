@@ -81,7 +81,7 @@ test("a home whose firewall blocks the port is told to open it", async (t) => {
 });
 
 test("the firewall command opens the port to the home's own network alone when that is known", () => {
-  assert.equal(openPortCommand(28722, ["192.0.2.0/24"]), "sudo ufw allow from 192.0.2.0/24 to any port 28722 proto tcp");
+  assert.equal(openPortCommand(28722, HOME), "sudo ufw allow from 192.0.2.0/24 to any port 28722 proto tcp");
 });
 
 // A port can be let in by something other than ufw, and a queue that came through shows it.
@@ -124,6 +124,25 @@ for (const [name, prepare, after, expected] of [
       await writeFile(join(home.place.root, "proc/net/route"), ROUTES);
       await prepare?.(home);
     }), { after }), expected);
+  });
+}
+
+// Asked for: a saved rule counts only for the network on its interface, so one for another interface, as `ufw allow in on
+// tailscale0` saves it, does not hide that the home's own network is blocked.
+for (const [through, expected] of [
+  ["tailscale0", OPEN_TO_NEW_NETWORK],
+  ["eth0", { text: "No queue has arrived from MacBook Air. To see why, run this on Workstation:", command: CHECK }],
+]) {
+  test(`a home on eth0 whose only rule is for ${through} is told ${through === "eth0" ? "to run the check" : "to open the port to its own network"}`, async (t) => {
+    onNetworks(t, () => ({
+      eth0: [{ address: "10.0.0.7", cidr: "10.0.0.7/24", family: "IPv4", internal: false }],
+      tailscale0: [{ address: "100.64.0.7", cidr: "100.64.0.7/32", family: "IPv4", internal: false }],
+    }));
+    assert.deepEqual(await lineFor(t, receiving([MAC], async (home) => {
+      await home.ufw({ rules: ufwRules(`allow any any 0.0.0.0/0 any 0.0.0.0/0 in_${through}`) });
+      await mkdir(join(home.place.root, "proc/net"), { recursive: true });
+      await writeFile(join(home.place.root, "proc/net/route"), ROUTES);
+    })), expected);
   });
 }
 
@@ -188,6 +207,7 @@ test("a queue that arrives gets no setup step", async (t) => {
 // Brief: "Name only a cause HERQ can establish." These are ufw's own saved files, which some systems keep from users.
 const PORT = 28722;
 const NETWORK = "192.0.2.0/24";
+const HOME = [{ address: "192.0.2.10", via: "eth0", network: NETWORK }];
 const LAN_RULE = `allow tcp ${PORT} 0.0.0.0/0 any ${NETWORK} in`;
 for (const [name, ufw, expected] of [
   ["ufw is not installed", null, "none"],
@@ -209,7 +229,7 @@ for (const [name, ufw, expected] of [
   test(`the firewall counts as ${expected} when ${name}`, async (t) => {
     const home = await homeFolder(t);
     if (ufw) await home.ufw(ufw);
-    assert.equal(await firewallOf(PORT, home.place, 0, [NETWORK]), expected);
+    assert.equal(await firewallOf(PORT, home.place, 0, HOME), expected);
   });
 }
 
@@ -218,40 +238,62 @@ test("the firewall is not named on an unknown network, or once a queue came thro
   await home.ufw({ rules: ufwRules(LAN_RULE) });
   assert.equal(await firewallOf(PORT, home.place), "open");
   await home.ufw({ rules: ufwRules(`allow tcp ${PORT} 0.0.0.0/0 any 192.0.2.20 in`) });
-  assert.equal(await firewallOf(PORT, home.place, Date.now() + 60_000, [NETWORK]), "open");
+  assert.equal(await firewallOf(PORT, home.place, Date.now() + 60_000, HOME), "open");
 });
 
-// The rule, for a ufw that drops by default and no queue since its rules were saved: the port counts as open only when
-// the rules let in all of every network the home names, as blocked only when they let in all of none of them, and as
-// neither otherwise. On a home that names several, a rule for one interface, destination or source port shows none of
-// them let in, as it may be for the VPN alone; on a home that names one, it counts like any other. This tries one to
-// three networks with each of five rules for every one of them, beside no other rule or one of four.
+// Asked for: a rule for another interface no longer makes the check say that the port is let through. Nor does a queue
+// that still arrives through that interface, or from the network another rule is for.
+for (const [name, rule] of [["another interface", "allow any any 0.0.0.0/0 any 0.0.0.0/0 in_wg0"], ["another network", `allow tcp ${PORT} 0.0.0.0/0 any 10.8.0.0/24 in`]]) {
+  test(`a queue that arrives while the only rule is for ${name} does not show that the home's own network is let in`, async (t) => {
+    const home = await homeFolder(t);
+    await home.ufw({ rules: ufwRules(rule) });
+    const arrival = Date.now() + 60_000;
+    assert.equal(await firewallOf(PORT, home.place, arrival, HOME, arrival + LEASE_MS - 1), "unknown");
+    assert.equal(await firewallOf(PORT, home.place, arrival, HOME, arrival + LEASE_MS), "blocked");
+  });
+}
+
+// Asked for: a saved rule counts only for the network on its interface, and a home on several networks is told that the
+// port is open only when all of them are let in. The rule, for a ufw that drops by default and no queue since its rules
+// were saved: the port counts as open only when the rules let in every connection from each network to the home's address
+// there, as blocked only when they let in no network whole from any source port, and as neither otherwise.
+// Each rule is written as ufw saves it, beside the connections it lets in: from a host and its port, to an address, in
+// through an interface. This tries every rule of these parts alone, and for each network every one of five rules at once.
 test("the port counts as open or blocked only when it is so for every network the home names", async (t) => {
   const home = await homeFolder(t);
-  const named = ["192.168.1.0/24", "172.16.5.0/24", "10.8.0.0/24"];
-  const from = (source) => `allow tcp ${PORT} 0.0.0.0/0 any ${source} in`;
-  const kinds = {
-    none: () => [], all: (network) => [from(network)], more: (network) => [from(network.replace(/\d+\.0\/24$/, "0.0/16"))],
-    part: (network) => [from(network.replace(/0\/24$/, "20"))], limited: (network) => [`${from(network)}_eth0`],
+  const [cable, wifi, sameRouter, vpn] = [["eth0", "192.168.1", 20], ["eth1", "172.16.5", 7], ["eth1", "192.168.1", 21], ["wg0", "10.8.0", 2]]
+    .map(([via, prefix, own]) => ({ via, prefix, address: `${prefix}.${own}`, network: `${prefix}.0/24` }));
+  const homes = [[cable], [cable, wifi], [cable, sameRouter], [cable, vpn], [cable, wifi, vpn]];
+  const connections = ({ via, prefix, address }) => [40_000, 500].map((port) => [3, 33, 254].map((host) => ({ from: `${prefix}.${host}`, port, to: address, via })));
+  const any = () => true;
+  const sources = [["0.0.0.0/0", any], ["192.168.0.0/16", (from) => from.startsWith("192.168.")], ["192.168.1.33", (from) => from === "192.168.1.33"],
+    ["203.0.113.0/24", () => false], ...[cable, wifi, vpn].map(({ network, prefix }) => [network, (from) => from.startsWith(`${prefix}.`)])];
+  const directions = [["in", any], ["in_eth+", (via) => via.startsWith("eth")], ...["eth0", "eth1", "wg0", "tailscale0"].map((name) => [`in_${name}`, (via) => via === name])];
+  const targets = [["0.0.0.0/0", any], ["192.168.1.0/24", (to) => to.startsWith("192.168.1.")], ...[cable, vpn].map(({ address }) => [address, (to) => to === address])];
+  const ports = [["any", any], ["500", (port) => port === 500]];
+  const rule = ([source, isFrom], [direction, isVia], [target, isTo], [port, isPort]) => ({
+    saved: `allow tcp ${PORT} ${target} ${port} ${source} ${direction}`,
+    letsIn: ({ from, port: own, to, via }) => isFrom(from) && isPort(own) && isTo(to) && isVia(via),
+  });
+  const alone = sources.flatMap((source) => directions.flatMap((direction) => targets.flatMap((target) => ports.map((port) => [rule(source, direction, target, port)]))));
+  const kinds = ({ network, via, prefix }) => {
+    const [source, direction] = [[network, (from) => from.startsWith(`${prefix}.`)], [`in_${via}`, (name) => name === via]];
+    const part = [`${prefix}.33`, (from) => from === `${prefix}.33`];
+    return [[], [rule(source, directions[0], targets[0], ports[0])], [rule(sources[0], direction, targets[0], ports[0])],
+      [rule(part, directions[0], targets[0], ports[0])], [rule(source, directions[0], targets[0], ports[1])]];
   };
-  // As `ufw allow in on wg0` and its like save them.
-  const beside = {
-    none: [], elsewhere: [from("203.0.113.0/24")], limitedToInterface: ["allow any any 0.0.0.0/0 any 0.0.0.0/0 in_wg0"],
-    limitedToAddress: [`allow tcp ${PORT} 10.8.0.2 any 0.0.0.0/0 in`], limitedToSourcePort: [`allow tcp ${PORT} 0.0.0.0/0 500 0.0.0.0/0 in`],
-  };
-  const every = (count) => count ? every(count - 1).flatMap((rules) => Object.keys(kinds).map((kind) => [...rules, kind])) : [[]];
-  let cases = 0;
-  for (const rules of [1, 2, 3].flatMap(every)) for (const [other, tuples] of Object.entries(beside)) {
-    const networks = named.slice(0, rules.length);
-    const saved = [...tuples, ...rules.flatMap((kind, at) => kinds[kind](networks[at]))];
-    await home.ufw({ rules: ufwRules(...saved) });
-    const whole = rules.filter((kind) => kind === "all" || kind === "more").length;
-    const limited = other.startsWith("limited") || rules.includes("limited");
-    const expected = whole === rules.length || (rules.length === 1 && limited) ? "open" : whole || limited ? "unknown" : "blocked";
-    assert.equal(await firewallOf(PORT, home.place, 0, networks), expected, `${networks} with ${saved.join(", ")}`);
-    cases++;
+  const together = (networks) => networks.reduce((all, network) => all.flatMap((rules) => kinds(network).map((more) => [...rules, ...more])), [[]]);
+  const answers = {};
+  for (const networks of homes) for (const rules of [...alone, ...together(networks)]) {
+    await home.ufw({ rules: ufwRules(...rules.map(({ saved }) => saved)) });
+    const letIn = networks.map((network) => connections(network).map((hosts) => hosts.every((connection) => rules.some(({ letsIn }) => letsIn(connection)))));
+    const expected = letIn.flat().every(Boolean) ? "open" : letIn.flat().some(Boolean) ? "unknown" : "blocked";
+    const own = networks.map(({ address, via, network }) => ({ address, via, network }));
+    assert.equal(await firewallOf(PORT, home.place, 0, own), expected, `${networks.map(({ via, network }) => `${via} on ${network}`)} with ${rules.map(({ saved }) => saved).join(", ")}`);
+    answers[expected] = (answers[expected] ?? 0) + 1;
   }
-  assert.equal(cases, 775);
+  assert.deepEqual(Object.keys(answers).sort(), ["blocked", "open", "unknown"]);
+  assert.equal(Object.values(answers).reduce((all, count) => all + count), 5 * 336 + 5 + 3 * 25 + 125);
 });
 
 // The rule: a saved rule covers the home's network only when every address of that network is inside the rule's source.
@@ -298,7 +340,7 @@ test("the home's network is the one its first default route uses, or none", () =
     eth0: [card("2001:db8::7", "2001:db8::7/64", { family: "IPv6" }), card("192.0.2.77", "192.0.2.77/26")],
     wg0: [card("198.51.100.4", "198.51.100.4/24")],
   };
-  assert.deepEqual(homeAddress(ROUTES, interfaces), { address: "192.0.2.77", network: "192.0.2.64/26" });
+  assert.deepEqual(homeAddress(ROUTES, interfaces), { address: "192.0.2.77", via: "eth0", network: "192.0.2.64/26" });
   assert.equal(homeAddress("Iface\tDestination\n", interfaces), undefined);
   assert.equal(homeAddress(ROUTES, { wg0: interfaces.wg0 }), undefined);
 });
@@ -357,11 +399,11 @@ test("the sender's command names the home on each network of its own cards, what
   assert.equal(cases, 1_385);
 });
 
-// Asked for: on a home whose default route goes through a VPN and whose firewall is on, the ufw command lets in the
-// network the other computers are on. The rule: when the default route goes through one of the home's own network cards,
-// the command names that card's network alone, and otherwise the network of every own card and then the default route's,
-// each once and nothing else. `vpnOfOne` is a VPN that gives the home an address without a network, as many do.
-test("the firewall command names the network of each own card, then the VPN's, when the default route goes through no card", async (t) => {
+// Asked for: the ufw command lets in every network whose address the sender's command names, on a home with several cards
+// and on one whose default route goes through a VPN. The rule: it names the network of each own card and of the default
+// route, each once and nothing else. The default route's comes first when it goes through a card and last when it does
+// not. `vpnOfOne` is a VPN that gives the home an address without a network, as many do.
+test("the firewall command names the network of each address the sender's command names, in the same order", async (t) => {
   const kinds = { ...NETWORKS, vpnOfOne: NETWORKS.vpn };
   const homes = {
     apart: (at, kind) => `10.0.${at}.7/${kind === "vpnOfOne" ? 32 : 24}`,
@@ -372,8 +414,10 @@ test("the firewall command names the network of each own card, then the VPN's, w
   let cases = 0;
   for (const address of Object.values(homes)) for await (const { place, own, first, words } of everyHome(t, kinds, address)) {
     const cards = own.filter((each) => each.reachable).flatMap(network);
-    const expected = first?.reachable ? network(first) : [...new Set([...cards, ...(first ? network(first) : [])])];
-    assert.deepEqual(await readHomeNetworks(place), expected, `${own.map(({ cidr }) => cidr)}: ${words}`);
+    const main = first ? network(first) : [];
+    const expected = [...new Set(first?.reachable ? [...main, ...cards] : [...cards, ...main])];
+    const command = expected.map((each) => `sudo ufw allow from ${each} to any port 28722 proto tcp`).join(" && ") || "sudo ufw allow 28722/tcp";
+    assert.equal(openPortCommand(28722, await readHomeNetworks(place)), command, `${own.map(({ cidr }) => cidr)}: ${words}`);
     cases++;
   }
   assert.equal(cases, 4_704);

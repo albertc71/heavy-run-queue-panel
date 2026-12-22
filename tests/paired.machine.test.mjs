@@ -278,10 +278,11 @@ test("4: a setup line names a cause only when it is so, and always names a known
   const { place } = await homeFolder(t);
   const ID = "mac-b3f1";
   const state = (computers) => ({ v: 1, port: 28722, queues: "/q", pid: "/p", sendTo: SEND_TO, computers });
+  const [LAN, VPN] = [{ address: "192.0.2.10", via: "eth0", network: "192.0.2.0/24" }, { address: "10.8.0.2", via: "wg0", network: "10.8.0.0/24" }];
   let cases = 0;
   for (const platform of ["linux", "darwin", "win32"]) for (const receiver of [null, state([]), state(["linux-9"]), state([ID])])
     for (const runs of [false, true]) for (const firewall of ["open", "blocked", "unknown", "none"])
-      for (const networks of [[], ["192.0.2.0/24"], ["192.0.2.0/24", "10.8.0.0/24"]]) for (const status of ["waiting", "unavailable"]) for (const outOfReach of [false, true]) {
+      for (const networks of [[], [LAN], [LAN, VPN]]) for (const status of ["waiting", "unavailable"]) for (const outOfReach of [false, true]) {
         const setup = nextStep({ platform, state: receiver, runs, firewall }, ID, place, networks);
         const { text, command = "", windows = "" } = pairedNotice({ status, setup, label: "MacBook Air", homeLabel: "Workstation", outOfReach });
         const facts = JSON.stringify({ platform, receiver: receiver?.computers, runs, firewall, status, outOfReach, text, command, windows });

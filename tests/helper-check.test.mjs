@@ -109,9 +109,12 @@ const ON_LAN = "mount -t tmpfs none /run && export PATH=$PATH:/usr/sbin:/sbin &&
 /** The same home with a VPN that its default route goes through. */
 const WITH_VPN = `${ON_LAN} && ip link add vpn0 type dummy && ip addr add 10.0.0.7/24 dev vpn0 && ip link set vpn0 up && ip route add default dev vpn0 && mkdir /sys/class/net/vpn0`;
 const cannotMakeVpn = cannotSetApart || ((await apart(process.env, WITH_VPN, "true", "--net")).code ? "this account cannot make network interfaces" : false);
-/** Asked for: with a VPN the command lets in the network the other computers are on, and without one it stays as it was. */
+/** The same home on a second network through another card, as with a cable and Wi-Fi to different routers. */
+const ON_TWO = `${ON_LAN} && ip link add lan1 type dummy && ip addr add 192.168.50.20/24 dev lan1 && ip link set lan1 up && ip route add default dev lan1 metric 200 && mkdir -p /sys/class/net/lan1/device`;
+/** Asked for: the command lets in each network whose address the sender's command names, with a VPN and without one. */
 const HOMES = [
   ["on one network", ON_LAN, (port) => `sudo ufw allow from 192.168.1.0/24 to any port ${port} proto tcp`],
+  ["on two networks", ON_TWO, (port) => `sudo ufw allow from 192.168.1.0/24 to any port ${port} proto tcp && sudo ufw allow from 192.168.50.0/24 to any port ${port} proto tcp`],
   ["with a VPN", WITH_VPN, (port) => `sudo ufw allow from 192.168.1.0/24 to any port ${port} proto tcp && sudo ufw allow from 10.0.0.0/24 to any port ${port} proto tcp`],
 ];
 const cannotMakeHomes = cannotMakeVpn || cannotHideRules;

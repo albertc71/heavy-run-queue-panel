@@ -76,8 +76,12 @@ export async function receiverRuns(state: ReceiverState, { root }: Place): Promi
 
 export type UfwRule = {
   source: string;
-  /** Whether the rule lets its source in through one interface, to one destination or from one source port alone. */
-  limited: boolean;
+  /** The addresses of this computer it lets the source in to. */
+  destination: string;
+  /** The network interface it lets the source in through, or empty for any. `eth+` is each whose name starts with eth. */
+  through: string;
+  /** Whether it lets the source in from some of its ports alone. */
+  fromSomePorts: boolean;
   /** Whether the rule is for this port alone, as one opened for the receiver is. */
   portAlone: boolean;
   /** Takes the rule back. */
@@ -98,13 +102,15 @@ export function ufwAllows(file: string, port: number): UfwRule[] {
       const [from, to = from] = part.split(":").map(Number);
       return port >= from && port <= to;
     }) ? [{
-      source, limited: destination !== ANYWHERE || sourcePort !== "any" || direction !== "in",
+      source, destination, through: throughOf(direction!), fromSomePorts: sourcePort !== "any",
       portAlone: ports === String(port) && words.length < 8, deletion: `sudo ufw delete ${ufwWords(words)}`,
     }] : [];
   });
 }
 
 const ANYWHERE = "0.0.0.0/0";
+/** The network interface in a saved incoming direction, `in_eth0`, or empty in a plain `in`. */
+const throughOf = (direction: string) => direction.slice("in_".length);
 const appName = (saved = "-") => saved === "-" ? "" : saved.includes("%20") ? `'${saved.replaceAll("%20", " ")}'` : saved;
 
 /**
@@ -113,7 +119,7 @@ const appName = (saved = "-") => saved === "-" ? "" : saved.includes("%20") ? `'
  */
 function ufwWords([action, protocol, ports, to, sourcePort, from, ...rest]: string[]): string {
   const [verb, logging] = action.split("_");
-  const card = rest.at(-1)!.slice("in_".length);
+  const card = throughOf(rest.at(-1)!);
   const [toApp, fromApp] = [appName(rest.at(-3)), appName(rest.at(-2))];
   const what = (app: string, port: string) => app ? `app ${app}` : port === "any" ? "" : `port ${port}`;
   const side = (word: string, address: string, named: string) =>
@@ -140,30 +146,36 @@ export async function savedUfwAllows(port: number, place: Place): Promise<UfwRul
 
 /**
  * What ufw's files say about the port. `open` when ufw lets in everything by default, or when its readable rules let in
- * all of every one of `networks`, or anyone when none is known. When they let in none of them whole it is `blocked`,
- * unless a queue came through since the rules were saved, and still arrives if every rule is for another network:
- * something other than ufw may let the port in, or another network this home is also on. Rules that let in some of them
- * claim nothing, since no fact here says which one another computer is on. On a home with several networks a `limited`
- * rule claims nothing either, as it may be for the VPN alone. Nor does a file that only an administrator may read, as
- * ufw's rules are on many systems.
+ * all of every one of `networks`, or anyone when none is known. A rule counts for a network only when it is for this
+ * computer's address there and for the interface that address is on. Rules that let in some of the networks claim
+ * nothing, since no fact here says which one another computer is on. Nor does a rule for some source ports, as a sender
+ * may use one of them, or a file that only an administrator may read, as ufw's rules are on many systems.
+ *
+ * Rules that let in none of the networks whole are `blocked`, unless a queue came through since they were saved, which
+ * something other than ufw may have let in. When every rule is for another network, that queue may have come through
+ * there, so these rules claim nothing while it still arrives and are `blocked` once it stopped, as this home may have
+ * moved.
  */
-export async function firewallOf(port: number, place: Place, lastArrival = 0, networks: string[] = [], now = Date.now()): Promise<Firewall> {
+export async function firewallOf(port: number, place: Place, lastArrival = 0, networks: HomeAddress[] = [], now = Date.now()): Promise<Firewall> {
   const conf = await readUfw(place, "ufw/ufw.conf");
   if (conf === null) return "unknown";
   if (!/^ENABLED=["']?yes/m.test(conf)) return "none";
   const [defaults, rules] = await Promise.all([readUfw(place, "default/ufw"), savedUfwAllows(port, place)]);
   if (defaults && /^DEFAULT_INPUT_POLICY=["']?ACCEPT/m.test(defaults)) return "open";
   if (!rules || !defaults) return "unknown";
-  const letIn = (among: UfwRule[]) => networks.filter((network) => among.some(({ source }) => covers(source, network))).length;
-  const counted = networks.length > 1 ? rules.filter(({ limited }) => !limited) : rules;
-  if (networks.length ? letIn(counted) === networks.length : rules.length) return "open";
+  const letIn = (among: UfwRule[]) => networks.filter((own) => among.some((rule) => isFor(rule, own) && covers(rule.source, own.network))).length;
+  if (networks.length ? letIn(rules.filter(({ fromSomePorts }) => !fromSomePorts)) === networks.length : rules.length) return "open";
   if (letIn(rules)) return "unknown";
-  // Rules for other networks alone explain a queue that came before this home moved, unless it is still arriving.
-  const elsewhere = rules.length > 0 && !rules.some(({ source }) => networks.some((network) => covers(network, source)));
+  const elsewhere = rules.length > 0 && !rules.some((rule) => networks.some((own) => isFor(rule, own) && covers(own.network, rule.source)));
   if (elsewhere && !leaseLeftMs(lastArrival, now)) return "blocked";
   const saved = await Promise.all(["ufw/ufw.conf", "default/ufw", "ufw/user.rules"].map((path) => stat(join(place.root, "etc", path))));
-  return lastArrival > Math.max(...saved.map(({ mtimeMs }) => mtimeMs)) ? "open" : "blocked";
+  if (lastArrival <= Math.max(...saved.map(({ mtimeMs }) => mtimeMs))) return "blocked";
+  return elsewhere ? "unknown" : "open";
 }
+
+/** Whether a rule is for what comes in at this address of the computer, through the interface it is on. */
+const isFor = ({ destination, through }: UfwRule, { address, via }: HomeAddress) =>
+  covers(destination, address) && (through.endsWith("+") ? via.startsWith(through.slice(0, -1)) : !through || through === via);
 
 const bits = (address: string) => address.split(".").reduce((all, part) => all * 256 + Number(part), 0);
 /** Whether every address of `network` is in `source`. Each is an IPv4 address, with its size unless it is one address. */
@@ -189,13 +201,14 @@ function defaultInterface(route: string): string | undefined {
   return rows.filter((row) => row[1] === "00000000" && row[7] === "00000000").sort((a, b) => Number(a[6]) - Number(b[6]))[0]?.[0];
 }
 
-export type HomeAddress = { address: string; /** As `address/size`. */ network: string };
+export type HomeAddress = { address: string; /** The network interface it is on. */ via: string; /** As `address/size`. */ network: string };
 
 /** This computer's IPv4 address on the network its default route uses, or undefined when there is none. */
 export function homeAddress(route: string, interfaces: ReturnType<typeof networkInterfaces>): HomeAddress | undefined {
-  const own = interfaces[defaultInterface(route) ?? ""]?.find((address) => address.family === "IPv4" && !address.internal);
+  const via = defaultInterface(route) ?? "";
+  const own = interfaces[via]?.find((address) => address.family === "IPv4" && !address.internal);
   const network = own && networkOf(own);
-  return network ? { address: own.address, network } : undefined;
+  return network ? { address: own.address, via, network } : undefined;
 }
 
 const readRoute = ({ root }: Place) => readFile(join(root, "proc", "net", "route"), "utf8").catch(() => "");
@@ -208,10 +221,11 @@ async function hasCard(name: string, place: Place): Promise<boolean> {
   return (await Promise.all(below)).includes(true);
 }
 
-/** This computer's IPv4 addresses on its own network cards. */
-async function readCardAddresses(place: Place): Promise<NetworkInterfaceInfo[]> {
-  const found = await Promise.all(Object.entries(networkInterfaces()).map(async ([name, addresses = []]) =>
-    await hasCard(name, place) ? addresses.filter(({ family }) => family === "IPv4") : []));
+/** This computer's IPv4 addresses on its own network cards. One without a network leaves no room for other computers. */
+async function readCardAddresses(place: Place): Promise<(Omit<HomeAddress, "network"> & { network?: string })[]> {
+  const found = await Promise.all(Object.entries(networkInterfaces()).map(async ([via, addresses = []]) => await hasCard(via, place)
+    ? addresses.filter(({ family }) => family === "IPv4").map((own) => ({ address: own.address, via, network: networkOf(own) }))
+    : []));
   return found.flat();
 }
 
@@ -220,29 +234,28 @@ async function readCardAddresses(place: Place): Promise<NetworkInterfaceInfo[]> 
  * route's when that leaves through anything else. A VPN's address reaches only computers on the same VPN, and the
  * address of a bridge for containers or virtual machines reaches none, so that one is left out.
  */
-export async function readSendAddresses(place: Place): Promise<string[]> {
-  const main = homeAddress(await readRoute(place), networkInterfaces())?.address;
-  const own = (await readCardAddresses(place)).map(({ address }) => address);
+async function readAddresses(place: Place) {
+  const main = homeAddress(await readRoute(place), networkInterfaces());
+  const own = await readCardAddresses(place);
   if (!main) return own;
-  return own.includes(main) ? [main, ...own.filter((address) => address !== main)] : [...own, main];
+  const others = own.filter(({ address }) => address !== main.address);
+  return others.length < own.length ? [main, ...others] : [...others, main];
 }
+export const readSendAddresses = async (place: Place) => (await readAddresses(place)).map(({ address }) => address);
 
 /**
- * The networks to let in through this computer's firewall: the default route's when that leaves through a network card.
- * When it does not, as with a VPN, other computers can be on the network of any card as well as on the VPN's, so these
- * are the networks of the addresses `readSendAddresses` names, in the same order.
+ * The networks of those addresses, in the same order: the ones to let in through this computer's firewall, so that every
+ * address the sender's command names can answer.
  */
-export async function readHomeNetworks(place: Place): Promise<string[]> {
-  const route = await readRoute(place);
-  const via = defaultInterface(route);
-  const cards = via && await hasCard(via, place) ? [] : (await readCardAddresses(place)).map(networkOf);
-  return [...new Set([...cards, homeAddress(route, networkInterfaces())?.network].flatMap((network) => network ?? []))];
-}
+export const readHomeNetworks = async (place: Place) =>
+  (await readAddresses(place)).filter((own): own is HomeAddress => own.network !== undefined);
 
-/** The command for each network, or the one for every address when none is known. */
-export const ufwCommands = (port: number, networks: string[], verb: "allow" | "delete allow" = "allow") =>
-  networks.length ? networks.map((network) => `sudo ufw ${verb} from ${network} to any port ${port} proto tcp`) : [`sudo ufw ${verb} ${port}/tcp`];
-export const openPortCommand = (port: number, networks: string[]) => ufwCommands(port, networks).join(" && ");
+/** The command for each network once, or the one for every address when none is known. */
+export function ufwCommands(port: number, networks: HomeAddress[], verb: "allow" | "delete allow" = "allow"): string[] {
+  const named = [...new Set(networks.map(({ network }) => network))];
+  return named.length ? named.map((network) => `sudo ufw ${verb} from ${network} to any port ${port} proto tcp`) : [`sudo ufw ${verb} ${port}/tcp`];
+}
+export const openPortCommand = (port: number, networks: HomeAddress[]) => ufwCommands(port, networks).join(" && ");
 
 /** Fetches this repository into a new temporary folder and runs one of its scripts, so it works again on a second try. */
 const fetched = (script: string) => `d=$(mktemp -d) && git clone -q --depth 1 ${SOURCE} "$d" && ${script}`;
@@ -273,7 +286,7 @@ export type SetupFacts = {
  * The next step for one computer whose queue is not arriving, home's steps first. Each step names only what the facts
  * show; when they show nothing wrong it is the check, which asks more than a panel can.
  */
-export function nextStep(facts: SetupFacts, computerId: string, place: Place, networks: string[] = []): Setup {
+export function nextStep(facts: SetupFacts, computerId: string, place: Place, networks: HomeAddress[] = []): Setup {
   const { platform, state, runs, firewall } = facts;
   if (platform !== "linux") return { step: "home-unsupported" };
   if (!state) return { step: "install-receiver", on: "home", command: installReceiverCommand };
