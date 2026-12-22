@@ -83,7 +83,7 @@ To stop one computer and keep the others, run this on the home computer:
 
 Reading Infinitary's saved queue on Windows can stop Infinitary from saving it, so the sender there reads only Infinitary's log and rebuilds the queue from it.
 
-The log does not say what a run uses. Infinitary puts each run in a Windows job named after the number and start time of the run's first program. The sender lists these jobs, matches each to its run by time, and reads its CPU and memory. A new run's use shows after about 10 seconds. Two runs that start at nearly the same moment show no use until they can be told apart, at the latest when one of them ends.
+The log does not say what a run uses. Infinitary puts each run in a Windows job named after the number and start time of the run's first program. The sender lists these jobs, matches each to its run by time, and reads its CPU and memory. A new run's use shows after about 10 seconds. A run shows no use while more than one job could be its own. That happens when two runs start at nearly the same moment, or when Infinitary opens another shell for a crewmate within the same few seconds. It ends when they can be told apart, at the latest when one of the two closes. While any run has no use to show, the panel also leaves out that computer's other apps and free room.
 
 The log does not say everything. When the rebuilt queue and the numbers in the log differ, the panel says that it may be missing runs or still show ended ones. That can happen after setup, after Infinitary restarts, and now and then for a few minutes. It clears by itself as runs start and end.
 

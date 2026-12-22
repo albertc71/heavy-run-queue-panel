@@ -11,9 +11,10 @@ import { system } from "./windows.mjs";
  * Answers each line with every job Infinitary keeps in this sign-in: `{"<number>-<start>":[ticks, bytes, [jobs begun
  * inside it]]}`. Ticks are 100 ns of processor time, with ended programs counted. A job that cannot be read stays listed
  * with nulls, since a missing one could give its run another's figures. The numbers are 64-bit Windows' own layouts.
+ * Windows' own PowerShell takes a compiler's warning for an error unless told to ignore it.
  */
 const SCRIPT = String.raw`$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'
-Add-Type -TypeDefinition @'
+Add-Type -IgnoreWarnings -TypeDefinition @'
 using System; using System.Collections.Generic; using System.ComponentModel; using System.Diagnostics; using System.Runtime.InteropServices;
 public static class HerqJobs {
   const string Named = "Infinitary-group-";
@@ -139,6 +140,8 @@ export function createJobReader() {
   let answer = () => {};
   let restartAt = 0;
   const start = () => {
+    // Set before the start too, which throws where Windows refuses it outright.
+    restartAt = performance.now() + RESTART_AFTER_MS;
     const started = spawn(system("WindowsPowerShell", "v1.0", "powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", SCRIPT],
       { stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
     const end = () => {
@@ -160,7 +163,7 @@ export function createJobReader() {
     return started;
   };
   return {
-    /** Infinitary's jobs now, or null when they cannot be read. One call at a time. */
+    /** Infinitary's jobs now, or null when they cannot be read. Rejects when PowerShell cannot be started. One call at a time. */
     list: () => new Promise((resolve) => {
       if (!child && performance.now() < restartAt) return resolve(null);
       child ??= start();
@@ -186,13 +189,17 @@ const HOLD_MESSAGE_MS = 1_000;
 const LOG_LAG_MS = 4_000;
 /** Infinitary makes a run's job in the same step as its first line in the log. */
 const JOB_TO_LINE_MS = 1_000;
-/** From the start of a run's first program to its first line. Infinitary gives up an unanswered ask after a minute, and the run asks again. */
+/**
+ * From the start of a run's first program to its first line, for a job that was there before the first listing: without a
+ * limit, every old shell could be such a run's. Infinitary gives up an unanswered ask after a minute, and the run asks again.
+ */
 const START_TO_LINE_MS = 2 * 60_000;
 /** The PowerShell ends once Infinitary has not run, and no run was listed, for this long. */
 const IDLE_MS = 5 * 60_000;
 const TICKS_PER_MS = 10_000;
 const FILETIME_EPOCH_MS = 11_644_473_600_000n;
 
+const isJob = (key) => /^\d+-\d+$/.test(key);
 const bornAt = (key) => Number(BigInt(key.split("-")[1]) / BigInt(TICKS_PER_MS) - FILETIME_EPOCH_MS);
 
 /**
@@ -213,11 +220,12 @@ export function createWindowsUse({ reader = createJobReader(), now = Date.now, c
     const askedAt = now();
     const listed = await reader.list();
     if (!listed) return;
+    const listedJobs = Object.fromEntries(Object.entries(listed).filter(([key]) => isJob(key)));
     const last = lists.at(-1);
     const at = now();
     /** Since when each of its jobs is there: absent when asked at `absentAt`, listed at `seenAt`. Kept with its list, as a job that has ended since still was there. */
-    const since = new Map(Object.keys(listed).map((key) => [key, last?.since.get(key) ?? { bornAt: bornAt(key), absentAt: last?.askedAt, seenAt: at }]));
-    lists = [...lists.slice(-1), { askedAt, at, clock: clock(), jobs: listed, since }];
+    const since = new Map(Object.keys(listedJobs).map((key) => [key, last?.since.get(key) ?? { bornAt: bornAt(key), absentAt: last?.askedAt, seenAt: at }]));
+    lists = [...lists.slice(-1), { askedAt, at, clock: clock(), jobs: listedJobs, since }];
   }
 
   function match(runs, startedAt, loggedAt) {
@@ -231,8 +239,8 @@ export function createWindowsUse({ reader = createJobReader(), now = Date.now, c
     const taken = new Set(own.values());
     const mayBe = (line) => Object.entries(list.jobs).filter(([key, [, , inside]]) => {
       const job = list.since.get(key);
-      return !taken.has(key) && job.bornAt <= line && job.bornAt >= line - START_TO_LINE_MS
-        && (job.absentAt === undefined || job.absentAt <= line) && job.seenAt >= line - JOB_TO_LINE_MS
+      return !taken.has(key) && job.bornAt <= line
+        && (job.absentAt === undefined ? job.bornAt >= line - START_TO_LINE_MS : job.absentAt <= line) && job.seenAt >= line - JOB_TO_LINE_MS
         // Whatever a run starts begins after its first line, so a job around an older one is the shell that started it.
         && !inside.some((other) => bornAt(other) <= line);
     });
@@ -262,8 +270,9 @@ export function createWindowsUse({ reader = createJobReader(), now = Date.now, c
         return undefined;
       }
       if (verified) match(runs, startedAt, loggedAt);
-      // Also without a run: what was there before a run starts cannot be that run.
-      if (!asking && clock() - askedClock >= REUSE_MS) asking = ask().finally(() => { asking = undefined; });
+      // Also without a run, since what was there before a run starts cannot be that run. A failed listing means no reading, never
+      // a stopped queue.
+      if (!asking && clock() - askedClock >= REUSE_MS) asking = ask().catch(() => {}).finally(() => { asking = undefined; });
       if (!runs.length) return undefined;
       if (asking) {
         const stop = new AbortController();
