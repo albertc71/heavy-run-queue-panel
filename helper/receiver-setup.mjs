@@ -9,7 +9,7 @@ import { LEASE_MS, RECEIVER_PORT, isComputerId, newestSeq, parseSaved, savedName
 import { thisPlace } from "../place.server.ts";
 import {
   RECEIVER_UNIT, firewallOf, installReceiverCommand, installSenderCommand, installerCommand, parseReceiverState, readHomeAddress,
-  readReceiverState, receiverPaths, receiverRuns, ufwCommand, windowsSenderCommand,
+  readReceiverState, readSendAddresses, receiverPaths, receiverRuns, ufwCommand, windowsSenderCommand,
 } from "../receiver.server.ts";
 import {
   Stop, findProgram, installScripts, keyPair, must, plainPath, publicKey, removeFolder, removeUnit, run, stableNode, start,
@@ -143,12 +143,11 @@ async function writeKeys(keys) {
   await writeWhole(own.keys, ["# Written by install-receiver.sh. Add and remove computers with it.", ...lines, ""].join("\n"));
 }
 
-/** How a sender reaches this computer: by its .local name where that is announced, then by its address. */
+/** How a sender reaches this computer: by its .local name where that is announced, then by its addresses. */
 async function sendTo(port, user) {
   const name = hostname().split(".")[0];
   const announced = await exists(join(place.root, "run/avahi-daemon/pid"));
-  const address = (await readHomeAddress(place))?.address;
-  const hosts = [...(announced && /^[A-Za-z0-9-]+$/.test(name) ? [`${name}.local`] : []), ...(address ? [address] : [])];
+  const hosts = [...(announced && /^[A-Za-z0-9-]+$/.test(name) ? [`${name}.local`] : []), ...await readSendAddresses(place)];
   if (!hosts.length) throw new Stop("This computer is not on a network. Connect it, then run this again.");
   return `--to ${user}@${hosts.join(",")} --port ${port} --host-key '${await keyPair(own.hostKey)}'`;
 }

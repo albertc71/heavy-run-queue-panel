@@ -7,7 +7,7 @@ import test from "node:test";
 import { save } from "../helper/receive-queue.mjs";
 import { LEASE_MS, parseMessage } from "../paired.ts";
 import { createPairedServer } from "../paired.server.ts";
-import { covers, firewallOf, homeAddress, parseReceiverState, ufwCommand } from "../receiver.server.ts";
+import { covers, firewallOf, homeAddress, parseReceiverState, readSendAddresses, ufwCommand } from "../receiver.server.ts";
 import { pairedNotice } from "../words.ts";
 import { HOST_KEY, RECEIVED_AT, SEND_TO, homeFolder, message, serverContext, ufwRules } from "./paired-fixtures.mjs";
 
@@ -237,6 +237,56 @@ test("the home's network is the one its first default route uses, or none", () =
   assert.deepEqual(homeAddress(ROUTES, interfaces), { address: "192.0.2.77", network: "192.0.2.64/26" });
   assert.equal(homeAddress("Iface\tDestination\n", interfaces), undefined);
   assert.equal(homeAddress(ROUTES, { wg0: interfaces.wg0 }), undefined);
+});
+
+// Asked for: on a home whose default route goes through another network, such as a VPN, the sender's command names an
+// address the other computer can reach. The rule: whatever the default route goes through, the command names the home's
+// address on every network its own network cards are on. The default route's comes first when it is one of those and
+// last when it is not, and nothing else is named.
+// What Linux lists in /sys/class/net for each: a card has a `device`, and what lies over another names it `lower_`.
+const NETWORKS = {
+  card: { reachable: true, lists: { "": ["device"] } },
+  bridgeOverCard: { reachable: true, lists: { "": ["bridge", "lower_en"], en: ["device", "master"] } },
+  vlanOverBond: { reachable: true, lists: { "": ["lower_bond"], bond: ["bonding", "lower_en"], en: ["device", "master"] } },
+  containerBridge: { reachable: false, lists: { "": ["bridge", "lower_veth"], veth: ["brport", "master"] } },
+  vpn: { reachable: false, lists: { "": [] } },
+};
+test("the sender's command names the home on each network of its own cards, whatever the default route goes through", async (t) => {
+  const { place } = await homeFolder(t);
+  const folder = (...names) => mkdir(join(place.root, ...names), { recursive: true });
+  const names = [0, 1, 2];
+  for (const [kind, { lists }] of Object.entries(NETWORKS)) for (const at of names) for (const [below, parts] of Object.entries(lists)) {
+    await folder("sys/class/net", `${kind}${at}${below}`);
+    for (const part of parts) await folder("sys/class/net", `${kind}${at}${below}`, part.replace("lower_", `lower_${kind}${at}`));
+  }
+  await folder("proc/net");
+  let interfaces;
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  t.mock.method(os, "networkInterfaces", () => interfaces);
+  syncBuiltinESMExports();
+  const homes = (count) => count ? homes(count - 1).flatMap((home) => Object.keys(NETWORKS).map((kind) => [...home, kind])) : [[]];
+  let cases = 0;
+  for (const kinds of [1, 2, 3].flatMap(homes)) {
+    const own = kinds.map((kind, at) => ({ name: `${kind}${at}`, address: `10.0.${at}.7`, reachable: NETWORKS[kind].reachable }));
+    interfaces = Object.fromEntries([{ name: "lo", address: "127.0.0.1", internal: true }, ...own].map(({ name, address, internal = false }) =>
+      [name, [{ address: "fe80::7", cidr: "fe80::7/64", family: "IPv6", internal }, { address, cidr: `${address}/24`, family: "IPv4", internal }]]));
+    // No default route, one, or two of which the first has the lower metric.
+    const routes = [[], ...own.flatMap((first) => [[first], ...own.filter((other) => other !== first).map((other) => [first, other])])];
+    for (const [first, second] of routes) {
+      const rows = [[second, 200], [first, 50]].flatMap(([via, metric]) => via ? [`${via.name}\t00000000\t00000000\t0001\t0\t0\t${metric}\t00000000\t0\t0\t0\n`] : []);
+      await writeFile(join(place.root, "proc/net/route"), `${ROUTES.split("\n")[0]}\n${rows.join("")}`);
+      const named = await readSendAddresses(place);
+      const home = `${kinds} with a default route through ${first?.name ?? "nothing"}, then ${second?.name ?? "nothing"}`;
+      const reachable = own.filter((network) => network.reachable).map(({ address }) => address);
+      assert.deepEqual(named.toSorted(), [...new Set([...reachable, ...(first ? [first.address] : [])])].sort(), home);
+      if (first) assert.equal(first.reachable ? named[0] : named.at(-1), first.address, home);
+      cases++;
+    }
+  }
+  assert.equal(cases, 1_385);
 });
 
 test("a receiver's settings with anything a shell would act on give no command", () => {
