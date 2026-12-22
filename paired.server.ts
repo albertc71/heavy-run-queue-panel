@@ -8,7 +8,7 @@ import {
   listsRuns, newestSeq, parseSaved, savedName, shiftFinished, shiftRuns, signalOf, statusOf,
 } from "./paired.ts";
 import { type Place, thisPlace } from "./place.server.ts";
-import { type ReceiverState, firewallOf, nextStep, readHomeAddress, readReceiverState, receiverRuns } from "./receiver.server.ts";
+import { type ReceiverState, firewallOf, nextStep, readHomeNetworks, readReceiverState, receiverRuns } from "./receiver.server.ts";
 
 /** The receiver writes a file and renames it into place, so one short wait gathers both events. */
 const WATCH_DELAY_MS = 25;
@@ -166,11 +166,11 @@ export function createPairedServer(
       const queue: PairedQueue = state?.computers.includes(computerId) ? queueOf(computerId, at) : { id: computerId, status: "waiting", remainingMs: 0 };
       if (queue.remainingMs > 0) return { ...answer, queue };
       const lastArrival = Math.max(0, ...[...kept.values()].map(({ saved }) => saved.receivedAt));
-      const network = state ? (await readHomeAddress(place))?.network : undefined;
+      const networks = state ? await readHomeNetworks(place) : [];
       const [runs, firewall] = state
-        ? await Promise.all([receiverRuns(state, place), firewallOf(state.port, place, lastArrival, network, at)])
+        ? await Promise.all([receiverRuns(state, place), firewallOf(state.port, place, lastArrival, networks, at)])
         : [false, "unknown" as const];
-      const setup = nextStep({ platform: place.platform, state, runs, firewall }, computerId, place, network);
+      const setup = nextStep({ platform: place.platform, state, runs, firewall }, computerId, place, networks);
       return { ...answer, queue, setup };
     },
   };

@@ -8,8 +8,8 @@ import { setTimeout as wait } from "node:timers/promises";
 import { LEASE_MS, RECEIVER_PORT, isComputerId, newestSeq, parseSaved, savedName } from "../paired.ts";
 import { thisPlace } from "../place.server.ts";
 import {
-  RECEIVER_UNIT, firewallOf, installReceiverCommand, installSenderCommand, installerCommand, parseReceiverState, readHomeAddress,
-  readReceiverState, readSendAddresses, receiverPaths, receiverRuns, savedUfwAllows, ufwCommand, windowsSenderCommand,
+  RECEIVER_UNIT, firewallOf, installReceiverCommand, installSenderCommand, installerCommand, openPortCommand, parseReceiverState,
+  readHomeNetworks, readReceiverState, readSendAddresses, receiverPaths, receiverRuns, savedUfwAllows, ufwCommands, windowsSenderCommand,
 } from "../receiver.server.ts";
 import {
   Stop, findProgram, installScripts, keyPair, must, plainPath, publicKey, removeFolder, removeUnit, run, stableNode, start,
@@ -169,12 +169,12 @@ async function installed() {
   return state;
 }
 
-async function firewallLine(port, firewall) {
-  if (firewall === "blocked") return `This computer's firewall blocks port ${port}. Run:\n  ${ufwCommand(port, (await readHomeAddress(place))?.network)}`;
+async function firewallLine(port, firewall, networks) {
+  if (firewall === "blocked") return `This computer's firewall blocks port ${port}. Run:\n  ${openPortCommand(port, networks)}`;
   if ((await run("systemctl", ["is-active", "firewalld"])).ok) {
     return `If no queue arrives, let port ${port} through this computer's firewall:\n  sudo firewall-cmd --permanent --add-port=${port}/tcp && sudo firewall-cmd --reload`;
   }
-  if (firewall === "unknown") return `If no queue arrives, let port ${port} through this computer's firewall:\n  ${ufwCommand(port, (await readHomeAddress(place))?.network)}`;
+  if (firewall === "unknown") return `If no queue arrives, let port ${port} through this computer's firewall:\n  ${openPortCommand(port, networks)}`;
   return "";
 }
 
@@ -196,7 +196,7 @@ async function closingLines(port) {
   }
   if (await firewallOf(port, place) === "none") return [];
   return [
-    ...close([ufwCommand(port, (await readHomeAddress(place))?.network, "delete allow")]),
+    ...close(ufwCommands(port, await readHomeNetworks(place), "delete allow")),
     ...lines(`This account cannot read ufw's rules, so that is a guess. List them, then delete each one for port ${port}:`, ["sudo ufw show added"]),
   ];
 }
@@ -225,8 +225,8 @@ async function install(args) {
   }
   await writeState(state);
   say(`The queue receiver is running on port ${port}.\nHost key: ${hostKey}\n`);
-  const network = (await readHomeAddress(place))?.network;
-  const firewall = await firewallLine(port, await firewallOf(port, place, lastArrival(await received(keys)), network));
+  const networks = await readHomeNetworks(place);
+  const firewall = await firewallLine(port, await firewallOf(port, place, lastArrival(await received(keys)), networks), networks);
   if (firewall) say(`${firewall}\n`);
   say(`On the computer whose queue you want here, run:\n${senderCommands(state.sendTo, undefined, "  ")}`);
 }
@@ -300,8 +300,9 @@ async function check([id, ...rest]) {
   const nodes = (await readFile(own.keys, "utf8").catch(() => "")).match(/command="'([^']+)'/)?.[1];
   if (nodes && !await exists(nodes)) line(false, `The Node this receiver was set up with is gone. Run:\n      ${installReceiverCommand}`);
   const saved = await received(keys);
-  const firewall = await firewallOf(port, place, lastArrival(saved), (await readHomeAddress(place))?.network);
-  const closed = await firewallLine(port, firewall);
+  const networks = await readHomeNetworks(place);
+  const firewall = await firewallOf(port, place, lastArrival(saved), networks);
+  const closed = await firewallLine(port, firewall, networks);
   if (firewall === "blocked") line(false, closed.replaceAll("\n", "\n    "));
   else if (firewall === "open") line(true, `The firewall lets port ${port} through.`);
 
