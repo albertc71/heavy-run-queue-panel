@@ -122,7 +122,8 @@ function childRow(state, pass) {
     return { ...base, cpuMs: 100, residentBytes: 1500 };
   }
   if (state === "joined-young") return { ...base, ...young, cpuMs: 400, residentBytes: 2000 };
-  if (state === "born-between") return { ...base, started: "linux:1150", bornMs: PREV.bootAt + 500, cpuMs: 400, residentBytes: 2000 };
+  // The leader started it, so it was in the run from birth.
+  if (state === "born-between") return { ...base, parent: 100, started: "linux:1150", bornMs: PREV.bootAt + 500, cpuMs: 400, residentBytes: 2000 };
   if (state === "no-cpu") return { ...base, residentBytes: 2000 };
   if (state === "no-ram") return { ...base, cpuMs: 400 };
   if (state === "exited") return { ...base, cpuMs: 400, residentBytes: 2000, exited: true };
@@ -236,6 +237,8 @@ function recordedProc(processes, { readMs = 0, startAt = 0, uptimeMs = 0, uptime
       const own = [...fields];
       own[4 - 3] = String(proc.parent ?? 1);
       own[5 - 3] = String(proc.group);
+      own[10 - 3] = String(proc.faults ?? 0);
+      own[11 - 3] = String(proc.collectedFaults ?? 0);
       own[14 - 3] = String(proc.ticks ?? 0);
       own[15 - 3] = "0";
       own[16 - 3] = String(proc.collectedTicks ?? 0);
@@ -298,14 +301,20 @@ test("CPU is each process's counter change over the time between its own two rea
   const { cpu, windowMs } = computeGroupUsage({ holds, pass: second, prevPass: first, at: 52_000, trust: new Map() }).h1;
   assert.deepEqual({ cpu, windowMs }, { cpu: 1, windowMs: 2000 });
 
-  // The child keeps one processor busy from 0.1 s, when the first scan reads it, to 2 s, and its parent, which the
-  // scans read 1 s apart, then holds those 1.9 s. They were used in the 2.1 s from the first scan's start.
-  const idle = { ...leader, ticks: 0 };
-  const busy = { ...child, parent: 100 };
-  const before = await readLinuxProcPass(recordedProc([{ ...idle, seenAt: 1_100 }, { ...busy, seenAt: 100 }]).source);
-  const after = await readLinuxProcPass(recordedProc([{ ...idle, collectedTicks: 1.9 * ticks, seenAt: 2_100 }], { startAt: 2_000 }).source);
-  const collected = computeGroupUsage({ holds, pass: after, prevPass: before, at: 52_000, trust: new Map() }).h1;
-  assert.deepEqual({ cpu: collected.cpu, windowMs: collected.windowMs }, { cpu: 0.9, windowMs: 2100 });
+  // The child keeps one processor busy from the first scan's reading of it until it ends, and its parent, which the
+  // second scan reads at 2.1 s, then holds that CPU. It was used since the child's own reading, not the parent's.
+  const busyChild = async (childSeenAt, parentSeenAt, usedTicks) => {
+    const idle = { ...leader, ticks: 0 };
+    const busy = { ...child, parent: 100, faults: 80 };
+    const before = await readLinuxProcPass(recordedProc([{ ...idle, seenAt: parentSeenAt }, { ...busy, seenAt: childSeenAt }]).source);
+    const after = await readLinuxProcPass(recordedProc([{ ...idle, collectedTicks: usedTicks, collectedFaults: 80, seenAt: 2_100 }], { startAt: 2_000 }).source);
+    const collected = computeGroupUsage({ holds, pass: after, prevPass: before, at: 52_000, trust: new Map() }).h1;
+    return { cpu: collected.cpu, windowMs: collected.windowMs };
+  };
+  assert.deepEqual(await busyChild(100, 1_100, 2 * ticks), { cpu: 1, windowMs: 2000 });
+  // Read 1.4 s after the first scan began, it leaves a third of the time in doubt: the parent may as well hold the CPU
+  // of a program that started and worked before that reading and was never read itself.
+  assert.deepEqual(await busyChild(1_400, 1_400, 0.69 * ticks), { cpu: null, windowMs: null });
 });
 
 /*

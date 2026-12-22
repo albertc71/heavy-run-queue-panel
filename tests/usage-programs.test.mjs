@@ -27,9 +27,17 @@ test("a run counts the programs it started in any group, and those that started 
   linux.advance(500);
   assert.deepEqual(await read(), { run: { usedMs: 900, pages: 2 } });
 
-  // Only waiting is a real zero.
+  // Only waiting is a real zero, also for a run that sleeps again and again, as one does that looks for something.
+  let sleep = linux.start(sandbox);
   linux.advance(1_000);
-  assert.deepEqual(await read(), { run: { usedMs: 0, pages: 2 } });
+  assert.deepEqual(await read(), { run: { usedMs: 0, pages: 3 } });
+  linux.end(sleep);
+  linux.collect(sandbox);
+  sleep = linux.start(sandbox);
+  linux.advance(1_000);
+  assert.deepEqual(await read(), { run: { usedMs: 0, pages: 3 } });
+  linux.end(sleep);
+  linux.collect(sandbox);
 
   // What a program left running when it ended is still the run's.
   const left = linux.start(sandbox, { group: "own" });
@@ -109,7 +117,8 @@ test("a program below two runs counts for the nearer one alone, and the outer ru
   assert.deepEqual(await read(), { outer: { usedMs: 40, pages: 1 } });
 });
 
-// A program brings its whole CPU with it when it joins a run, and leaves it whole to the parent that collects it.
+// A program brings its whole CPU with it when it joins a run, however young it is, and leaves it whole to the parent
+// that collects it.
 test("CPU from before a program joined a run, or before the last check, is never charged", { skip: LINUX_ONLY }, async () => {
   const joined = smallLinux();
   const run = joined.start(null, { hold: "run" });
@@ -123,21 +132,34 @@ test("CPU from before a program joined a run, or before the last check, is never
   joined.use(sibling, 60);
   assert.deepEqual(await readJoined(), { run: { usedMs: 60, pages: 2 } });
 
-  // The scan reads the child, the parent collects it, and only then the scan reads the parent.
-  const ended = smallLinux({ newestFirst: true });
-  const parent = ended.start(null, { hold: "run" });
-  const child = ended.start(parent, { oldMs: 420 });
-  const readEnded = ended.sampler();
-  await readEnded();
-  ended.advance(1_000);
-  ended.use(child, 10);
-  const collectChild = () => {
-    ended.end(child);
-    ended.collect(parent);
-  };
-  assert.deepEqual(await readEnded([[1, collectChild]]), { run: { usedMs: 10, pages: 1 } });
-  ended.advance(1_000);
-  assert.deepEqual(await readEnded(), { run: { usedMs: 0, pages: 1 } });
+  // One that started, worked under a parent outside the run and joined it, all between two checks.
+  const young = joined.start(joined.start(null, { group: "own" }), { group: "own" });
+  joined.use(young, 420);
+  joined.join(young, run);
+  joined.advance(1_000);
+  assert.deepEqual(await readJoined(), { run: { usedMs: null, pages: 3 } });
+  joined.advance(1_000);
+  joined.use(young, 70);
+  assert.deepEqual(await readJoined(), { run: { usedMs: 70, pages: 3 } });
+
+  // The scan reads the child, the parent collects it, and only then the scan reads the parent. A child that only waited
+  // leaves no doubt either.
+  for (const [oldMs, usedMs] of [[420, 10], [0, 0]]) {
+    const ended = smallLinux({ newestFirst: true });
+    const parent = ended.start(null, { hold: "run" });
+    const child = ended.start(parent, { oldMs });
+    const readEnded = ended.sampler();
+    await readEnded();
+    ended.advance(1_000);
+    ended.use(child, usedMs);
+    const collectChild = () => {
+      ended.end(child);
+      ended.collect(parent);
+    };
+    assert.deepEqual(await readEnded([[1, collectChild]]), { run: { usedMs, pages: 1 } });
+    ended.advance(1_000);
+    assert.deepEqual(await readEnded(), { run: { usedMs: 0, pages: 1 } });
+  }
 });
 
 // A program is known by its number and birth together, as Linux gives a number out again.
@@ -155,6 +177,20 @@ test("a program is not counted for a run whose new program took its ended parent
     linux.use(linux.start(run, { pid: parent.pid }), 30);
   };
   assert.deepEqual(await read([[1, reuse]]), { run: { usedMs: 30, pages: 2 } });
+
+  // The run's launcher has ended by the last check. An unrelated program then takes its number, starts a worker and
+  // ends while the scan is between the two, so the worker names as its parent a number the run once had.
+  const again = smallLinux({ newestFirst: true });
+  const waiting = again.start(null, { hold: "run" });
+  const launcher = again.start(waiting);
+  again.end(launcher);
+  const readAgain = again.sampler();
+  await readAgain();
+  again.advance(1_000);
+  again.collect(waiting);
+  const other = again.start(null, { group: "own", pid: launcher.pid });
+  again.use(again.start(other, { group: "own" }), 420);
+  assert.deepEqual(await readAgain([[1, () => again.end(other)]]), { run: { usedMs: 0, pages: 1 } });
 });
 
 // A browser that closes ends before its pages do, so nobody in the run collects what they used. Nor does anybody when
@@ -177,15 +213,25 @@ test("a program whose last CPU nobody in its run collected leaves a dash and not
   linux.use(run, 80);
   assert.deepEqual(await read(), { run: { usedMs: 80, pages: 1 } });
 
-  const ignored = linux.start(run, { oldMs: 420 });
   const left = linux.start(null, { group: run.pid, oldMs: 420 });
   linux.join(left, run);
-  linux.advance(1_000);
-  await read();
-  linux.advance(1_000);
-  linux.use(ignored, 400);
-  linux.vanish(ignored);
-  assert.deepEqual(await read(), { run: { usedMs: null, pages: 2 } });
+  // The second had used no CPU when it was last read, so only its page faults show that nobody collected it. The third
+  // had, and a program the run did collect hides its page faults.
+  for (const [oldMs, collects] of [[420, false], [0, false], [420, true]]) {
+    const ignored = linux.start(run, { oldMs });
+    linux.advance(1_000);
+    await read();
+    linux.advance(1_000);
+    linux.use(ignored, 400);
+    linux.vanish(ignored);
+    if (collects) {
+      const quick = linux.start(run);
+      linux.use(quick, 20);
+      linux.end(quick);
+      linux.collect(run);
+    }
+    assert.deepEqual(await read(), { run: { usedMs: null, pages: 2 } }, `after ${oldMs} ms, ${collects}`);
+  }
   linux.advance(1_000);
   linux.use(left, 400);
   linux.end(left);
@@ -195,28 +241,25 @@ test("a program whose last CPU nobody in its run collected leaves a dash and not
 });
 
 // `setsid` and a daemon's launcher start a program and end at once, which leaves it to a parent outside the run. A
-// check reads a run's programs more than once, and can find the launcher only the first time, or only as a parent.
-test("a program whose launcher ends while a check reads them stays with its run", { skip: LINUX_ONLY }, async () => {
-  // Three programs are read first: with the oldest first, the launcher ends after all three; with the newest first,
-  // it ends after its program and before its own first read.
-  for (const [newestFirst, at] of [[false, 3], [true, 1]]) {
-    const linux = smallLinux({ newestFirst });
-    const run = linux.start(null, { hold: "run" });
-    const launcher = linux.start(run, { oldMs: 30 });
-    const read = linux.sampler();
-    await read();
-    linux.advance(1_000);
-    const daemon = linux.start(launcher, { group: "own" });
-    linux.use(daemon, 200);
-    const end = () => {
-      linux.end(launcher);
-      linux.collect(run);
-    };
-    assert.deepEqual(await read([[at, end]]), { run: { usedMs: 200, pages: 2 } }, `launcher ends before read ${at}`);
-    linux.advance(1_000);
-    linux.use(daemon, 250);
-    assert.deepEqual(await read(), { run: { usedMs: 250, pages: 2 } }, `after a launcher ended before read ${at}`);
-  }
+// check reads a run's programs more than once, and can find the launcher only the first time.
+test("a program whose launcher ends while a check reads them again stays with its run", { skip: LINUX_ONLY }, async () => {
+  const linux = smallLinux();
+  const run = linux.start(null, { hold: "run" });
+  const launcher = linux.start(run, { oldMs: 30 });
+  const read = linux.sampler();
+  await read();
+  linux.advance(1_000);
+  const daemon = linux.start(launcher, { group: "own" });
+  linux.use(daemon, 200);
+  const end = () => {
+    linux.end(launcher);
+    linux.collect(run);
+  };
+  // The first three reads are of all three programs.
+  assert.deepEqual(await read([[3, end]]), { run: { usedMs: 200, pages: 2 } });
+  linux.advance(1_000);
+  linux.use(daemon, 250);
+  assert.deepEqual(await read(), { run: { usedMs: 250, pages: 2 } });
 });
 
 // A process may open only so many files at once, whatever the number of runs.
@@ -276,23 +319,25 @@ test("a run whose programs never stop ending while they are read shows no CPU un
  * another run's CPU came or may have come into it. Only what a program used that left the run before any check read it
  * may be missing.
  *
- * One run holds a sandboxed worker, its part, and a second run nested below it; an unrelated program stands beside them.
- * Between two checks each of them works, by an amount of its own, and the worker starts a new part, so an event that
- * ends or collects a program always has CPU to lose or to count twice. Each has old CPU that would show if it were
- * charged. That is more than the program that started it uses between two checks: with less, the collector's gain could
- * hide that a program had left its CPU with nobody, which the panel cannot see.
+ * One run holds a sandboxed worker, its two parts, and a second run nested below it; an unrelated program stands beside
+ * them. Between two checks each of them works, by an amount of its own, and the worker starts a new part, so an event
+ * that ends or collects a program always has CPU to lose or to count twice. The other part only waits, so that nothing
+ * but its page faults shows whether it was collected. The rest have old CPU that would show if it were charged. A
+ * program uses less CPU, or has fewer page faults, between two checks than what it started had before: with more of
+ * both, its collector's gain could hide that another had left its CPU with nobody, which the panel cannot see.
  *
  * The rules depend only on the order of events and reads, and three events put a program's work, its end and its
  * collection anywhere around a check or a read, so the sampler itself is run over every such order instead of a model
  * of it: any three events between three checks, and any two with one or both inside the second check, before every
- * read that check makes, with the reads oldest first and newest first.
+ * read that check makes, with the reads oldest first and newest first. Time stands still during a check, so how the
+ * moments of its reads change a rate is left to the test of CPU over time in usage.test.mjs.
  */
 const EVENTS = {
   "worker works": (l, p) => l.use(p.worker, 300),
   "part works": (l, p) => l.use(p.part, 500),
   "nested part works": (l, p) => l.use(p.nestedPart, 700),
   "worker starts a part": (l, p) => p.worker.ended || l.use(l.start(p.worker), 900),
-  "part leaves its group": (l, p) => l.leave(p.part),
+  "waiting part works and ends uncollected": (l, p) => { l.use(p.waiting, 400); l.vanish(p.waiting); },
   "part ends": (l, p) => l.end(p.part),
   "part ends uncollected": (l, p) => l.vanish(p.part),
   "nested part ends": (l, p) => l.end(p.nestedPart),
@@ -313,7 +358,7 @@ async function wrongReadings({ before = [], inside = [], after = [], newestFirst
   const part = linux.start(worker, { oldMs: 2_000 });
   const nested = linux.start(worker, { group: "own", hold: "nested", oldMs: 4_000 });
   const nestedPart = linux.start(nested, { group: "own", oldMs: 1_000 });
-  const programs = { run, unrelated, worker, part, nested, nestedPart };
+  const programs = { run, unrelated, worker, part, nested, nestedPart, waiting: linux.start(worker) };
   const happen = (name) => EVENTS[name](linux, programs);
   const work = () => {
     linux.advance(500);
@@ -385,6 +430,7 @@ test("bounded check: a run is charged once for what its own programs used since 
       await tryOrder({ before: [a, b, c] });
       await tryOrder({ before: [a, b], after: [c] });
       await tryOrder({ before: [a], after: [b, c] });
+      await tryOrder({ after: [a, b, c] });
     }
     for (const newestFirst of [false, true]) {
       // The scan makes no read at the first place where an event does not happen, nor at any later one.
