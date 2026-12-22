@@ -99,6 +99,17 @@ async function endless(t, folder, script, { words = [], env = {} } = {}) {
   cleanUp(t, () => file.kill("SIGKILL"));
   return file;
 }
+/** What is left, once three looks in a row found nothing or after ten seconds: one look can miss a program just started. */
+async function remaining(left) {
+  let empty = 0;
+  let last;
+  await until(async () => {
+    last = await left();
+    empty = last.length ? 0 : empty + 1;
+    return empty === 3;
+  }, 10_000);
+  return last;
+}
 const HOLD = "await new Promise(() => setInterval(() => {}, 1_000));";
 const below = async (pid) => {
   const own = (await readText(`/proc/${pid}/task/${pid}/children`)).split(" ").filter(Boolean).map(Number);
@@ -113,7 +124,7 @@ const PROGRAMS = {
   "without the file's environment, below one that has it": 'env -i sleep "$1"; :',
   "without the file's environment, below one that has the mark in its words": `env -i setsid bash -c 'sleep "$1"; :' "$0" "$1" &`,
   "that ignores what asks it to end": `trap "" TERM INT HUP; sleep "$1"; :`,
-  "started while the others are ended": `exec timeout 300 bash -c 'while :; do setsid sleep "$1" & sleep 0.05; kill $last; last=$!; done' "$0" "$1"`,
+  "started while the others are ended": `exec timeout 300 bash -c 'setsid sleep "$1" & while :; do setsid sleep "$1" & sleep 0.05; kill $!; done' "$0" "$1"`,
 };
 const toGroup = (signal) => ({ end: (file) => process.kill(-file.pid, signal) });
 const WAYS = {
@@ -152,11 +163,8 @@ test("bounded check: every program a test file started ends with it, whichever o
   const [other, ...runs] = await Promise.all([run(), ...ways.map(([, { words }]) => run({ words }))]);
   for (const { all } of [other, ...runs]) assert.ok(await until(all), "all its programs run");
   for (const [index, [, { end }]] of ways.entries()) await end(runs[index].file);
-  for (const [index, [way]] of ways.entries()) {
-    await until(async () => !(await runs[index].left()).length, 10_000);
-    assert.deepEqual(await runs[index].left(), [], `after ${way}`);
-  }
-  assert.ok(await until(other.all), "the other file's programs still run");
+  for (const [index, [way]] of ways.entries()) assert.deepEqual(await remaining(runs[index].left), [], `after ${way}`);
+  assert.ok(await other.all(), "the other file's programs still run");
 });
 
 // Bug: started without a mark, as `node --test tests/*.mjs` does, the program that ends a test file's programs would have
@@ -186,6 +194,5 @@ test("a killed test file leaves neither the OpenSSH server nor the sender and re
   const running = await left();
   for (const name of ["sshd_config", "queue-sender.mjs", "receive-queue.mjs"]) assert.ok(running.some((words) => words.includes(name)), `${name} runs: ${running}`);
   file.kill("SIGKILL");
-  await until(async () => !(await left()).length, 10_000);
-  assert.deepEqual(await left(), []);
+  assert.deepEqual(await remaining(left), []);
 });
