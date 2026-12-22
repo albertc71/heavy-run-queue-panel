@@ -112,6 +112,7 @@ function memoryFolder(folder, fixed) {
   const real = { ...files };
   const { randomUUID } = crypto;
   const { watch } = fs;
+  const { setTimeout } = globalThis;
   for (const [name, act] of Object.entries(calls)) {
     files[name] = (path, ...rest) => {
       if (path !== folder && dirname(path) !== folder) {
@@ -140,11 +141,15 @@ function memoryFolder(folder, fixed) {
     return `${who}-${(mine.past.get(who) ?? "").length}`;
   };
   fs.watch = () => { throw missing(); };
+  // A server looks again when a queue's lease ends, which is no step of the schedule. Over 100,000 servers would do so
+  // at once after a walk that took longer than a lease, and hold too many of the real folder's files open.
+  globalThis.setTimeout = () => ({ unref() {} });
   syncBuiltinESMExports();
   const restore = () => {
     Object.assign(files, real);
     Object.assign(crypto, { randomUUID });
     Object.assign(fs, { watch });
+    Object.assign(globalThis, { setTimeout });
     syncBuiltinESMExports();
   };
   /** Starts the programs and gives back the folder with `turn`, which lets one program make its next call. */
