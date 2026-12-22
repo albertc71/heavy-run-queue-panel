@@ -117,7 +117,8 @@ export function createPairedServer(
     }
     if (!folder || watcher) return;
     try {
-      const active = watch(folder, () => {
+      // A Mac does not say when the folder is deleted, so nothing would close the watcher and let a process end.
+      const active = watch(folder, { persistent: false }, () => {
         // Keep the first deadline: a trailing one could never fire while several computers send.
         soon ??= setTimeout(() => {
           soon = undefined;

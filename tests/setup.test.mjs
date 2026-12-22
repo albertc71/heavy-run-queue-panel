@@ -19,20 +19,11 @@ const MAC = "mac-b3f1";
 const SOURCE = "https://github.com/albertc71/heavy-run-queue-panel";
 const FETCH = `d=$(mktemp -d) && git clone -q --depth 1 ${SOURCE} "$d" && `;
 
-/** What the panel's server answers for this home. */
-async function answerOf(t, home, computerId, after = 1_000) {
-  const server = createPairedServer(home.place, () => RECEIVED_AT + after);
-  const { context } = serverContext();
-  // A server stops watching the queues when it finds no receiver. Linux tells the watcher that the home is deleted, so
-  // the server looks again; a Mac does not, and an open watcher keeps this file from ending.
-  t.after(() => server.read({}, context));
-  return server.read({ computerId }, context);
-}
-
 async function lineFor(t, prepare, { platform, after = 1_000, outOfReach = false, computerId = MAC } = {}) {
   const home = await homeFolder(t, platform);
   await prepare?.(home);
-  const { queue, setup } = await answerOf(t, home, computerId, after);
+  const server = createPairedServer(home.place, () => RECEIVED_AT + after);
+  const { queue, setup } = await server.read({ computerId }, serverContext().context);
   return pairedNotice({ status: queue.status, setup, label: "MacBook Air", homeLabel: "Workstation", outOfReach });
 }
 
@@ -158,7 +149,7 @@ test("a queue that stopped arriving says so, and gives no command when Infinitar
 test("a queue that arrives gets no setup step", async (t) => {
   const home = await homeFolder(t);
   await receiving([MAC], sent)(home);
-  const answer = await answerOf(t, home, MAC);
+  const answer = await createPairedServer(home.place, () => RECEIVED_AT + 1_000).read({ computerId: MAC }, serverContext().context);
   assert.equal(answer.queue.status, "live");
   assert.equal(answer.setup, undefined);
 });

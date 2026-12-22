@@ -518,10 +518,6 @@ try {
   const writes = await page.evaluate(() => window.panelWrites);
   assert.ok(!writes.includes(SIGNAL_KEY), "a window never writes another computer's signal");
   assert.deepEqual(errors, []);
-  // Without a receiver the server stops watching the queues. Linux tells the watcher when the folder is deleted, but a
-  // Mac does not, and an open watcher keeps this process from ending.
-  await rm(paths.state);
-  await server.read({}, context);
   console.log("paired queues: setup lines, ten computers' states, windows, views, loss and recovery all held");
 } finally {
   await browser.close();
