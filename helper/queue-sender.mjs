@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Sends this computer's heavy-run queue to the home computer over SSH, on every change and every few seconds.
-// It reads what Infinitary saves: its queue on a Mac and on Linux, and on Windows its log alone (log-queue.server.ts). On a
-// Mac and on Linux it also reads the process table, for the CPU and memory each running run uses (proc-usage.ts).
+// It reads what Infinitary saves: its queue on a Mac and on Linux, and on Windows its log alone (log-queue.server.ts). For
+// the CPU and memory each running run uses it also reads the process table (proc-usage.ts), or on Windows the jobs
+// Infinitary puts its runs in (windows-use.mjs).
 import { spawn } from "node:child_process";
 import { realpathSync, watch } from "node:fs";
 import { open, readFile, stat, writeFile } from "node:fs/promises";
@@ -14,6 +15,7 @@ import { MESSAGE_LIMIT_BYTES, SEND_EVERY_MS, USE_WINDOW_MS, useOf } from "../pai
 import { asHeldIdentities, createUsageSampler } from "../proc-usage.ts";
 import { createLogDetails, createLogReader } from "../log-queue.server.ts";
 import { NO_SSH, sshTool } from "./windows.mjs";
+import { createWindowsUse } from "./windows-use.mjs";
 
 const JOURNAL_LIMIT_BYTES = 1024 * 1024;
 /** About 900 finished runs, so a message every few seconds stays light. */
@@ -293,6 +295,7 @@ export function followLog(data) {
   const readLog = createLogReader(logOf(data));
   const detailsOf = createLogDetails();
   const bell = createBell();
+  const usage = createWindowsUse();
   let latest;
   let reading;
   const read = () => reading ??= (async () => {
@@ -305,13 +308,16 @@ export function followLog(data) {
   return {
     async collect() {
       await read();
-      const { at, state, verified } = latest;
+      const { at, state, verified, startedAt } = latest;
       const { runs, finished } = detailsOf(latest, Infinity);
-      return { state, verified, runs, ...finishedPart(finished, at) };
+      const reading = await usage.sample({ runs, startedAt, loggedAt: at, verified });
+      const use = reading && useOf(reading, runs);
+      return { state, verified, runs, ...(use ? { use } : {}), ...finishedPart(finished, at) };
     },
     next: bell.wait,
     close() {
       clearInterval(timer);
+      usage.close();
       bell.close();
     },
   };

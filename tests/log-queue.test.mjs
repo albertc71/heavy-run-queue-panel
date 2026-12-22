@@ -55,6 +55,8 @@ for (const [name, back, joined] of [
       { ...wait("b2", "APP-2", back), why: TOOK },
     ]);
     assert.deepEqual(queue.runs().filter(({ id }) => id === "b2").map((run) => run.joined), [joined]);
+    // Its Windows job is as old as its own line, not as the place.
+    assert.equal(queue.startedAt().get("b2"), back);
   });
 }
 
@@ -168,7 +170,7 @@ test("a missing log is not an empty queue, half a line waits for its rest, and a
   const log = await logFile(t);
   const read = createLogReader(log.path);
   const { at, ...missing } = await read(true);
-  assert.deepEqual(missing, { state: "incomplete", runs: [], text: "", unwritten: true });
+  assert.deepEqual(missing, { state: "incomplete", runs: [], startedAt: new Map(), text: "", unwritten: true });
   const line = text(wait("a", "APP-1", log.first));
   await appendFile(log.path, line.slice(0, 40));
   assert.deepEqual((await read(true)).runs, []);
