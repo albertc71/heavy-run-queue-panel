@@ -111,11 +111,17 @@ test("a reader that starts on a trimmed log says incomplete until Infinitary's n
   const log = await logFile(t);
   const read = createLogReader(log.path);
   const long = log.first - 60 * MIN;
-  await log.add(release("z", "APP-9", long), wait("b", "APP-2", long + MIN), starts("b", "APP-2", long + MIN, 1));
-  assert.deepEqual([(await read(true)).state, (await read(true)).runs.map(({ id }) => id)], ["incomplete", ["b"]]);
+  const seen = async () => {
+    const { state, runs } = await read(true);
+    return [state, runs.map(({ id }) => id).sort()];
+  };
+  // The start of a, which still runs, is gone, and at first no line says that anything runs.
+  await log.add(release("z", "APP-9", long), wait("b", "APP-2", long + MIN));
+  assert.deepEqual(await seen(), ["incomplete", ["b"]]);
+  await log.add(starts("b", "APP-2", long + MIN, 1));
+  assert.deepEqual(await seen(), ["incomplete", ["b"]]);
   await log.add(exited("a", "APP-1", long + 2 * MIN, GB), wait("c", "APP-3", long + 3 * MIN), starts("c", "APP-3", long + 3 * MIN, 1));
-  const { state, runs } = await read(true);
-  assert.deepEqual([state, runs.map(({ id }) => id).sort()], ["ok", ["a", "b", "c"]]);
+  assert.deepEqual(await seen(), ["ok", ["a", "b", "c"]]);
 });
 
 test("a missing log is not an empty queue, half a line waits for its rest, and a log that stays unreadable is said to be", async (t) => {

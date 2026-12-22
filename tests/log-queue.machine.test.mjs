@@ -32,6 +32,8 @@ const ASKS = [{ task: "APP-1", gb: 4 }, { task: "APP-1", gb: 4 }, { task: "APP-2
 class Line {
   held = [];
   lines = [];
+  /** What is held once each line is written: a reader can come between two lines of one step. */
+  after = [];
   now = START;
   joinedCount = 0;
   places = [];
@@ -43,16 +45,21 @@ class Line {
     return this.held.filter((run) => run.state === "waiting").sort((a, b) => this.using(a.task) - this.using(b.task) || a.joined - b.joined);
   }
 
+  write(line) {
+    this.lines.push(line);
+    this.after.push(this.held.map((run) => ({ ...run })));
+  }
+
   pass() {
     let first;
     for (const run of this.ranked()) {
       const line = { ...admit(run.id, run.task, this.now, run.gb), running: this.live().length };
       if (this.using() + run.gb <= ROOM_GB && (!first || this.using(run.task) <= this.using(first.task))) {
-        this.lines.push(line);
         run.state = "running";
+        this.write(line);
       } else if (!first) {
         first = run;
-        if (this.named !== run.id) this.lines.push({ ...line, event: "blocked", basis: undefined });
+        if (this.named !== run.id) this.write({ ...line, event: "blocked", basis: undefined });
       }
     }
     this.named = first?.id;
@@ -77,18 +84,18 @@ class Line {
       this.places = this.places.filter((left) => left !== place);
       const joining = { id: `h${this.joinedCount++}`, slot, task, gb, state: "waiting", joined: place?.joined ?? this.now };
       this.held.push(joining);
-      this.lines.push({
+      this.write({
         ...wait(joining.id, task, this.now, gb), ahead: this.ranked().indexOf(joining),
         ...(place ? { why: "it took back the place its earlier wait kept" } : {}),
       });
     } else if (step === "exit") {
       run.exitedAt = this.now;
-      this.lines.push(exited(run.id, run.task, this.now, GB, run.gb));
+      this.write(exited(run.id, run.task, this.now, GB, run.gb));
     } else {
       this.held = this.held.filter((other) => other !== run);
       if (step === "leave") this.places.push(run);
       const why = "its process group ended";
-      this.lines.push({ ...release(run.id, run.task, this.now, undefined, run.gb), why: step === "leave" ? `it left the line: ${why}` : why });
+      this.write({ ...release(run.id, run.task, this.now, undefined, run.gb), why: step === "leave" ? `it left the line: ${why}` : why });
     }
     this.pass();
   }
@@ -98,14 +105,14 @@ const told = ({ id, task, state, joined, exitedAt }) => `${id} ${task} ${state} 
 const names = (runs) => runs.map((run) => told({ ...run, task: run.taskId ?? run.task })).sort();
 const running = (runs) => runs.filter((run) => run.state === "running" && run.exitedAt === undefined);
 
-/** Every order of `length` steps: its lines, and after each step how many lines there are and what is held. */
+/** Every order of `length` steps: its lines, what is held after each line, and how many lines there are after each step. */
 function* orders(length, taken = []) {
   const line = new Line();
-  const after = taken.map((step) => {
+  const steps = taken.map((step) => {
     line.take(step);
-    return { lines: line.lines.length, held: line.held.map((run) => ({ ...run })) };
+    return line.lines.length;
   });
-  if (taken.length === length) yield { taken, lines: line.lines, after };
+  if (taken.length === length) yield { taken, lines: line.lines, after: line.after, steps };
   else for (const step of line.steps()) yield* orders(length, [...taken, step]);
 }
 const factsOf = (taken, rest) => `${taken.map((step) => step.join(" ")).join(", ")}; ${rest}`;
@@ -120,17 +127,14 @@ test("1 and 2: a queue called whole lists the runs that are held, on every log o
     for (let from = 0; from < lines.length; from++) {
       const queue = new LogQueue(from === 0);
       const named = new Set();
-      let next = from;
-      for (const { lines: until, held } of after) {
-        if (until <= from) continue;
-        for (; next < until; next++) {
-          queue.apply(lines[next]);
-          named.add(lines[next].hold);
-        }
+      for (let next = from; next < lines.length; next++) {
+        queue.apply(lines[next]);
+        named.add(lines[next].hold);
         seen++;
         if (!queue.whole()) continue;
         whole++;
-        const facts = factsOf(taken, `from line ${from}, after line ${until}`);
+        const held = after[next];
+        const facts = factsOf(taken, `from line ${from}, after line ${next + 1}`);
         const runs = queue.runs();
         if (from === 0) {
           assert.deepEqual(names(runs), names(held), facts);
@@ -178,12 +182,12 @@ test("4: a reader that follows a log through a trim tells the same as without th
   t.after(() => rm(folder, { recursive: true, force: true }));
   // The steps are a second apart, and a quiet log is settled against the clock, so the reader is told their time.
   const same = ({ state, runs }) => ({ state, runs: names(runs) });
-  const one = async ({ taken, lines, after }, name) => {
-    for (let trimmed = 0; trimmed < after.length; trimmed++) for (const early of [false, true]) {
+  const one = async ({ taken, lines, steps }, name) => {
+    for (let trimmed = 0; trimmed < steps.length; trimmed++) for (const early of [false, true]) {
       const paths = [join(folder, `${name}.${trimmed}.${early}.kept`), join(folder, `${name}.${trimmed}.${early}.trimmed`)];
       const [kept, cut] = paths.map((path) => createLogReader(path));
       let written = 0;
-      for (const [index, { lines: until }] of after.entries()) {
+      for (const [index, until] of steps.entries()) {
         const added = lines.slice(written, until);
         for (const path of paths) await appendFile(path, text(...added));
         written = until;

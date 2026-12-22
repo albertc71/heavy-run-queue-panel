@@ -206,15 +206,17 @@ test("on Windows the sender reads Infinitary's log each second and never its sav
   const send = async ({ queue }) => {
     const { finished, ...message } = await queue.collect();
     sent.push(message);
-    if (sent.length === 1) await appendFile(join(files.load, "journal.jsonl"), text(wait("b", "APP-2", Date.now()), { ...admit("b", "APP-2", Date.now()), running: 1 }));
-    const began = Date.now();
+    if (sent.length === 2) return stop.abort();
+    // The first reading counts as a change of its own.
     await queue.next(10_000);
-    if (sent.at(-1).runs.length === 2) stop.abort();
-    else assert.ok(Date.now() - began < 3_000, `a change took ${Date.now() - began} ms`);
+    const began = Date.now();
+    await appendFile(join(files.load, "journal.jsonl"), text(wait("b", "APP-2", began), { ...admit("b", "APP-2", began), running: 1 }));
+    await queue.next(10_000);
+    assert.ok(Date.now() - began < 3_000, `a change took ${Date.now() - began} ms`);
   };
   await sendQueue({ config: { hosts: ["192.0.2.10"], data: files.data }, folder: files.data, stopped: stop.signal, tell: async () => {}, send });
   assert.deepEqual([sent[0].state, sent[0].verified, sent[0].runs.map(({ id }) => id)], ["ok", true, ["a"]]);
-  assert.deepEqual([sent.at(-1).state, sent.at(-1).runs.map(({ id }) => id)], ["ok", ["a", "b"]]);
+  assert.deepEqual([sent[1].state, sent[1].runs.map(({ id }) => id)], ["ok", ["a", "b"]]);
   assert.deepEqual([...seen].sort(), ["journal.jsonl", "running.lock"]);
 });
 
