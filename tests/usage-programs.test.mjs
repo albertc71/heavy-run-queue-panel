@@ -3,7 +3,6 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 import { createUsageSampler, readLinuxProcPass } from "../proc-usage.ts";
 import { LINUX_ONLY, smallLinux } from "./proc-fixtures.mjs";
 
@@ -51,9 +50,10 @@ test("a run counts the programs it started in any group, and those that started 
 });
 
 // The same on this Linux, with real programs. Each holds 64 MiB and, once told to, uses 400 ms of CPU: itself, or in
-// programs of 100 ms each. The CPU used is compared, not its speed, which other work on the computer changes. The two
-// checks must still come within the sampler's longest gap, 3.5 s at this interval.
-test("real programs under setsid and timeout, and short ones, read as the CPU and memory they use", { skip: LINUX_ONLY, timeout: 20_000 }, async (t) => {
+// programs of 100 ms each. The CPU used is compared, not its speed, which other work on the computer changes. The
+// sampler reads a dash when its checks are too far apart, so it runs at an interval of a minute, and its own clock skips
+// that minute between the two checks: the second is due at once, and a slowed computer has a minute to do the work.
+test("real programs under setsid and timeout, and short ones, read as the CPU and memory they use", { skip: LINUX_ONLY, timeout: 60_000 }, async (t) => {
   const USE = "const use=ms=>{const from=process.cpuUsage();for(;;){const c=process.cpuUsage(from);if(c.user+c.system>=ms*1000)return}};";
   const program = (work) => `const held=Buffer.alloc(64*2**20,1);${USE}process.stdin.once("data",()=>{${work};console.log("done",held.length)});console.log("ready")`;
   const itself = program("use(400)");
@@ -61,7 +61,7 @@ test("real programs under setsid and timeout, and short ones, read as the CPU an
   const commands = {
     "its own group": ['"$NODE" -e "$WORK"; true', itself],
     setsid: ['setsid -w "$NODE" -e "$WORK"; true', itself],
-    timeout: ['timeout 15 "$NODE" -e "$WORK"; true', itself],
+    timeout: ['timeout 60 "$NODE" -e "$WORK"; true', itself],
     "short programs": ['"$NODE" -e "$WORK"; true', short],
   };
   const holds = [];
@@ -76,14 +76,17 @@ test("real programs under setsid and timeout, and short ones, read as the CPU an
   }
   await Promise.all(leaders.map((leader) => once(leader.stdout, "data")));
 
-  const sampler = createUsageSampler({ readHolds: async () => holds, intervalMs: 2_000 });
+  let skippedMs = 0;
+  const sampler = createUsageSampler({ readHolds: async () => holds, intervalMs: 60_000, now: () => Date.now() + skippedMs });
   await sampler.sample();
   const done = leaders.map((leader) => once(leader.stdout, "data"));
   for (const leader of leaders) leader.stdin.write("go\n");
-  await Promise.all([...done, delay(1_600)]);
+  await Promise.all(done);
+  skippedMs = 60_000;
   const { runs } = await sampler.sample();
   for (const id of Object.keys(commands)) {
     const { cpu, windowMs, memoryBytes } = runs[id];
+    assert.notEqual(cpu, null, `${id}: 400 ms of CPU reads as a dash`);
     const usedMs = cpu * windowMs;
     // Starting node costs the short programs some CPU of their own.
     assert.ok(usedMs >= 370 && usedMs <= 1_000, `${id}: 400 ms of CPU reads as ${Math.round(usedMs)} ms`);
