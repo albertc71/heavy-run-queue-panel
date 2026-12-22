@@ -7,6 +7,8 @@ import { build } from "esbuild-wasm";
 import { chromium } from "playwright";
 import { FINISHED_KEY, packFinished } from "../../line.ts";
 import { SIGNAL_KEY } from "../../paired.ts";
+// Ends every program started here, however this script itself ends.
+import "../clean-up.mjs";
 
 // Reported: the bars sometimes read "not asked for" with no other-apps block. The panel's background process had been
 // stopped, and the panel went on drawing the last queue it saved. Asked for: while it is stopped, hide the old runs on the

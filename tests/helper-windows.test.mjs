@@ -6,7 +6,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { readStatus } from "../helper/queue-sender.mjs";
 import { cleanUp } from "./clean-up.mjs";
-import { ID, RECEIVER, assertRealUse, computer, connected, gone, infinitary, lineWith, missing, nearby, readText, setUp, until } from "./helper-fixtures.mjs";
+import { ID, RECEIVER, assertRealUse, computer, connected, gone, infinitary, lineWith, missing, nearby, readText, setUp, started, until } from "./helper-fixtures.mjs";
 import { GB, admit, text, wait } from "./journal-fixtures.mjs";
 
 // A Windows computer's sender, on Linux: Node reports Windows, the programs in Windows' own folder are stand-ins
@@ -17,10 +17,6 @@ import { GB, admit, text, wait } from "./journal-fixtures.mjs";
 const skip = await missing();
 const folderOf = (home) => join(home, "AppData", "Local", "herq-queue-helper");
 const installerOf = (home) => join(folderOf(home), "app", "helper", "install-sender.mjs");
-/** The words each program running now was started with, where one of them fits. */
-const started = async (fits) => (await Promise.all((await readdir("/proc")).filter(Number)
-  .map(async (pid) => (await readText(`/proc/${pid}/cmdline`)).split("\0"))))
-  .filter((words) => words.some(fits));
 /** Two runs in the log, and in the saved queue one that must never arrive: reading that file can stop Infinitary. */
 const queued = async (files) => {
   const now = Date.now();
