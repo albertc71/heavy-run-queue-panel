@@ -113,8 +113,8 @@ test("each computer needs a key of its own, and nothing but a key reaches the ho
 test("an install that cannot work says why and leaves nothing for the panel to believe", { skip }, async (t) => {
   const home = await computer(t);
   const { command: install } = (await createPairedServer(home.place).read({ computerId: ID }, serverContext().context)).setup;
-  const taken = createServer((socket) => socket.end("hello\n")).listen(0, "127.0.0.1");
-  t.after(() => taken.close());
+  // Nothing has to close it, as with freePort: Node skips a test's later clean-up once an earlier one fails.
+  const taken = createServer((socket) => socket.end("hello\n")).listen(0, "127.0.0.1").unref();
   await until(() => taken.address());
   const busy = await home.sh(`${install} --port ${taken.address().port}`);
   assert.deepEqual([busy.code, busy.err.trim()], [1, `Another program uses port ${taken.address().port}. Choose another one: --port <number>`]);
