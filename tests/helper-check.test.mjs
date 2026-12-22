@@ -36,14 +36,16 @@ test("each check says what is wrong and the command that puts it right", { skip 
     assert.equal((await check(side, words)).fixes.some((line) => /not running/.test(line)), false);
   }
 
-  // A computer whose key was taken away: both sides give the command that adds it again.
+  // A computer whose key was taken away: both sides give the command that adds it again, and the sender's check says
+  // nothing of the home that sounds as if the removal had not worked.
   await follow(home, `${RECEIVER} remove ${ID}`);
   assert.match((await check(home, RECEIVER)).out, /No computer is added yet/);
   const refused = await until(async () => {
     const { out } = await check(work, SENDER);
-    return lineWith(out, " add ");
+    return lineWith(out, " add ") && out;
   });
-  await follow(home, refused);
+  assert.doesNotMatch(refused, /^OK .*home computer/m);
+  await follow(home, lineWith(refused, " add "));
   assert.ok(await until(async () => (await check(work, SENDER)).code === 0));
 
   // A home that was set up anew has another key, which the sender must not accept by itself.

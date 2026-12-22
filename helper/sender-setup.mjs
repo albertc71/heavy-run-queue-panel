@@ -199,7 +199,7 @@ async function check(args) {
     // Setting it up again also helps where a restart cannot: its Node may be gone, or a Mac may no longer know the service.
     [runs, runs ? "The sender is running." : `The sender is not running. Start it again with:\n      '${join(own.app, "helper", "install-sender.mjs")}'`],
     [queue.state === "ok", queue.state === "ok" ? "This computer's queue can be read." : "This computer's queue can't be read. An Infinitary update may have changed how it saves it."],
-    [id === config.computer, id === config.computer ? "The home computer knows this computer." : `This computer is connected to a home computer under another name now. ${HOW}`],
+    ...(id === config.computer ? [] : [[false, `This computer is connected to a home computer under another name now. ${HOW}`]]),
     ...(runs ? [[!step, step ? step.replaceAll("\n", "\n    ") : "The queue is arriving on the home computer."]] : []),
   ];
   for (const [right, words] of lines) say(`${right ? "OK " : "Fix"} ${words}`);
