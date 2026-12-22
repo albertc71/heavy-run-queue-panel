@@ -5,9 +5,11 @@ import { dirname, join } from "node:path";
 import { build } from "esbuild-wasm";
 import { chromium } from "playwright";
 import { save } from "../../helper/receive-queue.mjs";
+import { FINISHED_KEY, packFinished } from "../../line.ts";
 import { SIGNAL_KEY } from "../../paired.ts";
 import { createPairedServer } from "../../paired.server.ts";
 import { receiverPaths } from "../../receiver.server.ts";
+import { DISPLAY_KEYS } from "../../words.ts";
 import { SEND_TO } from "../paired-fixtures.mjs";
 
 // Asked for: choosing another computer shows that computer's own heavy runs, or one short line saying why its queue is
@@ -141,6 +143,7 @@ const bundle = await build({
 
       window.openedTasks = [];
       window.summaries = {};
+      window.railShown = {};
       window.emitted = [];
       const point = { openTask: async (id) => { window.openedTasks.push(id); return true; }, draft: async () => true };
       const asks = { subscribe: () => () => {}, onFocus: () => () => {} };
@@ -162,7 +165,7 @@ const bundle = await build({
             <header>{manifest.title}{down}</header>
             <section hidden={state.collapsed}><Panel {...base} rail={{
               collapsed: state.collapsed, kept: kept[name] ?? null, keep: async (value) => { kept[name] = value; },
-              show: () => {}, summarize: (parts) => { window.summaries[name] = parts; }, refuse: () => {},
+              show: (on) => { window.railShown[name] = on; }, summarize: (parts) => { window.summaries[name] = parts; }, refuse: () => {},
             }} /></section>
           </aside>
         );
@@ -180,7 +183,7 @@ const bundle = await build({
       window.lab = {
         put,
         fleet(count) { resources = { computers: FLEET.slice(0, count) }; for (const fn of resourceListeners) fn(resources); },
-        homeRuns(unreadable) { put(LINE_KEY, unreadable ? { at: Date.now(), unreadable: true } : homeLine()); },
+        homeRuns(change) { put(LINE_KEY, { ...homeLine(), ...change }); },
         view(mode) { put(VIEW_KEY, { view: mode, where: "both" }); },
         patch(change) { patch((was) => ({ ...was, ...change })); },
       };
@@ -268,7 +271,7 @@ try {
   };
   const pick = async (frame, id) => {
     await open(frame);
-    await frame.locator(id === null ? ".hrq-comp-opt:not([data-computer-id])" : `.hrq-comp-opt[data-computer-id="${id}"]`).or(frame.locator(id === null ? '.hrq-comp-opt[data-computer-id=""]' : "nothing")).first().click();
+    await frame.locator(`.hrq-comp-opt[data-computer-id="${id ?? "__home__"}"]`).click();
     await settle();
   };
   // Neither waits for the element, so a line that never shows fails here instead of after many waits.
@@ -490,10 +493,10 @@ try {
   await until(() => rail.locator(".hrq-comp-trig-queue").innerText(), "1 run · 2 wait", "the queue comes back once the server answers");
 
   // 11. The home's own file cannot be read; the other computer's queue still shows.
-  await page.evaluate(() => window.lab.homeRuns(true));
+  await page.evaluate(() => window.lab.homeRuns({ unreadable: true }));
   await everyone();
   await until(() => words(rail), (text) => /iPhone build/.test(text), "another computer's queue needs nothing from the home's file");
-  await page.evaluate(() => window.lab.homeRuns(false));
+  await page.evaluate(() => window.lab.homeRuns());
 
   // 12. The full list on another computer: its own title and rows, wide.
   await pick(list, "mac-air");
@@ -515,10 +518,92 @@ try {
   await pass(26_000);
   await until(folded, ["queue unavailable", "linux-build-01"], "a lost queue has no counts when folded either");
 
+  // 14. A Windows home's queue comes from Infinitary's log, which may not vouch for all of it. Asked for: say so in one
+  // short line, and never call such a queue empty. A queue that is whole shows no such line.
+  await page.evaluate(() => window.lab.patch({ collapsed: false }));
+  await pick(rail, null);
+  await pick(list, null);
+  const home = async (change) => {
+    await page.evaluate((patch) => window.lab.homeRuns(patch), change);
+    await settle();
+  };
+  const PARTLY = "This queue may be missing runs or still show ended ones.";
+  /** Longer than the two minutes a rail with nothing to show stays, with a new reading each minute. */
+  const lingers = async (change) => {
+    for (let minute = 0; minute < 3; minute++) {
+      await home(change);
+      await pass(50_000);
+    }
+  };
+  /** With Finished runs on the views are drawn without any other run, and only a whole queue may call a section empty. */
+  const withFinishedRuns = async () => {
+    const left = now - 2 * MIN;
+    const { value: finished } = packFinished({ window: Infinity, runs: [
+      { id: "f1", taskId: "DOC-2", demand: { cpu: 2, memoryBytes: 3 * GB }, joined: left - 9 * MIN, admitted: left - 8 * MIN, stopped: left, left },
+    ] });
+    const show = (value, display) => page.evaluate(([entries]) => { for (const [key, saved] of entries) window.lab.put(key, saved); },
+      [[[FINISHED_KEY, value], ...Object.values(DISPLAY_KEYS).map((key) => [key, display])]]);
+    const inEveryView = async (empty, whose) => {
+      for (const mode of ["room", "tiles", "timeline", "zen"]) {
+        await page.evaluate((view) => window.lab.view(view), mode);
+        for (const frame of [rail, list]) {
+          const text = await until(() => words(frame), (found) => found.includes("DOC-2"), `${whose} finished run shows in ${mode}`);
+          assert.deepEqual(text.match(/nothing running|nothing waiting|no heavy runs/gi) ?? [], empty, `${whose} queue in ${mode}: ${text}`);
+          assert.deepEqual(await overflow(frame), []);
+        }
+      }
+    };
+    await show(finished, { showFinished: true });
+    await inEveryView([], "an incomplete home");
+    await picture(rail, "home-incomplete-finished-rail");
+    await picture(list, "home-incomplete-finished-list");
+    await home({ runs: [] });
+    await inEveryView(["Nothing running", "Nothing waiting"], "a whole home");
+    await deliver("win-gpu-rig", [], { state: "incomplete", finished });
+    for (const frame of [rail, list]) await pick(frame, "win-gpu-rig");
+    await inEveryView([], "another computer's incomplete");
+    await picture(rail, "paired-incomplete-finished-rail");
+    for (const frame of [rail, list]) await pick(frame, null);
+    await show(undefined, undefined);
+  };
+  for (const computers of [10, 1]) {
+    await page.evaluate((count) => window.lab.fleet(count), computers);
+    await home({});
+    for (const frame of [rail, list]) assert.ok(!(await words(frame)).includes(PARTLY), "a whole queue says nothing more");
+    await home({ incomplete: true });
+    for (const frame of [rail, list]) {
+      const text = await words(frame);
+      assert.ok(text.includes(PARTLY) && text.indexOf(PARTLY) < text.indexOf("Desktop build"), `above the runs: ${text}`);
+      assert.deepEqual(await overflow(frame), []);
+    }
+    await picture(rail, `home-incomplete-rail-${computers}`);
+    await picture(list, `home-incomplete-list-${computers}`);
+    if (computers > 1) {
+      await open(rail);
+      assert.equal((await rows()).Workstation, "1 run · 1 wait, incomplete");
+      await picture(rail, "home-incomplete-menu");
+      await page.keyboard.press("Escape");
+    }
+    await lingers({ runs: [], incomplete: true });
+    for (const frame of [rail, list]) {
+      const text = await words(frame);
+      assert.ok(text.includes(PARTLY), text);
+      assert.doesNotMatch(text, /no heavy runs|nothing running/i);
+    }
+    assert.equal(await page.evaluate(() => window.railShown.rail), true, "the rail stays while runs may be missing");
+    await until(folded, ["0 run · 0 wait, incomplete"], "the folded header does not say there are none");
+    await picture(rail, `home-incomplete-none-rail-${computers}`);
+    await picture(list, `home-incomplete-none-list-${computers}`);
+    if (computers > 1) await withFinishedRuns();
+    await lingers({ runs: [] });
+    assert.match(await words(list), /No heavy runs right now/);
+    assert.equal(await page.evaluate(() => window.railShown.rail), false, "a whole empty queue hides the rail as before");
+  }
+
   const writes = await page.evaluate(() => window.panelWrites);
   assert.ok(!writes.includes(SIGNAL_KEY), "a window never writes another computer's signal");
   assert.deepEqual(errors, []);
-  console.log("paired queues: setup lines, ten computers' states, windows, views, loss and recovery all held");
+  console.log("paired queues: setup lines, ten computers' states, windows, views, loss and recovery, and a home queue that may not be whole all held");
 } finally {
   await browser.close();
   await rm(folder, { recursive: true, force: true });

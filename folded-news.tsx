@@ -23,7 +23,7 @@ export function FoldedNews({ summarize, runs, tasks, shown, unreadable, stoppedA
   collapsed: boolean;
   /** The paired computer these runs are on; left out for the home's own. */
   computer?: string;
-  /** Said in place of counts while a paired computer has no queue to count. */
+  /** Said in place of plain counts while there is no queue to count, or an empty one may be missing runs. */
   noQueue?: string;
 }) {
   const [tick, setTick] = useState(0);

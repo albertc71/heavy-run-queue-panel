@@ -941,6 +941,10 @@ export function pairedNotice({ status, setup, label, homeLabel, outOfReach }: {
   }
 }
 
+const PARTLY = "may be missing runs or still show ended ones.";
+/** What the home's own queue says above its runs when it is not known to be whole. */
+export const INCOMPLETE = `This queue ${PARTLY}`;
+
 /** What a queue that is shown but not known to be current or whole says above its runs; empty for a live one. */
 export function pairedCaveat({ status, label, why, none }: {
   status: PairedStatus;
@@ -949,14 +953,13 @@ export function pairedCaveat({ status, label, why, none }: {
   why?: "not-running" | "out-of-reach";
   none: boolean;
 }): string {
-  const partly = "may be missing runs or still show ended ones.";
-  if (status === "incomplete") return `${label}’s queue ${partly}`;
+  if (status === "incomplete") return `${label}’s queue ${PARTLY}`;
   if (status !== "last-saved" && status !== "last-saved-incomplete") return "";
   const whole = status === "last-saved";
   const saved = none && whole ? "Last saved with no heavy runs" : "Last saved";
   const since = !why ? `${saved}, so it may have changed since.`
     : `${saved}: Infinitary ${why === "not-running" ? `isn’t running on ${label}` : `can’t reach ${label}`}.`;
-  return whole ? since : `${since} The queue ${partly}`;
+  return whole ? since : `${since} The queue ${PARTLY}`;
 }
 
 /** A computer's runs in the computer menu, or why there is no count. */

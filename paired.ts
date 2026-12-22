@@ -150,6 +150,7 @@ export type PairedStatus =
 const LISTED = new Set<PairedStatus>(["live", "last-saved", "incomplete", "last-saved-incomplete"]);
 /** Whether the status comes with runs to draw. Every other status says why there are none, never that there are none. */
 export const listsRuns = (status: PairedStatus) => LISTED.has(status);
+export const mayMissRuns = (status: PairedStatus) => status === "incomplete" || status === "last-saved-incomplete";
 
 const listedStatus = (current: boolean, whole: boolean): PairedStatus =>
   current ? whole ? "live" : "incomplete" : whole ? "last-saved" : "last-saved-incomplete";

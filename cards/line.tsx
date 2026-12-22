@@ -26,10 +26,12 @@ import {
   useTasks,
   useViewSetting,
 } from "../use-line.ts";
+import { mayMissRuns } from "../paired.ts";
 import { usePairedLines } from "../use-paired.ts";
 import {
   CARD_ID,
   CARD_TITLE,
+  INCOMPLETE,
   PAIRED_CARD_TITLE,
   READING,
   type SurfaceName,
@@ -65,6 +67,7 @@ export default function LineCard({ store, invoke, reads, point, view, card, card
   useReadOnEnable(invoke, display.showFinished ? display.finishedWindow : null);
   const mode = activeViewFor(viewSetting, "list");
   const unreadable = !stopped && !!line && "unreadable" in line;
+  const incomplete = !stopped && !!line && "incomplete" in line;
 
   const cardRoot = useRef<HTMLDivElement>(null);
   const [pickedComputerId, selectComputer] = usePickedCardComputer(card);
@@ -158,12 +161,13 @@ export default function LineCard({ store, invoke, reads, point, view, card, card
   const shownTotals = paired ? <PairedTotals paired={paired} /> : homeTotals;
   const queueCounts = lines.configured ? (id: string | null) => id !== null
     ? queueCountLabel(lines.countOf(id))
-    : stopped ? "stopped" : unreadable ? "queue unreadable" : !line ? "reading queue" : queueCountLabel({ status: "live", running: home.live.length, waiting: home.waiting.length }) : null;
+    : stopped ? "stopped" : unreadable ? "queue unreadable" : !line ? "reading queue" : queueCountLabel({ status: incomplete ? "incomplete" : "live", running: home.live.length, waiting: home.waiting.length }) : null;
   // The view above a paired computer's runs always draws its totals, so its bars leave the sizes out.
   const pairedDisplay = useMemo(() => ({ ...display, showTotalBars: true, totalScope: "computer" as const }), [display]);
   const blocks = {
     mode, rail: false, runs, tasks, now, reads, point, computerActive: true, asks, askHost: host, menuOpen: pickerOpen,
     rootRef: cardRoot, finished, focus, focusBox, paceMs,
+    incomplete: paired ? !!lines.queue && mayMissRuns(lines.queue.status) : incomplete,
   };
 
   return (
@@ -286,18 +290,23 @@ export default function LineCard({ store, invoke, reads, point, view, card, card
             />
           )}
         </PairedQueueView>
-      ) : !line ? <Empty>{READING}</Empty> : unreadable ? <Empty>{UNREADABLE}</Empty> : stopped ? <StoppedNotice at={stoppedAt} now={now} /> : !runs.length && !finished ? <Empty>No heavy runs right now</Empty> : (
-        <BlockView
-          {...blocks}
-          readAt={line.at ?? now}
-          display={display}
-          liveUsage={liveUsage}
-          supported={supported}
-          computer={computer}
-          computerLabel={computers.hasPaired ? computers.homeLabel : undefined}
-          resourceSync={resourceSync}
-          layeredTotals={layersTotals(mode, display, home.waiting.length, pageShown && near)}
-        />
+      ) : !line ? <Empty>{READING}</Empty> : unreadable ? <Empty>{UNREADABLE}</Empty> : stopped ? <StoppedNotice at={stoppedAt} now={now} /> : (
+        <>
+          {incomplete && <p className="hrq-note" role="status">{INCOMPLETE}</p>}
+          {runs.length > 0 || finished ? (
+            <BlockView
+              {...blocks}
+              readAt={line.at ?? now}
+              display={display}
+              liveUsage={liveUsage}
+              supported={supported}
+              computer={computer}
+              computerLabel={computers.hasPaired ? computers.homeLabel : undefined}
+              resourceSync={resourceSync}
+              layeredTotals={layersTotals(mode, display, home.waiting.length, pageShown && near)}
+            />
+          ) : !incomplete && <Empty>No heavy runs right now</Empty>}
+        </>
       )}
       {stale && <p className="hrq-note">{stale}</p>}
     </div>

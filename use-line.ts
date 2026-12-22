@@ -99,7 +99,7 @@ export function useLine({ store, invoke }: Pick<PanelProps, "store" | "invoke">)
         if (next && "runs" in next) {
           const serialized = JSON.stringify(next.runs);
           if (prior && "runs" in prior) {
-            if (serialized === savedRuns && next.at === prior.at) return;
+            if (serialized === savedRuns && next.at === prior.at && next.incomplete === prior.incomplete) return;
             // Keeping the old objects keeps every memoized drawing of them.
             if (serialized === savedRuns) next.runs = prior.runs;
           }

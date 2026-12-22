@@ -72,7 +72,9 @@ To update, copy the newer files over the same folder and reopen Infinitary if th
 
 </details>
 
-The panel stays hidden while the queue is empty on its first reading, unless its background process has stopped or this window kept a paired computer selected in the picker. If work is active or waiting and it does not appear, quit and reopen Infinitary.
+The panel stays hidden while the queue is empty on its first reading, unless its background process has stopped, this window kept a paired computer selected in the picker, or the queue may be missing runs. If work is active or waiting and it does not appear, quit and reopen Infinitary.
+
+On Windows the queue comes from Infinitary's log alone, so the panel sometimes says that it may be missing runs or still show ended ones. That clears by itself as runs start and end.
 
 ## See another computer's queue
 
@@ -88,6 +90,7 @@ The home computer has to run Linux for now. The other one can run macOS, Linux o
 Personal panels run as your own code without Infinitary checking them. Review `server.ts`, `proc-usage.ts` and the files ending in `.server.ts` before installing.
 
 - Reads `load/holds.json` and, while a run is saved or **Finished runs** is on, up to the last 1 MiB of `load/journal.jsonl` from Infinitary's data folder.
+- On Windows, reads only `load/journal.jsonl` there. Opening `holds.json` or watching its folder can make Infinitary's next save fail, and then no heavy run starts until Infinitary restarts.
 - On Linux, reads `/proc` status and memory counters for matched running process groups while a surface has active runs (never command arguments or environments, and never written to disk).
 - Reads computer resources (this computer and any paired work computers), task details, and (when a project is focused) the board's project keys from Infinitary.
 - Once a paired computer is chosen, or a receiver is installed, reads the receiver's settings and the queues it received. While a queue is not arriving it also reads ufw's saved rules and the route table, to name the next step. It opens no network connection and changes none of these.

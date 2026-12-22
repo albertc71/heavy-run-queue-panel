@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Sends this computer's heavy-run queue to the home computer over SSH, on every change and every few seconds.
-// It only reads what Infinitary saves: its queue on a Mac and on Linux, and on Windows its log alone (log-queue.mjs).
+// It only reads what Infinitary saves: its queue on a Mac and on Linux, and on Windows its log alone (log-queue.server.ts).
 import { spawn } from "node:child_process";
 import { realpathSync, watch } from "node:fs";
 import { open, readFile, stat, writeFile } from "node:fs/promises";
@@ -10,7 +10,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { withJournal, withinWindow } from "../journal.ts";
 import { asRuns, packFinished } from "../line.ts";
 import { MESSAGE_LIMIT_BYTES, SEND_EVERY_MS } from "../paired.ts";
-import { createLogReader } from "./log-queue.mjs";
+import { createLogDetails, createLogReader } from "../log-queue.server.ts";
 import { NO_SSH, sshTool } from "./windows.mjs";
 
 const JOURNAL_LIMIT_BYTES = 1024 * 1024;
@@ -264,9 +264,9 @@ export function followChanges(folder) {
  */
 export function followLog(data) {
   const readLog = createLogReader(logOf(data));
+  const detailsOf = createLogDetails();
   const bell = createBell();
   let latest;
-  let detailed;
   let reading;
   const read = () => reading ??= (async () => {
     const verified = await infinitaryRuns(lockOf(data));
@@ -276,14 +276,11 @@ export function followLog(data) {
   })().finally(() => { reading = undefined; });
   const timer = setInterval(read, READ_LOG_EVERY_MS);
   return {
-    async collect(now = Date.now()) {
+    async collect() {
       await read();
-      const { state, verified, runs, text } = latest;
-      // A quiet log can only lose runs from this list, so the same text and count mean the same runs.
-      if (detailed?.text !== text || detailed.count !== runs.length) {
-        detailed = { ...withJournal(runs, text, now, Infinity), text, count: runs.length };
-      }
-      return { state, verified, runs: detailed.runs, ...finishedPart(detailed.finished, now) };
+      const { at, state, verified } = latest;
+      const { runs, finished } = detailsOf(latest, Infinity);
+      return { state, verified, runs, ...finishedPart(finished, at) };
     },
     next: bell.wait,
     close() {
