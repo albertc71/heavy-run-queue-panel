@@ -23,9 +23,9 @@ const SETTLE_ROUNDS = 6;
 /** How much of the time a rate is measured over may be in doubt. A tenth moves 1.0 processors by the last digit shown. */
 const SPAN_DOUBT = 0.1;
 
-/** Per-run readings come from Linux's /proc; other systems show requests alone. */
+/** Per-run readings come from Linux's /proc or a Mac's ps; other systems show requests alone. */
 export function readingsSupported(name: string = platform()): boolean {
-  return name === "linux";
+  return name === "linux" || name === "darwin";
 }
 
 /** A running hold and its process group: the group leader's number and birth stamp, as the app saved them. */
@@ -38,7 +38,7 @@ export type ProcRow = {
   started: string;
   /** When the scan read this process's counters, on the scan's own clock. */
   seenAt: number;
-  /** When the process was born, in milliseconds after boot. */
+  /** When the process was born, in milliseconds on the clock of its pass's bootAt; on a Mac, the latest it can have been. */
   bornMs?: number;
   cpuMs?: number;
   /** All the CPU its ended children had used, which Linux adds when it collects them; absent when it collected none. */
@@ -52,10 +52,12 @@ export type ProcRow = {
 
 /**
  * A scan that accounted for every process. began is on the clock of its rows' seenAt; bootAt is the time since boot
- * the scan read before listing processes, in milliseconds, or null when it could not read it. moved is each reading that
- * found a run's process in another group than the one before it did; rows can lack the process, or have it back.
+ * the scan read before listing processes, in milliseconds, or null when it could not read it; a Mac says when a process
+ * was born by the wall clock, so there both are on that one. moved is each reading that found a run's process in another
+ * group than the one before it did; rows can lack the process, or have it back. endedLeftOut: this system never adds an
+ * ended process's CPU to its parent's, so what it used after the last pass is in no row.
  */
-export type CompletePass = { rows: ProcRow[]; began: number; bootAt: number | null; moved?: ProcRow[] };
+export type CompletePass = { rows: ProcRow[]; began: number; bootAt: number | null; moved?: ProcRow[]; endedLeftOut?: true };
 /** rows is null when the scan could not account for every process. */
 export type ProcPass = CompletePass | { rows: null };
 
@@ -237,6 +239,61 @@ export async function readLinuxProcPass(source: ProcSource = liveProc, runProgra
   const inRuns = new Set(runs.flat());
   const { settled, moved } = await settle(runs, readRows);
   return { rows: [...rows.filter((row) => !inRuns.has(row)), ...settled], began, bootAt, moved };
+}
+
+/** A Mac's CPU time is minutes, however many, then seconds to a hundredth. */
+const MAC_ROW = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+):(\d+\.\d+)\s+(\d+)\s+(\S+)\s+(\S.*?)\s*$/;
+/** ps names the second a process was born in, so it was born up to this much later. */
+const MAC_BIRTH_WITHIN_MS = 999;
+
+/** Its birth stamp is ps's own words for it, the same stamp the app saves for a hold's leader on a Mac. */
+function parseMacProc(line: string, seenAt: number): ProcRow | undefined {
+  const fields = MAC_ROW.exec(line);
+  if (!fields) return undefined;
+  const [pid, parent, group, minutes, seconds, residentKb] = fields.slice(1, 7).map(Number);
+  const [state, started] = fields.slice(7);
+  const bornMs = Date.parse(started);
+  return {
+    pid, group, started, seenAt,
+    cpuMs: Math.round((minutes * 60 + seconds) * 1000),
+    residentBytes: residentKb * 1024,
+    ...(parent > 0 ? { parent } : {}),
+    ...(Number.isFinite(bornMs) ? { bornMs: bornMs + MAC_BIRTH_WITHIN_MS } : {}),
+    ...(state.includes("Z") ? { exited: true } : {}),
+  };
+}
+
+export type MacSource = { table: () => Promise<string>; clock: () => number; wall: () => number };
+
+const liveMac: MacSource = {
+  // Numbers, times and states alone: never the columns that hold a command, its arguments or its environment.
+  table: async () => (await exec("/bin/ps", ["-axo", "pid=,ppid=,pgid=,time=,rss=,stat=,lstart="], {
+    env: { ...process.env, LC_ALL: "C" }, encoding: "utf8", timeout: SCAN_DEADLINE_MS, maxBuffer: 16 * 1024 * 1024,
+  })).stdout,
+  clock: () => performance.now(),
+  wall: Date.now,
+};
+
+/** ps reads the whole table at nearly one moment, so unlike a scan of /proc its rows need no second reading. */
+export async function readMacProcPass(source: MacSource = liveMac): Promise<ProcPass> {
+  const began = source.clock();
+  const bootAt = source.wall();
+  let table: string;
+  try {
+    table = await source.table();
+  } catch {
+    return { rows: null };
+  }
+  const seenAt = source.clock();
+  const rows: ProcRow[] = [];
+  for (const line of table.split("\n")) {
+    if (!line.trim()) continue;
+    const row = parseMacProc(line, seenAt);
+    // It could belong to any run, so no run's sum would be complete without it.
+    if (!row) return { rows: null };
+    rows.push(row);
+  }
+  return rows.length ? { rows, began, bootAt, endedLeftOut: true } : { rows: null };
 }
 
 /**
@@ -422,7 +479,7 @@ type Ended = {
 function endedSince(
   holds: HeldIdentity[],
   prevPass: CompletePass,
-  { rows, moved = [] }: CompletePass,
+  { rows, moved = [], endedLeftOut }: CompletePass,
   runs: Map<ProcRow, HeldIdentity>,
   trust: GroupTrust,
   found: Map<ProcRow, HeldIdentity>,
@@ -452,7 +509,7 @@ function endedSince(
     const between = moved.filter((each) => memberKey(each) === memberKey(row)).map((each) => groups.get(each.group));
     const owners = new Set([was, seen, ...between, current && runs.get(current)].filter((held) => held !== undefined));
     if (owners.size > 1) for (const held of owners) ended.lost.add(held);
-    if (current) continue;
+    if (current || endedLeftOut) continue;
     // Undefined for a program of a run that is over, whose parent may be another run's.
     const held = seen ?? was;
     let collector: ProcRow | undefined;
@@ -603,6 +660,8 @@ export function computeGroupUsage({ holds, pass, prevPass, at, trust, found = ne
         windowMs = Math.max(windowMs, spanMs);
       };
       for (const row of mine) {
+        // A Mac's ps no longer has the CPU of a program that ended, and reads it as none.
+        if (row.exited && pass.endedLeftOut) continue;
         if (row.cpuMs === undefined) {
           cpuValid = false;
           break;
@@ -670,6 +729,8 @@ export type SamplerDeps = {
   readHolds: () => Promise<HeldIdentity[]>;
   readProcPass?: (runPrograms: RunPrograms) => Promise<ProcPass>;
   intervalMs?: number;
+  /** The longest time one CPU figure may cover, for a caller that does not ask on a steady beat; else sampleGapMs of the interval. */
+  maxGapMs?: number;
 };
 
 type SamplerState = {
@@ -704,7 +765,8 @@ function clearReadings(state: SamplerState) {
 export function createUsageSampler(deps: SamplerDeps) {
   const getPlatform = deps.platform ?? platform;
   const now = deps.now ?? Date.now;
-  const readPass = deps.readProcPass ?? ((runPrograms: RunPrograms) => readLinuxProcPass(liveProc, runPrograms));
+  const readPass = deps.readProcPass
+    ?? ((runPrograms: RunPrograms) => getPlatform() === "darwin" ? readMacProcPass() : readLinuxProcPass(liveProc, runPrograms));
 
   // Forgetting replaces the whole state, so a scan that finishes afterwards writes only to the state it began with.
   let state = freshState();
@@ -793,7 +855,7 @@ export function createUsageSampler(deps: SamplerDeps) {
     }
 
     const runs = computeGroupUsage({
-      holds, pass, prevPass: s.prevPass, at: sampledAt, trust: s.trust, found, maxGapMs: sampleGapMs(sampleIntervalMs),
+      holds, pass, prevPass: s.prevPass, at: sampledAt, trust: s.trust, found, maxGapMs: deps.maxGapMs ?? sampleGapMs(sampleIntervalMs),
     });
     // Keep the runs' processes for the next CPU delta, not the whole process table. Processes born during this pass
     // stay too: without their row here, a later pass would count one that moved into a run as a newborn.
@@ -809,7 +871,7 @@ export function createUsageSampler(deps: SamplerDeps) {
       copy[id] = kept.map((point) => ({ ...point }));
     }
 
-    return finish({ at: sampledAt, supported: true, runs, history: copy });
+    return finish({ at: sampledAt, supported: true, runs, history: copy, ...(pass.rows && pass.endedLeftOut ? { endedLeftOut: true } : {}) });
   }
 
   return {

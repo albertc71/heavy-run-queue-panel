@@ -238,7 +238,8 @@ export type RunUsage = {
   /**
    * Processor equivalents in use: the sum, over the run's programs in any process group, of the CPU time each used
    * since the last check divided by the time that was measured over. It includes what a program that ended since left
-   * with the one that collected it. Null when unavailable, and when some of it is known to be missing.
+   * with the one that collected it, but on a Mac, which does not say, leaves that out (LiveUsage.endedLeftOut). Null when
+   * unavailable, and when other parts of it are known to be missing.
    */
   cpu: number | null;
   /** The longest of those times, at most sampleGapMs for the check interval; null with cpu. */
@@ -261,6 +262,8 @@ export type LiveUsage = {
   runs: Record<string, RunUsage>;
   /** In-memory recent history per run ID, oldest first. Never saved to disk. */
   history: Record<string, UsagePoint[]>;
+  /** CPU leaves out what a program used between the last check and its end, so a run of many short programs reads low. */
+  endedLeftOut?: true;
 };
 
 /** A run that was admitted and has since left the line, as the journal recorded it. */
@@ -335,7 +338,7 @@ const isMetric = (value: unknown): value is number | null =>
   value === null || (typeof value === "number" && Number.isFinite(value) && value >= 0);
 
 /** A run's reading as part of a reply taken at `at`: the sampler stamps every run with its reply's time. */
-function asRunUsage(value: unknown, at: number, maxGapMs: number): RunUsage | null {
+export function asRunUsage(value: unknown, at: number, maxGapMs: number): RunUsage | null {
   if (!isObject(value) || value.at !== at) return null;
   const { cpu, windowMs, memoryBytes } = value;
   if (!isMetric(cpu) || !isMetric(memoryBytes) || !isMetric(windowMs)) return null;
@@ -376,7 +379,7 @@ export function parseLiveUsage(value: unknown, now: number, intervalMs: number =
     const trend = asTrend(entry);
     if (trend) history[id] = trend;
   }
-  return { at: value.at, supported: value.supported, runs, history };
+  return { at: value.at, supported: value.supported, runs, history, ...(value.endedLeftOut === true ? { endedLeftOut: true } : {}) };
 }
 
 export function isTime(value: unknown): value is number {

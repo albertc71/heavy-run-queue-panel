@@ -509,7 +509,43 @@ try {
   await picture(list, "list-menu");
   await page.keyboard.press("Escape");
 
-  // 13. Folded, the header counts the chosen computer's runs and names it, without the last computer's news.
+  // 13. Reported from a Mac: "it cannot see other apps bar and free" and "it doesn't show the actual consumed cpu and
+  // ram". Its sender reads what its runs use, and the panel here draws that as it does the home's own.
+  const using = (runs, more = {}) => ({ use: { at: now - 65 * MIN, runs, endedLeftOut: true }, behind: 65 * MIN, ...more });
+  const use = (cpu, gb) => ({ cpu, windowMs: 5_000, memoryBytes: gb * GB });
+  await page.evaluate(() => { document.activeElement.blur(); window.lab.view("room"); });
+  await pass(1_000);
+  await deliver("mac-air", macRuns(), using({ m1: use(1.3, 3.1) }));
+  // Nothing else changed, so a window that had no readings finds them when it next renews the queue.
+  await pass(20_000);
+  for (const [frame, name] of [[rail, "rail"], [list, "list"]]) {
+    const text = await until(() => words(frame), (found) => /other apps/i.test(found) && /free/i.test(found), `the ${name} draws the Mac's other apps and free room`);
+    assert.doesNotMatch(text, /not asked for/, name);
+    assert.match(text, /1\.3/, `the ${name} says what the run uses`);
+    assert.deepEqual(await overflow(frame), [], name);
+    await picture(frame, `use-${name}`);
+  }
+  // The next reading shows after the panel's 5 seconds, though no run started, ended or changed.
+  await pass(1_000);
+  await deliver("mac-air", macRuns(), using({ m1: use(2.2, 3.6) }));
+  await pass(5_000);
+  await until(() => words(rail), (text) => /2\.2/.test(text) && !/1\.3/.test(text), "a new reading shows by itself");
+  await rail.locator(".hrq-seg").first().click();
+  assert.match(await rail.getByRole("dialog").innerText(), /A Mac does not say what a program used just before it ended/);
+  await picture(rail, "use-details");
+  await page.keyboard.press("Escape");
+  // One run without a reading of its own costs only itself.
+  await pass(1_000);
+  await deliver("mac-air", macRuns().map((item) => item.id === "m2" ? { ...item, state: "running", admitted: now } : item), using({ m1: use(2.2, 3.6) }));
+  await until(() => words(rail), (text) => /no reading/.test(text) && /2\.2/.test(text), "the other run keeps its reading");
+  await picture(rail, "use-one-without");
+  // A sender that gives no readings, such as one from before this, shows what its runs asked for, as it did.
+  await pass(1_000);
+  await deliver("mac-air", macRuns(), { behind: 65 * MIN });
+  await until(() => words(rail), (text) => /not asked for/.test(text) && !/other apps/i.test(text), "without readings the asks stand alone");
+  await page.evaluate(() => window.lab.view("zen"));
+
+  // 14. Folded, the header counts the chosen computer's runs and names it, without the last computer's news.
   await pick(rail, "linux-build-01");
   await everyone();
   await page.evaluate(() => window.lab.patch({ collapsed: true }));
@@ -518,7 +554,7 @@ try {
   await pass(26_000);
   await until(folded, ["queue unavailable", "linux-build-01"], "a lost queue has no counts when folded either");
 
-  // 14. A Windows home's queue comes from Infinitary's log, which may not vouch for all of it. Asked for: say so in one
+  // 15. A Windows home's queue comes from Infinitary's log, which may not vouch for all of it. Asked for: say so in one
   // short line, and never call such a queue empty. A queue that is whole shows no such line.
   await page.evaluate(() => window.lab.patch({ collapsed: false }));
   await pick(rail, null);

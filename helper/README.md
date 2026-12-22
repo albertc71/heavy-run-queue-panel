@@ -35,7 +35,7 @@ Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0
 
 On Linux, the sender and the receiver normally stop when you sign out and start again when you sign in.
 
-Run step 1 again to update the receiver. To update the sender, run step 2 again.
+Run step 1 again to update the receiver. To update the sender, run step 2 again. Update the receiver first: an older one leaves out what a newer sender adds.
 
 After an OpenSSH update on the home computer, run `systemctl --user restart herq-queue-receiver.service` there. The update restarts only the system's own SSH service, and until then the receiver may refuse new connections.
 
@@ -94,5 +94,5 @@ The numbers cannot show every difference. A run that was already waiting before 
 - The suggested ufw command lets in each network that the home computer's own network cards are on, and the VPN's when its traffic goes through one. To keep one out, such as a network for guests, leave out its `sudo ufw allow` part.
 - A wrong or missing key is refused and never locks a computer out.
 - The sender trusts only the home computer's own host key, and its private key never leaves it.
-- A message holds task keys, times, wait reasons, and the CPU and memory runs asked for or reached. Received queues stay in memory-backed storage until you sign out.
+- A message holds task keys, times, wait reasons, and the CPU and memory runs asked for or reached. A Mac or Linux computer adds what each running run uses now: its CPU and memory, when they were read and over how long. To read that, the sender looks at every program's number, parent, group, start time, state and counters, as the panel does at home; none of those are sent. Received queues stay in memory-backed storage until you sign out.
 - Another port: run `install-receiver.sh --port <number>`, then step 2 again.

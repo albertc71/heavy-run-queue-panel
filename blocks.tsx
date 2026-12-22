@@ -221,7 +221,7 @@ function MemoryNow({ room, run, name }: { room: MemoryRoom; run: Run; name: stri
 /** The computer whose queue a view draws, as its details name it in a sentence. */
 export const Place = createContext(THIS_COMPUTER);
 
-export function RunDetails({ run, task, now, computer, computerActive = false, resourceSync, room, processors = null, roomMode = false, usage, supported, pinned, point, target, askHost, paceMs = DEFAULT_PACE_MS }: {
+export function RunDetails({ run, task, now, computer, computerActive = false, resourceSync, room, processors = null, roomMode = false, usage, supported, endedLeftOut = false, pinned, point, target, askHost, paceMs = DEFAULT_PACE_MS }: {
   run: Run;
   task?: TaskInfo;
   now: number;
@@ -236,6 +236,7 @@ export function RunDetails({ run, task, now, computer, computerActive = false, r
   roomMode?: boolean;
   usage?: RunUsage;
   supported: boolean;
+  endedLeftOut?: boolean;
   pinned: boolean;
   point: PanelProps["point"];
   target?: Target;
@@ -342,13 +343,13 @@ export function RunDetails({ run, task, now, computer, computerActive = false, r
         </p>
       ) : (
         <p className="hrq-tip-nt">
-          {place === THIS_COMPUTER ? "Per-run CPU and memory readings require Linux." : `${place} sends its queue without each run’s CPU and memory use.`}
+          {place === THIS_COMPUTER ? "Per-run CPU and memory readings require Linux or macOS." : `${place} sends its queue without each run’s CPU and memory use.`}
         </p>
       ))}
       {running && supported && (
         // A hold does not say whether its program does the work or only keeps the place while the program that asked does
         // it, and both can read 0.0. Said for every run, since a low reading alone cannot tell them apart.
-        <p className="hrq-tip-nt">Counts the programs this run started. If it only holds a place for work done elsewhere, that work cannot be read.</p>
+        <p className="hrq-tip-nt">Counts the programs this run started. If it only holds a place for work done elsewhere, that work cannot be read.{endedLeftOut && " A Mac does not say what a program used just before it ended, so CPU reads low while a run starts many short programs."}</p>
       )}
       {roomMode && running && supported && run.exitedAt === undefined && (
         // The place is held whatever the readings are, even while one is missing: both sentences sit in one cell and at
@@ -1948,6 +1949,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
             roomMode={mode === "room"}
             usage={usageFor(displayRun)}
             supported={supported}
+            endedLeftOut={liveUsage?.endedLeftOut}
             pinned={pinned}
             point={point}
             target={asks.get(displayRun.taskId)}

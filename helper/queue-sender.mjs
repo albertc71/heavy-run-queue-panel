@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Sends this computer's heavy-run queue to the home computer over SSH, on every change and every few seconds.
-// It only reads what Infinitary saves: its queue on a Mac and on Linux, and on Windows its log alone (log-queue.server.ts).
+// It reads what Infinitary saves: its queue on a Mac and on Linux, and on Windows its log alone (log-queue.server.ts). On a
+// Mac and on Linux it also reads the process table, for the CPU and memory each running run uses (proc-usage.ts).
 import { spawn } from "node:child_process";
 import { realpathSync, watch } from "node:fs";
 import { open, readFile, stat, writeFile } from "node:fs/promises";
@@ -9,7 +10,8 @@ import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { withJournal, withinWindow } from "../journal.ts";
 import { asRuns, packFinished } from "../line.ts";
-import { MESSAGE_LIMIT_BYTES, SEND_EVERY_MS } from "../paired.ts";
+import { MESSAGE_LIMIT_BYTES, SEND_EVERY_MS, USE_WINDOW_MS, useOf } from "../paired.ts";
+import { asHeldIdentities, createUsageSampler } from "../proc-usage.ts";
 import { createLogDetails, createLogReader } from "../log-queue.server.ts";
 import { NO_SSH, sshTool } from "./windows.mjs";
 
@@ -84,19 +86,23 @@ const finishedPart = (finished, now) =>
 
 const stampOf = (path) => stat(path, { bigint: true }).then(({ ino, size, mtimeNs }) => `${ino}.${size}.${mtimeNs}`, (error) => error.code);
 
-/** Reads Infinitary's saved queue into what a message carries; unchanged files are not parsed again. */
+/** Reads Infinitary's saved queue, and what its running runs use, into what a message carries; unchanged files are not parsed again. */
 export function createCollector(data) {
   const load = join(data, "work", "load");
   const holds = join(load, "holds.json");
   const journal = logOf(data);
   let last;
+  const usage = createUsageSampler({ readHolds: async () => last.held, intervalMs: SEND_EVERY_MS, maxGapMs: USE_WINDOW_MS });
   return async function collect(now = Date.now()) {
     const stamp = `${await stampOf(holds)} ${await stampOf(journal)}`;
     const verified = await infinitaryRuns(lockOf(data));
     if (last?.stamp !== stamp) {
       let runs = [];
+      let held = [];
       try {
-        runs = asRuns(JSON.parse(await readFile(holds, "utf8")));
+        const saved = JSON.parse(await readFile(holds, "utf8"));
+        runs = asRuns(saved);
+        held = asHeldIdentities(saved);
       } catch (error) {
         // Infinitary writes the file on its first heavy run, so a missing one means none yet.
         if (!missing(error)) runs = null;
@@ -108,19 +114,21 @@ export function createCollector(data) {
       } catch {
         // The journal only adds wait reasons and finished runs. The queue itself is whole without it.
       }
-      last = { stamp, runs: detailed.runs, finished: detailed.finished };
+      last = { stamp, held, runs: detailed.runs, finished: detailed.finished };
     }
-    return { state: "ok", verified, runs: last.runs, ...finishedPart(last.finished, now) };
+    const use = useOf(await usage.sample(), last.runs);
+    return { state: "ok", verified, runs: last.runs, ...(use ? { use } : {}), ...finishedPart(last.finished, now) };
   };
 }
 
 /** One message as a line. A queue too long to send whole keeps its first runs and says it is incomplete. */
 export function lineOf(queue, seq, sampledAt) {
-  let { state, runs, finished } = queue;
+  let { state, runs, use, finished } = queue;
   for (;;) {
-    const line = JSON.stringify({ v: 1, seq, sampledAt, state, verified: queue.verified, runs, ...(finished ? { finished } : {}) });
+    const line = JSON.stringify({ v: 1, seq, sampledAt, state, verified: queue.verified, runs, ...(use ? { use } : {}), ...(finished ? { finished } : {}) });
     if (Buffer.byteLength(line) <= MESSAGE_LIMIT_BYTES) return `${line}\n`;
     if (finished) finished = undefined;
+    else if (use) use = undefined;
     else {
       state = "incomplete";
       runs = runs.slice(0, Math.floor(runs.length * 0.9));

@@ -2,9 +2,9 @@ import type { ServerContext } from "@infinitary/contracts";
 import { type FSWatcher, watch } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { scheduleAfter } from "./line.ts";
+import { type LiveUsage, type UsagePoint, scheduleAfter, trendWindowMs } from "./line.ts";
 import {
-  type PairedAnswer, type PairedCount, type PairedQueue, type Saved, SIGNAL_KEY, clockOffset, countRuns, leaseLeftMs,
+  type PairedAnswer, type PairedCount, type PairedQueue, SEND_EVERY_MS, type Saved, SIGNAL_KEY, type Use, clockOffset, countRuns, leaseLeftMs,
   listsRuns, newestSeq, parseSaved, savedName, shiftFinished, shiftRuns, signalOf, statusOf,
 } from "./paired.ts";
 import { type Place, thisPlace } from "./place.server.ts";
@@ -13,7 +13,30 @@ import { type ReceiverState, firewallOf, nextStep, readHomeNetworks, readReceive
 /** The receiver writes a file and renames it into place, so one short wait gathers both events. */
 const WATCH_DELAY_MS = 25;
 
-type Kept = { seq: number; saved: Saved; offset: number; /** When this process took it, on the clock nobody sets. */ since: number };
+/** Each run's recent readings, oldest first, on the sender's clock. */
+type Trends = Record<string, UsagePoint[]>;
+type Kept = { seq: number; saved: Saved; offset: number; trends: Trends; /** When this process took it, on the clock nobody sets. */ since: number };
+
+/** The sender sends each reading once; the home keeps a run's last ones for its trend. A message can repeat the last reading. */
+function trendsWith(before: Trends, use: Use | undefined): Trends {
+  if (!use) return {};
+  return Object.fromEntries(Object.entries(use.runs).map(([id, { cpu, memoryBytes }]) => {
+    const earlier = (before[id] ?? []).filter((point) => point.at < use.at && use.at - point.at <= trendWindowMs(SEND_EVERY_MS));
+    return [id, [...earlier, { at: use.at, cpu, memoryBytes }]];
+  }));
+}
+
+/** A sent reading as this panel draws one of its own, on the home's clock. */
+function usageOf(use: Use, trends: Trends, offset: number): LiveUsage {
+  const at = use.at + offset;
+  return {
+    at,
+    supported: true,
+    runs: Object.fromEntries(Object.entries(use.runs).map(([id, reading]) => [id, { ...reading, at }])),
+    history: Object.fromEntries(Object.entries(trends).map(([id, points]) => [id, points.map((point) => ({ ...point, at: point.at + offset }))])),
+    ...(use.endedLeftOut ? { endedLeftOut: true } : {}),
+  };
+}
 
 export type PairedServer = {
   read: (input: unknown, context: ServerContext) => Promise<PairedAnswer>;
@@ -55,7 +78,12 @@ export function createPairedServer(
         if (seq <= (before?.seq ?? 0)) break;
         try {
           const saved = parseSaved(JSON.parse(await readFile(join(state.queues, savedName(id, seq)), "utf8")));
-          if (saved?.message.seq === seq) kept.set(id, { seq, saved, offset: clockOffset(before?.offset ?? 0, saved), since: mono() });
+          if (saved?.message.seq === seq) {
+            kept.set(id, {
+              seq, saved, offset: clockOffset(before?.offset ?? 0, saved),
+              trends: trendsWith(before?.trends ?? {}, saved.message.use), since: mono(),
+            });
+          }
           break;
         } catch {
           // A newer file took its place between the listing and the read, so list again.
@@ -81,11 +109,15 @@ export function createPairedServer(
     return {
       id, status, remainingMs, receivedAt,
       runs: shiftRuns(message.runs, own.offset),
+      ...(message.use ? { use: usageOf(message.use, own.trends, own.offset) } : {}),
       ...(message.finished ? { finished: shiftFinished(message.finished, own.offset) } : {}),
     };
   }
 
-  /** Written only when what a window would draw changed, never for a queue that merely arrived again. */
+  /**
+   * Written only when what a window would draw changed, never for a queue that merely arrived again. What runs use is
+   * left out: it changes with every message, and a window that draws it asks for it.
+   */
   async function signal(context: ServerContext, state: ReceiverState | null): Promise<void> {
     stopExpiry?.();
     stopExpiry = undefined;

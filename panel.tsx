@@ -92,7 +92,7 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
   const supported = useReadingsSupported(invoke, liveUsage);
   const menus = useHeaderMenus(asks, root);
   const lines = usePairedLines({
-    invoke, store, selectedId: computers.effectiveId, menuOpen: menus.pickerOpen, hasPaired: computers.hasPaired, native: computers.native,
+    invoke, store, selectedId: computers.effectiveId, menuOpen: menus.pickerOpen, hasPaired: computers.hasPaired, native: computers.native, paceMs,
   });
   const paired = computers.isPaired ? computers.paired : null;
   // From here on, `runs` are those of the computer this window shows.
@@ -215,8 +215,8 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
               {...blocks}
               readAt={queue?.receivedAt ?? now}
               display={pairedDisplay}
-              liveUsage={null}
-              supported={false}
+              liveUsage={queue?.use ?? null}
+              supported={!!queue?.use}
               computer={paired.resources}
               totals={false}
             />

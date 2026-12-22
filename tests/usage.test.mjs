@@ -448,17 +448,17 @@ test("sampler shares one scan between surfaces, skips idle and unsupported hosts
   assert.deepEqual(idle.runs, {});
 
   // Unsupported platform returns supported: false without scanning.
-  const nonLinux = createUsageSampler({
-    platform: () => "darwin",
+  const unsupported = createUsageSampler({
+    platform: () => "win32",
     now: () => clock,
     readHolds: async () => [{ id: "h1", pid: 100, started: "linux:10" }],
     readProcPass: async () => {
-      throw new Error("should not scan /proc on non-linux");
+      throw new Error("should not scan on a system without readings");
     },
   });
-  const macRes = await nonLinux.sample();
-  assert.equal(macRes.supported, false);
-  assert.deepEqual(macRes.runs, {});
+  const none = await unsupported.sample();
+  assert.equal(none.supported, false);
+  assert.deepEqual(none.runs, {});
 });
 
 test("sampler forgets its groups, history and last pass after its pace window with no request", async (t) => {
