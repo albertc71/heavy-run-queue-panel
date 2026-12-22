@@ -4,7 +4,7 @@ import { platform } from "node:os";
 import { join } from "node:path";
 import { must, run } from "./setup.mjs";
 
-const system = (...path) => join(process.env.SystemRoot || "C:\\Windows", "System32", ...path);
+export const system = (...path) => join(process.env.SystemRoot || "C:\\Windows", "System32", ...path);
 
 /** Windows' own OpenSSH by its full path: another one on the PATH, such as Git's, keeps keys and settings differently. */
 export const sshTool = (name) => platform() === "win32" ? system("OpenSSH", `${name}.exe`) : name;

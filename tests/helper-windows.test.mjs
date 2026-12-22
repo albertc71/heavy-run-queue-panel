@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { readdir, rm } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { readStatus } from "../helper/queue-sender.mjs";
 import { ID, RECEIVER, computer, connected, gone, infinitary, lineWith, missing, nearby, readText, setUp, until } from "./helper-fixtures.mjs";
-import { admit, text, wait } from "./journal-fixtures.mjs";
+import { GB, admit, text, wait } from "./journal-fixtures.mjs";
 
 // A Windows computer's sender, on Linux: Node reports Windows, the programs in Windows' own folder are stand-ins
 // (windows-programs.mjs), and SSH is real. The sources are the accepted plan and the request that came with it: no
@@ -53,6 +54,28 @@ ${join(folder, "id_ed25519")} /inheritance:r /grant:r *S-1-5-21-1-2-3-1001:F\n`)
   assert.match(await follow(work, `node "${installerOf(work.home)}" uninstall`), /^The sender is removed\./);
   assert.equal(await gone(folder), true);
   assert.deepEqual(await started((word) => word.startsWith(folder) || word === String(port)), []);
+});
+
+// Asked for: a paired Windows computer shows the CPU and RAM each run uses, as a Mac and Linux do.
+test("a Windows computer's runs arrive with what their programs really use", { skip }, async (t) => {
+  const { work, files, read } = await setUp(t, { system: "win32" });
+  // The run asks for 6 processors and 2 GB, keeps one processor busy and holds 300 MB.
+  const run = spawn(process.execPath, ["-e", "const b=Buffer.alloc(300*2**20,1);while(b[0]);"], { detached: true, stdio: "ignore" });
+  t.after(() => run.kill("SIGKILL"));
+  await writeFile(join(work.home, "jobs"), `${run.pid}\n`);
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  const now = Date.now();
+  const demand = { cpu: 6, memoryBytes: 2 * GB };
+  await files.journal(text({ ...wait("a", "APP-1", now), demand }, { ...admit("a", "APP-1", now), demand, running: 0 }));
+  const use = await until(async () => {
+    const found = (await read()).queue.use?.runs.a;
+    return found?.cpu && found;
+  }, 25_000);
+  const counters = await readText(`/proc/${run.pid}/stat`);
+  const held = Number(counters.slice(counters.lastIndexOf(")") + 2).split(" ")[21]) * 4_096;
+  assert.ok(use, "a reading arrives");
+  assert.ok(use.cpu > 0.5 && use.cpu < 1.1, `one processor is busy; the panel is given ${use.cpu}`);
+  assert.ok(held > 300 * 2 ** 20 && Math.abs(use.memoryBytes - held) < held * 0.1, `the run holds ${held} bytes; the panel is given ${use.memoryBytes}`);
 });
 
 // The helper's guide: step 2 again updates the sender, and its own check gives the installed script as the repair.

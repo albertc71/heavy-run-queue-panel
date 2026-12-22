@@ -32,6 +32,8 @@ type LogRun = Omit<Run, "id" | "demand" | "state"> & {
   demand: Demand | undefined;
   state: Run["state"];
   priority: number;
+  /** When its first line was written. Not `joined`, which a place taken back makes earlier. */
+  startedAt?: number;
   lapsed?: boolean;
   diskHeld?: boolean;
 };
@@ -165,6 +167,7 @@ export class LogQueue {
         if (run) return;
         if (this.#first === null) this.#unnamedSince = at;
         run = learn("waiting");
+        run.startedAt = at;
         run.joined = (TOOK_PLACE.test(String(entry.why)) ? this.#placeOf(taskId, demand, at)?.joined : undefined) ?? at;
         const ahead = this.#ahead(run).filter((other) => other !== run);
         if (entry.ahead === ahead.length) {
@@ -217,6 +220,10 @@ export class LogQueue {
       id, taskId, state, demand, joined, ...(admitted !== undefined ? { admitted } : {}), ...(exitedAt !== undefined ? { exitedAt } : {}),
     }] : []);
   }
+
+  startedAt(): Map<string, number> {
+    return new Map([...this.#runs.values()].flatMap(({ id, startedAt }) => startedAt === undefined ? [] : [[id, startedAt]]));
+  }
 }
 
 function parse(line: string): unknown {
@@ -232,6 +239,8 @@ export type LogReading = {
   at: number;
   state: "ok" | "incomplete" | "unreadable";
   runs: Run[];
+  /** When each run's own first line was written, for the runs whose line was read. */
+  startedAt: ReadonlyMap<string, number>;
   /** The whole lines of the log, for what else it tells about these runs. */
   text: string;
   /** Whether there is no line yet: Infinitary makes the log with its first heavy run. */
@@ -288,9 +297,9 @@ export function createLogReader(path: string, failures = FAILED_READS): LogReade
       if (queue || (error as { code?: string }).code !== "ENOENT") failed++;
     }
     const at = now ?? Date.now();
-    if (failed >= failures) return { at, state: "unreadable", runs: [], text: "", unwritten: false };
+    if (failed >= failures) return { at, state: "unreadable", runs: [], startedAt: new Map(), text: "", unwritten: false };
     if (running) queue?.settle(at);
-    return { at, state: queue?.whole() ? "ok" : "incomplete", runs: queue?.runs() ?? [], text, unwritten: !queue && !failed };
+    return { at, state: queue?.whole() ? "ok" : "incomplete", runs: queue?.runs() ?? [], startedAt: queue?.startedAt() ?? new Map(), text, unwritten: !queue && !failed };
   }
 
   // Two reads at once would each find the same new lines and count them twice.
