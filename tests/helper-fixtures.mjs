@@ -8,6 +8,7 @@ import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createPairedServer } from "../paired.server.ts";
 import { homeAddress, receiverPaths } from "../receiver.server.ts";
+import { cleanUp } from "./clean-up.mjs";
 import { serverContext } from "./paired-fixtures.mjs";
 
 // Two computers in temporary folders, for the helper's own installers: each has a home folder, its own services and
@@ -153,7 +154,7 @@ export async function computer(t, { system = "linux" } = {}) {
       SystemRoot: join(home, "Windows"), APPDATA: join(home, "AppData", "Roaming"), LOCALAPPDATA: join(home, "AppData", "Local"),
     } : {}),
   };
-  t.after(async () => {
+  cleanUp(t, async () => {
     if (system === "win32") await command(programs.at(-1)[0], ["Stop-Process"], { ...env, HERQ_SENDER: "queue-sender.mjs", HERQ_ALIAS: "HostKeyAlias=" });
     else for (const [program, args] of SERVICES[system].stop) await command(join(bin, program), args, env);
     await command("chmod", ["-R", "u+w", home], env);

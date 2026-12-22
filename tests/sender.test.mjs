@@ -8,6 +8,7 @@ import test from "node:test";
 import { createCollector, followLog, lineOf, readStatus, sendQueue, statusOf } from "../helper/queue-sender.mjs";
 import { unpackFinished } from "../line.ts";
 import { MESSAGE_LIMIT_BYTES, parseMessage } from "../paired.ts";
+import { cleanUp } from "./clean-up.mjs";
 import { infinitary, readText, until } from "./helper-fixtures.mjs";
 import { GB, MIN, exited, admit, release, text, wait } from "./journal-fixtures.mjs";
 import { RECEIVE_QUEUE } from "./paired-fixtures.mjs";
@@ -22,7 +23,7 @@ const hold = (id, state, at, over = {}) => ({
 
 async function sending(t) {
   const home = await mkdtemp(join(tmpdir(), "queue-sender-"));
-  t.after(() => rm(home, { recursive: true, force: true }));
+  cleanUp(t, () => rm(home, { recursive: true, force: true }));
   return { home, files: await infinitary(home, ID) };
 }
 
@@ -82,7 +83,7 @@ test("a status met at any point of its writing is read whole", async (t) => {
     return found;
   };
   syncBuiltinESMExports();
-  t.after(() => {
+  cleanUp(t, () => {
     promises.readFile = readFile;
     syncBuiltinESMExports();
   });
@@ -130,7 +131,7 @@ exec "${process.execPath}" "${RECEIVE_QUEUE}" --folder "${folder}" ${ID}\n`);
   await chmod(join(bin, "ssh"), 0o755);
   const before = process.env.PATH;
   process.env.PATH = `${bin}${delimiter}${before}`;
-  t.after(() => { process.env.PATH = before; });
+  cleanUp(t, () => { process.env.PATH = before; });
   const names = () => readdir(folder).then((all) => all.filter((name) => name.endsWith(".json")), () => []);
   const asked = async () => (await readText(join(home, "asked"))).trim().split("\n");
   return { folder, asked, newest: async () => Math.max(0, ...(await names()).map((name) => Number(name.split(".")[1]))) };
@@ -142,7 +143,7 @@ test("a change reaches the home at once, and the sender says only when its conne
   await files.holds([hold("a", "waiting", Date.now())]);
   const said = [];
   const stop = new AbortController();
-  t.after(() => stop.abort());
+  cleanUp(t, () => stop.abort());
   const config = { user: "alex", hosts: ["192.0.2.10"], port: 28722, data: files.data };
   await writeFile(join(home, "offline"), "");
   const done = sendQueue({ config, folder: home, stopped: stop.signal, tell: async ({ state, said: words }) => { said.push(words ? `${state}: ${words}` : state); } });
@@ -169,7 +170,7 @@ test("a sender whose clock was set back still replaces its last queue", async (t
   const older = { v: 1, seq: ahead, sampledAt: ahead, state: "ok", verified: true, runs: [] };
   await writeFile(join(received.folder, `${ID}.${ahead}.json`), JSON.stringify({ v: 1, receivedAt: Date.now(), message: older }));
   const stop = new AbortController();
-  t.after(() => stop.abort());
+  cleanUp(t, () => stop.abort());
   const done = sendQueue({ config: { user: "alex", hosts: ["192.0.2.10"], port: 28722, data: files.data }, folder: home, stopped: stop.signal, tell: async () => {} });
   assert.ok(await until(async () => await received.newest() > ahead));
   stop.abort();
@@ -182,7 +183,7 @@ test("an address that leads nowhere holds back neither the one that works nor wh
   await files.holds([]);
   const said = [];
   const stop = new AbortController();
-  t.after(() => stop.abort());
+  cleanUp(t, () => stop.abort());
   await writeFile(join(home, "refuses"), "");
   const config = { user: "alex", hosts: ["home.local", "192.0.2.10"], port: 28722, data: files.data };
   const done = sendQueue({ config, folder: home, stopped: stop.signal, tell: async ({ state, said: words }) => { said.push(words ? `${state}: ${words}` : state); } });
@@ -201,7 +202,7 @@ test("another host key at one address is what the sender says, not the silence a
   const received = await direct(t, home);
   const said = [];
   const stop = new AbortController();
-  t.after(() => stop.abort());
+  cleanUp(t, () => stop.abort());
   const config = { user: "alex", hosts: ["192.0.2.66", "home.local"], port: 28722, data: files.data };
   const done = sendQueue({ config, folder: home, stopped: stop.signal, tell: async ({ state, said: words }) => { said.push(`${state}: ${words}`); } });
   assert.ok(await until(async () => (await received.asked()).length === 4));
@@ -218,7 +219,7 @@ function onWindows(t) {
   fs.watch = (path, ...rest) => { seen.add(`watched ${basename(path)}`); return before.watch(path, ...rest); };
   for (const name of ["open", "readFile", "stat", "readdir"]) promises[name] = (path, ...rest) => { seen.add(basename(path)); return before[name](path, ...rest); };
   syncBuiltinESMExports();
-  t.after(() => {
+  cleanUp(t, () => {
     os.platform = before.platform;
     fs.watch = before.watch;
     for (const name of ["open", "readFile", "stat", "readdir"]) promises[name] = before[name];
@@ -262,7 +263,7 @@ test("on Windows a trim while the home does not answer loses no run", async (t) 
   await files.journal(text(wait("a", "APP-1", now), { ...admit("a", "APP-1", now), running: 0 }, wait("b", "APP-2", now)));
   onWindows(t);
   const log = followLog(files.data);
-  t.after(log.close);
+  cleanUp(t, log.close);
   await log.next(10_000);
   await appendFile(join(files.load, "journal.jsonl"), text(last));
   await log.next(10_000);
