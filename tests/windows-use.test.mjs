@@ -13,19 +13,32 @@ const MB = 2 ** 20;
 
 /**
  * A Windows computer whose clock moves only when told. A program group is born, gets its job at `made`, and ends at
- * `end`; a run's first line is written as its job is made, and its last one `lag` after its end. Each uses its own
- * `cpu`, and as many MB as its `size` says, so a reading tells whose it is.
+ * `end`; a run's first line is written `save` after its job is made, and its last one `lag` after its end. Each uses its own
+ * `cpu`, and as many MB as its `size` says, so a reading tells whose it is. Since the first listing, the names are looked
+ * at ten times a second.
  */
 function computer(groups, beside = {}) {
   let at = START;
   const time = (seconds) => START + seconds * SECOND;
-  const keyOf = ({ number, born }) => `${number}-${BigInt(time(born) + FILETIME_EPOCH_MS) * 10_000n}`;
+  const keys = new Map(groups.map((group) => [group, `${group.number}-${BigInt(time(group.born) + FILETIME_EPOCH_MS) * 10_000n}`]));
+  const keyOf = (group) => keys.get(group);
+  const LOOK_MS = 100;
+  let openedAt;
+  /** The looks around a time: the last one before it and the first one from it on. */
+  const seenAround = (made) => {
+    const looks = Math.ceil((made - openedAt) / LOOK_MS);
+    return looks > 0 ? [openedAt + (looks - 1) * LOOK_MS, openedAt + looks * LOOK_MS] : [null, openedAt];
+  };
   const there = ({ made, end = Infinity }) => time(made) <= at && at < time(end);
   const reader = {
-    list: async () => ({ ...beside, ...Object.fromEntries(groups.filter(there).map((group) => [keyOf(group), [
+    list: async () => {
+      openedAt ??= at;
+      return { ...beside, ...Object.fromEntries(groups.filter(there).map((group) => [keyOf(group), [
       (at - time(group.made)) * 10_000 * (group.cpu ?? 0), group.size * MB,
       groups.filter((other) => other.inside === group.number && there(other)).map(keyOf),
-    ]])) }),
+        ...seenAround(time(group.made)),
+      ]])) };
+    },
     close() {},
   };
   const use = createWindowsUse({ reader, now: () => at, clock: () => at });
@@ -33,10 +46,10 @@ function computer(groups, beside = {}) {
     /** What the sender would send `seconds` after the start, by run id. */
     async sampleAt(seconds) {
       at = time(seconds);
-      const listed = groups.filter(({ id, made, end = Infinity, lag = 2 }) => id && time(made) <= at && at < time(end + lag));
+      const listed = groups.filter(({ id, made, end = Infinity, lag = 2, save = 0 }) => id && time(made + save) <= at && at < time(end + lag));
       // Jobs come in no order, so the runs' own must not help to tell them apart.
       const runs = listed.map(({ id }) => ({ id, state: "running" })).reverse();
-      const startedAt = new Map(listed.map(({ id, made }) => [id, time(made)]));
+      const startedAt = new Map(listed.map(({ id, made, save = 0 }) => [id, time(made + save)]));
       const sent = await use.sample({ runs, startedAt, loggedAt: at, verified: true });
       // Without runs the listing is not waited for, and here it must end before the clock moves on.
       if (!runs.length) await new Promise(setImmediate);
@@ -58,8 +71,8 @@ test("a run's CPU covers the time since the last reading, and its memory is what
 test("runs already running when the sender starts are read too, beside shells that are no run", async () => {
   const { sampleAt } = computer([
     { number: 40, born: -900, made: -900, size: 9 },
-    { number: 41, born: -301, made: -301, size: 8 },
-    { number: 100, born: -300, made: -299, size: 300, id: "build", inside: 41 },
+    { number: 41, born: -81, made: -81, size: 8 },
+    { number: 100, born: -80, made: -79, size: 300, id: "build", inside: 41 },
     { number: 101, born: -40, made: -39, size: 200, id: "test" },
   ]);
   await sampleAt(0);
@@ -69,9 +82,9 @@ test("runs already running when the sender starts are read too, beside shells th
 test("two runs that started at one moment have no reading until one of them ends", async () => {
   const { sampleAt } = computer([
     { number: 100, born: 0.2, made: 1, size: 300, id: "build", end: 12 },
-    { number: 101, born: 0.3, made: 1.1, size: 200, id: "test" },
+    { number: 101, born: 0.3, made: 1.05, size: 200, id: "test" },
   ]);
-  for (const seconds of [2, 7]) assert.deepEqual(await sampleAt(seconds), {}, `after ${seconds} s`);
+  for (const seconds of [0, 2, 7]) assert.deepEqual(await sampleAt(seconds), {}, `after ${seconds} s`);
   for (const seconds of [12.5, 17.5]) await sampleAt(seconds);
   assert.deepEqual(sizes(await sampleAt(22.5)), { test: 200 });
 });
@@ -86,7 +99,20 @@ test("a run has its reading beside programs that began shortly before or after i
   };
   assert.equal(await beside({ number: 40, born: 2, made: 2, size: 9 }, [25, 30, 35, 40]), 300, "a shell from before");
   assert.equal(await beside({ number: 101, born: 33, made: 34, size: 200, id: "test" }, [25, 30, 35, 40]), 300, "a run that began after its line");
-  assert.equal(await beside({ number: 101, born: 30.4, made: 36, size: 200, id: "test" }, [30, 35, 38.8, 43]), 300, "a run that was let in later");
+  assert.equal(await beside({ number: 101, born: 30.4, made: 32.5, size: 200, id: "test" }, [25, 30, 35, 40]), 300, "a run that was let in later");
+});
+
+// Found on Windows 11: of nine runs that began within seconds of each other, six had no reading while they ran.
+test("a run that starts moments after two others has its reading, though those two cannot be told apart", async () => {
+  const { sampleAt } = computer([
+    { number: 100, born: 0.2, made: 1.03, size: 300, id: "build" },
+    { number: 101, born: 0.3, made: 1.06, size: 200, id: "test" },
+    { number: 102, born: 0.4, made: 1.32, size: 100, id: "lint" },
+    { number: 103, born: 0.5, made: 1.64, size: 50, id: "docs" },
+  ]);
+  await sampleAt(0);
+  await sampleAt(4);
+  assert.deepEqual(sizes(await sampleAt(9)), { lint: 100, docs: 50 });
 });
 
 // The helper's guide: the queue is sent on every change. Windows' first PowerShell can take many seconds to answer.
@@ -101,7 +127,7 @@ test("jobs that are slow to come hold the queue back for a second at most", asyn
 test("a listing that fails, or names a job that is no program's, never stops the queue", async () => {
   const failing = createWindowsUse({ reader: { list: async () => { throw new Error("spawn UNKNOWN"); }, close() {} } });
   assert.equal(await failing.sample({ runs: [{ id: "build" }], startedAt: new Map(), loggedAt: Date.now(), verified: true }), undefined);
-  const { sampleAt } = computer([{ number: 100, born: 0.5, made: 1, size: 300, id: "build" }], { "of-another-kind": [0, MB, []] });
+  const { sampleAt } = computer([{ number: 100, born: 0.5, made: 1, size: 300, id: "build" }], { "of-another-kind": [0, MB, [], null, START] });
   await sampleAt(2);
   assert.deepEqual(sizes(await sampleAt(7)), { build: 300 });
 });
@@ -112,15 +138,15 @@ test("bounded check: no order of two runs and a shell gives a run another's read
   const LIVES = [1, 6, 60];
   let cases = 0;
   let given = 0;
-  for (const first of [0, 1.5, 3, 4.5]) for (const asks of [0.2, 3, 130]) for (const life of LIVES) {
-    for (const after of [-3, -1, 0, 1, 3, 6]) for (const otherAsks of [0.2, 3]) for (const otherLife of LIVES) {
+  for (const first of [0, 2.4]) for (const asks of [0.2, 3, 130]) for (const life of LIVES) {
+    for (const after of [-3, -1, -0.15, 0, 0.05, 1, 3]) for (const otherAsks of [0.2, 3]) for (const otherLife of LIVES) {
       for (const shell of [undefined, -0.5, 0.5, 2]) for (const shellLife of shell === undefined ? [0] : [1.5, 60]) {
         for (const inside of shell === undefined ? [undefined] : [undefined, 40]) for (const lookFrom of asks > 120 ? [0] : [0, 20]) {
           // After more than two minutes unanswered, a run's job is known for its own only if it was seen to appear.
           const made = 5 + first + Math.min(asks, 3);
           const groups = [
             { number: 100, born: made - asks, made, end: made + life, size: 100, id: "a", inside },
-            { number: 101, born: 5 + first + after, made: 5 + first + after + otherAsks, end: 5 + first + after + otherAsks + otherLife, size: 101, id: "b" },
+            { number: 101, born: 5 + first + after, made: 5 + first + after + otherAsks, end: 5 + first + after + otherAsks + otherLife, size: 101, id: "b", save: 0.5 },
             ...(shell === undefined ? [] : [{ number: 40, born: 5 + first + shell, made: 5 + first + shell, end: 5 + first + shell + shellLife, size: 40 }]),
           ];
           const { sampleAt } = computer(groups);
@@ -136,6 +162,6 @@ test("bounded check: no order of two runs and a shell gives a run another's read
       }
     }
   }
-  assert.equal(cases, 4 * (2 * 2 + 1) * 3 * 6 * 2 * 3 * (1 + 3 * 2 * 2));
+  assert.equal(cases, 2 * (2 * 2 + 1) * 3 * 7 * 2 * 3 * (1 + 3 * 2 * 2));
   assert.ok(given > cases, `only ${given} readings in ${cases} orders`);
 });

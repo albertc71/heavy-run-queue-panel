@@ -27,10 +27,12 @@ const fieldsOf = (pid) => {
  * Infinitary's jobs, as the sender's script lists them: here each is a real process group, named by its leader in the
  * file `jobs`. Linux counts time in hundredths of a second and memory in pages of 4 KiB.
  */
+const seen = new Map();
 const jobs = () => {
   const booted = Number(/^btime (\d+)$/m.exec(readFileSync("/proc/stat", "utf8"))[1]);
   const file = join(HOME, "jobs");
   return Object.fromEntries((existsSync(file) ? readFileSync(file, "utf8") : "").split("\n").filter(Boolean).map(Number).map((leader) => {
+    if (!seen.has(leader)) seen.set(leader, Date.now());
     let ticks = 0;
     let bytes = 0;
     for (const pid of readdirSync("/proc").map(Number).filter(Boolean)) {
@@ -41,7 +43,7 @@ const jobs = () => {
         bytes += fields[21] * 4_096;
       } catch {}
     }
-    return [`${leader}-${BigInt((booted + 11_644_473_600) * 100 + fieldsOf(leader)[19]) * 100_000n}`, [ticks, bytes, []]];
+    return [`${leader}-${BigInt((booted + 11_644_473_600) * 100 + fieldsOf(leader)[19]) * 100_000n}`, [ticks, bytes, [], null, seen.get(leader)]];
   }));
 };
 

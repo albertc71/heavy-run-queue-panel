@@ -9,13 +9,14 @@ import { system } from "./windows.mjs";
 
 /**
  * Answers each line with every job Infinitary keeps in this sign-in: `{"<number>-<start>":[ticks, bytes, [jobs begun
- * inside it]]}`. Ticks are 100 ns of processor time, with ended programs counted. A job that cannot be read stays listed
- * with nulls, since a missing one could give its run another's figures. The numbers are 64-bit Windows' own layouts.
- * Windows' own PowerShell takes a compiler's warning for an error unless told to ignore it.
+ * inside it], last time it was not there yet, first time it was]}`. Ticks are 100 ns of processor time, with ended
+ * programs counted. A job that cannot be read stays listed with nulls, since a missing one could give its run another's
+ * figures. Between answers it looks for new names ten times a second: Windows keeps no time for when a job was made, and
+ * the closer it is known, the fewer jobs could be a run's. The numbers are 64-bit Windows' own layouts.
  */
 const SCRIPT = String.raw`$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'
-Add-Type -IgnoreWarnings -TypeDefinition @'
-using System; using System.Collections.Generic; using System.ComponentModel; using System.Diagnostics; using System.Runtime.InteropServices;
+Add-Type -TypeDefinition @'
+using System; using System.Collections.Generic; using System.ComponentModel; using System.Diagnostics; using System.Runtime.InteropServices; using System.Threading;
 public static class HerqJobs {
   const string Named = "Infinitary-group-";
   const int MoreEntries = 0x105, NotFound = 2, MoreData = 234, TooSmall = unchecked((int)0xC0000004);
@@ -28,6 +29,9 @@ public static class HerqJobs {
   [DllImport("kernel32.dll", SetLastError = true)] static extern bool QueryInformationJobObject(IntPtr job, int kind, byte[] info, int size, IntPtr used);
   [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
   static IntPtr folder;
+  static readonly object looking = new object();
+  static Dictionary<string, long[]> since = new Dictionary<string, long[]>();
+  static long lookedAt;
 
   static void Open() {
     if (IntPtr.Size != 8) throw new PlatformNotSupportedException();
@@ -59,6 +63,23 @@ public static class HerqJobs {
       } finally { Marshal.FreeHGlobal(buffer); }
     }
   }
+
+  static long Now() { return (DateTime.UtcNow.Ticks - 621355968000000000L) / 10000; }
+
+  // When each job was last not there and first there, in milliseconds since 1970. The first is 0 for what the first look found.
+  static Dictionary<string, long[]> Look() {
+    lock (looking) {
+      long begun = Now();
+      List<string> names = Names();
+      long at = Now();
+      Dictionary<string, long[]> found = new Dictionary<string, long[]>();
+      foreach (string key in names) { long[] known; found[key] = since.TryGetValue(key, out known) ? known : new long[] { lookedAt, at }; }
+      since = found; lookedAt = begun;
+      return found;
+    }
+  }
+
+  static void Watch() { while (true) { Thread.Sleep(100); Look(); } }
 
   static long[] Programs(IntPtr job) {
     for (int count = 256; count < 1 << 20; count *= 4) {
@@ -94,11 +115,12 @@ public static class HerqJobs {
   }
 
   public static string Read() {
-    if (folder == IntPtr.Zero) Open();
+    if (folder == IntPtr.Zero) { Open(); Look(); new Thread(Watch) { IsBackground = true }.Start(); }
+    Dictionary<string, long[]> times = Look();
     Dictionary<string, long[]> programs = new Dictionary<string, long[]>();
     Dictionary<string, long> ticks = new Dictionary<string, long>();
     Dictionary<long, string> leaders = new Dictionary<long, string>();
-    foreach (string key in Names()) {
+    foreach (string key in times.Keys) {
       IntPtr job = OpenJobObjectW(4, false, "Local\\" + Named + key);
       if (job == IntPtr.Zero && Marshal.GetLastWin32Error() == NotFound) continue;
       byte[] spent = new byte[48];
@@ -114,14 +136,15 @@ public static class HerqJobs {
     }
     List<string> all = new List<string>();
     foreach (string key in programs.Keys) {
-      if (programs[key] == null) { all.Add("\"" + key + "\":[null,null,[]]"); continue; }
+      string when = "," + (times[key][0] == 0 ? "null" : times[key][0].ToString()) + "," + times[key][1] + "]";
+      if (programs[key] == null) { all.Add("\"" + key + "\":[null,null,[]" + when); continue; }
       long bytes = 0; List<string> inside = new List<string>();
       foreach (long number in programs[key]) {
         long[] row; string leads;
         if (table.TryGetValue(number, out row)) bytes += row[1];
         if (leaders.TryGetValue(number, out leads) && leads != key) inside.Add("\"" + leads + "\"");
       }
-      all.Add("\"" + key + "\":[" + ticks[key] + "," + bytes + ",[" + string.Join(",", inside.ToArray()) + "]]");
+      all.Add("\"" + key + "\":[" + ticks[key] + "," + bytes + ",[" + string.Join(",", inside.ToArray()) + "]" + when);
     }
     return "{" + string.Join(",", all.ToArray()) + "}";
   }
@@ -187,7 +210,7 @@ const REUSE_MS = SEND_EVERY_MS * 3 / 4;
 const HOLD_MESSAGE_MS = 1_000;
 /** Infinitary looks for ended runs every 2 seconds, so one that still runs in the log this much later did run then. */
 const LOG_LAG_MS = 4_000;
-/** Infinitary makes a run's job in the same step as its first line in the log. */
+/** Infinitary makes a run's job, saves its queue and writes the run's first line in one step, so the job comes before the line by a save. */
 const JOB_TO_LINE_MS = 1_000;
 /**
  * From the start of a run's first program to its first line, for a job that was there before the first listing: without a
@@ -202,9 +225,22 @@ const FILETIME_EPOCH_MS = 11_644_473_600_000n;
 const isJob = (key) => /^\d+-\d+$/.test(key);
 const bornAt = (key) => Number(BigInt(key.split("-")[1]) / BigInt(TICKS_PER_MS) - FILETIME_EPOCH_MS);
 
+/** Whether every one of these lists can give a key that no other gives. */
+function eachHasOne(lists) {
+  const giver = new Map();
+  const give = (keys, tried) => keys.some((key) => {
+    if (tried.has(key)) return false;
+    tried.add(key);
+    if (giver.has(key) && !give(giver.get(key), tried)) return false;
+    giver.set(key, keys);
+    return true;
+  });
+  return lists.every((keys) => give(keys, new Set()));
+}
+
 /**
- * What runs use, from the jobs `reader` lists. A run gets a job only when no other can be its own: of two that started
- * at one moment, neither has a reading until it can be told which is which.
+ * What runs use, from the jobs `reader` lists. A run gets a job only when it has the same one in every way to give each
+ * run a job of its own: of two that started at one moment, neither has a reading until it can be told which is which.
  */
 export function createWindowsUse({ reader = createJobReader(), now = Date.now, clock = () => performance.now() } = {}) {
   /** The last two answers. */
@@ -221,40 +257,30 @@ export function createWindowsUse({ reader = createJobReader(), now = Date.now, c
     const listed = await reader.list();
     if (!listed) return;
     const listedJobs = Object.fromEntries(Object.entries(listed).filter(([key]) => isJob(key)));
-    const last = lists.at(-1);
-    const at = now();
-    /** Since when each of its jobs is there: absent when asked at `absentAt`, listed at `seenAt`. Kept with its list, as a job that has ended since still was there. */
-    const since = new Map(Object.keys(listedJobs).map((key) => [key, last?.since.get(key) ?? { bornAt: bornAt(key), absentAt: last?.askedAt, seenAt: at }]));
-    lists = [...lists.slice(-1), { askedAt, at, clock: clock(), jobs: listedJobs, since }];
+    lists = [...lists.slice(-1), { askedAt, at: now(), clock: clock(), jobs: listedJobs }];
   }
 
   function match(runs, startedAt, loggedAt) {
     const list = lists.findLast(({ at }) => at <= loggedAt - LOG_LAG_MS);
     if (!list) return;
     // A run in the log now was running when this list was made, so its job is in it.
-    const unmatched = new Map(runs.flatMap(({ id }) => {
-      const line = startedAt.get(id);
-      return !own.has(id) && line !== undefined && line <= list.askedAt ? [[id, line]] : [];
-    }));
     const taken = new Set(own.values());
-    const mayBe = (line) => Object.entries(list.jobs).filter(([key, [, , inside]]) => {
-      const job = list.since.get(key);
-      return !taken.has(key) && job.bornAt <= line
-        && (job.absentAt === undefined ? job.bornAt >= line - START_TO_LINE_MS : job.absentAt <= line) && job.seenAt >= line - JOB_TO_LINE_MS
+    /** The jobs that could be each run's, for the runs that have none yet. One without any has ended, and its last line was lost. */
+    const mayBe = new Map(runs.flatMap(({ id }) => {
+      const line = startedAt.get(id);
+      if (own.has(id) || line === undefined || line > list.askedAt) return [];
+      const keys = Object.entries(list.jobs).filter(([key, [, , inside, absentAt, seenAt]]) => !taken.has(key) && bornAt(key) <= line
+        && (absentAt === null ? bornAt(key) >= line - START_TO_LINE_MS : absentAt <= line) && seenAt >= line - JOB_TO_LINE_MS
         // Whatever a run starts begins after its first line, so a job around an older one is the shell that started it.
-        && !inside.some((other) => bornAt(other) <= line);
+        && !inside.some((other) => bornAt(other) <= line)).map(([key]) => key);
+      return keys.length ? [[id, keys]] : [];
+    }));
+    const found = [...mayBe].flatMap(([id, keys]) => {
+      const others = [...mayBe].flatMap(([other, theirs]) => other === id ? [] : [theirs]);
+      const left = keys.filter((key) => eachHasOne(others.map((theirs) => theirs.filter((other) => other !== key))));
+      return left.length === 1 ? [[id, left[0]]] : [];
     });
-    for (let again = true; again;) {
-      again = false;
-      for (const [id, line] of unmatched) {
-        const [only, more] = mayBe(line);
-        if (!only || more) continue;
-        own.set(id, only[0]);
-        taken.add(only[0]);
-        unmatched.delete(id);
-        again = true;
-      }
-    }
+    for (const [id, key] of found) own.set(id, key);
   }
 
   return {
