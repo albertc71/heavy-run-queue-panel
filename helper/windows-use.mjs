@@ -210,8 +210,11 @@ const REUSE_MS = SEND_EVERY_MS * 3 / 4;
 const HOLD_MESSAGE_MS = 1_000;
 /** Infinitary looks for ended runs every 2 seconds, so one that still runs in the log this much later did run then. */
 const LOG_LAG_MS = 4_000;
-/** Infinitary makes a run's job, saves its queue and writes the run's first line in one step, so the job comes before the line by a save. */
-const JOB_TO_LINE_MS = 1_000;
+/**
+ * Infinitary makes a run's job, saves its queue and writes the run's first line in one step, so the job comes before the line by a save.
+ * A save that takes longer than this could leave the run with a shell's job for its own, so the limit is far above the usual.
+ */
+const JOB_TO_LINE_MS = 5_000;
 /**
  * From the start of a run's first program to its first line, for a job that was there before the first listing: without a
  * limit, every old shell could be such a run's. Infinitary gives up an unanswered ask after a minute, and the run asks again.

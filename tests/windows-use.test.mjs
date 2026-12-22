@@ -140,14 +140,17 @@ test("bounded check: no order of two runs and a shell gives a run another's read
   let given = 0;
   for (const first of [0, 2.4]) for (const asks of [0.2, 3, 130]) for (const life of LIVES) {
     for (const after of [-3, -1, -0.15, 0, 0.05, 1, 3]) for (const otherAsks of [0.2, 3]) for (const otherLife of LIVES) {
-      for (const shell of [undefined, -0.5, 0.5, 2]) for (const shellLife of shell === undefined ? [0] : [1.5, 60]) {
+      // The last shell waited behind the first run's slow save, so its job came just after that run's line.
+      for (const save of [0, 2]) for (const shell of [undefined, -0.5, 0.5, 2, "waited"]) for (const shellLife of shell === undefined ? [0] : [1.5, 60]) {
         for (const inside of shell === undefined ? [undefined] : [undefined, 40]) for (const lookFrom of asks > 120 ? [0] : [0, 20]) {
           // After more than two minutes unanswered, a run's job is known for its own only if it was seen to appear.
           const made = 5 + first + Math.min(asks, 3);
+          const line = made + save;
+          const opened = shell === "waited" ? { born: line - 0.3, made: line + 0.04 } : { born: 5 + first + shell, made: 5 + first + shell };
           const groups = [
-            { number: 100, born: made - asks, made, end: made + life, size: 100, id: "a", inside },
+            { number: 100, born: made - asks, made, end: line + life, size: 100, id: "a", inside, save },
             { number: 101, born: 5 + first + after, made: 5 + first + after + otherAsks, end: 5 + first + after + otherAsks + otherLife, size: 101, id: "b", save: 0.5 },
-            ...(shell === undefined ? [] : [{ number: 40, born: 5 + first + shell, made: 5 + first + shell, end: 5 + first + shell + shellLife, size: 40 }]),
+            ...(shell === undefined ? [] : [{ number: 40, ...opened, end: opened.made + shellLife, size: 40 }]),
           ];
           const { sampleAt } = computer(groups);
           // The queue is sent every 5 seconds, and here also on a change 1 second later.
@@ -162,6 +165,6 @@ test("bounded check: no order of two runs and a shell gives a run another's read
       }
     }
   }
-  assert.equal(cases, 2 * (2 * 2 + 1) * 3 * 7 * 2 * 3 * (1 + 3 * 2 * 2));
+  assert.equal(cases, 2 * (2 * 2 + 1) * 3 * 7 * 2 * 3 * 2 * (1 + 4 * 2 * 2));
   assert.ok(given > cases, `only ${given} readings in ${cases} orders`);
 });
