@@ -9,7 +9,7 @@ import { FINISHED_KEY, packFinished } from "../../line.ts";
 import { SIGNAL_KEY } from "../../paired.ts";
 import { createPairedServer } from "../../paired.server.ts";
 import { receiverPaths } from "../../receiver.server.ts";
-import { DISPLAY_KEYS } from "../../words.ts";
+import { DISPLAY_KEYS, PACE_KEY } from "../../words.ts";
 import { SEND_TO } from "../paired-fixtures.mjs";
 
 // Asked for: choosing another computer shows that computer's own heavy runs, or one short line saying why its queue is
@@ -534,6 +534,28 @@ try {
   assert.match(await rail.getByRole("dialog").innerText(), /A Mac does not say what a program used just before it ended/);
   await picture(rail, "use-details");
   await page.keyboard.press("Escape");
+  // With Recent trends the line follows the Mac's beat, whatever this window's own check interval: its readings come 5
+  // seconds apart, or up to 11.5 after one that went out early, and join into one line across 50 seconds of width.
+  const trends = (on) => page.evaluate(([keys, value]) => { for (const key of keys) window.lab.put(key, value); }, [Object.values(DISPLAY_KEYS), on ? { runDisplay: "trends" } : undefined]);
+  await trends(true);
+  for (const seconds of [2, 30]) {
+    await page.evaluate(([key, value]) => window.lab.put(key, value), [PACE_KEY, { seconds }]);
+    // The last gap is that of a reading after one that went out early.
+    for (const gap of [5_000, 5_000, 5_000, 5_000, 8_000]) {
+      await pass(gap);
+      await deliver("mac-air", macRuns(), using({ m1: use(2.2, 3.6) }));
+    }
+    await pass(1_000);
+    for (const [frame, name] of [[rail, "rail"], [list, "list"]]) {
+      // Readings from before this part, over 11.5 seconds earlier, stand apart from its line.
+      const span = async () => (await frame.locator(".hrq-trend path:not([stroke-dasharray])").evaluateAll((lines) => lines.map((line) => line.getAttribute("d"))))
+        .map((d) => [...d.slice(d.lastIndexOf("M")).matchAll(/[ML]([\d.]+)/g)].map(([, x]) => Number(x)));
+      await until(span, (lines) => lines.length === 2 && lines.every((x) => x.length >= 5 && x.at(-1) - x[0] > 24), `the ${name} joins both trends at ${seconds} s`);
+      await picture(frame, `use-trends-${name}-${seconds}`);
+    }
+  }
+  await trends(false);
+  await page.evaluate((key) => window.lab.put(key, undefined), PACE_KEY);
   // One run without a reading of its own costs only itself.
   await pass(1_000);
   await deliver("mac-air", macRuns().map((item) => item.id === "m2" ? { ...item, state: "running", admitted: now } : item), using({ m1: use(2.2, 3.6) }));

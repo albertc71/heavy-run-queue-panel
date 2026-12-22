@@ -27,10 +27,16 @@ async function processorSeconds(pid) {
 }
 
 test("a message says how much CPU and memory a real run uses", { skip: !["darwin", "linux"].includes(process.platform) && "no readings here", timeout: 30_000 }, async (t) => {
-  // It keeps one processor busy and holds 300 MB, while it asks for 6 processors and 2 GB.
-  const leader = spawn(process.execPath, ["-e", "const b=Buffer.alloc(300*2**20,1),e=Date.now()+25000;while(Date.now()<e);b[0]"], { detached: true, stdio: "ignore" });
+  // The run asks for 6 processors and 2 GB. Its own program only waits, as the reported run's did, for one it started in
+  // a process group of its own, which keeps one processor busy and holds 300 MB.
+  const work = "const b=Buffer.alloc(300*2**20,1),e=Date.now()+25000;while(Date.now()<e);b[0]";
+  const leader = spawn(process.execPath, ["-e", `const{spawn}=require("node:child_process");console.log(spawn(process.execPath,["-e",${JSON.stringify(work)}],{detached:true,stdio:"ignore"}).pid)`],
+    { detached: true, stdio: ["ignore", "pipe", "ignore"] });
   t.after(() => leader.kill("SIGKILL"));
+  const worker = Number(await new Promise((resolve) => leader.stdout.once("data", resolve)));
+  t.after(() => process.kill(worker, "SIGKILL"));
   await nap(1_500);
+  assert.equal(Number(ps(worker, "pgid=")), worker);
   const folder = await mkdtemp(join(tmpdir(), "run-use-"));
   t.after(() => rm(folder, { recursive: true, force: true }));
   await mkdir(join(folder, "work", "load"), { recursive: true });
@@ -42,14 +48,15 @@ test("a message says how much CPU and memory a real run uses", { skip: !["darwin
     { id: "run", taskId: "MILL-1", state: "running", demand, pid: leader.pid, started, joined: Date.now() - 2_000, admitted: Date.now() - 1_500 },
   ]));
   const collect = createCollector(folder);
-  const began = [performance.now(), await processorSeconds(leader.pid)];
+  const spent = async () => await processorSeconds(leader.pid) + await processorSeconds(worker);
+  const began = [performance.now(), await spent()];
   // CPU needs two readings, and the sender sends every 5 seconds.
   await collect();
   await nap(5_000);
   const at = Date.now();
   const line = lineOf(await collect(at), at, at);
-  const cpu = (await processorSeconds(leader.pid) - began[1]) / ((performance.now() - began[0]) / 1000);
-  const memoryBytes = Number(ps(leader.pid, "rss=")) * 1024;
+  const cpu = (await spent() - began[1]) / ((performance.now() - began[0]) / 1000);
+  const memoryBytes = (Number(ps(leader.pid, "rss=")) + Number(ps(worker, "rss="))) * 1024;
   assert.ok(cpu > 0.3 && memoryBytes > 300 * MB, `the computer itself reads ${cpu.toFixed(2)} CPU and ${Math.round(memoryBytes / MB)} MB`);
   const { runs, use } = parseMessage(JSON.parse(line));
   assert.deepEqual(runs.map((run) => [run.id, run.demand]), [["run", demand]]);
@@ -58,7 +65,7 @@ test("a message says how much CPU and memory a real run uses", { skip: !["darwin
   assert.ok(Math.abs(found.memoryBytes - memoryBytes) < memoryBytes * 0.1, `the run uses ${memoryBytes} bytes; the message says ${found.memoryBytes}`);
   // The helper's guide promises that no command, file name or process number is sent.
   assert.deepEqual(Object.keys(found).sort(), ["cpu", "memoryBytes", "windowMs"]);
-  assert.ok(!line.includes(started) && !line.includes(`${leader.pid},`), line);
+  assert.ok(!line.includes(started) && ![leader.pid, worker].some((pid) => line.includes(`${pid},`)), line);
 });
 
 /** The home's panel server, and its answer for the Mac after each message that arrives. */

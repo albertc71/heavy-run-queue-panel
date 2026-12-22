@@ -37,7 +37,7 @@ test("following the panel's commands one by one brings the other computer's queu
 });
 
 // Reported from a paired computer's queue: the panel "doesn't show the actual consumed cpu and ram". The sender runs from
-// its own copy of these files, under a rule that lets it read nothing else.
+// its own copy of these files, so one missing from that copy would keep it from starting.
 test("an installed sender says what a running program uses, and the home's panel gets it", { skip }, async (t) => {
   const busy = spawn(process.execPath, ["-e", "const end=Date.now()+60000;while(Date.now()<end);"], { detached: true, stdio: "ignore" });
   t.after(() => busy.kill("SIGKILL"));

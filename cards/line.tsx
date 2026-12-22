@@ -26,7 +26,7 @@ import {
   useTasks,
   useViewSetting,
 } from "../use-line.ts";
-import { mayMissRuns } from "../paired.ts";
+import { SEND_EVERY_MS, USE_WINDOW_MS, mayMissRuns } from "../paired.ts";
 import { usePairedLines } from "../use-paired.ts";
 import {
   CARD_ID,
@@ -286,6 +286,8 @@ export default function LineCard({ store, invoke, reads, point, view, card, card
               display={pairedDisplay}
               liveUsage={lines.queue?.use ?? null}
               supported={!!lines.queue?.use}
+              trendPaceMs={SEND_EVERY_MS}
+              trendGapMs={USE_WINDOW_MS}
               computer={paired.resources}
             />
           )}

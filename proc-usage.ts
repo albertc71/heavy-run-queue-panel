@@ -337,9 +337,9 @@ async function settle(runs: ProcRow[][], readRows: (pids: number[]) => Promise<P
 const totalMs = (row: ProcRow) => (row.cpuMs ?? NaN) + (row.collectedMs ?? 0);
 
 /**
- * Born no earlier than the given pass read the time since boot, so that pass may not have seen it. Both times count
- * from boot, so every pass places a birth at the same moment, and the pass that keeps a young process's row and the
- * next pass, which counts a process missing from those rows as newborn, decide alike.
+ * Born no earlier than the given pass read its bootAt, so that pass may not have seen it. Both times are on one clock,
+ * from boot on Linux and the wall clock on a Mac, so every pass places a birth at the same moment, and the pass that
+ * keeps a young process's row and the next pass, which counts a process missing from those rows as newborn, decide alike.
  */
 function bornSince(row: ProcRow, pass: CompletePass): boolean {
   return row.bornMs !== undefined && pass.bootAt !== null && row.bornMs >= pass.bootAt;
@@ -816,7 +816,9 @@ export function createUsageSampler(deps: SamplerDeps) {
   async function runSample(s: SamplerState, sampleIntervalMs: number): Promise<LiveUsage> {
     const startedAt = now();
     const windowMs = trendWindowMs(sampleIntervalMs);
-    const finish = (snapshot: LiveUsage) => {
+    const finish = (reading: LiveUsage) => {
+      // Set by the system and not by the pass, so a failed read never takes the words about it out of open details.
+      const snapshot: LiveUsage = getPlatform() === "darwin" ? { ...reading, endedLeftOut: true } : reading;
       s.last = { snapshot, startedAt };
       return snapshot;
     };
@@ -871,7 +873,7 @@ export function createUsageSampler(deps: SamplerDeps) {
       copy[id] = kept.map((point) => ({ ...point }));
     }
 
-    return finish({ at: sampledAt, supported: true, runs, history: copy, ...(pass.rows && pass.endedLeftOut ? { endedLeftOut: true } : {}) });
+    return finish({ at: sampledAt, supported: true, runs, history: copy });
   }
 
   return {

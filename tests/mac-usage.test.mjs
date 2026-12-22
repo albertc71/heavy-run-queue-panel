@@ -13,7 +13,7 @@ import { createUsageSampler, readMacProcPass } from "../proc-usage.ts";
 // Lines as a Mac's ps prints them, in this panel's order of columns: a run's leader, a program it started in a group of
 // its own that has run for hours, one that ended and nobody collected, and another account's program.
 const TABLE = ` 8291  8290  8291   0:00.03  16064 Ss   Sun Dec 13 11:28:27 2026
- 8294  8291  8294 125:07.45 512000 R+   Sun Dec 13 09:02:01 2026
+ 8294  8291  8294 125:07.45 512000 R+   Sun Dec 13 11:28:29 2026
  8297  8291  8291   0:00.00      0 Z    Sun Dec 13 11:28:28 2026
   312     1   312   1:02.10   2800 SsN  Thu Dec  3 08:15:09 2026
 `;
@@ -23,12 +23,35 @@ test("a Mac's process table gives each program's run, CPU, memory and birth, and
   const { rows } = await read(TABLE);
   assert.deepEqual(rows.map(({ pid, parent, group, cpuMs, residentBytes, started, exited }) => [pid, parent, group, cpuMs, residentBytes, started, !!exited]), [
     [8291, 8290, 8291, 30, 16_449_536, "Sun Dec 13 11:28:27 2026", false],
-    [8294, 8291, 8294, 7_507_450, 524_288_000, "Sun Dec 13 09:02:01 2026", false],
+    [8294, 8291, 8294, 7_507_450, 524_288_000, "Sun Dec 13 11:28:29 2026", false],
     [8297, 8291, 8291, 0, 0, "Sun Dec 13 11:28:28 2026", true],
     [312, 1, 312, 62_100, 2_867_200, "Thu Dec  3 08:15:09 2026", false],
   ]);
   assert.deepEqual(await read(`${TABLE} 8300 8291\n`), { rows: null });
   assert.deepEqual(await read(""), { rows: null });
+});
+
+// The panel's own rule for a run's open details: a new reading never moves the buttons below it, so the sentence about
+// what a Mac does not say stays when one read fails or Infinitary's file cannot be read.
+test("every reply on a Mac says that ended programs are left out, also after a read that failed", async () => {
+  const holds = [{ id: "run", pid: 8291, started: "Sun Dec 13 11:28:27 2026" }];
+  let table = TABLE;
+  let saved = holds;
+  let now = 1_000;
+  const sampler = createUsageSampler({
+    platform: () => "darwin", now: () => now, intervalMs: 1_000, readHolds: async () => saved,
+    readProcPass: () => readMacProcPass({ table: async () => { if (!table) throw new Error("timed out"); return table; }, clock: () => now, wall: () => now }),
+  });
+  const reply = async (change) => {
+    ({ table, saved } = { table: TABLE, saved: holds, ...change });
+    now += 1_000;
+    const { supported, endedLeftOut, runs } = await sampler.sample();
+    return [supported, endedLeftOut, runs.run?.memoryBytes ?? null];
+  };
+  assert.deepEqual(await reply({}), [true, true, 16_449_536 + 524_288_000]);
+  assert.deepEqual(await reply({ table: null }), [true, true, null]);
+  assert.deepEqual(await reply({ saved: null }), [true, true, null]);
+  assert.deepEqual(await reply({ saved: [] }), [true, true, null]);
 });
 
 /** The same numbers for the same seed: mulberry32. */
@@ -104,6 +127,7 @@ test("property check: a Mac run's figure is what its living programs used since 
       platform: () => "darwin", now: mac.now, intervalMs: 1_000, readHolds: async () => holds,
       readProcPass: () => readMacProcPass({ table: async () => mac.table(), clock: mac.now, wall: mac.now }),
     });
+    let lastCheck = 0;
     for (let check = 0; check < 8; check++) {
       for (let step = 0; step < 8; step++) {
         mac.advance(100 + Math.floor(next() * 200));
@@ -116,8 +140,7 @@ test("property check: a Mac run's figure is what its living programs used since 
           endings++;
         } else if (act >= 0.95 && p !== outside && !p.run && !mac.living().some((each) => each.parent === p.pid)) mac.join(p, one(leaders));
       }
-      const { runs, endedLeftOut } = await sampler.sample();
-      assert.equal(endedLeftOut, true);
+      const { runs } = await sampler.sample();
       for (const { run } of leaders) {
         const mine = mac.living().filter((p) => p.run === run);
         const { cpu, windowMs, memoryBytes } = runs[run];
@@ -129,10 +152,12 @@ test("property check: a Mac run's figure is what its living programs used since 
           continue;
         }
         const used = mine.reduce((sum, p) => sum + p.sinceMs, 0);
+        assert.equal(windowMs, mac.now() - lastCheck, `${facts}: the time the figure covers`);
         // The figure is rounded to a hundredth of a processor.
         assert.ok(Math.abs(cpu * windowMs - used) <= windowMs * 0.005 + 1, `${facts}: ${cpu} over ${windowMs} ms for ${used} ms used`);
         figures++;
       }
+      lastCheck = mac.now();
       for (const p of mac.living()) Object.assign(p, { sinceMs: 0, unclear: false, checked: true });
     }
   }

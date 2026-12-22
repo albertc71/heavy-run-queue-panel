@@ -11,7 +11,7 @@ import { type Ended } from "./line.ts";
 import { FoldedNews } from "./folded-news.tsx";
 import { useHeaderMenus } from "./menu-popover.tsx";
 import { PaceMenu } from "./pace.tsx";
-import { listsRuns, mayMissRuns } from "./paired.ts";
+import { SEND_EVERY_MS, USE_WINDOW_MS, listsRuns, mayMissRuns } from "./paired.ts";
 import { PairedQueueView } from "./paired-view.tsx";
 import styles from "./queue.css";
 import { StoppedNotice, StoppedTotals } from "./stopped-view.tsx";
@@ -217,6 +217,8 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
               display={pairedDisplay}
               liveUsage={queue?.use ?? null}
               supported={!!queue?.use}
+              trendPaceMs={SEND_EVERY_MS}
+              trendGapMs={USE_WINDOW_MS}
               computer={paired.resources}
               totals={false}
             />

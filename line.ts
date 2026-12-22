@@ -242,7 +242,7 @@ export type RunUsage = {
    * unavailable, and when other parts of it are known to be missing.
    */
   cpu: number | null;
-  /** The longest of those times, at most sampleGapMs for the check interval; null with cpu. */
+  /** The longest of those times, at most the longest gap its sampler allows between two checks; null with cpu. */
   windowMs: number | null;
   /** Summed resident memory bytes across the run's living programs; null when unavailable. */
   memoryBytes: number | null;
@@ -342,7 +342,7 @@ export function asRunUsage(value: unknown, at: number, maxGapMs: number): RunUsa
   if (!isObject(value) || value.at !== at) return null;
   const { cpu, windowMs, memoryBytes } = value;
   if (!isMetric(cpu) || !isMetric(memoryBytes) || !isMetric(windowMs)) return null;
-  // A CPU reading always names its longest measurement span, which is never longer than one sample.
+  // A CPU reading always names its longest measurement span; a longer one than allowed means a check was missed.
   if ((cpu === null) !== (windowMs === null) || (windowMs !== null && windowMs > maxGapMs)) return null;
   return { cpu, windowMs, memoryBytes, at: value.at };
 }

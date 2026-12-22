@@ -353,10 +353,10 @@ export function buildTrendShapes(
   asked: number,
   nowAt: number,
   intervalMs: number = DEFAULT_PACE_MS,
+  maxGapMs: number = sampleGapMs(intervalMs),
 ): { path: string; dots: { cx: number; cy: number }[] } {
   if (asked <= 0 || points.length === 0) return { path: "", dots: [] };
   const windowMs = trendWindowMs(intervalMs);
-  const maxGapMs = sampleGapMs(intervalMs);
   const startAt = nowAt - windowMs;
   let path = "";
   const dots: { cx: number; cy: number }[] = [];
