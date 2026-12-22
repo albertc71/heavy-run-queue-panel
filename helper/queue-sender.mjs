@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Sends this computer's heavy-run queue to the home computer over SSH, on every change and every few seconds.
-// It only reads what Infinitary saves: its queue on a Mac and on Linux, and on Windows its log alone (log-queue.mjs).
+// It only reads what Infinitary saves: its queue on a Mac and on Linux, and on Windows its log alone (log-queue.server.ts).
 import { spawn } from "node:child_process";
 import { realpathSync, watch } from "node:fs";
 import { open, readFile, stat, writeFile } from "node:fs/promises";
@@ -10,7 +10,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { withJournal, withinWindow } from "../journal.ts";
 import { asRuns, packFinished } from "../line.ts";
 import { MESSAGE_LIMIT_BYTES, SEND_EVERY_MS } from "../paired.ts";
-import { createLogReader } from "./log-queue.mjs";
+import { createLogReader } from "../log-queue.server.ts";
 import { NO_SSH, sshTool } from "./windows.mjs";
 
 const JOURNAL_LIMIT_BYTES = 1024 * 1024;

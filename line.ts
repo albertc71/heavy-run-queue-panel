@@ -310,7 +310,8 @@ export type Finished = {
   runs: Ended[];
 };
 
-export type Reading = { at: number; runs: Run[] } | { at: number; unreadable: true };
+/** `incomplete`: the runs came from Infinitary's log, and its numbers do not vouch for all of them. */
+export type Reading = { at: number; runs: Run[]; incomplete?: true } | { at: number; unreadable: true };
 
 /** The finished runs live under a key of their own, so a queue change never rewrites them. */
 export const FINISHED_KEY = "finished:1";
@@ -428,7 +429,7 @@ export function asRuns(value: unknown): Run[] | null {
 export function keptReading(stored: unknown, reading: Reading): Reading | undefined {
   if (!isObject(stored) || !isTime(stored.at) || reading.at - stored.at >= 60_000) return;
   if ("unreadable" in reading) return stored.unreadable === true ? stored as Reading : undefined;
-  if (stored.unreadable === true || !Array.isArray(stored.runs)) return;
+  if (stored.unreadable === true || !Array.isArray(stored.runs) || stored.incomplete !== reading.incomplete) return;
   return JSON.stringify(stored.runs) === JSON.stringify(reading.runs) ? stored as Reading : undefined;
 }
 
@@ -560,7 +561,7 @@ export function shownReading(value: unknown): Shown | null {
   if (!isObject(value) || !isTime(value.at)) return { unreadable: true };
   if (value.unreadable === true) return { at: value.at, unreadable: true };
   if (!Array.isArray(value.runs)) return { at: value.at, unreadable: true };
-  return { at: value.at, runs: value.runs as Run[] };
+  return { at: value.at, runs: value.runs as Run[], ...(value.incomplete === true ? { incomplete: true } : {}) };
 }
 
 export type Group = { taskId: string; runs: Run[] };

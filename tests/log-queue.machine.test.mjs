@@ -3,7 +3,7 @@ import { appendFile, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { LogQueue, createLogReader } from "../helper/log-queue.mjs";
+import { LogQueue, createLogReader } from "../log-queue.server.ts";
 import { GB, MIN, admit, exited, lapse, release, text, wait } from "./journal-fixtures.mjs";
 
 // Formal verification rules (a Windows computer's queue, rebuilt from Infinitary's log). Each comes from the accepted

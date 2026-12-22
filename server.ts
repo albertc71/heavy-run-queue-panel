@@ -6,25 +6,33 @@ import { open, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { withJournal, withinWindow } from "./journal.ts";
 import { DEFAULT_PACE_MS, FINISHED_KEY, type Finished, LINE_KEY, MAX_TIMEOUT_MS, type Reading, type Run, asRuns, finishedWindowMs, keptReading, paceToMs, packFinished } from "./line.ts";
+import { type LogReader, type LogReading, createLogReader } from "./log-queue.server.ts";
 import { createPairedServer } from "./paired.server.ts";
 import { dataFolder, thisPlace } from "./place.server.ts";
 import { type HeldIdentity, asHeldIdentities, createUsageSampler, readingsSupported } from "./proc-usage.ts";
 import { DEFAULT_SECONDS, DISPLAY_KEYS, PACE_KEY, paceSeconds, parseSurfaceDisplay } from "./words.ts";
 
-const FOLDER = join(dataFolder(thisPlace()), "load");
+const PLACE = thisPlace();
+const FOLDER = join(dataFolder(PLACE), "load");
 const HOLDS = join(FOLDER, "holds.json");
 const JOURNAL = join(FOLDER, "journal.jsonl");
 const JOURNAL_LIMIT = 1024 * 1024;
 const WATCH_DELAY = 25;
 /** ms. A thrown-away background read is repeated at once only after this long without a publication. */
 const REREAD_QUIET = 100;
+/** ms. How soon a change shows on Windows, where nothing may watch the folder. */
+const LOG_EVERY = 1_000;
+/**
+ * On Windows the queue comes from Infinitary's log alone. A program there that has holds.json open, or watches its
+ * folder, can make Infinitary's next save fail, and Infinitary then starts no heavy run until it restarts.
+ */
+const readLog = PLACE.platform === "win32" ? createLogReader(JOURNAL) : undefined;
 
 type Stamp = BigIntStats | null | undefined;
 type Clock = { wall: number; monotonic: number };
 type History = {
   journal: BigIntStats;
   runs: Run[];
-  finished?: Finished;
   reused?: { clock: Clock; revision: number };
 };
 type Read = {
@@ -33,6 +41,9 @@ type Read = {
   lineWords: string;
   history?: History;
   journalWords?: string;
+  finished?: Finished;
+  /** What the log said, where the reading comes from it. */
+  log?: LogReading;
   /** Whether a surface showed Finished when the line was read; absent where the journal was never asked for. */
   wanted?: boolean;
 };
@@ -53,6 +64,9 @@ async function stamp(path: string): Promise<Stamp> {
     return fileCode(error) === "ENOENT" ? null : undefined;
   }
 }
+
+/** On Windows even stat opens the file. No reading comes from it there, so none goes out of date with it. */
+const holdsNow = (): Promise<Stamp> => readLog ? Promise.resolve(null) : stamp(HOLDS);
 
 function sameStamp(a: Stamp, b: Stamp): boolean {
   if (!a || !b) return a === b;
@@ -117,7 +131,40 @@ async function finishedWanted(context: ServerContext): Promise<number | undefine
   }
 }
 
+/** What the log's text told about the runs, so that a log nothing was added to is not gone through again. */
+let details: { text: string; count: number; window?: number; runs: Run[]; finished?: Finished } | undefined;
+
+function detailsOf({ text, runs }: LogReading, at: number, window?: number): { runs: Run[]; finished?: Finished } {
+  // The same text can only lose runs, so the same count means the same runs.
+  if (details?.text === text && details.count === runs.length && details.window === window) {
+    return { runs: details.runs, finished: details.finished && withinWindow(details.finished, at) };
+  }
+  const found = withJournal(runs, text, at, window);
+  // A line written after `at` counts only from the next look on.
+  details = found.stableFrom !== undefined && found.stableFrom <= at
+    ? { text, count: runs.length, window, runs: found.runs, finished: found.finished } : undefined;
+  return found;
+}
+
+async function readFromLog(read: LogReader, context: ServerContext): Promise<Read> {
+  const window = await finishedWanted(context);
+  const at = Date.now();
+  // Infinitary runs this process, so it is running.
+  const log = await read(true);
+  const base = { holds: null, log, wanted: window !== undefined };
+  if (log.state === "unreadable") return { ...base, reading: { at, unreadable: true }, lineWords: "heavy-run log could not be read" };
+  if (log.unwritten) return { ...base, reading: { at, runs: [] }, lineWords: "heavy-run log not written yet: no heavy runs" };
+  const { runs, finished } = detailsOf(log, at, window);
+  const incomplete = log.state === "incomplete";
+  return {
+    ...base, ...(finished ? { finished } : {}),
+    reading: { at, runs, ...(incomplete ? { incomplete } : {}) },
+    lineWords: incomplete ? "heavy-run log read, but the queue may not be whole" : "heavy-run log read",
+  };
+}
+
 async function readLine(mine: number, context: ServerContext): Promise<Read> {
+  if (readLog) return readFromLog(readLog, context);
   const time = clock();
   const at = time.wall;
   const revision = changed;
@@ -179,8 +226,8 @@ async function readLine(mine: number, context: ServerContext): Promise<Read> {
       // Nothing was written, but time has gone on: runs that left before the window drop out of the saved list.
       const finished = kept.finished && withinWindow(kept.finished, at);
       return {
-        ...base, journalWords: "heavy-run journal read",
-        history: { journal, runs: kept.runs, ...(finished ? { finished } : {}), reused: { clock: time, revision } },
+        ...base, ...(finished ? { finished } : {}), journalWords: "heavy-run journal read",
+        history: { journal, runs: kept.runs, reused: { clock: time, revision } },
       };
     }
     invalidate();
@@ -193,7 +240,7 @@ async function readLine(mine: number, context: ServerContext): Promise<Read> {
       };
     }
     return {
-      ...base, history: { journal, runs: detailed.runs, ...(detailed.finished ? { finished: detailed.finished } : {}) },
+      ...base, ...(detailed.finished ? { finished: detailed.finished } : {}), history: { journal, runs: detailed.runs },
       journalWords: detailed.lines ? "heavy-run journal read" : "heavy-run journal has no lines of the expected shape",
     };
   } catch (error) {
@@ -204,6 +251,8 @@ async function readLine(mine: number, context: ServerContext): Promise<Read> {
 
 let publishing: Promise<unknown> = Promise.resolve();
 let latestPublished = 0;
+/** What the log said for the queue published last. A look whose queue was passed over must not count as shown. */
+let shownLog: LogReading | undefined;
 // Monotonic, so a wall clock change neither holds back nor forces a re-read.
 let publishedAt = -Infinity;
 let lastLineWords = "";
@@ -224,7 +273,7 @@ let savedFinished: string | null | undefined;
  * or holds file cannot be read, so a list is never shown beside a queue that was read without it.
  */
 async function saveFinished(context: ServerContext, outcome: Read): Promise<void> {
-  const finished = outcome.wanted === false ? undefined : outcome.history?.finished;
+  const finished = outcome.wanted === false ? undefined : outcome.finished;
   if (!finished) {
     // After a restart a list saved by the last run may still be there, so look once before removing.
     if (savedFinished !== null && (savedFinished !== undefined || (await context.db.get(FINISHED_KEY)) !== undefined)) {
@@ -247,7 +296,7 @@ function publish(context: ServerContext, mine: number, outcome: Read, moved?: ()
     if (mine < latestPublished) return;
     const stored = await context.db.get(LINE_KEY);
     const history = outcome.history;
-    const [holds, journal] = await Promise.all([stamp(HOLDS), history && stamp(JOURNAL)]);
+    const [holds, journal] = await Promise.all([holdsNow(), history && stamp(JOURNAL)]);
     if (!sameStamp(holds, outcome.holds)) {
       if (mine === ticket) enrichment = undefined;
       moved?.();
@@ -266,6 +315,7 @@ function publish(context: ServerContext, mine: number, outcome: Read, moved?: ()
       }
     }
     latestPublished = mine;
+    shownLog = outcome.log;
     if (!keptReading(stored, reading)) {
       lastLineWords = say(context, lastLineWords, outcome.lineWords);
       if (journalWords) lastJournalWords = say(context, lastJournalWords, journalWords);
@@ -284,7 +334,7 @@ async function readExplicit(context: ServerContext): Promise<Reading> {
     const mine = ++ticket;
     const outcome = await readLine(mine, context);
     const published = await publish(context, mine, outcome);
-    if (sameStamp(outcome.holds, await stamp(HOLDS))) return published ?? outcome.reading;
+    if (sameStamp(outcome.holds, await holdsNow())) return published ?? outcome.reading;
     if (mine === ticket) enrichment = undefined;
   }
   // Do not let a stale wait authorize a draft when holds never settle.
@@ -326,7 +376,24 @@ let watcher: FSWatcher | undefined;
 let soon: ReturnType<typeof setTimeout> | undefined;
 let paceTimer: ReturnType<typeof setTimeout> | undefined;
 
+let following = false;
+
+function followLog(read: LogReader, context: ServerContext) {
+  if (following) return;
+  following = true;
+  const next = () => {
+    const timer = setTimeout(async () => {
+      const { state, text, runs } = await read(true);
+      if (state !== shownLog?.state || text !== shownLog.text || runs.length !== shownLog.runs.length) await refresh(context);
+      next();
+    }, LOG_EVERY);
+    timer.unref?.();
+  };
+  next();
+}
+
 function follow(context: ServerContext) {
+  if (readLog) return followLog(readLog, context);
   if (watcher) return;
   try {
     const active = watch(FOLDER, (event, name) => {

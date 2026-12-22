@@ -14,9 +14,9 @@ import {
 } from "./setup.mjs";
 
 const FILES = [
-  "journal.ts", "line.ts", "paired.ts", "place.server.ts",
+  "journal.ts", "line.ts", "log-queue.server.ts", "paired.ts", "place.server.ts",
   "helper/install-sender.mjs", "helper/sender-setup.mjs", "helper/queue-sender.mjs", "helper/setup.mjs",
-  "helper/log-queue.mjs", "helper/windows.mjs",
+  "helper/windows.mjs",
 ];
 const UNIT = "herq-queue-sender.service";
 const AGENT = "herq.queue-sender";

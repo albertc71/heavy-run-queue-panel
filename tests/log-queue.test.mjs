@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { appendFile, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import files, { appendFile, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { LogQueue, createLogReader } from "../helper/log-queue.mjs";
+import { LogQueue, createLogReader } from "../log-queue.server.ts";
 import { GB, MIN, admit, exited, lapse, release, text, wait } from "./journal-fixtures.mjs";
 
 // The queue of a Windows computer, rebuilt from Infinitary's log. The source is the accepted plan: check the rebuilt
@@ -166,7 +167,7 @@ test("a reader that starts on a trimmed log says incomplete until Infinitary's n
 test("a missing log is not an empty queue, half a line waits for its rest, and a log that stays unreadable is said to be", async (t) => {
   const log = await logFile(t);
   const read = createLogReader(log.path);
-  assert.deepEqual(await read(true), { state: "incomplete", runs: [], text: "" });
+  assert.deepEqual(await read(true), { state: "incomplete", runs: [], text: "", unwritten: true });
   const line = text(wait("a", "APP-1", log.first));
   await appendFile(log.path, line.slice(0, 40));
   assert.deepEqual((await read(true)).runs, []);
@@ -176,4 +177,48 @@ test("a missing log is not an empty queue, half a line waits for its rest, and a
   const states = [];
   for (let tries = 0; tries < 5; tries++) states.push((await read(true)).state);
   assert.deepEqual(states, ["ok", "ok", "ok", "ok", "unreadable"]);
+});
+
+test("a look that begins while a slower one still reads counts every line once", async (t) => {
+  const log = await logFile(t);
+  const open = files.open;
+  const has = Promise.withResolvers();
+  const held = Promise.withResolvers();
+  let opens = 0;
+  t.mock.method(files, "open", async (...args) => {
+    const nth = ++opens;
+    const file = await open(...args);
+    if (nth > 1) return file;
+    const close = file.close.bind(file);
+    // The first look has the log's first two lines by now.
+    file.close = async () => { has.resolve(); await held.promise; await close(); };
+    return file;
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  const read = createLogReader(log.path);
+  await log.add(wait("a", "APP-1", log.first), starts("a", "APP-1", log.first, 0));
+  const first = read(true);
+  await has.promise;
+  await log.add(wait("b", "APP-2", log.first + second), starts("b", "APP-2", log.first + second, 1));
+  const later = read(true);
+  await new Promise(setImmediate);
+  // A reader that let the later look start would finish it first.
+  if (opens > 1) await later;
+  held.resolve();
+  await Promise.all([first, later]);
+  const { state, runs } = await read(true);
+  assert.deepEqual([state, runs.map(({ id }) => id)], ["ok", ["a", "b"]]);
+});
+
+test("a log that is there but cannot be read is never taken for one that is not written yet", async (t) => {
+  const log = await logFile(t);
+  await mkdir(log.path);
+  const read = createLogReader(log.path);
+  const seen = [];
+  for (let tries = 0; tries < 5; tries++) {
+    const { state, unwritten } = await read(true);
+    seen.push([state, unwritten]);
+  }
+  assert.deepEqual(seen, [...Array(4).fill(["incomplete", false]), ["unreadable", false]]);
 });

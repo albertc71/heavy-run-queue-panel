@@ -36,6 +36,7 @@ import { ViewMenu } from "./view-menu.tsx";
 import {
   CARD_ID,
   CARD_TITLE,
+  INCOMPLETE,
   PACE_ASK,
   PAIRED_CARD_TITLE,
   READING,
@@ -68,6 +69,7 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
   useReadOnEnable(invoke, display.showFinished ? display.finishedWindow : null);
   const mode = activeViewFor(viewSetting, "rail");
   const unreadable = !stopped && !!line && "unreadable" in line;
+  const incomplete = !stopped && !!line && "incomplete" in line;
 
   const root = useRef<HTMLDivElement>(null);
   const surface = useSurfaceVisible(root);
@@ -116,7 +118,7 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
   }, [computers.hasSnapshot, computers.list, pickedComputerId, selectComputer]);
 
   // Most runs last seconds, so the panel stays up for two minutes after the last one leaves, or while inspecting a paired computer.
-  const visible = stopped || unreadable || home.runs.length > 0 || computers.isPaired;
+  const visible = stopped || unreadable || incomplete || home.runs.length > 0 || computers.isPaired;
   const shown = useRef(false);
   const loaded = line !== null;
   const waitingForKeptComputer = pickedComputerId !== null && !computers.hasSnapshot;
@@ -147,9 +149,10 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
   });
   const layeredTotals = layersTotals(mode, display, home.waiting.length, surface.pageShown && surface.near && !rail?.collapsed);
   const stale = line && !stopped && !unreadable && !computers.isPaired ? staleLabel(line.at, now) : undefined;
+  const homeCount = queueCountLabel({ status: incomplete ? "incomplete" : "live", running: home.live.length, waiting: home.waiting.length });
   const queueCounts = lines.configured ? (id: string | null) => id !== null
     ? queueCountLabel(lines.countOf(id))
-    : stopped ? "stopped" : unreadable ? "queue unreadable" : !line ? "reading queue" : queueCountLabel({ status: "live", running: home.live.length, waiting: home.waiting.length }) : null;
+    : stopped ? "stopped" : unreadable ? "queue unreadable" : !line ? "reading queue" : homeCount : null;
   const queue = paired && lines.queue;
   const blocks = {
     mode, rail: true, runs, tasks, now, reads, point, computerActive, asks: requests, askHost: host, menuOpen: menus.menuOpen,
@@ -171,7 +174,8 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
         stoppedAt={queue && listsRuns(queue.status) ? undefined : stoppedAt}
         collapsed={!!rail?.collapsed}
         computer={paired?.label}
-        noQueue={paired && !(queue && listsRuns(queue.status)) ? (queue ? queueCountLabel(queue) : "reading queue") : undefined}
+        noQueue={paired && !(queue && listsRuns(queue.status)) ? (queue ? queueCountLabel(queue) : "reading queue")
+          : !paired && incomplete && !runs.length ? homeCount : undefined}
       />
       <PaceMenu
         store={store}
@@ -224,17 +228,20 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
         </>
       ) : (
         <>
-          <BlockView
-            {...blocks}
-            readAt={line.at ?? now}
-            display={display}
-            liveUsage={liveUsage}
-            supported={supported}
-            computer={computer}
-            computerLabel={computers.hasPaired ? computers.homeLabel : undefined}
-            resourceSync={resourceSync}
-            layeredTotals={layeredTotals}
-          />
+          {incomplete && <p className="hrq-note" role="status">{INCOMPLETE}</p>}
+          {(!incomplete || runs.length > 0 || finished) && (
+            <BlockView
+              {...blocks}
+              readAt={line.at ?? now}
+              display={display}
+              liveUsage={liveUsage}
+              supported={supported}
+              computer={computer}
+              computerLabel={computers.hasPaired ? computers.homeLabel : undefined}
+              resourceSync={resourceSync}
+              layeredTotals={layeredTotals}
+            />
+          )}
           {stale && <div className="hrq-note">{stale}</div>}
         </>
       )}
