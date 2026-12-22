@@ -241,22 +241,30 @@ test("the firewall is not named on an unknown network, or once a queue came thro
   assert.equal(await firewallOf(PORT, home.place, Date.now() + 60_000, HOME), "open");
 });
 
-// Asked for: a rule for another interface no longer makes the check say that the port is let through. Nor does a queue
-// that still arrives through that interface, or from the network another rule is for.
-for (const [name, rule] of [["another interface", "allow any any 0.0.0.0/0 any 0.0.0.0/0 in_wg0"], ["another network", `allow tcp ${PORT} 0.0.0.0/0 any 10.8.0.0/24 in`]]) {
-  test(`a queue that arrives while the only rule is for ${name} does not show that the home's own network is let in`, async (t) => {
+// Asked for: a rule for another interface no longer makes the check say that the port is let through, and a home on two
+// networks is told so only when both are let in. A queue that arrived through one of the rules does not change that.
+const ONE_COMPUTER = `allow tcp ${PORT} 0.0.0.0/0 any 192.0.2.33 in`;
+for (const [name, networks, rules, stopped] of [
+  ["the only rule is for another interface", HOME, ["allow any any 0.0.0.0/0 any 0.0.0.0/0 in_wg0"], "blocked"],
+  ["the only rule is for another network", HOME, [`allow tcp ${PORT} 0.0.0.0/0 any 10.8.0.0/24 in`], "blocked"],
+  ["one rule is for another interface and one for a computer at home", HOME, ["allow any any 0.0.0.0/0 any 0.0.0.0/0 in_tailscale0", ONE_COMPUTER], "unknown"],
+  ["the only rule is for a computer on one of the home's two networks", [...HOME, { address: "198.51.100.7", via: "eth1", network: "198.51.100.0/24" }], [ONE_COMPUTER], "unknown"],
+]) {
+  test(`a queue that arrives while ${name} does not show that every network of the home is let in`, async (t) => {
     const home = await homeFolder(t);
-    await home.ufw({ rules: ufwRules(rule) });
+    await home.ufw({ rules: ufwRules(...rules) });
     const arrival = Date.now() + 60_000;
-    assert.equal(await firewallOf(PORT, home.place, arrival, HOME, arrival + LEASE_MS - 1), "unknown");
-    assert.equal(await firewallOf(PORT, home.place, arrival, HOME, arrival + LEASE_MS), "blocked");
+    assert.equal(await firewallOf(PORT, home.place, arrival, networks, arrival + LEASE_MS - 1), "unknown");
+    assert.equal(await firewallOf(PORT, home.place, arrival, networks, arrival + LEASE_MS), stopped);
   });
 }
 
 // Asked for: a saved rule counts only for the network on its interface, and a home on several networks is told that the
 // port is open only when all of them are let in. The rule, for a ufw that drops by default and no queue since its rules
 // were saved: the port counts as open only when the rules let in every connection from each network to the home's address
-// there, as blocked only when they let in no network whole from any source port, and as neither otherwise.
+// there, as blocked only when they let in no network whole from any source port, and as neither otherwise. A queue that
+// arrives turns blocked into open only when no rule is saved, or when the home names one network and each rule lets in a
+// part of it. Beside any other rules it turns blocked into neither, and it changes no other answer.
 // Each rule is written as ufw saves it, beside the connections it lets in: from a host and its port, to an address, in
 // through an interface. This tries every rule of these parts alone, and for each network every one of five rules at once.
 test("the port counts as open or blocked only when it is so for every network the home names", async (t) => {
@@ -289,7 +297,12 @@ test("the port counts as open or blocked only when it is so for every network th
     const letIn = networks.map((network) => connections(network).map((hosts) => hosts.every((connection) => rules.some(({ letsIn }) => letsIn(connection)))));
     const expected = letIn.flat().every(Boolean) ? "open" : letIn.flat().some(Boolean) ? "unknown" : "blocked";
     const own = networks.map(({ address, via, network }) => ({ address, via, network }));
-    assert.equal(await firewallOf(PORT, home.place, 0, own), expected, `${networks.map(({ via, network }) => `${via} on ${network}`)} with ${rules.map(({ saved }) => saved).join(", ")}`);
+    const shown = `${networks.map(({ via, network }) => `${via} on ${network}`)} with ${rules.map(({ saved }) => saved).join(", ")}`;
+    assert.equal(await firewallOf(PORT, home.place, 0, own), expected, shown);
+    const arrival = Date.now() + 60_000;
+    const partsAlone = !rules.length || (networks.length === 1 && rules.every(({ letsIn }) => connections(networks[0]).flat().some(letsIn)));
+    const arrived = expected !== "blocked" ? expected : partsAlone ? "open" : "unknown";
+    assert.equal(await firewallOf(PORT, home.place, arrival, own, arrival), arrived, `a queue arrives: ${shown}`);
     answers[expected] = (answers[expected] ?? 0) + 1;
   }
   assert.deepEqual(Object.keys(answers).sort(), ["blocked", "open", "unknown"]);

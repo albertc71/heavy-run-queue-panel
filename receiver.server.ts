@@ -151,10 +151,11 @@ export async function savedUfwAllows(port: number, place: Place): Promise<UfwRul
  * nothing, since no fact here says which one another computer is on. Nor does a rule for some source ports, as a sender
  * may use one of them, or a file that only an administrator may read, as ufw's rules are on many systems.
  *
- * Rules that let in none of the networks whole are `blocked`, unless a queue came through since they were saved, which
- * something other than ufw may have let in. When every rule is for another network, that queue may have come through
- * there, so these rules claim nothing while it still arrives and are `blocked` once it stopped, as this home may have
- * moved.
+ * Rules that let in none of the networks whole are `blocked`, unless a queue came through since they were saved. That
+ * shows the port `open` when no rule is saved, as something other than ufw lets it in, and when every rule is for a part
+ * of the home's one network, as a person may let in their computers one by one. Beside any other rule, or on several
+ * networks, the queue says nothing of the computers that no rule lets in, so the rules claim nothing. When every rule is
+ * for another network, they are `blocked` again once that queue stopped, as this home may have moved.
  */
 export async function firewallOf(port: number, place: Place, lastArrival = 0, networks: HomeAddress[] = [], now = Date.now()): Promise<Firewall> {
   const conf = await readUfw(place, "ufw/ufw.conf");
@@ -166,11 +167,11 @@ export async function firewallOf(port: number, place: Place, lastArrival = 0, ne
   const letIn = (among: UfwRule[]) => networks.filter((own) => among.some((rule) => isFor(rule, own) && covers(rule.source, own.network))).length;
   if (networks.length ? letIn(rules.filter(({ fromSomePorts }) => !fromSomePorts)) === networks.length : rules.length) return "open";
   if (letIn(rules)) return "unknown";
-  const elsewhere = rules.length > 0 && !rules.some((rule) => networks.some((own) => isFor(rule, own) && covers(own.network, rule.source)));
-  if (elsewhere && !leaseLeftMs(lastArrival, now)) return "blocked";
+  const partOfOwn = (rule: UfwRule) => networks.some((own) => isFor(rule, own) && covers(own.network, rule.source));
+  if (rules.length && !rules.some(partOfOwn) && !leaseLeftMs(lastArrival, now)) return "blocked";
   const saved = await Promise.all(["ufw/ufw.conf", "default/ufw", "ufw/user.rules"].map((path) => stat(join(place.root, "etc", path))));
   if (lastArrival <= Math.max(...saved.map(({ mtimeMs }) => mtimeMs))) return "blocked";
-  return elsewhere ? "unknown" : "open";
+  return !rules.length || (networks.length === 1 && rules.every(partOfOwn)) ? "open" : "unknown";
 }
 
 /** Whether a rule is for what comes in at this address of the computer, through the interface it is on. */
