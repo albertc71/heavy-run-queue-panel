@@ -236,13 +236,14 @@ export function createPaceClock(
 
 export type RunUsage = {
   /**
-   * Processor equivalents in use: the sum, over the group's living processes, of each one's CPU time between its last
-   * two readings divided by the time between them. Null when unavailable.
+   * Processor equivalents in use: the sum, over the run's programs in any process group, of the CPU time each used
+   * since the last check divided by the time that was measured over. It includes what a program that ended since left
+   * with the one that collected it. Null when unavailable, and when some of it is known to be missing.
    */
   cpu: number | null;
-  /** The longest of those times between readings, at most sampleGapMs for the check interval; null with cpu. */
+  /** The longest of those times, at most sampleGapMs for the check interval; null with cpu. */
   windowMs: number | null;
-  /** Summed resident memory bytes across living group processes; null when unavailable. */
+  /** Summed resident memory bytes across the run's living programs; null when unavailable. */
   memoryBytes: number | null;
   /** Epoch ms when this run was sampled. */
   at: number;

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,15 +7,13 @@ import test from "node:test";
 import { parseLiveUsage } from "../line.ts";
 import { asHeldIdentities, computeGroupUsage, createUsageSampler, readLinuxProcPass, trimTrendHistory } from "../proc-usage.ts";
 import { buildTrendShapes, computeRunningTotals, homeComputerResources } from "../words.ts";
+import { LINUX_ONLY, getconf, ownStat } from "./proc-fixtures.mjs";
 
-// Asked for: each running run's real CPU and memory beside what it asked for, in the queue panel, counting only the
-// run's own process group, never inventing zeros, leaving gaps instead of invented history, and keeping 20 seconds.
+// Asked for: each running run's real CPU and memory beside what it asked for, in the queue panel, counting every
+// program the run started and no other, never inventing zeros, leaving gaps instead of invented history, and keeping
+// 20 seconds.
 
 const GB = 2 ** 30;
-// Tests that read Linux's /proc, or this system's page size and clock tick, run only there.
-const LINUX_ONLY = process.platform !== "linux" && "reads Linux's /proc";
-const getconf = (name) => Number(execFileSync("getconf", [name], { encoding: "utf8" }));
-
 // Bounded check: running-only totals across every combination up to 4 runs and 5 states (781 cases).
 test("bounded check: running-only total sums live runs, withholds on any missing metric, and ignores waiting/ended", () => {
   const joined = 1_700_000_000_000;
@@ -79,13 +77,16 @@ test("bounded check: running-only total sums live runs, withholds on any missing
 });
 
 /*
- * Bounded check of attribution. The rule, from the plan: a run's reading counts only the living processes of its
- * hold's group, and only while that group is verifiably the hold's: its leader is seen with the saved birth stamp,
- * or, after the leader has gone, a member the previous pass verified is still in it. A reused leader number or a
- * leader in another group ends the run's readings. CPU counts only time spent in the group since the last pass,
- * so a process the last pass saw in another group withholds it, however young that process is. Each process's CPU is
- * its counters' change over the time between the two scans' readings of it, which a scan takes at different moments;
- * one born since the last scan read the time since boot counts from that scan's start, when its counters were zero.
+ * Bounded check of attribution within a hold's group. The rule, from the plan: a run's reading counts its group only
+ * while that group is verifiably the hold's: its leader is seen with the saved birth stamp, or, after the leader has
+ * gone, a member the previous pass verified is still in it. A reused leader number or a leader in another group ends
+ * the run's readings. Memory counts living processes; one that exited holds none, but the CPU it used since the last
+ * pass is still the run's, and a run with no living process has no reading. A leader that is gone took its last CPU with
+ * it, so the run has no CPU reading then, unless the last pass found the leader exited already. CPU counts only time
+ * spent in the group, so a process the last pass saw in another group withholds it, however young that process is. Each
+ * process's CPU is its counters' change over the time between the two scans' readings of it, which a scan takes at
+ * different moments; one born since the last scan read the time since boot counts from that scan's start, when its
+ * counters were zero.
  *
  * Every combination of the leader in two consecutive passes (5 x 5) and one child (7) is checked: 175 cases,
  * each beside a second run of the same task whose reading must not change.
@@ -121,7 +122,8 @@ function childRow(state, pass) {
     return { ...base, cpuMs: 100, residentBytes: 1500 };
   }
   if (state === "joined-young") return { ...base, ...young, cpuMs: 400, residentBytes: 2000 };
-  if (state === "born-between") return { ...base, started: "linux:1150", bornMs: PREV.bootAt + 500, cpuMs: 400, residentBytes: 2000 };
+  // The leader started it, so it was in the run from birth.
+  if (state === "born-between") return { ...base, parent: 100, started: "linux:1150", bornMs: PREV.bootAt + 500, cpuMs: 400, residentBytes: 2000 };
   if (state === "no-cpu") return { ...base, residentBytes: 2000 };
   if (state === "no-ram") return { ...base, cpuMs: 400 };
   if (state === "exited") return { ...base, cpuMs: 400, residentBytes: 2000, exited: true };
@@ -146,26 +148,24 @@ function expectedFirstRun(leader1, leader2, child) {
   const verified = seen(leader2) || (seen(leader1) && childLivedInFirst && childLivesNow);
   if (!verified) return none;
 
+  if (leader2 !== "match" && !childLivesNow) return none;
   const members = [];
-  if (leader2 === "match") {
+  if (seen(leader2)) {
     // The leader's CPU counts only if the last pass saw it in this group under the same stamp.
-    members.push({ ram: 1000, cpuMs: seen(leader1) ? 200 : null, spanMs: SEEN.leader.curr - SEEN.leader.prev });
+    members.push({ ram: leader2 === "match" ? 1000 : 0, cpuMs: seen(leader1) ? 200 : null, spanMs: SEEN.leader.curr - SEEN.leader.prev });
   }
-  if (childLivesNow) {
-    const ram = child === "no-ram" ? null : 2000;
-    const cpuMs = child === "no-cpu" || joined ? null : child === "born-between" ? 400 : 300;
-    const spanMs = SEEN.child.curr - (child === "born-between" ? PREV.began : SEEN.child.prev);
-    members.push({ ram, cpuMs, spanMs });
-  }
-  if (members.length === 0) return none;
+  const ram = child === "no-ram" ? null : childLivesNow ? 2000 : 0;
+  const cpuMs = child === "no-cpu" || joined ? null : child === "born-between" ? 400 : 300;
+  members.push({ ram, cpuMs, spanMs: SEEN.child.curr - (child === "born-between" ? PREV.began : SEEN.child.prev) });
   const memoryBytes = members.some((m) => m.ram === null) ? null : members.reduce((sum, m) => sum + m.ram, 0);
-  if (members.some((m) => m.cpuMs === null)) return { cpu: null, windowMs: null, memoryBytes, at: READ_AT.curr };
+  const leaderCpuLost = leader1 === "match" && leader2 === "absent";
+  if (leaderCpuLost || members.some((m) => m.cpuMs === null)) return { cpu: null, windowMs: null, memoryBytes, at: READ_AT.curr };
   // Processors in use, to the hundredth, over the longest of the members' spans.
   const cpu = Math.round(members.reduce((sum, m) => sum + m.cpuMs / m.spanMs, 0) * 100) / 100;
   return { cpu, windowMs: Math.max(...members.map((m) => m.spanMs)), memoryBytes, at: READ_AT.curr };
 }
 
-test("bounded check: a run counts only its verified group's living processes and never invents a reading", () => {
+test("bounded check: a run counts its group only while that is verified, and never invents a reading", () => {
   const holds = [
     { id: "h1", pid: 100, started: "linux:500" },
     { id: "h2", pid: 200, started: "linux:600" },
@@ -204,11 +204,9 @@ test("bounded check: a run counts only its verified group's living processes and
  * lists the listings.
  */
 function recordedProc(processes, { readMs = 0, startAt = 0, uptimeMs = 0, uptimeSec } = {}) {
-  const ownStat = readFileSync("/proc/self/stat", "utf8").trim();
+  const { name, fields } = ownStat();
   const ownUptime = readFileSync("/proc/uptime", "utf8");
   const uptime = uptimeSec === undefined ? ownUptime : `${uptimeSec.toFixed(2)} ${ownUptime.split(" ")[1]}`;
-  const name = ownStat.slice(ownStat.indexOf("("), ownStat.lastIndexOf(")") + 1);
-  const fields = ownStat.slice(ownStat.lastIndexOf(")") + 2).split(" ");
   let time = startAt;
   let reads = 0;
   let lists = 0;
@@ -237,9 +235,14 @@ function recordedProc(processes, { readMs = 0, startAt = 0, uptimeMs = 0, uptime
       if (failure === "garbled") return `${proc.pid} ${name.slice(0, 4)}`;
       // Fields are numbered from 1 as in proc(5); fields from 3 on follow the name.
       const own = [...fields];
+      own[4 - 3] = String(proc.parent ?? 1);
       own[5 - 3] = String(proc.group);
+      own[10 - 3] = String(proc.faults ?? 0);
+      own[11 - 3] = String(proc.collectedFaults ?? 0);
       own[14 - 3] = String(proc.ticks ?? 0);
       own[15 - 3] = "0";
+      own[16 - 3] = String(proc.collectedTicks ?? 0);
+      own[17 - 3] = "0";
       own[22 - 3] = String(proc.start);
       own[24 - 3] = String(proc.pages);
       return `${proc.pid} ${name} ${own.join(" ")}\n`;
@@ -297,6 +300,21 @@ test("CPU is each process's counter change over the time between its own two rea
   const second = await readLinuxProcPass(recordedProc([{ ...leader, ticks: 2 * ticks, seenAt: 2_100 }, { ...child, seenAt: 2_200 }], { startAt: 2_000 }).source);
   const { cpu, windowMs } = computeGroupUsage({ holds, pass: second, prevPass: first, at: 52_000, trust: new Map() }).h1;
   assert.deepEqual({ cpu, windowMs }, { cpu: 1, windowMs: 2000 });
+
+  // The child keeps one processor busy from the first scan's reading of it until it ends, and its parent, which the
+  // second scan reads at 2.1 s, then holds that CPU. It was used since the child's own reading, not the parent's.
+  const busyChild = async (childSeenAt, parentSeenAt, usedTicks) => {
+    const idle = { ...leader, ticks: 0 };
+    const busy = { ...child, parent: 100, faults: 80 };
+    const before = await readLinuxProcPass(recordedProc([{ ...idle, seenAt: parentSeenAt }, { ...busy, seenAt: childSeenAt }]).source);
+    const after = await readLinuxProcPass(recordedProc([{ ...idle, collectedTicks: usedTicks, collectedFaults: 80, seenAt: 2_100 }], { startAt: 2_000 }).source);
+    const collected = computeGroupUsage({ holds, pass: after, prevPass: before, at: 52_000, trust: new Map() }).h1;
+    return { cpu: collected.cpu, windowMs: collected.windowMs };
+  };
+  assert.deepEqual(await busyChild(100, 1_100, 2 * ticks), { cpu: 1, windowMs: 2000 });
+  // Read 1.4 s after the first scan began, it leaves a third of the time in doubt: the parent may as well hold the CPU
+  // of a program that started and worked before that reading and was never read itself.
+  assert.deepEqual(await busyChild(1_400, 1_400, 0.69 * ticks), { cpu: null, windowMs: null });
 });
 
 /*
