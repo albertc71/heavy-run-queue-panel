@@ -1,0 +1,120 @@
+import assert from "node:assert/strict";
+import { copyFile, mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { delimiter, join } from "node:path";
+import test from "node:test";
+import { readReceiverState } from "../receiver.server.ts";
+import { ID, RECEIVER, SENDER, command, connected, gone, lineWith, missing, readText, setUp, until } from "./helper-fixtures.mjs";
+
+// The helper's checks and its removal, run as the guide shows them, on two temporary homes joined over real SSH.
+// The sources are the accepted plan and the request that came with it: tell people "what command they need to run",
+// for "a seamless setup". Service managers are stand-ins; see helper-fixtures.mjs for what that leaves out.
+
+const skip = await missing();
+
+/** Runs one line where only it sees what `change` does to the system's own folders and, when asked, no network. */
+const apart = (env, change, line, ...unshare) =>
+  command("unshare", ["--map-current-user", "--keep-caps", "--mount", ...unshare, "bash", "-c", `${change} && exec bash -c "$0"`, line], env);
+/** No network, and no service that announces this computer's name. */
+const offline = (env, line) => apart(env, "mount -t tmpfs none /run", line, "--net");
+const cannotSetApart = skip || ((await offline(process.env, "true")).code ? "this account cannot give a program its own network" : false);
+
+test("each check says what is wrong and the command that puts it right", { skip }, async (t) => {
+  const { home, work, follow } = await setUp(t);
+  const check = async (side, words) => {
+    const { code, out } = await side.sh(`${words} check`);
+    return { code, fixes: out.split("\n").filter((line) => line.startsWith("Fix")), out };
+  };
+  assert.deepEqual([(await check(home, RECEIVER)).code, (await check(work, SENDER)).code], [0, 0]);
+
+  // A stopped service, on each side: the check's own command starts it again.
+  for (const [side, words, service, start] of [[home, RECEIVER, "herq-queue-receiver.service", "systemctl --user restart"], [work, SENDER, "herq-queue-sender.service", "install-sender.mjs"]]) {
+    await follow(side, `systemctl --user disable --now ${service}`);
+    const { code, fixes, out } = await check(side, words);
+    assert.equal(code, 1);
+    assert.match(fixes[0], /not running/);
+    await follow(side, lineWith(out, start));
+    assert.equal((await check(side, words)).fixes.some((line) => /not running/.test(line)), false);
+  }
+
+  // A computer whose key was taken away: both sides give the command that adds it again, and the sender's check says
+  // nothing of the home that sounds as if the removal had not worked.
+  await follow(home, `${RECEIVER} remove ${ID}`);
+  assert.match((await check(home, RECEIVER)).out, /No computer is added yet/);
+  const refused = await until(async () => {
+    const { out } = await check(work, SENDER);
+    return lineWith(out, " add ") && out;
+  });
+  assert.doesNotMatch(refused, /^OK .*home computer/m);
+  await follow(home, lineWith(refused, " add "));
+  assert.ok(await until(async () => (await check(work, SENDER)).code === 0));
+
+  // A home that was set up anew has another key, which the sender must not accept by itself.
+  await follow(home, `rm ~/.config/herq-queue-helper/host_ed25519* && systemctl --user disable herq-queue-receiver.service && ${RECEIVER} --port $(sed -n 's/^Port //p' ~/.config/herq-queue-helper/sshd_config)`);
+  assert.ok(await until(async () => /The home computer's key has changed/.test((await check(work, SENDER)).out)));
+});
+
+test("the sender's check gives a command that also works when the Node it used is gone", { skip }, async (t) => {
+  const { work, follow } = await setUp(t, {
+    prepare: async ({ work: { home, env } }) => {
+      await mkdir(join(home, "node"));
+      await copyFile(process.execPath, join(home, "node", "node"));
+      env.PATH = `${join(home, "node")}${delimiter}${env.PATH}`;
+    },
+  });
+  await follow(work, "systemctl --user disable --now herq-queue-sender.service");
+  await rm(join(work.home, "node"), { recursive: true });
+  const { code, out } = await work.sh(`${SENDER} check`);
+  assert.equal(code, 1);
+  assert.match(await follow(work, lineWith(out, "install-sender.mjs")), /This computer's queue is arriving on the home computer\./);
+});
+
+test("removing a computer ends its open connection, also while the home is on no network", { skip: cannotSetApart }, async (t) => {
+  const { home, work } = await setUp(t);
+  const state = async () => JSON.parse(await readText(join(work.home, ".local/share/herq-queue-helper/status.json"))).state;
+  assert.equal(await state(), "connected");
+  const removed = await offline(home.env, `${RECEIVER} remove ${ID}`);
+  assert.deepEqual([removed.code, removed.out.trim()], [0, `${ID} can no longer send its queue here.`], removed.err);
+  assert.ok(await until(async () => await state() === "retrying", 5_000), "the removed computer still sends over its open connection");
+  assert.deepEqual([(await readReceiverState(home.place)).computers, await readdir(home.paths.queues)], [[], []]);
+});
+
+test("removing both sides leaves nothing of them behind", { skip }, async (t) => {
+  const { home, work, follow } = await setUp(t);
+  assert.match(await follow(work, `${SENDER} uninstall`), new RegExp(`install-receiver\\.sh remove ${ID}`));
+  await follow(home, `${RECEIVER} uninstall`);
+  for (const side of [home, work]) {
+    const { out } = await side.sh("find ~/.config ~/.local ~/run ~/services -name '*herq*' 2>/dev/null; ls ~/services");
+    assert.equal(out, "");
+  }
+  // Infinitary's own files on the sending computer stay.
+  assert.deepEqual((await readdir(join(work.home, ".config/infinitary/work"))).sort(), ["home.json", "load", "running.lock"]);
+});
+
+const hasUfw = !(await gone("/etc/ufw"));
+/** ufw is on and its rules are out of reach, as on the many systems where only an administrator may read them. */
+const HIDDEN_RULES = "mount -t tmpfs none /etc/ufw && echo ENABLED=yes > /etc/ufw/ufw.conf";
+const cannotHideRules = cannotSetApart || (!hasUfw && "this computer has no folder for ufw's settings");
+
+test("a home whose firewall rules cannot be read names the port to open before any computer is added", { skip: cannotHideRules }, async (t) => {
+  const { home, port, read } = await connected(t);
+  const run = async (line) => (await apart(home.env, HIDDEN_RULES, line)).out;
+  await run(`${(await read()).setup.command} --port ${port}`);
+  // A sender behind the closed port is sent to the first of these, which is about a computer the home does not know.
+  for (const words of [`check ${ID}`, "check"]) {
+    assert.match(lineWith(await run(`${RECEIVER} ${words}`), "sudo ufw") ?? "", new RegExp(`^sudo ufw allow from \\S+ to any port ${port} proto tcp$`), words);
+  }
+});
+
+for (const [firewall, change, prefix, opens, undoes, unfit] of [
+  ["firewalld", hasUfw ? "mount -t tmpfs none /etc/ufw" : "true", "sudo firewall-cmd", / --add-port=(\d+)\/tcp /, ["--add-port", "--remove-port"], cannotSetApart],
+  ["ufw", HIDDEN_RULES, "sudo ufw", / to any port (\d+) /, ["ufw allow", "ufw delete allow"], cannotHideRules],
+]) {
+  test(`removing a receiver gives the ${firewall} command that takes back the one its setup gave`, { skip: unfit }, async (t) => {
+    const { home, port, read } = await connected(t);
+    if (firewall === "firewalld") await writeFile(join(home.home, "firewalld"), "");
+    const said = async (line) => lineWith((await apart(home.env, change, line)).out, prefix);
+    const opening = await said(`${(await read()).setup.command} --port ${port}`);
+    assert.equal(opens.exec(opening)?.[1], String(port), opening);
+    assert.equal(await said(`${RECEIVER} uninstall`), opening.replace(...undoes));
+  });
+}

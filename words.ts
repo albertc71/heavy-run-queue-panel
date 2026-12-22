@@ -21,6 +21,7 @@ import {
   sampleGapMs,
   trendWindowMs,
 } from "./line.ts";
+import type { PairedCount, PairedStatus, Setup } from "./paired.ts";
 
 /** Every word the rail and the card share, in one place. */
 export const UNREADABLE = "Can't read this computer's heavy runs. An Infinitary update may have changed how it saves them.";
@@ -31,6 +32,9 @@ export const CLOSED_TASK = "Closed task";
 export const ENDED = "ended";
 export const CARD_ID = "line";
 export const CARD_TITLE = "Heavy-run queue · this computer";
+export const PAIRED_CARD_TITLE = "Heavy-run queue";
+/** How block details name the computer whose queue they draw, unless a paired computer's own name is given. */
+export const THIS_COMPUTER = "this computer";
 export const PACE_KEY = "pace";
 /** The header button's id in manifest.json, heard as an ask. */
 export const PACE_ASK = "pace";
@@ -682,11 +686,13 @@ export function processorOverflowKey({
   scale,
   capacity,
   room,
+  place = THIS_COMPUTER,
 }: {
   rail: boolean;
   scale: number;
   capacity: number | null;
   room: ProcessorRoom | null;
+  place?: string;
 }): string {
   const total = room ? room.total : capacity;
   if (!processorOverCapacity(scale, total)) return "";
@@ -694,16 +700,16 @@ export function processorOverflowKey({
   const drawn = round(scale);
   const by = processorOverBy(scale, total!);
   if (!room) {
-    return rail ? `Over ${limit} by ${by}: asks` : `Running asks reach ${drawn}, ${by} more than this computer’s ${limit}.`;
+    return rail ? `Over ${limit} by ${by}: asks` : `Running asks reach ${drawn}, ${by} more than ${place}’s ${limit}.`;
   }
   if (Number.isFinite(room.other) && round(room.other) > 0) {
     return rail
       ? `Over ${limit} by ${by}: CPU use + other apps`
-      : `Runs’ CPU use and other apps reach ${drawn}, ${by} more than this computer’s ${limit}.`;
+      : `Runs’ CPU use and other apps reach ${drawn}, ${by} more than ${place}’s ${limit}.`;
   }
   return rail
     ? `Over ${limit} by ${by}: CPU use`
-    : `Runs’ CPU use reaches ${drawn}, ${by} more than this computer’s ${limit}.`;
+    : `Runs’ CPU use reaches ${drawn}, ${by} more than ${place}’s ${limit}.`;
 }
 
 /**
@@ -739,19 +745,21 @@ export function memoryOverflowKey({
   capacity,
   room,
   held,
+  place = THIS_COMPUTER,
 }: {
   rail: boolean;
   scale: number;
   capacity: number;
   room: MemoryRoom | null;
   held: boolean;
+  place?: string;
 }): string {
   const limit = memoryLabel(capacity);
   const by = memoryOverBy(scale, capacity);
   const counts = memoryOverCounts(room, held);
   if (rail) return `Over ${limit} by ${by}: ${counts.rail}`;
   const inUse = room ? ` (${memoryLabel(room.totalBytes - room.ramUnusedBytes)} in use)` : "";
-  return `${counts.subject} ${counts.verb} ${memoryLabel(scale)}, ${by} more than this computer’s ${limit}${inUse}.`;
+  return `${counts.subject} ${counts.verb} ${memoryLabel(scale)}, ${by} more than ${place}’s ${limit}${inUse}.`;
 }
 
 export type MemoryFit = { fits: boolean; shortBytes: number };
@@ -893,3 +901,83 @@ export function notes(run: Run): string[] {
   if (run.tries) out.push(`Asked ${run.tries} times${run.firstAsked ? ` since ${clock(run.firstAsked)}` : ""}.`);
   return out;
 }
+
+/** The home's name inside a sentence; without a name of its own it is a common noun. */
+export const homeInSentence = (homeLabel: string) => homeLabel === "Home computer" ? "the home computer" : homeLabel;
+export function homeButtonLabel(homeLabel: string): string {
+  return homeLabel === "Home computer" ? "Show home computer’s queue" : `Show ${homeLabel}’s queue`;
+}
+const capital = (text: string) => `${text[0].toUpperCase()}${text.slice(1)}`;
+
+export type PairedNotice = { text: string; command?: string };
+
+/**
+ * One short line for a paired computer without a queue to draw, and the command for the next step. It says only what
+ * the home or Infinitary knows; when neither knows the cause it says that nothing arrives and gives the check.
+ */
+export function pairedNotice({ status, setup, label, homeLabel, outOfReach }: {
+  status: PairedStatus;
+  setup: Setup | undefined;
+  label: string;
+  homeLabel: string;
+  outOfReach: boolean;
+}): PairedNotice {
+  const home = homeInSentence(homeLabel);
+  if (status === "unreadable") return { text: `Can’t read the heavy runs on ${label}. An Infinitary update there may have changed how it saves them.` };
+  if (status === "command-off") return { text: `Heavy runs are turned off on ${label}.` };
+  const nothing = status === "waiting" ? `No queue has arrived from ${label}.` : `${label}’s queue stopped arriving.`;
+  const step = (words: string): PairedNotice => ({ text: words, ...(setup?.command ? { command: setup.command } : {}) });
+  switch (setup?.step) {
+    case "home-unsupported": return { text: `${label}’s queue can’t show here yet: only a Linux home computer can receive it.` };
+    case "install-receiver": return step(`${label} can send its queue here if it runs macOS or Linux and is on the same network. Run this on ${home}:`);
+    case "start-receiver": return step(`The queue receiver on ${home} isn’t running. Run this on ${home}:`);
+    case "open-firewall": return step(`${capital(home)}’s firewall blocks other computers’ queues. Run this on ${home}:`);
+    case "install-sender": return step(`${label} isn’t sending its queue yet. Run this on ${label} (Mac or Linux), then the line it prints on ${home}:`);
+    case "check":
+      return status === "unavailable" && outOfReach
+        ? { text: `${nothing} Infinitary can’t reach ${label} either.` }
+        : step(`${nothing} To see why, run this on ${home}:`);
+    default: return { text: nothing };
+  }
+}
+
+/** What a queue that is shown but not known to be current or whole says above its runs; empty for a live one. */
+export function pairedCaveat({ status, label, why, none }: {
+  status: PairedStatus;
+  label: string;
+  /** Left out when nothing says why the saved queue is not being kept up to date. */
+  why?: "not-running" | "out-of-reach";
+  none: boolean;
+}): string {
+  if (status === "incomplete") return `Some of ${label}’s runs are missing here.`;
+  if (status !== "last-saved") return "";
+  const saved = none ? "Last saved with no heavy runs" : "Last saved";
+  if (!why) return `${saved}, so it may have changed since.`;
+  return `${saved}: Infinitary ${why === "not-running" ? `isn’t running on ${label}` : `can’t reach ${label}`}.`;
+}
+
+/** A computer's runs in the computer menu, or why there is no count. */
+export function queueCountLabel(count: Pick<PairedCount, "status" | "running" | "waiting"> | undefined): string {
+  switch (count?.status) {
+    case "last-saved": return `last saved ${countWords(count)}`;
+    case "incomplete": return `${countWords(count)}, incomplete`;
+    case "unavailable": return "queue unavailable";
+    case "unreadable": return "queue unreadable";
+    case "command-off": return "heavy runs off";
+    default: return queueNoteLabel(count);
+  }
+}
+
+/** The same beside the chosen computer's name on the closed bar, where the view below says the rest. */
+export function queueNoteLabel(count: Pick<PairedCount, "status" | "running" | "waiting"> | undefined): string {
+  switch (count?.status) {
+    case "live": return countWords(count);
+    case "last-saved": return "last saved";
+    case "incomplete": return "incomplete";
+    case "unavailable": return "unavailable";
+    case "unreadable": return "unreadable";
+    case "command-off": return "runs off";
+    default: return "no queue yet";
+  }
+}
+const countWords = ({ running = 0, waiting = 0 }: Pick<PairedCount, "running" | "waiting">) => `${running} run · ${waiting} wait`;

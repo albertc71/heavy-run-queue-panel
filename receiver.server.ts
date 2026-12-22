@@ -1,0 +1,179 @@
+import { readFile, stat } from "node:fs/promises";
+import { networkInterfaces } from "node:os";
+import { join } from "node:path";
+import { isObject } from "./line.ts";
+import { type Setup, isComputerId } from "./paired.ts";
+import { type Place } from "./place.server.ts";
+
+/**
+ * What the home's receiver (helper/) left for this panel to read, and what is still missing for another computer's
+ * queue to arrive. The installer uses the same facts, so its check and the panel never name different causes.
+ */
+
+const SOURCE = "https://github.com/albertc71/heavy-run-queue-panel";
+export const RECEIVER_UNIT = "herq-queue-receiver.service";
+
+/** Where the receiver keeps its settings, its scripts and the queues it received. */
+export function receiverPaths({ home, env, uid }: Place) {
+  const config = join(env.XDG_CONFIG_HOME || join(home, ".config"), "herq-queue-helper");
+  const runtime = join(env.XDG_RUNTIME_DIR || `/run/user/${uid}`, "herq-queue-helper");
+  const scripts = join(home, ".local", "libexec", "herq-queue-helper");
+  return {
+    config,
+    state: join(config, "receiver.json"),
+    scripts,
+    installer: join(scripts, "helper", "install-receiver.sh"),
+    runtime,
+    queues: join(runtime, "paired-queues.d"),
+    pid: join(runtime, "sshd.pid"),
+  };
+}
+
+export type ReceiverState = {
+  v: 1;
+  port: number;
+  /** Where received queues are, as the installer set them up. */
+  queues: string;
+  pid: string;
+  computers: string[];
+  /** What the sender's installer needs to reach this home: its address, port and public host key. */
+  sendTo: string;
+};
+
+// The panel shows this text as part of a command to copy, so nothing a shell would act on may be in it.
+const SEND_TO = /^--to [A-Za-z0-9._-]+@[A-Za-z0-9.:,-]+ --port [0-9]{1,5} --host-key 'ssh-ed25519 [A-Za-z0-9+/=]+'$/;
+
+export function parseReceiverState(value: unknown): ReceiverState | null {
+  if (!isObject(value) || value.v !== 1 || typeof value.queues !== "string" || typeof value.pid !== "string") return null;
+  if (!Number.isInteger(value.port) || (value.port as number) < 1 || (value.port as number) > 65_535) return null;
+  if (typeof value.sendTo !== "string" || !SEND_TO.test(value.sendTo) || !Array.isArray(value.computers)) return null;
+  return {
+    v: 1, port: value.port as number, queues: value.queues, pid: value.pid, sendTo: value.sendTo,
+    computers: [...new Set(value.computers.filter(isComputerId))],
+  };
+}
+
+/** Null when no receiver is installed; its settings file is written last, so a stopped install reads as none. */
+export async function readReceiverState(place: Place): Promise<ReceiverState | null> {
+  if (place.platform !== "linux") return null;
+  try {
+    return parseReceiverState(JSON.parse(await readFile(receiverPaths(place).state, "utf8")));
+  } catch {
+    return null;
+  }
+}
+
+/** Whether the receiver's own SSH service runs: its process file names a live process that still is an SSH service. */
+export async function receiverRuns(state: ReceiverState, { root }: Place): Promise<boolean> {
+  try {
+    const pid = Number((await readFile(state.pid, "utf8")).trim());
+    if (!Number.isInteger(pid) || pid <= 1) return false;
+    return (await readFile(join(root, "proc", String(pid), "comm"), "utf8")).trim() === "sshd";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether a ufw rule could let the port in. `file` is ufw's own saved rules, one `### tuple ###` line per rule:
+ * action, protocol, port, destination, source port, source, two app names when it has any, direction, and a comment.
+ * Any allow rule that could cover the port counts.
+ */
+export function ufwAllows(file: string, port: number): boolean {
+  return file.split("\n").some((line) => {
+    const words = /^### tuple ### (.+)$/.exec(line)?.[1].split(" ").filter((word) => !word.startsWith("comment=")) ?? [];
+    const [action, protocol, ports] = words;
+    const direction = words.at(-1);
+    if (!/^(allow|limit)/.test(action ?? "") || (protocol !== "tcp" && protocol !== "any") || !/^in/.test(direction ?? "")) return false;
+    return ports === "any" || ports.split(",").some((part) => {
+      const [from, to = from] = part.split(":").map(Number);
+      return port >= from && port <= to;
+    });
+  });
+}
+
+export type Firewall = "open" | "blocked" | "unknown" | "none";
+
+/**
+ * What ufw's files say about the port. `blocked` only when ufw is on, drops by default, its readable rules hold no
+ * allowance and no queue came through since they were saved: something other than ufw may let the port in. On many
+ * systems only an administrator may read the rules, and then nothing is claimed.
+ */
+export async function firewallOf(port: number, { root }: Place, lastArrival = 0): Promise<Firewall> {
+  const read = (path: string) => readFile(join(root, "etc", path), "utf8").catch((error) => error.code === "ENOENT" ? "" : null);
+  const conf = await read("ufw/ufw.conf");
+  if (conf === null) return "unknown";
+  if (!/^ENABLED=["']?yes/m.test(conf)) return "none";
+  const [defaults, rules] = await Promise.all([read("default/ufw"), read("ufw/user.rules")]);
+  if (defaults && /^DEFAULT_INPUT_POLICY=["']?ACCEPT/m.test(defaults)) return "open";
+  if (!rules || !defaults) return "unknown";
+  if (ufwAllows(rules, port)) return "open";
+  const saved = await Promise.all(["ufw/ufw.conf", "default/ufw", "ufw/user.rules"].map((path) => stat(join(root, "etc", path))));
+  return lastArrival > Math.max(...saved.map(({ mtimeMs }) => mtimeMs)) ? "open" : "blocked";
+}
+
+const bits = (address: string) => address.split(".").reduce((all, part) => all * 256 + Number(part), 0);
+const dotted = (value: number) => [24, 16, 8, 0].map((shift) => Math.floor(value / 2 ** shift) % 256).join(".");
+
+export type HomeAddress = { address: string; /** As `address/size`. */ network: string };
+
+/** This computer's IPv4 address on the network its default route uses, or undefined when there is none. */
+export function homeAddress(route: string, interfaces: ReturnType<typeof networkInterfaces>): HomeAddress | undefined {
+  const rows = route.split("\n").slice(1).map((line) => line.trim().split(/\s+/));
+  const best = rows.filter((row) => row[1] === "00000000" && row[7] === "00000000").sort((a, b) => Number(a[6]) - Number(b[6]))[0];
+  const own = best && interfaces[best[0]]?.find((address) => address.family === "IPv4" && !address.internal);
+  const size = Number(own?.cidr?.split("/")[1]);
+  if (!own || !(size >= 8 && size <= 30)) return undefined;
+  const span = 2 ** (32 - size);
+  return { address: own.address, network: `${dotted(Math.floor(bits(own.address) / span) * span)}/${size}` };
+}
+
+export async function readHomeAddress({ root }: Place): Promise<HomeAddress | undefined> {
+  const route = await readFile(join(root, "proc", "net", "route"), "utf8").catch(() => "");
+  return homeAddress(route, networkInterfaces());
+}
+
+export const ufwCommand = (port: number, network: string | undefined, verb: "allow" | "delete allow" = "allow") =>
+  network ? `sudo ufw ${verb} from ${network} to any port ${port} proto tcp` : `sudo ufw ${verb} ${port}/tcp`;
+
+/** Fetches this repository into a new temporary folder and runs one of its scripts, so it works again on a second try. */
+const fetched = (script: string) => `d=$(mktemp -d) && git clone -q --depth 1 ${SOURCE} "$d" && ${script}`;
+
+export const installReceiverCommand = fetched('bash "$d/helper/install-receiver.sh"');
+/** Naming the computer lets the sender's installer refuse to run on a different one. */
+export const installSenderCommand = (sendTo: string, computerId?: string) =>
+  fetched(`node "$d/helper/install-sender.mjs" ${computerId ? `--computer ${computerId} ` : ""}${sendTo}`);
+
+const tilde = (path: string, home: string) => path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
+/** The installed copy of the installer, as someone types it. Only characters a shell leaves alone may go unquoted. */
+export function installerCommand(place: Place, words: string): string {
+  const path = tilde(receiverPaths(place).installer, place.home);
+  return `${/^[\w~/.-]+$/.test(path) ? path : `'${receiverPaths(place).installer}'`} ${words}`;
+}
+
+export type SetupFacts = {
+  platform: string;
+  state: ReceiverState | null;
+  runs: boolean;
+  firewall: Firewall;
+};
+
+/**
+ * The next step for one computer whose queue is not arriving, home's steps first. Each step names only what the facts
+ * show; when they show nothing wrong it is the check, which asks more than a panel can.
+ */
+export function nextStep(facts: SetupFacts, computerId: string, place: Place, network?: string): Setup {
+  const { platform, state, runs, firewall } = facts;
+  if (platform !== "linux") return { step: "home-unsupported" };
+  if (!state) return { step: "install-receiver", on: "home", command: installReceiverCommand };
+  if (!runs) return { step: "start-receiver", on: "home", command: `systemctl --user restart ${RECEIVER_UNIT}` };
+  if (firewall === "blocked") return { step: "open-firewall", on: "home", command: ufwCommand(state.port, network) };
+  if (!state.computers.includes(computerId)) {
+    // An id the receiver could never accept has no command that works.
+    return isComputerId(computerId)
+      ? { step: "install-sender", on: "paired", command: installSenderCommand(state.sendTo, computerId) }
+      : { step: "check", on: "home", command: installerCommand(place, "check") };
+  }
+  return { step: "check", on: "home", command: installerCommand(place, `check ${computerId}`) };
+}
+

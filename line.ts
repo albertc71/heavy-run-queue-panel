@@ -321,7 +321,7 @@ export const FINISHED_BUDGET_BYTES = 200_000;
 /** A new key, so a reading saved by the previous panel is not drawn as this shape. */
 export const LINE_KEY = "line:2";
 
-const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object";
+export const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object";
 
 /** Whether a reading taken at `at` may still be shown at `now`: not ahead of it and within the freshness window for `intervalMs`. */
 export function isFreshAt(at: number, now: number, intervalMs: number = DEFAULT_PACE_MS): boolean {
@@ -442,7 +442,7 @@ const isPeak = (value: unknown): value is number => Number.isSafeInteger(value) 
  * id, task and size (indexes into `tasks` and `sizes`), end, end less stop, run time, wait (-1 when the journal lost
  * its start) and peak (-1 without a reading). A run is about 55 bytes against 222 as plain objects.
  */
-type Packed = {
+export type Packed = {
   v: 1;
   window: number | "all";
   from?: number;
@@ -493,7 +493,7 @@ export function pack(finished: Finished, runs: Ended[], from: number | undefined
  * The list as the store keeps it, and what that list vouches for. A list that would pass the budget drops its oldest
  * runs, never splitting runs that ended together, and then vouches only from just after the newest run it dropped.
  */
-export function packFinished(finished: Finished): { value: Packed; finished: Finished } {
+export function packFinished(finished: Finished, budgetBytes: number = FINISHED_BUDGET_BYTES): { value: Packed; finished: Finished } {
   const { runs } = finished;
   // The size the store counts is the UTF-8 bytes of the whole value, its cutoff included.
   const encoder = new TextEncoder();
@@ -505,13 +505,13 @@ export function packFinished(finished: Finished): { value: Packed; finished: Fin
     return { value, finished: kept, bytes: encoder.encode(JSON.stringify(value)).length };
   };
   const all = candidate(runs.length);
-  if (all.bytes <= FINISHED_BUDGET_BYTES) return all;
+  if (all.bytes <= budgetBytes) return all;
   // The largest count that fits, found by halving: the size grows with the count.
   let low = 0;
   let high = runs.length - 1;
   while (low < high) {
     const middle = (low + high + 1) >> 1;
-    if (candidate(middle).bytes <= FINISHED_BUDGET_BYTES) low = middle;
+    if (candidate(middle).bytes <= budgetBytes) low = middle;
     else high = middle - 1;
   }
   // Runs that ended together are kept or dropped together; fewer runs only shrink the list.

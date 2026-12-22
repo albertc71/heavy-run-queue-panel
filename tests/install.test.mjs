@@ -6,7 +6,7 @@ import test from "node:test";
 // Infinitary's panel compiler writes each script to its path with the extension swapped for .mjs, and a stylesheet
 // to its full name plus .mjs, so two scripts that differ only by extension overwrite each other's output.
 const SCRIPT_EXTENSIONS = [".tsx", ".ts", ".jsx", ".js", ".mjs"];
-const NOT_INSTALLED = new Set(["docs", "tests", ".git"]);
+const NOT_INSTALLED = new Set(["docs", "helper", "tests", ".git"]);
 
 function installedFiles(dir = new URL("../", import.meta.url), prefix = "") {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

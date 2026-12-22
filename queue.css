@@ -1059,6 +1059,51 @@
   color: var(--fg-2);
 }
 .hrq-card .hrq-comp-notice { background: var(--bg-1); }
-.hrq-comp-notice-title { margin: 0; font-size: var(--text-sm); font-weight: 500; color: var(--fg-1); overflow-wrap: anywhere; }
 .hrq-comp-notice p, .hrq-card .hrq-comp-notice p { margin: 0; line-height: 1.4; overflow-wrap: anywhere; }
-.hrq-comp-notice-counts { color: var(--fg-3); }
+.hrq-comp-notice .hrq-comp-notice-text { color: var(--fg-1); }
+
+/* Set only once a computer may send its queue here: the counts take a second line under each name. */
+.hrq-comp-item-queue {
+  grid-column: 1 / -1;
+  margin-top: -5px;
+  padding-left: 12px;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hrq-comp-trig-queue {
+  flex: none;
+  white-space: nowrap;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-3);
+}
+.hrq-paired > .hrq-note { margin: 0; }
+.hrq-command {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+.hrq-command code {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  padding: 5px 8px;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-s);
+  background: var(--bg-1);
+  color: var(--fg-1);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: nowrap;
+  user-select: all;
+  scrollbar-width: thin;
+}
+.hrq-card .hrq-command code { background: var(--bg-2); }
+.hrq-command code:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }

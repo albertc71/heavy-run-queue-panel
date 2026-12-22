@@ -5,7 +5,8 @@ Notable changes to the Heavy-run queue panel. Released versions are also on the
 
 ## Unreleased
 
-- Adds a per-window computer picker for the CPU and RAM totals when work computers are paired: a single-row bar with a dropdown showing each computer's status, CPU and RAM, and alerts for other offline or memory-pressured computers, with a filter at 6 or more. The queue stays the home computer's, and a single-computer setup is unchanged (#58, #59).
+- Adds a per-window computer picker for the CPU and RAM totals when work computers are paired: a single-row bar with a dropdown showing each computer's status, CPU and RAM, and alerts for other offline or memory-pressured computers, with a filter at 6 or more. A single-computer setup is unchanged (#58, #59).
+- Shows another computer's own queue when you choose it in the picker. A Mac or Linux computer sends it over SSH to a Linux home computer on the same network. Until it arrives, one line gives the next command and the computer to run it on, such as installing a side or opening the firewall. The [helper's guide](helper/README.md) covers setup, checks and removal. Sending from Windows, and receiving on a Mac or Windows home computer, are not supported yet.
 - Says when the panel's background process has stopped, instead of drawing the last queue it saved as if it were current: the rail, the full list and the folded header drop the old runs and counts, and the rail and list say when the queue was last read and to press the orange dot, then **Retry**, also while a paired computer is picked. The CPU and RAM totals stay live.
 - Labels the **Room map** block for a reading that has not come yet **no reading** instead of **not asked for**. Computers that give no per-run readings keep the old label.
 - Draws a **Room map** bar label whenever its words fit the block, so narrower rails no longer show blank blocks (#61).

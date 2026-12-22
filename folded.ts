@@ -43,7 +43,12 @@ export function foldedSummary(
   now: number,
   start: Start | undefined,
   keyOf: (taskId: string) => string | undefined,
+  computer?: string,
+  noQueue?: string,
 ): PanelSummaryPart[] {
+  // On rest only: the room beside the title is taken by the counts.
+  const named: PanelSummaryPart[] = computer ? [{ text: fit(computer), onRest: true }] : [];
+  if (noQueue) return [{ text: fit(noQueue) }, ...named];
   if (!runs) return [{ text: "Can't read runs" }];
   const { live, waiting } = sections(runs);
   const longest = longestMs(waiting, now);
@@ -64,6 +69,8 @@ export function foldedSummary(
     ...(news && waiting.length === 0 ? { onRest: true } : {}),
   };
   parts.push(...(strong ? [wait, run] : [run, wait]));
+  // The host takes at most three parts, and a start line already names its task.
+  if (parts.length < 3) parts.push(...named);
   return parts.map((part) => "text" in part ? { ...part, text: fit(part.text) } : part);
 }
 

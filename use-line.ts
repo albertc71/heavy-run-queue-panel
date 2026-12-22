@@ -41,6 +41,8 @@ import {
   unpackFinished,
   usageFreshMs,
 } from "./line.ts";
+import { NO_NATIVE, nativeQueues } from "./paired.ts";
+import type { NativeReading } from "./use-paired.ts";
 import { askRefused, isStopped } from "./stopped.ts";
 import {
   type ComputerResources,
@@ -302,6 +304,8 @@ export type SurfaceComputers = {
   isPaired: boolean;
   homeLabel: string;
   paired: SurfacePairedComputer | null;
+  /** Queues Infinitary shares itself; null while it shares none. */
+  native: NativeReading | null;
   flushFleet: () => void;
 };
 
@@ -499,6 +503,7 @@ function useSurfaceComputers({ reads, active, selectedId, intervalMs, initialHom
   const [pairedReading, setPairedReading] = useState<PairedReading | null>(null);
   const [fleet, setFleet] = useState<ComputerSummary[]>([]);
   const [snapshot, setSnapshot] = useState<ComputerPacerSnapshot>(EMPTY_PACER_SNAPSHOT);
+  const [native, setNative] = useState<NativeReading | null>(null);
   const intervalRef = useRef(intervalMs);
   intervalRef.current = intervalMs;
   const selectedRef = useRef(selectedId);
@@ -520,6 +525,7 @@ function useSurfaceComputers({ reads, active, selectedId, intervalMs, initialHom
       setPairedReading(null);
       setFleet([]);
       setSnapshot(EMPTY_PACER_SNAPSHOT);
+      setNative(null);
       return;
     }
     let live = true;
@@ -593,6 +599,11 @@ function useSurfaceComputers({ reads, active, selectedId, intervalMs, initialHom
       applyPaired(out.paired);
       applyFleet(out.fleet);
       applySnapshot(out.snapshot);
+      setNative((prev) => {
+        const wall = Date.now();
+        const queues = nativeQueues(value, wall, prev?.queues ?? NO_NATIVE);
+        return queues.size ? { queues, mono: performance.now(), wall } : null;
+      });
     });
     return () => {
       live = false;
@@ -605,6 +616,7 @@ function useSurfaceComputers({ reads, active, selectedId, intervalMs, initialHom
       setPairedReading(null);
       setFleet([]);
       setSnapshot(EMPTY_PACER_SNAPSHOT);
+      setNative(null);
     };
   }, [reads, active]);
 
@@ -661,6 +673,7 @@ function useSurfaceComputers({ reads, active, selectedId, intervalMs, initialHom
     isPaired: snapshot.isPaired,
     homeLabel: snapshot.homeLabel,
     paired,
+    native,
     flushFleet,
   } : {
     hasSnapshot: false,
@@ -670,8 +683,9 @@ function useSurfaceComputers({ reads, active, selectedId, intervalMs, initialHom
     isPaired: false,
     homeLabel: "Home computer",
     paired: null,
+    native: null,
     flushFleet,
-  }, [active, snapshot, fleet, paired, flushFleet]);
+  }, [active, snapshot, fleet, paired, native, flushFleet]);
 
   return { home: active ? home : null, computers, bindHomeSync };
 }

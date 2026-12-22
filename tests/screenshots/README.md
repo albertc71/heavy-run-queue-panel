@@ -131,8 +131,9 @@ It also stops the background process behind a folded panel and fails when the he
 Run `node stopped.mjs` from this directory, on Linux, to check what the panel says when its background process stops. It
 runs `server.ts` in a process of its own (`queue-server.mjs`) over a temporary data folder with two real programs in it,
 draws the rail, the full list and a folded rail, then kills that process and moves the pages' clocks on. It fails when an
-old run, count or bar stays, when the last reading's time or the Retry step is missing, also with a paired computer picked, when the CPU and RAM totals go,
-stop following the computer or read zero under **Running only**, when a stopped panel with an empty saved queue hides,
+old run, count or bar stays, when the last reading's time or the Retry step is missing, also with a paired computer picked,
+when a setup line or a guess about another computer's queue stays beside them, when the CPU and RAM totals go, stop
+following the computer or read zero under **Running only**, when a stopped panel with an empty saved queue hides,
 when a process that still answers behind an old queue is called stopped, or when the queue does not come back once the
 process runs again. It also checks that a bar whose first reading has not come reads "no reading". The window, its orange
 dot and its Retry are not drawn. Pass a new directory name to keep pictures; set `BASELINE` to a copy of an older panel to
@@ -158,11 +159,17 @@ interval chosen in the clock dropdown (default 5 s, custom intervals and reset t
 1–2 seconds.
 
 Run `node computers.mjs` from this directory to check the per-window popover computer picker when paired work computers are
-present: single-computer setups hide the picker, multi-computer setups (2, 4, and 10 computers at 300/320 px rail and
-500/800 px full list) render a single compact selector bar with status dot, active name, Home tag, alert pill for other
-offline or pressure-warning machines, total count, and chevron; opening the anchored dropdown shows paced CPU and RAM
-percentages with micro-bars (unclipped via `minHeight`), filters at 6+ computers with two-step Escape and ArrowUp/ArrowDown
-keyboard selection, coordinates mutual exclusion with header menus and `menuOpen` popup suppression, isolates home's queue
-per window with zero shared-store writes, handles unknown readings, macOS memory pressure, and removal fallback, and paces
-routine fleet percentages to the check interval while flushing status changes and dropdown opens immediately. Pass a new
+present: single-computer setups hide the picker, multi-computer setups (2, 4, and 10 computers at 300/320 px rail and 500/800
+px full list) render a single compact selector bar with status dot, active name, Home tag, alert pill for other offline or
+pressure-warning machines, total count, and chevron; opening the anchored dropdown shows paced CPU and RAM percentages with
+micro-bars (unclipped via `minHeight`), filters at 6+ computers with two-step Escape and ArrowUp/ArrowDown keyboard
+selection, coordinates mutual exclusion with header menus and `menuOpen` popup suppression, shows the next setup step in
+place of a queue that is not arriving, per window and with zero shared-store writes, handles unknown readings, macOS memory
+pressure, and removal fallback, and paces routine fleet percentages to the check interval while flushing status changes and
+dropdown opens immediately. Pass a new directory name to keep pictures.
+
+Run `node paired.mjs` from this directory to check another computer's queue in place of the home's, on ten fictional Mac,
+Linux and Windows computers: its own runs and names in every view, counts in the menu and on the closed bar at 300 px without
+overflow, queues that are last saved, incomplete, unreadable or turned off, a queue that stops arriving and comes back, each
+setup line with its command and **Copy**, two windows on two computers, and a home whose own queue cannot be read. Pass a new
 directory name to keep pictures.
