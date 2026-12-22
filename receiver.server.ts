@@ -139,13 +139,13 @@ export async function savedUfwAllows(port: number, place: Place): Promise<UfwRul
 }
 
 /**
- * What ufw's files say about the port. `open` when ufw lets in everything by default, when its readable rules let in all
- * of every one of `networks`, or anyone when none is known, and when a queue came through since the rules were saved:
- * something other than ufw may let the port in, or another network this home is also on. `blocked` when ufw is on, none
- * of that is so and the rules let in none of the networks whole. Rules that let in some of them claim nothing, since no
- * fact here says which one another computer is on. On a home with several networks a `limited` rule claims nothing
- * either, as it may be for the VPN alone. Nor does a file that only an administrator may read, as ufw's rules are on
- * many systems.
+ * What ufw's files say about the port. `open` when ufw lets in everything by default, or when its readable rules let in
+ * all of every one of `networks`, or anyone when none is known. When they let in none of them whole it is `blocked`,
+ * unless a queue came through since the rules were saved, and still arrives if every rule is for another network:
+ * something other than ufw may let the port in, or another network this home is also on. Rules that let in some of them
+ * claim nothing, since no fact here says which one another computer is on. On a home with several networks a `limited`
+ * rule claims nothing either, as it may be for the VPN alone. Nor does a file that only an administrator may read, as
+ * ufw's rules are on many systems.
  */
 export async function firewallOf(port: number, place: Place, lastArrival = 0, networks: string[] = [], now = Date.now()): Promise<Firewall> {
   const conf = await readUfw(place, "ufw/ufw.conf");
