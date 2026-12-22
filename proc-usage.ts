@@ -241,9 +241,11 @@ export async function readLinuxProcPass(source: ProcSource = liveProc, runProgra
 /**
  * Each run's programs as they were at one moment. A scan reads them one after another, so a program can end between
  * its own reading and its parent's, which then holds the same CPU again. They are read until a second reading finds
- * that none has ended and no CPU went to a parent since the first, which is then the reading kept. A run that
- * never settles loses its CPU counters, so neither this pass nor the next counts from them. The runs still open are
- * read together, so a scan never has more than READ_CONCURRENCY files open.
+ * that none has ended or changed group and no CPU went to a parent since the first, which is then the reading kept.
+ * Only the page faults that went to a parent are kept from the second: they can be of an idle program that ended after
+ * its parent was read and before the scan reached it, and show that it was collected. A run that never settles loses
+ * its CPU counters, so neither this pass nor the next counts from them. The runs still open are read together, so a
+ * scan never has more than READ_CONCURRENCY files open.
  */
 async function settle(runs: ProcRow[][], readRows: (pids: number[]) => Promise<ProcRow[] | null>): Promise<ProcRow[]> {
   const settled: ProcRow[] = [];
@@ -260,10 +262,10 @@ async function settle(runs: ProcRow[][], readRows: (pids: number[]) => Promise<P
         const later = byPid.get(row.pid);
         const still = later?.started === row.started;
         if (still) next.push(later);
-        if (later?.collectedMs !== row.collectedMs || !still) moved = true;
+        if (!still || later.collectedMs !== row.collectedMs || later.group !== row.group) moved = true;
       }
       if (moved) moving.push(next);
-      else settled.push(...programs);
+      else settled.push(...programs.map((row, n) => ({ ...row, collectedFaults: next[n].collectedFaults })));
     }
     open = moving;
   }
@@ -298,14 +300,24 @@ function parentOf(row: ProcRow, byPid: Map<number, ProcRow>): ProcRow | undefine
   return parent?.bornMs !== undefined && row.bornMs !== undefined && parent.bornMs > row.bornMs ? undefined : parent;
 }
 
-const leads = (row: ProcRow, held: HeldIdentity) => row.group === held.pid && row.started === held.started;
+const leads = (row: ProcRow, held: HeldIdentity) => row.pid === held.pid && row.group === held.pid && row.started === held.started;
 
-/** The run each program was last seen in, by the last pass and then by this scan's first reading, in `found`. */
-function lastRuns(holds: HeldIdentity[], trust: GroupTrust, found: Map<ProcRow, HeldIdentity>): Map<string, HeldIdentity> {
+/** The run the last pass counted each program for. */
+function lastRuns(holds: HeldIdentity[], trust: GroupTrust): Map<string, HeldIdentity> {
   const last = new Map<string, HeldIdentity>();
   for (const held of holds) for (const key of trust.get(holdKey(held)) || []) last.set(key, held);
-  for (const [row, held] of found) last.set(memberKey(row), held);
   return last;
+}
+
+/** Each run by its process group's number, but for a run whose leader's number belongs to another program now. */
+function heldGroups(holds: HeldIdentity[], byPid: Map<number, ProcRow>, trust: GroupTrust): Map<number, HeldIdentity> {
+  const groups = new Map<number, HeldIdentity>();
+  for (const held of holds) {
+    const leader = byPid.get(held.pid);
+    if (trust.get(holdKey(held)) === false || (leader && !leads(leader, held)) || groups.has(held.pid)) continue;
+    groups.set(held.pid, held);
+  }
+  return groups;
 }
 
 /**
@@ -317,13 +329,9 @@ function lastRuns(holds: HeldIdentity[], trust: GroupTrust, found: Map<ProcRow, 
  */
 function programsByRun(holds: HeldIdentity[], rows: ProcRow[], trust: GroupTrust, found: Map<ProcRow, HeldIdentity> = new Map()): Map<ProcRow, HeldIdentity> {
   const byPid = byNumber(rows);
-  const groups = new Map<number, HeldIdentity>();
-  for (const held of holds) {
-    const leader = byPid.get(held.pid);
-    if (trust.get(holdKey(held)) === false || (leader && !leads(leader, held)) || groups.has(held.pid)) continue;
-    groups.set(held.pid, held);
-  }
-  const last = lastRuns(holds, trust, found);
+  const groups = heldGroups(holds, byPid, trust);
+  const last = lastRuns(holds, trust);
+  for (const [row, held] of found) last.set(memberKey(row), held);
 
   const runs = new Map<ProcRow, HeldIdentity | undefined>();
   for (const row of rows) {
@@ -348,7 +356,8 @@ function programsByRun(holds: HeldIdentity[], rows: ProcRow[], trust: GroupTrust
 
 /**
  * The programs that were in their run from birth, as far as these readings show: each run's leader, and those read
- * under a parent in the same run. Another that is in the run's group may have worked elsewhere before it joined.
+ * under a parent in the same run. Another that is in the run's group may have worked elsewhere before it joined. One
+ * that moved between the readings can be here for its first run alone, but then both runs are in `Ended.lost`.
  */
 function bornInRun(...readings: Map<ProcRow, HeldIdentity>[]): Set<string> {
   const born = new Set<string>();
@@ -391,13 +400,17 @@ type Ended = {
   collected: Map<ProcRow, Collected>;
   /** Programs whose collected CPU may include another run's, whose last use nobody read. */
   mixed: Set<ProcRow>;
-  /** Runs with a program that ended where none of the run's others could collect it, so its last use is unknown. */
+  /**
+   * Runs with a program that ended where none of the run's others could collect it, so its last use is unknown, and
+   * both runs of one that moved, as what it used before and after is one figure.
+   */
   lost: Set<HeldIdentity>;
 };
 
 /**
- * Where the CPU went of each program that ended since the last pass, or during this scan. The parent it was last read
- * under collects it, or, when that one ended too, may have left it to any parent further up.
+ * Where the CPU went of each program that ended, or moved to another run, since the last pass or during this scan. The
+ * parent an ended one was last read under collects it, or, when that one ended too, may have left it to any parent
+ * further up.
  */
 function endedSince(
   holds: HeldIdentity[],
@@ -413,16 +426,26 @@ function endedSince(
     const same = byPid.get(row.pid);
     return same?.started === row.started ? same : undefined;
   };
-  const groups = new Map(holds.map((held) => [held.pid, held]));
-  const last = lastRuns(holds, trust, found);
+  const groups = heldGroups(holds, byPid, trust);
+  const last = lastRuns(holds, trust);
   const prev = new Map(prevPass.rows.map((row) => [memberKey(row), row]));
   const read = [...prevPass.rows, ...found.keys()];
   const readByPid = byNumber(read);
   for (const row of new Map(read.map((each) => [memberKey(each), each])).values()) {
-    if (now(row)) continue;
-    // Undefined for a program of a run that is over, whose parent may be another run's.
-    const held = groups.get(row.group) ?? last.get(memberKey(row));
+    const current = now(row);
+    const before = prev.get(memberKey(row));
     const parent = parentOf(row, readByPid);
+    const seen = found.get(row);
+    // A run that began since the last pass owns what its group's programs used since then, whoever they counted for. A
+    // program no pass read was in its parent's run first, unless it leads one, which it does from its first moment.
+    const was = before
+      ? groups.get(before.group) ?? last.get(memberKey(row))
+      : seen && !leads(row, seen) && parent ? found.get(parent) : undefined;
+    const owners = new Set([was, seen, current && runs.get(current)].filter((held) => held !== undefined));
+    if (owners.size > 1) for (const held of owners) ended.lost.add(held);
+    if (current) continue;
+    // Undefined for a program of a run that is over, whose parent may be another run's.
+    const held = seen ?? was;
     let collector: ProcRow | undefined;
     const passed = new Set<ProcRow>();
     for (let at = parent; at && !passed.has(at); at = parentOf(at, readByPid)) {
@@ -432,7 +455,6 @@ function endedSince(
       else if (still) ended.mixed.add(still);
       if (still && at === parent) break;
     }
-    const before = prev.get(memberKey(row));
     if (held && collector) {
       const sum = ended.collected.get(collector)
         ?? { beforeMs: 0, leastMs: 0, leastFaults: 0, firstReadAt: Infinity, lastReadAt: -Infinity };
@@ -452,15 +474,20 @@ function endedSince(
 
 /**
  * The programs a scan has to read as at one moment: each run's by themselves, so one that keeps starting programs
- * holds up no other, or all together when a program of one run is the parent of another's, whose CPU it can collect.
+ * holds up no other, or together with those of a run that has the parent of one, which can collect its CPU.
  */
 function programsToSettle(runs: Map<ProcRow, HeldIdentity>): Iterable<ProcRow[]> {
   const byPid = byNumber([...runs.keys()]);
-  const nested = [...runs].some(([row, held]) => {
+  const lists = groupRows(runs);
+  for (const [row, held] of runs) {
     const parent = parentOf(row, byPid);
-    return parent !== undefined && runs.get(parent) !== held;
-  });
-  return nested ? [[...runs.keys()]] : groupRows(runs).values();
+    const own = lists.get(held)!;
+    const joined = parent && lists.get(runs.get(parent)!)!;
+    if (!joined || joined === own) continue;
+    joined.push(...own);
+    for (const [run, list] of lists) if (list === own) lists.set(run, joined);
+  }
+  return new Set(lists.values());
 }
 
 /** Whether the last pass counted this process for this run. */

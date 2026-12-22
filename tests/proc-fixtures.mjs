@@ -26,11 +26,11 @@ export function ownStat() {
  * the same /proc files, in this system's own stat format. Memory is one page for each program. Time stands still while
  * a scan reads, so what a program does between two reads of one scan (`during`) has no time of its own. Beside
  * the counters it keeps each run's own account, which the scan never sees. `used` is the CPU its programs really used: a
- * program is its starter's run's, unless it leads or joins a held group, and no run's once it lost its parent before any
- * scan read the two. `unread` is the part of that whose program left the run before any scan did. `unclear` counts the
- * times a scan cannot tell what the run used: CPU left it without one of its programs collecting it, a program joined
- * it, or another run's CPU came into it, or may have for all that shows, as when that run's program ended after its
- * parent did.
+ * program is its starter's run's, unless it leads a held group or a scan has read it in one it joined, and no run's once
+ * it lost its parent before any scan read the two. `unread` is the part of that whose program left the run before any
+ * scan did. `unclear` counts the times a scan cannot tell what the run used: CPU left it without one of its programs
+ * collecting it, a program joined it or left it for another run, or another run's CPU came into it, or may have for all
+ * that shows, as when that run's program ended after its parent did.
  */
 export function smallLinux({ newestFirst = false } = {}) {
   const hz = getconf("CLK_TCK");
@@ -50,6 +50,7 @@ export function smallLinux({ newestFirst = false } = {}) {
   let scans = 0;
   let during = [];
   const living = (p) => p && programs.get(p.pid) === p && !p.ended;
+  const openHolds = () => holds.filter((held) => living(programs.get(held.pid)));
   const inHeldGroup = (p) => holds.some((held) => held.pid === p.group);
   const blur = (run) => run && unclear[run]++;
   const detach = (p) => {
@@ -93,20 +94,23 @@ export function smallLinux({ newestFirst = false } = {}) {
       if (p.run) used[p.run] += ms;
     },
     join(p, leader) {
-      if (!living(p)) return;
+      if (!living(p) || !living(leader)) return;
       p.group = leader.pid;
-      p.run = leader.run;
-      blur(p.run);
+      p.joins = leader.run;
+      [p.run, p.joins].forEach(blur);
     },
     /** Its children go to the first program, as orphans do, which collects those that have ended. */
     end(p) {
       if (!living(p)) return;
       p.ended = true;
       if (p.parent !== 1 && holds.some((held) => held.pid === p.pid)) {
-        // The app drops a run's hold with its leader, which is then a program of the run its parent is in.
-        blur(p.run);
-        p.run = programs.get(p.parent)?.run;
-        blur(p.run);
+        // The app drops a run's hold with its leader, whose programs are then of the run their parents are in.
+        const over = p.run;
+        const parentRun = (left) => programs.get(left.parent)?.run;
+        for (const left of [...programs.values()].filter((each) => each.run === over && parentRun(each) && parentRun(each) !== over)) {
+          left.run = parentRun(left);
+          [over, left.run].forEach(blur);
+        }
       }
       for (const child of programs.values()) {
         if (child.parent !== p.pid) continue;
@@ -141,6 +145,8 @@ export function smallLinux({ newestFirst = false } = {}) {
         reads++;
         const p = programs.get(Number(path.split("/")[2]));
         if (!p) throw Object.assign(new Error(`${path} is gone`), { code: "ENOENT" });
+        if (openHolds().some((held) => held.id === p.joins)) p.run = p.joins;
+        p.joins = undefined;
         // A program is known by itself once a scan has read it in the group of a run, or together with its parent.
         p.readIn = scans;
         if (inHeldGroup(p) || programs.get(p.parent)?.readIn === scans) p.known = true;
@@ -157,7 +163,7 @@ export function smallLinux({ newestFirst = false } = {}) {
         platform: () => "linux",
         now: () => time,
         intervalMs: 1_000,
-        readHolds: async () => holds.filter((held) => programs.get(held.pid)?.ended === undefined && programs.has(held.pid)),
+        readHolds: async () => openHolds(),
         readProcPass: (runPrograms) => readLinuxProcPass(linux.source, runPrograms),
       });
       return async (happens) => {

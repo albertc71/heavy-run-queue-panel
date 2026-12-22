@@ -142,10 +142,21 @@ test("CPU from before a program joined a run, or before the last check, is never
   joined.use(young, 70);
   assert.deepEqual(await readJoined(), { run: { usedMs: 70, pages: 3 } });
 
-  // The scan reads the child, the parent collects it, and only then the scan reads the parent. A child that only waited
-  // leaves no doubt either.
-  for (const [oldMs, usedMs] of [[420, 10], [0, 0]]) {
-    const ended = smallLinux({ newestFirst: true });
+  // One born in the same clock tick as the leader of the run it joins.
+  const outside = joined.start(null, { group: "own" });
+  joined.advance(1_000);
+  await readJoined();
+  const late = joined.start(null, { hold: "late" });
+  const twin = joined.start(outside, { group: "own" });
+  joined.use(twin, 420);
+  joined.join(twin, late);
+  joined.advance(1_000);
+  assert.deepEqual((await readJoined()).late, { usedMs: null, pages: 2 });
+
+  // The parent collects the child between the scan's readings of the two, whichever it reads first. A child that only
+  // waited leaves no doubt either.
+  for (const newestFirst of [true, false]) for (const [oldMs, usedMs] of [[420, 10], [0, 0]]) {
+    const ended = smallLinux({ newestFirst });
     const parent = ended.start(null, { hold: "run" });
     const child = ended.start(parent, { oldMs });
     const readEnded = ended.sampler();
@@ -156,9 +167,43 @@ test("CPU from before a program joined a run, or before the last check, is never
       ended.end(child);
       ended.collect(parent);
     };
-    assert.deepEqual(await readEnded([[1, collectChild]]), { run: { usedMs, pages: 1 } });
+    assert.deepEqual(await readEnded([[1, collectChild]]), { run: { usedMs, pages: 1 } }, `newest first ${newestFirst}, after ${oldMs} ms`);
     ended.advance(1_000);
     assert.deepEqual(await readEnded(), { run: { usedMs: 0, pages: 1 } });
+  }
+});
+
+// What a program used before it moved and what it used after are one figure to the panel, so neither run can be charged
+// for its part, and both would read low without it. A check can have read it in its first run, last time or this time,
+// or finds only that its parent is there.
+test("a program that moves from one run to another leaves both a dash, and then counts for the new one", { skip: LINUX_ONLY }, async () => {
+  for (const seen of ["by the last check", "by this check", "by its parent alone"]) {
+    const linux = smallLinux();
+    const from = linux.start(null, { hold: "from" });
+    const to = linux.start(null, { group: "own", hold: "to" });
+    const old = seen === "by the last check" && linux.start(from, { oldMs: 420 });
+    const read = linux.sampler();
+    await read();
+    linux.advance(1_000);
+    const moving = old || linux.start(from);
+    linux.use(moving, 300);
+    const short = linux.start(from);
+    linux.use(short, 30);
+    // What the first run collects during the check makes the check read both again.
+    const move = () => {
+      linux.end(short);
+      linux.collect(from);
+      linux.join(moving, to);
+      linux.use(moving, 50);
+    };
+    const inside = seen === "by this check";
+    if (!inside) move();
+    assert.deepEqual(await read(inside ? [[4, move]] : []), { from: { usedMs: null, pages: 1 }, to: { usedMs: null, pages: 2 } }, seen);
+    linux.advance(1_000);
+    linux.use(from, 20);
+    linux.use(to, 60);
+    linux.use(moving, 70);
+    assert.deepEqual(await read(), { from: { usedMs: 20, pages: 1 }, to: { usedMs: 130, pages: 2 } }, seen);
   }
 });
 
@@ -288,10 +333,12 @@ test("a check never reads more than 32 files at once, however many runs it reads
   assert.equal(most, 32);
 });
 
-test("a run whose programs never stop ending while they are read shows no CPU until they do", { skip: LINUX_ONLY }, async () => {
+test("a run whose programs never stop ending while they are read shows no CPU until they do, and holds up no other", { skip: LINUX_ONLY }, async () => {
   const linux = smallLinux();
   const run = linux.start(null, { hold: "run" });
   const other = linux.start(null, { group: "own", hold: "other" });
+  const outer = linux.start(null, { group: "own", hold: "outer" });
+  const inner = linux.start(outer, { group: "own", hold: "inner" });
   const read = linux.sampler();
   const churn = Array.from({ length: 100 }, (_, n) => [n, () => {
     const short = linux.start(run);
@@ -302,7 +349,9 @@ test("a run whose programs never stop ending while they are read shows no CPU un
   await read();
   linux.advance(1_000);
   linux.use(other, 250);
-  assert.deepEqual(await read(churn), { run: { usedMs: null, pages: 1 }, other: { usedMs: 250, pages: 1 } });
+  linux.use(inner, 310);
+  const rest = { other: { usedMs: 250, pages: 1 }, outer: { usedMs: 0, pages: 1 }, inner: { usedMs: 310, pages: 1 } };
+  assert.deepEqual(await read(churn), { run: { usedMs: null, pages: 1 }, ...rest });
   // The churn's own counters are no start to count from either.
   linux.advance(1_000);
   assert.equal((await read()).run.usedMs, null);
@@ -315,14 +364,14 @@ test("a run whose programs never stop ending while they are read shows no CPU un
  * Bounded check of whose CPU a reading counts. The rules, from the ask and its review: a run's CPU is never more than
  * its own programs used from the start of the last check to the end of this one, so nothing older and no other run's;
  * two readings in a row never count anything twice or leave anything out between them; and a reading is a dash, never
- * a low figure, where a program's CPU left the run uncollected, and only there or where a program joined the run or
- * another run's CPU came or may have come into it. Only what a program used that left the run before any check read it
- * may be missing.
+ * a low figure, where a program's CPU left the run uncollected or it moved to another run, and only there or where a
+ * program joined the run or another run's CPU came or may have come into it. Only what a program used that left the run
+ * before any check read it may be missing, and one that moves is its first run's until a check reads it in the other.
  *
  * One run holds a sandboxed worker, its two parts, and a second run nested below it; an unrelated program stands beside
  * them. Between two checks each of them works, by an amount of its own, and the worker starts a new part, so an event
- * that ends or collects a program always has CPU to lose or to count twice. The other part only waits, so that nothing
- * but its page faults shows whether it was collected. The rest have old CPU that would show if it were charged. A
+ * that ends, moves or collects a program always has CPU to lose or to count twice. The other part only waits, so that
+ * nothing but its page faults shows whether it was collected. The rest have old CPU that would show if it were charged. A
  * program uses less CPU, or has fewer page faults, between two checks than what it started had before: with more of
  * both, its collector's gain could hide that another had left its CPU with nobody, which the panel cannot see.
  *
@@ -337,6 +386,8 @@ const EVENTS = {
   "part works": (l, p) => l.use(p.part, 500),
   "nested part works": (l, p) => l.use(p.nestedPart, 700),
   "worker starts a part": (l, p) => p.worker.ended || l.use(l.start(p.worker), 900),
+  "waiting part ends and is collected": (l, p) => { l.end(p.waiting); l.collect(p.worker); },
+  "part moves to the nested run": (l, p) => l.join(p.part, p.nested),
   "waiting part works and ends uncollected": (l, p) => { l.use(p.waiting, 400); l.vanish(p.waiting); },
   "part ends": (l, p) => l.end(p.part),
   "part ends uncollected": (l, p) => l.vanish(p.part),
