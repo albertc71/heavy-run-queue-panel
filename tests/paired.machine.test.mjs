@@ -141,8 +141,8 @@ function memoryFolder(folder, fixed) {
     return `${who}-${(mine.past.get(who) ?? "").length}`;
   };
   fs.watch = () => { throw missing(); };
-  // A server looks again when a queue's lease ends, which is no step of the schedule. Over 100,000 servers would do so
-  // at once after a walk that took longer than a lease, and hold too many of the real folder's files open.
+  // A server looks again when a queue's lease ends, which is no step of the schedule. After a walk longer than a lease,
+  // over 100,000 servers would do so at once and open more of the home's files than one process may.
   globalThis.setTimeout = () => ({ unref() {} });
   syncBuiltinESMExports();
   const restore = () => {
