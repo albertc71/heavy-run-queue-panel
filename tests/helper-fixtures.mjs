@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { rmSync } from "node:fs";
-import { chmod, cp, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, cp, lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { connect, createServer } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createPairedServer } from "../paired.server.ts";
 import { homeAddress, receiverPaths } from "../receiver.server.ts";
-import { cleanUp } from "./clean-up.mjs";
+import { MARK, cleanUp } from "./clean-up.mjs";
 import { serverContext } from "./paired-fixtures.mjs";
 import { getconf } from "./proc-fixtures.mjs";
 
@@ -133,7 +133,7 @@ const INFINITARY_DATA = { linux: ".config", darwin: "Library/Application Support
 
 /** One computer: its home folder and the environment its commands run in. */
 export async function computer(t, { system = "linux" } = {}) {
-  const home = await mkdtemp(join(tmpdir(), "queue-computer-"));
+  const home = await mkdtemp(join(tmpdir(), `queue-computer-${MARK}-`));
   const bin = join(home, "bin");
   await mkdir(bin);
   const programs = system === "win32"
@@ -211,6 +211,11 @@ export const until = async (read, within = 15_000) => {
 };
 
 export const readText = (path) => readFile(path, "utf8").catch(() => "");
+
+/** The words each program running now was started with, where one of them fits. Linux only. */
+export const started = async (fits) => (await Promise.all((await readdir("/proc")).filter(Number)
+  .map(async (pid) => (await readText(`/proc/${pid}/cmdline`)).split("\0"))))
+  .filter((words) => words.some(fits));
 
 export const ID = "4b1c9a52-7d2e-4f0a-9a3e-0c5d8b6f1e27";
 export const RECEIVER = "~/.local/libexec/herq-queue-helper/helper/install-receiver.sh";

@@ -8,6 +8,7 @@ import { createCollector, lineOf } from "../helper/queue-sender.mjs";
 import { save } from "../helper/receive-queue.mjs";
 import { MESSAGE_LIMIT_BYTES, nextAskMs, parseMessage, useOf } from "../paired.ts";
 import { createPairedServer } from "../paired.server.ts";
+import { cleanUp } from "./clean-up.mjs";
 import { GB, RECEIVED_AT, homeFolder, message, serverContext } from "./paired-fixtures.mjs";
 
 // Reported from a Mac's queue in the panel: "it cannot see other apps bar and free" and "it doesn't show the actual
@@ -33,13 +34,13 @@ test("a message says how much CPU and memory a real run uses", { skip: !["darwin
   const work = "const b=Buffer.alloc(300*2**20,1),e=Date.now()+25000;while(Date.now()<e);b[0]";
   const leader = spawn(process.execPath, ["-e", `const{spawn}=require("node:child_process");console.log(spawn(process.execPath,["-e",${JSON.stringify(work)}],{detached:true,stdio:"ignore"}).pid)`],
     { detached: true, stdio: ["ignore", "pipe", "ignore"] });
-  t.after(() => leader.kill("SIGKILL"));
+  cleanUp(t, () => leader.kill("SIGKILL"));
   const worker = Number(await new Promise((resolve) => leader.stdout.once("data", resolve)));
-  t.after(() => process.kill(worker, "SIGKILL"));
+  cleanUp(t, () => process.kill(worker, "SIGKILL"));
   await nap(1_500);
   assert.equal(Number(ps(worker, "pgid=")), worker);
   const folder = await mkdtemp(join(tmpdir(), "run-use-"));
-  t.after(() => rm(folder, { recursive: true, force: true }));
+  cleanUp(t, () => rm(folder, { recursive: true, force: true }));
   await mkdir(join(folder, "work", "load"), { recursive: true });
   const stat = process.platform === "linux" ? await readFile(`/proc/${leader.pid}/stat`, "utf8") : "";
   const started = stat ? `linux:${stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]}` : ps(leader.pid, "lstart=");
