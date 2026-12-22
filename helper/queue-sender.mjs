@@ -22,6 +22,9 @@ const SEND_GAP_MS = 250;
 const READ_LOG_EVERY_MS = 1_000;
 const RETRY_MIN_MS = 1_000;
 const RETRY_MAX_MS = 10_000;
+/** A status still not whole after this was never finished: its sender was stopped in the middle, or the disk is full. */
+const STATUS_WHOLE_WITHIN_MS = 2_000;
+const LOOK_AGAIN_MS = 20;
 /** A gap this long between two rounds means the computer slept, and the connection from before it is dead. */
 const SLEPT_MS = 20_000;
 export const HOST_ALIAS = "herq-queue-home";
@@ -33,6 +36,22 @@ export const OTHER_KEY = /Host key verification failed|IDENTIFICATION HAS CHANGE
 const missing = (error) => error.code === "ENOENT";
 export const logOf = (data) => join(data, "work", "load", "journal.jsonl");
 export const lockOf = (data) => join(data, "work", "running.lock");
+export const statusOf = (folder) => join(folder, "status.json");
+
+/**
+ * What the sender last said, or null when it said nothing yet. On Windows the sender may write this one file and no
+ * other, so it cannot swap a finished one in: a reader can meet the file empty or cut short, and waits for the rest.
+ */
+export async function readStatus(folder) {
+  for (const until = Date.now() + STATUS_WHOLE_WITHIN_MS; ; await wait(LOOK_AGAIN_MS)) {
+    const text = await readFile(statusOf(folder), "utf8").catch(() => "null");
+    try {
+      return JSON.parse(text);
+    } catch {
+      if (Date.now() > until) return null;
+    }
+  }
+}
 
 /** Infinitary holds its lock while it runs: the process named in it is alive and the file is from since this start. */
 export async function infinitaryRuns(lock, startedAt = Date.now() - uptime() * 1000) {
@@ -361,7 +380,7 @@ if (process.argv[1] && realpathSync.native(import.meta.filename) === realpathSyn
     // The installer's check reads this file: macOS can block the service from the network and still allow a Terminal.
     tell: async (status) => {
       console.error(status.said ? `${status.state}: ${status.said}` : status.state);
-      await writeFile(join(folder, "status.json"), JSON.stringify(status), { mode: 0o600 }).catch((error) => console.error(error.message));
+      await writeFile(statusOf(folder), JSON.stringify(status), { mode: 0o600 }).catch((error) => console.error(error.message));
     },
   });
 }

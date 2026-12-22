@@ -5,7 +5,7 @@ import { syncBuiltinESMExports } from "node:module";
 import os, { tmpdir } from "node:os";
 import { basename, delimiter, join } from "node:path";
 import test from "node:test";
-import { createCollector, followLog, lineOf, sendQueue } from "../helper/queue-sender.mjs";
+import { createCollector, followLog, lineOf, readStatus, sendQueue, statusOf } from "../helper/queue-sender.mjs";
 import { unpackFinished } from "../line.ts";
 import { MESSAGE_LIMIT_BYTES, parseMessage } from "../paired.ts";
 import { infinitary, readText, until } from "./helper-fixtures.mjs";
@@ -56,6 +56,38 @@ test("a missing queue file is an empty queue, a broken one is unreadable, and a 
   const saved = await collect();
   assert.equal(saved.verified, false);
   assert.equal(saved.runs.length, 1);
+});
+
+// Asked for: a reader of the sender's status never takes a half-written file for what the sender said. Every number of
+// written bytes is tried, from none to all but one, and the rest follows right after the reader's first look.
+test("a status met at any point of its writing is read whole", async (t) => {
+  const { home } = await sending(t);
+  const cases = [
+    { state: "connected", at: 1797926738939 },
+    { state: "retrying", at: 1797926738939, said: "ssh: connect to host 192.168.1.20 port 28722: Connexion refusée" },
+  ].flatMap((status, index) => {
+    const whole = Buffer.from(JSON.stringify(status));
+    return Array.from(whole, (_, written) => ({ status, whole, written, folder: join(home, `${index}-${written}`) }));
+  });
+  const rest = new Map(cases.map(({ folder, whole }) => [statusOf(folder), whole]));
+  for (const { folder, whole, written } of cases) {
+    await mkdir(folder);
+    await writeFile(statusOf(folder), whole.subarray(0, written));
+  }
+  const { readFile } = promises;
+  promises.readFile = async (path, ...options) => {
+    const found = await readFile(path, ...options);
+    const whole = rest.get(path);
+    if (rest.delete(path)) await writeFile(path, whole);
+    return found;
+  };
+  syncBuiltinESMExports();
+  t.after(() => {
+    promises.readFile = readFile;
+    syncBuiltinESMExports();
+  });
+  assert.deepEqual(await Promise.all(cases.map(({ folder }) => readStatus(folder))), cases.map(({ status }) => status));
+  assert.equal(rest.size, 0);
 });
 
 test("a queue over 256 KiB gives up its finished runs first, then its last runs, and says so", () => {

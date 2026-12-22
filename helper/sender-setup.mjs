@@ -6,7 +6,7 @@ import { parseArgs } from "node:util";
 import { isObject } from "../line.ts";
 import { isComputerId } from "../paired.ts";
 import { dataFolder, thisPlace } from "../place.server.ts";
-import { HOST_ALIAS, OTHER_KEY, REFUSED, lockOf, logOf, openConnection, readQueue } from "./queue-sender.mjs";
+import { HOST_ALIAS, OTHER_KEY, REFUSED, lockOf, logOf, openConnection, readQueue, readStatus, statusOf } from "./queue-sender.mjs";
 import { NO_SSH, lockKey, sshTool, windowsTask } from "./windows.mjs";
 import {
   Stop, installScripts, keyPair, must, plainPath, publicKey, removeFolder, removeUnit, run, stableNode, start, startUnit,
@@ -44,7 +44,7 @@ const own = {
   key: join(folder, "id_ed25519"),
   hosts: join(folder, "known_hosts"),
   config: join(folder, "sender.json"),
-  status: join(folder, "status.json"),
+  status: statusOf(folder),
   unit: userUnit(place.home, place.env, UNIT),
   agent: join(place.home, "Library", "LaunchAgents", `${AGENT}.plist`),
 };
@@ -167,7 +167,7 @@ async function settings(args) {
 async function outcome(withinMs) {
   let status = null;
   for (const until = Date.now() + withinMs; ; await wait(300)) {
-    status = await readJson(own.status);
+    status = await readStatus(folder);
     if (status?.state === "connected" || refused(status) || Date.now() > until) return status;
   }
 }
