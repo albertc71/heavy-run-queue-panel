@@ -21,9 +21,13 @@ const apart = (env, change, line, ...unshare) =>
 const offline = (env, line) => apart(env, "mount -t tmpfs none /run", line, "--net");
 const cannotSetApart = skip || ((await offline(process.env, "true")).code ? "this account cannot give a program its own network" : false);
 
+/** A network whose system has 20 ports to give out. */
+const FEW_PORTS = "export PATH=$PATH:/usr/sbin:/sbin && ip link set lo up && echo 40000 40019 > /proc/sys/net/ipv4/ip_local_port_range";
+const cannotLimitPorts = cannotSetApart || ((await apart(process.env, FEW_PORTS, "true", "--net")).code ? "this account cannot choose which ports its own network gives out" : false);
+
 // Bug: a test closed the port it had picked, so another program could be given it before the receiver started. Here the
-// system has 20 ports to give out, and is asked for every one of them, before a receiver listens and after it stopped.
-test("the system gives nobody else the port a test picked, before its receiver starts or while it restarts", { skip: cannotSetApart }, async () => {
+// system is asked for every port it has to give, before something listens on the picked one and after that stopped.
+test("the system gives nobody else the port a test picked, before its receiver starts or while it restarts", { skip: cannotLimitPorts }, async () => {
   const script = `
     import { once } from "node:events";
     import { createServer } from "node:net";
@@ -36,12 +40,11 @@ test("the system gives nobody else the port a test picked, before its receiver s
       for (const server of servers) server.close();
       return given;
     };
-    const port = await freePort({ after() {} });
+    const port = await freePort();
     const before = await everyFreePort();
     (await listen(port)).close();
-    console.log(JSON.stringify({ port, before, after: await everyFreePort() }));
-    process.exit();`;
-  const { out, err } = await apart({ ...process.env, SCRIPT: script }, "export PATH=$PATH:/usr/sbin:/sbin && ip link set lo up && echo 40000 40019 > /proc/sys/net/ipv4/ip_local_port_range", 'node --input-type=module -e "$SCRIPT"', "--net");
+    console.log(JSON.stringify({ port, before, after: await everyFreePort() }));`;
+  const { out, err } = await apart({ ...process.env, SCRIPT: script }, FEW_PORTS, 'node --input-type=module -e "$SCRIPT"', "--net");
   assert.match(out, /^{/, err);
   const { port, before, after } = JSON.parse(out);
   for (const given of [before, after]) {

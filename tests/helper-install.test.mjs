@@ -119,7 +119,7 @@ test("an install that cannot work says why and leaves nothing for the panel to b
   const busy = await home.sh(`${install} --port ${taken.address().port}`);
   assert.deepEqual([busy.code, busy.err.trim()], [1, `Another program uses port ${taken.address().port}. Choose another one: --port <number>`]);
   await chmod(home.home, 0o777);
-  const open = await home.sh(`${install} --port ${await freePort(t)}`);
+  const open = await home.sh(`${install} --port ${await freePort()}`);
   await chmod(home.home, 0o700);
   assert.equal(open.code, 1);
   assert.match(open.err, new RegExp(`Run: chmod go-w ${home.home}`));
