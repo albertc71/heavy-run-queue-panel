@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { readStatus } from "../helper/queue-sender.mjs";
+import { cleanUp } from "./clean-up.mjs";
 import { ID, RECEIVER, computer, connected, gone, infinitary, lineWith, missing, nearby, readText, setUp, until } from "./helper-fixtures.mjs";
 import { GB, admit, text, wait } from "./journal-fixtures.mjs";
 
@@ -61,7 +62,7 @@ test("a Windows computer's runs arrive with what their programs really use", { s
   const { work, files, read } = await setUp(t, { system: "win32" });
   // The run asks for 6 processors and 2 GB, keeps a processor busy and holds 300 MB.
   const run = spawn(process.execPath, ["-e", "const b=Buffer.alloc(300*2**20,1);while(b[0]);"], { detached: true, stdio: "ignore" });
-  t.after(() => run.kill("SIGKILL"));
+  cleanUp(t, () => run.kill("SIGKILL"));
   await writeFile(join(work.home, "jobs"), `${run.pid}\n`);
   await new Promise((resolve) => setTimeout(resolve, 500));
   const now = Date.now();
