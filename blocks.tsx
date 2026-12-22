@@ -345,6 +345,11 @@ export function RunDetails({ run, task, now, computer, computerActive = false, r
           {place === THIS_COMPUTER ? "Per-run CPU and memory readings require Linux." : `${place} sends its queue without each run’s CPU and memory use.`}
         </p>
       ))}
+      {running && supported && (
+        // A hold does not say whether its program does the work or only keeps the place while the program that asked does
+        // it, and both can read 0.0. Said for every run, since a low reading alone cannot tell them apart.
+        <p className="hrq-tip-nt">Counts the programs this run started. If it only holds a place for work done elsewhere, that work cannot be read.</p>
+      )}
       {roomMode && running && supported && run.exitedAt === undefined && (
         // The place is held whatever the readings are, even while one is missing: both sentences sit in one cell and at
         // most one is seen, so a reading that crosses the ask, changes how much of the hollow is free or drops out never
