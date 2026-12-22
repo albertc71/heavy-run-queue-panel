@@ -5,6 +5,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, readdirSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { getconf } from "./proc-fixtures.mjs";
 
 const [, , program, ...args] = process.argv;
 const { HOME, HERQ_SENDER, HERQ_ALIAS, HERQ_CONHOST, HERQ_ARGUMENTS } = process.env;
@@ -25,7 +26,7 @@ const fieldsOf = (pid) => {
 };
 /**
  * Infinitary's jobs, as the sender's script lists them: here each is a real process group, named by its leader in the
- * file `jobs`. Linux counts time in hundredths of a second and memory in pages of 4 KiB.
+ * file `jobs`. Linux counts time in hundredths of a second, and memory in pages whose size differs between computers.
  */
 const seen = new Map();
 const jobs = () => {
@@ -40,7 +41,7 @@ const jobs = () => {
         const fields = fieldsOf(pid);
         if (fields[2] !== leader) continue;
         ticks += (fields[11] + fields[12]) * 100_000;
-        bytes += fields[21] * 4_096;
+        bytes += fields[21] * getconf("PAGESIZE");
       } catch {}
     }
     return [`${leader}-${BigInt((booted + 11_644_473_600) * 100 + fieldsOf(leader)[19]) * 100_000n}`, [ticks, bytes, [], null, seen.get(leader), null]];
