@@ -2,6 +2,8 @@
 import { readFileSync, readdirSync } from "node:fs";
 
 const [, , mark] = process.argv;
+// Any other text can be in programs of no test file: "undefined", when started without a mark, or "", which is in all.
+if (!/^test-file-[0-9a-f]{12}$/.test(mark)) throw new Error("This ends the programs of one test file, and needs its mark");
 const read = (pid, file) => { try { return readFileSync(`/proc/${pid}/${file}`, "utf8"); } catch { return ""; } };
 
 /** The programs that carry the mark, and every program below one of them, whatever it carries. */

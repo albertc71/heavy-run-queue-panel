@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { cleanUp } from "./clean-up.mjs";
 import { missing, readText, started, until } from "./helper-fixtures.mjs";
 import { LINUX_ONLY } from "./proc-fixtures.mjs";
@@ -112,7 +113,7 @@ const PROGRAMS = {
   "without the file's environment, below one that has it": 'env -i sleep "$1"; :',
   "without the file's environment, below one that has the mark in its words": `env -i setsid bash -c 'sleep "$1"; :' "$0" "$1" &`,
   "that ignores what asks it to end": `trap "" TERM INT HUP; sleep "$1"; :`,
-  "started while the others are ended": `exec timeout 20 bash -c 'while sleep 0.05; do setsid sleep "$1" & done' "$0" "$1"`,
+  "started while the others are ended": `exec timeout 300 bash -c 'while :; do setsid sleep "$1" & sleep 0.05; kill $last; last=$!; done' "$0" "$1"`,
 };
 const toGroup = (signal) => ({ end: (file) => process.kill(-file.pid, signal) });
 const WAYS = {
@@ -131,8 +132,9 @@ test("bounded check: every program a test file started ends with it, whichever o
   const folder = await temporary(t);
   const kinds = Object.values(PROGRAMS);
   const run = async (options) => {
-    // Its programs all sleep for a time that no other program on this computer names, with the kind as its last digit.
-    const time = `30.${randomInt(100_000, 1_000_000)}`;
+    // Its programs all sleep for a time that no other program on this computer names, with the kind as its last digit. It
+    // is far longer than all waits here together, so none of them ends by itself while this test looks.
+    const time = `300.${randomInt(100_000, 1_000_000)}`;
     const file = await endless(t, folder, `
       import { spawn } from "node:child_process";
       import test from "node:test";
@@ -154,7 +156,18 @@ test("bounded check: every program a test file started ends with it, whichever o
     await until(async () => !(await runs[index].left()).length, 10_000);
     assert.deepEqual(await runs[index].left(), [], `after ${way}`);
   }
-  assert.ok(await other.all(), "the other file's programs still run");
+  assert.ok(await until(other.all), "the other file's programs still run");
+});
+
+// Bug: started without a mark, as `node --test tests/*.mjs` does, the program that ends a test file's programs would have
+// ended every program with "undefined" in its environment or its words.
+test("started without a test file's mark, the program that ends programs ends none", { skip: LINUX_ONLY }, async (t) => {
+  // Random, so that no other program can have it.
+  const word = `no-mark-${randomInt(2 ** 40)}`;
+  const program = spawn("sleep", ["300"], { env: { ...process.env, WORD: word }, stdio: "ignore" });
+  cleanUp(t, () => program.kill("SIGKILL"));
+  const code = await new Promise((resolve) => execFile(process.execPath, [fileURLToPath(beside("stop-programs.mjs")), word], (error) => resolve(error ? error.code : 0)));
+  assert.deepEqual([code, program.signalCode], [1, null]);
 });
 
 test("a killed test file leaves neither the OpenSSH server nor the sender and receiver of its two computers", { skip: await missing() }, async (t) => {
