@@ -5,7 +5,7 @@ import os from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { save } from "../helper/receive-queue.mjs";
-import { parseMessage } from "../paired.ts";
+import { LEASE_MS, parseMessage } from "../paired.ts";
 import { createPairedServer } from "../paired.server.ts";
 import { covers, firewallOf, homeAddress, parseReceiverState, ufwCommand } from "../receiver.server.ts";
 import { pairedNotice } from "../words.ts";
@@ -88,16 +88,29 @@ test("the firewall is not named once a queue came through after its rules were s
 });
 
 // Asked for: count a saved rule as open only when its source covers the network the home is on now, and otherwise show
-// the exact ufw command for that network. A home that moved kept the rule, and the queues, of the network it left.
-for (const [name, prepare] of [["before any queue came", undefined], ["after a queue came on the network it left", sent]]) {
-  test(`a home that moved to another network ${name} is told to open the port to that one`, async (t) => {
+// the exact ufw command for that network. A home that moved kept the rule, and the queues, of the network it left; one
+// that is on both networks still receives through that rule.
+const CHECK = "~/.local/libexec/herq-queue-helper/helper/install-receiver.sh check mac-b3f1";
+const OPEN_TO_NEW_NETWORK = {
+  text: "Workstation’s firewall blocks other computers’ queues. Run this on Workstation:",
+  command: "sudo ufw allow from 10.0.0.0/24 to any port 28722 proto tcp",
+};
+for (const [name, prepare, after, expected] of [
+  ["is told to open the port to that one before any queue came", undefined, LEASE_MS, OPEN_TO_NEW_NETWORK],
+  ["is told to open the port to that one once no queue arrives any more", (home) => sent(home, "linux-9"), LEASE_MS, OPEN_TO_NEW_NETWORK],
+  ["is not told so while another computer's queue still arrives", (home) => sent(home, "linux-9"), LEASE_MS - 1, {
+    text: "No queue has arrived from MacBook Air. To see why, run this on Workstation:",
+    command: CHECK,
+  }],
+]) {
+  test(`a home whose rule is for one network and which is now on another ${name}`, async (t) => {
     t.after(() => {
       t.mock.restoreAll();
       syncBuiltinESMExports();
     });
     t.mock.method(os, "networkInterfaces", () => ({ eth0: [{ address: "10.0.0.7", cidr: "10.0.0.7/24", family: "IPv4", internal: false }] }));
     syncBuiltinESMExports();
-    assert.deepEqual(await lineFor(t, receiving([MAC], async (home) => {
+    assert.deepEqual(await lineFor(t, receiving([MAC, "linux-9"], async (home) => {
       await home.ufw({ rules: ufwRules(`allow tcp ${PORT} 0.0.0.0/0 any 192.168.1.0/24 in`) });
       for (const path of ["ufw/ufw.conf", "default/ufw", "ufw/user.rules"]) {
         await utimes(join(home.place.root, "etc", path), RECEIVED_AT / 1_000 - 1, RECEIVED_AT / 1_000 - 1);
@@ -105,10 +118,7 @@ for (const [name, prepare] of [["before any queue came", undefined], ["after a q
       await mkdir(join(home.place.root, "proc/net"), { recursive: true });
       await writeFile(join(home.place.root, "proc/net/route"), ROUTES);
       await prepare?.(home);
-    }), { after: 60_000 }), {
-      text: "Workstation’s firewall blocks other computers’ queues. Run this on Workstation:",
-      command: "sudo ufw allow from 10.0.0.0/24 to any port 28722 proto tcp",
-    });
+    }), { after }), expected);
   });
 }
 
@@ -119,8 +129,6 @@ test("a computer that is not allowed yet gets the sender's install command for e
     windows: `$d = Join-Path $env:TEMP (New-Guid); git clone -q --depth 1 ${SOURCE} $d; if ($?) { node "$d\\helper\\install-sender.mjs" --computer mac-b3f1 --to 'alex@workstation.local,192.0.2.10' --port 28722 --host-key '${HOST_KEY}' }`,
   });
 });
-
-const CHECK = "~/.local/libexec/herq-queue-helper/helper/install-receiver.sh check mac-b3f1";
 
 test("an allowed computer that never sent names no cause and gets the check", async (t) => {
   assert.deepEqual(await lineFor(t, receiving([MAC])), {

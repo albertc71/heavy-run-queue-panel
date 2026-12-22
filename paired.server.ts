@@ -167,7 +167,7 @@ export function createPairedServer(
       const lastArrival = Math.max(0, ...[...kept.values()].map(({ saved }) => saved.receivedAt));
       const network = state ? (await readHomeAddress(place))?.network : undefined;
       const [runs, firewall] = state
-        ? await Promise.all([receiverRuns(state, place), firewallOf(state.port, place, lastArrival, network)])
+        ? await Promise.all([receiverRuns(state, place), firewallOf(state.port, place, lastArrival, network, at)])
         : [false, "unknown" as const];
       const setup = nextStep({ platform: place.platform, state, runs, firewall }, computerId, place, network);
       return { ...answer, queue, setup };
