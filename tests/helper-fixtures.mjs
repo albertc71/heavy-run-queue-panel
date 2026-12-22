@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { rmSync } from "node:fs";
 import { chmod, cp, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
+import { connect, createServer } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,11 +24,18 @@ export const command = (program, args, env, input) => new Promise((resolve) => {
   child.stdin.end(input ?? "");
 });
 
-export const freePort = () => new Promise((resolve) => {
-  const server = createServer().listen(0, "127.0.0.1", () => {
-    const { port } = server.address();
-    server.close(() => resolve(port));
-  });
+/**
+ * A free port that stays this test's own until it ends. The system gives a port nobody uses to any program that asks for
+ * a free one, also in the moment before the receiver starts or while it restarts, so a connection stays open on it here.
+ * Linux still lets OpenSSH listen there: nobody else listens, and both sides set SO_REUSEADDR, as Node always does.
+ * Only a program that asks for this very number could still take it.
+ */
+export const freePort = (t) => new Promise((resolve) => {
+  const server = createServer((held) => {
+    t.after(() => held.destroy());
+    server.close();
+    resolve(held.localPort);
+  }).listen(0, "127.0.0.1", () => connect(server.address().port, "127.0.0.1"));
 });
 
 /**
@@ -227,7 +234,7 @@ export async function connected(t, { system = "linux", holds = [], prepare = asy
   await prepare({ home, work });
   const files = await infinitary(work.home, ID, { data: join(work.home, INFINITARY_DATA[system], "infinitary") });
   await files.holds(holds);
-  const port = await freePort();
+  const port = await freePort(t);
   const { context } = serverContext();
   const server = createPairedServer(home.place);
   const read = () => server.read({ computerId: ID }, context);
