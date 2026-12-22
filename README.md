@@ -40,7 +40,7 @@ Two more things are off until you turn them on. **Finished runs** lists runs tha
 
 On Linux and macOS, the panel compares what each run really uses with what it asked for. It checks every 5 seconds unless you change that with the clock button.
 
-It counts the programs the run started, in any process group. A dash means it can tell that some CPU went uncounted or was not this run's. Some things it cannot see:
+It counts the programs the run started, in any process group. It shows a dash when it can tell that some CPU went uncounted or was not this run's. Some things it cannot see:
 
 - It misses a program that detaches from the run before a check first sees it.
 - It cannot read the last CPU of a program that outlives its parent, such as a closing browser's pages.
@@ -113,7 +113,7 @@ On Windows the queue comes from Infinitary's log alone, so the panel sometimes s
 
 ## See another computer's queue
 
-Choose the computer in the picker. Until its queue arrives, the panel shows one line with the next command and the computer to run it on:
+Choose the computer in the picker. While its queue is not arriving, the panel shows one line with the next command and the computer to run it on:
 
 1. On the home computer, install the receiver. If its firewall blocks port 28722, open it.
 2. On the other computer, install the sender. It prints one more line to run on the home computer.
