@@ -88,8 +88,10 @@ test("real programs under setsid and timeout, and short ones, read as the CPU an
     const { cpu, windowMs, memoryBytes } = runs[id];
     assert.notEqual(cpu, null, `${id}: 400 ms of CPU reads as a dash`);
     const usedMs = cpu * windowMs;
-    // Starting node costs the short programs some CPU of their own.
-    assert.ok(usedMs >= 370 && usedMs <= 1_000, `${id}: 400 ms of CPU reads as ${Math.round(usedMs)} ms`);
+    // A figure is given to 0.01 processor, which is more CPU the longer the checks were apart. Starting node costs the
+    // short programs some CPU of their own.
+    const halfStepMs = 0.005 * windowMs;
+    assert.ok(usedMs >= 370 - halfStepMs && usedMs <= 1_000 + halfStepMs, `${id}: 400 ms of CPU reads as ${Math.round(usedMs)} ms`);
     assert.ok(memoryBytes >= 64 * 2 ** 20, `${id}: 64 MiB in use reads as ${Math.round(memoryBytes / 2 ** 20)} MiB`);
   }
 });
