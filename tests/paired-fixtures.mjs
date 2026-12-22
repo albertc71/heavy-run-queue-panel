@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { receiverPaths } from "../receiver.server.ts";
+import { cleanUp } from "./clean-up.mjs";
 
 // A home computer with a receiver's files in a temporary folder, and queues shaped as the sender writes them.
 
@@ -40,7 +41,7 @@ COMMIT
 /** A temporary home folder. `receiver` writes what the installer leaves for the panel once a receiver is set up. */
 export async function homeFolder(t, platform = "linux") {
   const home = await mkdtemp(join(tmpdir(), "queue-home-"));
-  t.after(() => rm(home, { recursive: true, force: true }));
+  cleanUp(t, () => rm(home, { recursive: true, force: true }));
   const place = { platform, home, env: { XDG_RUNTIME_DIR: join(home, "run") }, uid: 1000, root: join(home, "system") };
   const paths = receiverPaths(place);
   const write = async (path, text) => {
@@ -89,7 +90,7 @@ export function serverContext(saved = {}) {
 /** One sender connection as the home's SSH service starts it: the receiver's own program, for one computer. */
 export function connection(t, folder, computerId, env = {}) {
   const child = spawn(process.execPath, [RECEIVE_QUEUE, "--folder", folder, computerId], { env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "pipe"] });
-  t.after(() => child.kill());
+  cleanUp(t, () => child.kill());
   // A receiver that refused a message is gone before the rest of it is written.
   child.stdin.on("error", () => {});
   let said = "";

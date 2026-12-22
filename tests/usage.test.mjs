@@ -7,6 +7,7 @@ import test from "node:test";
 import { parseLiveUsage } from "../line.ts";
 import { asHeldIdentities, computeGroupUsage, createUsageSampler, readLinuxProcPass, trimTrendHistory } from "../proc-usage.ts";
 import { buildTrendShapes, computeRunningTotals, homeComputerResources } from "../words.ts";
+import { cleanUp } from "./clean-up.mjs";
 import { LINUX_ONLY, getconf, ownStat } from "./proc-fixtures.mjs";
 
 // Asked for: each running run's real CPU and memory beside what it asked for, in the queue panel, counting every
@@ -805,7 +806,7 @@ test("isolated real Linux child workload produces live resident memory and CPU v
 
   const dataDir = mkdtempSync(join(tmpdir(), "hrq-live-"));
   mkdirSync(join(dataDir, "load"), { recursive: true });
-  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  cleanUp(t, () => rmSync(dataDir, { recursive: true, force: true }));
 
   // An isolated process in its own process group that holds ~16 MiB and spins briefly.
   const child = spawn(
@@ -813,7 +814,7 @@ test("isolated real Linux child workload produces live resident memory and CPU v
     ["-e", "const b = Buffer.alloc(16 * 1024 * 1024, 1); setInterval(() => { const t = Date.now(); while (Date.now() - t < 40) {} }, 50);"],
     { detached: true, stdio: "ignore" },
   );
-  t.after(() => {
+  cleanUp(t, () => {
     try {
       process.kill(-child.pid, "SIGKILL");
     } catch {}
@@ -892,7 +893,7 @@ test("isolated real Linux child workload produces live resident memory and CPU v
   assert.equal(second.history[runId]?.length, 2);
 
   // Switching pace to 2 s via actions.pace shortens the shared-reading gap so a 1.65 s call measures a real CPU delta.
-  t.after(() => server.actions.pace({ seconds: 3600 }, context).catch(() => undefined));
+  cleanUp(t, () => server.actions.pace({ seconds: 3600 }, context).catch(() => undefined));
   await server.actions.pace({ seconds: 2 }, context);
   await new Promise((r) => setTimeout(r, 1650));
   const third = await server.actions.usage(null, context);
