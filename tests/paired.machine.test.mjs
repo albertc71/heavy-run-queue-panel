@@ -112,6 +112,7 @@ function memoryFolder(folder, fixed) {
   const real = { ...files };
   const { randomUUID } = crypto;
   const { watch } = fs;
+  const { setTimeout } = globalThis;
   for (const [name, act] of Object.entries(calls)) {
     files[name] = (path, ...rest) => {
       if (path !== folder && dirname(path) !== folder) {
@@ -140,11 +141,15 @@ function memoryFolder(folder, fixed) {
     return `${who}-${(mine.past.get(who) ?? "").length}`;
   };
   fs.watch = () => { throw missing(); };
+  // A server looks again when a queue's lease ends, which is no step of the schedule. Armed for real, all those looks
+  // would come at once after a walk longer than a lease, and open more files than a Mac lets one process hold.
+  globalThis.setTimeout = () => ({ unref() {} });
   syncBuiltinESMExports();
   const restore = () => {
     Object.assign(files, real);
     Object.assign(crypto, { randomUUID });
     Object.assign(fs, { watch });
+    Object.assign(globalThis, { setTimeout });
     syncBuiltinESMExports();
   };
   /** Starts the programs and gives back the folder with `turn`, which lets one program make its next call. */
