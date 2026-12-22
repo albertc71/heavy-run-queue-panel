@@ -28,8 +28,11 @@ const HOME_INSTALLER = "~/.local/libexec/herq-queue-helper/helper/install-receiv
 const place = thisPlace();
 const mac = place.platform === "darwin";
 const windows = place.platform === "win32";
-/** How Windows refuses to move a folder that some program was started in. */
-const IN_USE = new Set(["EACCES", "EBUSY", "EPERM"]);
+/** Windows neither moves nor removes a folder that some program was started in. Anything else is thrown on. */
+const inUse = (error) => {
+  if (!windows || !["EACCES", "EBUSY", "EPERM"].includes(error.code)) throw error;
+  return true;
+};
 const programs = () => {
   if (mac) return join(place.home, "Library", "Application Support");
   if (windows) return place.env.LOCALAPPDATA || join(place.home, "AppData", "Local");
@@ -203,10 +206,9 @@ async function install(args) {
   if (await lacksSsh()) throw new Stop(NO_SSH);
   const { config, hostKey } = await settings(args);
   for (const path of [folder, config.data]) plainPath(path);
-  await installScripts(own.app, FILES).catch((error) => {
-    if (!windows || !IN_USE.has(error.code)) throw error;
+  if (await installScripts(own.app, FILES).catch(inUse)) {
     throw new Stop(`Another program is using ${own.app}. Close any window that is open in that folder, then run this again.`);
-  });
+  }
   await ownKey();
   if (windows) await lockKey(own.key);
   if (hostKey) await writeWhole(own.hosts, `${HOST_ALIAS} ${hostKey}\n`);
@@ -250,8 +252,9 @@ async function uninstall(args) {
     await stopAgent();
     await rm(own.agent, { force: true });
   } else await removeUnit(own.unit, UNIT);
-  await removeFolder(folder);
+  const held = await removeFolder(folder).catch(inUse);
   say("The sender is removed.");
+  if (held) say(`Another program is using its folder. Close any window that is open in it, then delete ${folder}`);
   if (config) say(`To stop allowing it, run this on the home computer:\n  ${HOME_INSTALLER} remove ${config.computer}`);
 }
 

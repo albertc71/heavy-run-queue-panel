@@ -90,7 +90,17 @@ if (program === "systemctl") {
 `;
 
 /** Makes Node report another system, for the branches that cannot run on Linux otherwise. */
-const reports = (system) => `import os from "node:os"; import { syncBuiltinESMExports } from "node:module"; os.platform = () => "${system}"; syncBuiltinESMExports();`;
+/** HELD names what Windows refuses because some program is in it: a pattern for the call and its path. */
+const reports = (system) => `import os from "node:os"; import fs from "node:fs/promises"; import { syncBuiltinESMExports } from "node:module";
+os.platform = () => "${system}";
+if (process.env.HELD) for (const name of ["rename", "rmdir"]) {
+  const real = fs[name];
+  fs[name] = async (path, ...rest) => {
+    if (new RegExp(process.env.HELD).test(name + " " + path)) throw Object.assign(new Error("EPERM: operation not permitted, " + name), { code: "EPERM" });
+    return real(path, ...rest);
+  };
+}
+syncBuiltinESMExports();`;
 
 const WINDOWS_PROGRAMS = join(REPO, "tests", "windows-programs.mjs");
 const ownNode = (...words) => `GIVEN_OPTIONS="$NODE_OPTIONS" NODE_OPTIONS= exec ${[process.execPath, ...words].map((word) => `"${word}"`).join(" ")} "$@"`;

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { chmod, readdir, rm } from "node:fs/promises";
+import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { ID, computer, connected, gone, infinitary, lineWith, missing, nearby, readText, setUp, until } from "./helper-fixtures.mjs";
+import { ID, RECEIVER, computer, connected, gone, infinitary, lineWith, missing, nearby, readText, setUp, until } from "./helper-fixtures.mjs";
 import { admit, text, wait } from "./journal-fixtures.mjs";
 
 // A Windows computer's sender, on Linux: Node reports Windows, the programs in Windows' own folder are stand-ins
@@ -68,18 +68,36 @@ test("setting a Windows sender up again, by the panel's command or its own scrip
   }
 });
 
-// Reading of Windows 11: it moves no folder that some program was started in, and setup then left no sender at all.
-test("a setup that Windows does not let replace the sender's folder says what to close and leaves the sender running", { skip }, async (t) => {
-  const { work, port, read } = await setUp(t, { system: "win32" });
-  const folder = folderOf(work.home);
-  await chmod(folder, 0o500);
-  const { code, err } = await work.sh(`node "${installerOf(work.home)}"`);
-  await chmod(folder, 0o700);
-  const before = (await read()).queue.receivedAt;
-  assert.deepEqual([code, err.trim()], [1, `Another program is using ${join(folder, "app")}. Close any window that is open in that folder, then run this again.`]);
-  assert.equal((await started((word) => word.startsWith(folder) || word === String(port))).length, 2);
-  assert.ok(await until(async () => (await read()).queue.receivedAt > before), "the queue still arrives");
-});
+// Reading of Windows 11: it neither moves nor removes a folder that some program was started in. Setup then left no
+// sender at all, and removal left the private key and no script to try again with.
+for (const [move, held] of [["the old scripts away", "^rename .*/app$"], ["the new scripts in", "^rename .*\\.new$"]]) {
+  test(`a setup that Windows does not let move ${move} says what to close and leaves the old sender running`, { skip }, async (t) => {
+    const { work, port, read } = await setUp(t, { system: "win32" });
+    const folder = folderOf(work.home);
+    const files = async () => (await readdir(folder, { recursive: true })).sort();
+    const before = await files();
+    const { code, err } = await work.sh(`HELD='${held}' node "${installerOf(work.home)}"`);
+    const { receivedAt } = (await read()).queue;
+    assert.deepEqual([code, err.trim()], [1, `Another program is using ${join(folder, "app")}. Close any window that is open in that folder, then run this again.`]);
+    assert.deepEqual(await files(), before);
+    assert.equal((await started((word) => word.startsWith(folder) || word === String(port))).length, 2);
+    assert.ok(await until(async () => (await read()).queue.receivedAt > receivedAt), "the queue still arrives");
+  });
+}
+
+for (const [place, left] of [["app/helper", ["app", "app/helper"]], ["herq-queue-helper", []]]) {
+  test(`removing a Windows sender while a window is open in ${place} removes all but that folder and names it`, { skip }, async (t) => {
+    const { work, port, follow } = await setUp(t, { system: "win32" });
+    const folder = folderOf(work.home);
+    assert.equal(await follow(work, `HELD='^rmdir .*/${place}$' node "${installerOf(work.home)}" uninstall`), `The sender is removed.
+Another program is using its folder. Close any window that is open in it, then delete ${folder}
+To stop allowing it, run this on the home computer:
+  ${RECEIVER} remove ${ID}
+`);
+    assert.deepEqual((await readdir(folder, { recursive: true })).sort(), left);
+    assert.deepEqual(await started((word) => word.startsWith(folder) || word === String(port)), []);
+  });
+}
 
 test("the sender on Windows can open no file of Infinitary's but its log and its lock", { skip }, async (t) => {
   const { work } = await setUp(t, { system: "win32" });

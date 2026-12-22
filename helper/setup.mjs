@@ -1,7 +1,7 @@
 // What the receiver's and the sender's installers share.
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmod, cp, lstat, mkdir, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, cp, lstat, mkdir, readdir, realpath, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import { platform } from "node:os";
 import { basename, delimiter, dirname, join, resolve, sep } from "node:path";
 
@@ -68,32 +68,46 @@ export async function writeWhole(path, text, mode = 0o600) {
   await rename(part, path);
 }
 
-/** The installed scripts' folders are read-only, which would also stop their removal. */
+/**
+ * The installed scripts' folders are read-only, which would also stop their removal. A folder Windows holds for some
+ * program is refused only once everything else is gone.
+ */
 export async function removeFolder(path) {
   if (!await lstat(path).then((found) => found.isDirectory(), () => false)) return;
   await chmod(path, 0o700);
-  for (const entry of await readdir(path, { withFileTypes: true })) if (entry.isDirectory()) await removeFolder(join(path, entry.name));
-  await rm(path, { recursive: true, force: true });
+  let refused;
+  for (const entry of await readdir(path, { withFileTypes: true })) {
+    const inner = join(path, entry.name);
+    await (entry.isDirectory() ? removeFolder(inner) : rm(inner, { force: true })).catch((error) => { refused ??= error; });
+  }
+  if (refused) throw refused;
+  await rmdir(path);
 }
 
-/** Copies the scripts beside their target and swaps the whole folder in, so an update never mixes two versions. */
+/**
+ * Copies the scripts beside their target and swaps the whole folder in, so an update never mixes two versions. One that
+ * fails puts the old folder back and removes its copy.
+ */
 export async function installScripts(target, files) {
   await mkdir(dirname(target), { recursive: true, mode: 0o700 });
   const next = `${target}.${randomUUID()}.new`;
   const old = `${target}.${randomUUID()}.old`;
-  await mkdir(join(next, "helper"), { recursive: true, mode: 0o700 });
-  for (const file of files) {
-    await cp(join(SOURCE, file), join(next, file));
-    await chmod(join(next, file), 0o500);
-  }
-  await chmod(join(next, "helper"), 0o500);
-  await chmod(next, 0o500);
-  await rename(target, old).catch(async (error) => {
-    if (error.code === "ENOENT") return;
+  let moved = false;
+  try {
+    await mkdir(join(next, "helper"), { recursive: true, mode: 0o700 });
+    for (const file of files) {
+      await cp(join(SOURCE, file), join(next, file));
+      await chmod(join(next, file), 0o500);
+    }
+    await chmod(join(next, "helper"), 0o500);
+    await chmod(next, 0o500);
+    await rename(target, old).then(() => { moved = true; }, (error) => { if (error.code !== "ENOENT") throw error; });
+    await rename(next, target);
+  } catch (error) {
+    if (moved) await rename(old, target);
     await removeFolder(next);
     throw error;
-  });
-  await rename(next, target);
+  }
   await removeFolder(old);
 }
 
