@@ -77,14 +77,15 @@ export async function receiverRuns(state: ReceiverState, { root }: Place): Promi
 /**
  * Whether a ufw rule could let the port in. `file` is ufw's own saved rules, one `### tuple ###` line per rule:
  * action, protocol, port, destination, source port, source, two app names when it has any, direction, and a comment.
- * Any allow rule that could cover the port counts.
+ * Any allow rule that could cover the port counts when `accepts` takes its source.
  */
-export function ufwAllows(file: string, port: number): boolean {
+export function ufwAllows(file: string, port: number, accepts: (source: string) => boolean = () => true): boolean {
   return file.split("\n").some((line) => {
     const words = /^### tuple ### (.+)$/.exec(line)?.[1].split(" ").filter((word) => !word.startsWith("comment=")) ?? [];
-    const [action, protocol, ports] = words;
+    const [action, protocol, ports, , , source] = words;
     const direction = words.at(-1);
     if (!/^(allow|limit)/.test(action ?? "") || (protocol !== "tcp" && protocol !== "any") || !/^in/.test(direction ?? "")) return false;
+    if (!accepts(source)) return false;
     return ports === "any" || ports.split(",").some((part) => {
       const [from, to = from] = part.split(":").map(Number);
       return port >= from && port <= to;
@@ -96,10 +97,11 @@ export type Firewall = "open" | "blocked" | "unknown" | "none";
 
 /**
  * What ufw's files say about the port. `blocked` only when ufw is on, drops by default, its readable rules hold no
- * allowance and no queue came through since they were saved: something other than ufw may let the port in. On many
- * systems only an administrator may read the rules, and then nothing is claimed.
+ * allowance for all of `network` (for anyone, when that is not known) and no queue shows otherwise by coming through
+ * since they were saved: something other than ufw may let the port in. On many systems only an administrator may read
+ * the rules, and then nothing is claimed.
  */
-export async function firewallOf(port: number, { root }: Place, lastArrival = 0): Promise<Firewall> {
+export async function firewallOf(port: number, { root }: Place, lastArrival = 0, network?: string): Promise<Firewall> {
   const read = (path: string) => readFile(join(root, "etc", path), "utf8").catch((error) => error.code === "ENOENT" ? "" : null);
   const conf = await read("ufw/ufw.conf");
   if (conf === null) return "unknown";
@@ -107,12 +109,21 @@ export async function firewallOf(port: number, { root }: Place, lastArrival = 0)
   const [defaults, rules] = await Promise.all([read("default/ufw"), read("ufw/user.rules")]);
   if (defaults && /^DEFAULT_INPUT_POLICY=["']?ACCEPT/m.test(defaults)) return "open";
   if (!rules || !defaults) return "unknown";
-  if (ufwAllows(rules, port)) return "open";
+  if (ufwAllows(rules, port, (source) => !network || covers(source, network))) return "open";
+  // Rules for other networks alone explain a queue that came before this home moved; it says nothing about this network.
+  if (network && ufwAllows(rules, port) && !ufwAllows(rules, port, (source) => covers(network, source))) return "blocked";
   const saved = await Promise.all(["ufw/ufw.conf", "default/ufw", "ufw/user.rules"].map((path) => stat(join(root, "etc", path))));
   return lastArrival > Math.max(...saved.map(({ mtimeMs }) => mtimeMs)) ? "open" : "blocked";
 }
 
 const bits = (address: string) => address.split(".").reduce((all, part) => all * 256 + Number(part), 0);
+/** Whether every address of `network` is in `source`. Each is an IPv4 address, with its size unless it is one address. */
+export function covers(source: string, network: string): boolean {
+  const [from, size = "32"] = source.split("/");
+  const [base, own = "32"] = network.split("/");
+  const span = 2 ** (32 - Number(size));
+  return Number(size) <= Number(own) && Math.floor(bits(from) / span) === Math.floor(bits(base) / span);
+}
 const dotted = (value: number) => [24, 16, 8, 0].map((shift) => Math.floor(value / 2 ** shift) % 256).join(".");
 
 export type HomeAddress = { address: string; /** As `address/size`. */ network: string };

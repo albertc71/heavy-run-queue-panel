@@ -105,6 +105,17 @@ test("a home whose firewall rules cannot be read names the port to open before a
   }
 });
 
+// Asked for: a saved rule counts as open only when its source covers the network the home is on now.
+test("a home whose firewall lets in another network alone is told to open the port to its own", { skip: cannotHideRules }, async (t) => {
+  const { home, port, read } = await connected(t);
+  const rules = `${HIDDEN_RULES} && echo 'DEFAULT_INPUT_POLICY="DROP"' > /etc/ufw/default && mount --bind /etc/ufw/default /etc/default/ufw`
+    + ` && echo '### tuple ### allow tcp ${port} 0.0.0.0/0 any 203.0.113.0/24 in' > /etc/ufw/user.rules`;
+  for (const line of [`${(await read()).setup.command} --port ${port}`, `${RECEIVER} check`]) {
+    const { out } = await apart(home.env, rules, line);
+    assert.match(out, new RegExp(`This computer's firewall blocks port ${port}\\. Run:\n +sudo ufw allow from \\S+ to any port ${port} proto tcp\n`), line);
+  }
+});
+
 for (const [firewall, change, prefix, opens, undoes, unfit] of [
   ["firewalld", hasUfw ? "mount -t tmpfs none /etc/ufw" : "true", "sudo firewall-cmd", / --add-port=(\d+)\/tcp /, ["--add-port", "--remove-port"], cannotSetApart],
   ["ufw", HIDDEN_RULES, "sudo ufw", / to any port (\d+) /, ["ufw allow", "ufw delete allow"], cannotHideRules],

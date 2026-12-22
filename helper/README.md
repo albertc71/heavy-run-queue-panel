@@ -37,6 +37,8 @@ On Linux, the sender and the receiver normally stop when you sign out and start 
 
 Run step 1 again to update the receiver. To update the sender, run step 2 again.
 
+After an OpenSSH update on the home computer, run `systemctl --user restart herq-queue-receiver.service` there. The update restarts only the system's own SSH service, and until then the receiver may refuse new connections.
+
 ## Check
 
 On the home computer:

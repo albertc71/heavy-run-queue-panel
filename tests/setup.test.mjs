@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
-import { chmod, rm, utimes } from "node:fs/promises";
+import { chmod, mkdir, rm, utimes, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import os from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { save } from "../helper/receive-queue.mjs";
 import { parseMessage } from "../paired.ts";
 import { createPairedServer } from "../paired.server.ts";
-import { firewallOf, homeAddress, parseReceiverState, ufwCommand } from "../receiver.server.ts";
+import { covers, firewallOf, homeAddress, parseReceiverState, ufwCommand } from "../receiver.server.ts";
 import { pairedNotice } from "../words.ts";
 import { HOST_KEY, RECEIVED_AT, SEND_TO, homeFolder, message, serverContext, ufwRules } from "./paired-fixtures.mjs";
 
@@ -85,6 +87,31 @@ test("the firewall is not named once a queue came through after its rules were s
   assert.equal((await line(RECEIVED_AT + 1_000)).text, "Workstation’s firewall blocks other computers’ queues. Run this on Workstation:");
 });
 
+// Asked for: count a saved rule as open only when its source covers the network the home is on now, and otherwise show
+// the exact ufw command for that network. A home that moved kept the rule, and the queues, of the network it left.
+for (const [name, prepare] of [["before any queue came", undefined], ["after a queue came on the network it left", sent]]) {
+  test(`a home that moved to another network ${name} is told to open the port to that one`, async (t) => {
+    t.after(() => {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    });
+    t.mock.method(os, "networkInterfaces", () => ({ eth0: [{ address: "10.0.0.7", cidr: "10.0.0.7/24", family: "IPv4", internal: false }] }));
+    syncBuiltinESMExports();
+    assert.deepEqual(await lineFor(t, receiving([MAC], async (home) => {
+      await home.ufw({ rules: ufwRules(`allow tcp ${PORT} 0.0.0.0/0 any 192.168.1.0/24 in`) });
+      for (const path of ["ufw/ufw.conf", "default/ufw", "ufw/user.rules"]) {
+        await utimes(join(home.place.root, "etc", path), RECEIVED_AT / 1_000 - 1, RECEIVED_AT / 1_000 - 1);
+      }
+      await mkdir(join(home.place.root, "proc/net"), { recursive: true });
+      await writeFile(join(home.place.root, "proc/net/route"), ROUTES);
+      await prepare?.(home);
+    }), { after: 60_000 }), {
+      text: "Workstation’s firewall blocks other computers’ queues. Run this on Workstation:",
+      command: "sudo ufw allow from 10.0.0.0/24 to any port 28722 proto tcp",
+    });
+  });
+}
+
 test("a computer that is not allowed yet gets the sender's install command for each system, naming it and the home", async (t) => {
   assert.deepEqual(await lineFor(t, receiving(["linux-9"])), {
     text: "MacBook Air isn’t sending its queue yet. Run this on MacBook Air, then the line it prints on Workstation:",
@@ -121,7 +148,8 @@ test("a queue that arrives gets no setup step", async (t) => {
 
 // Brief: "Name only a cause HERQ can establish." These are ufw's own saved files, which some systems keep from users.
 const PORT = 28722;
-const LAN_RULE = `allow tcp ${PORT} 0.0.0.0/0 any 192.0.2.0/24 in`;
+const NETWORK = "192.0.2.0/24";
+const LAN_RULE = `allow tcp ${PORT} 0.0.0.0/0 any ${NETWORK} in`;
 for (const [name, ufw, expected] of [
   ["ufw is not installed", null, "none"],
   ["ufw is off", { enabled: "no" }, "none"],
@@ -130,7 +158,8 @@ for (const [name, ufw, expected] of [
   ["a rule allows the port from the home network", { rules: ufwRules("allow udp 53 0.0.0.0/0 any 0.0.0.0/0 in", LAN_RULE) }, "open"],
   ["a rule allows a range around the port", { rules: ufwRules("allow tcp 28000:29000 0.0.0.0/0 any 0.0.0.0/0 in") }, "open"],
   ["a rule limits the port", { rules: ufwRules(`limit tcp ${PORT} 0.0.0.0/0 any 0.0.0.0/0 in`) }, "open"],
-  ["a rule allows a whole address", { rules: ufwRules("allow any any 0.0.0.0/0 any 192.0.2.20 in") }, "open"],
+  ["a rule allows everything from the home network", { rules: ufwRules("allow any any 0.0.0.0/0 any 192.0.2.0/24 in") }, "open"],
+  ["a rule allows one address of the home network", { rules: ufwRules("allow any any 0.0.0.0/0 any 192.0.2.20 in") }, "blocked"],
   ["the port is allowed on one network card", { rules: ufwRules(`allow tcp ${PORT} 0.0.0.0/0 any 0.0.0.0/0 in_eth0`) }, "open"],
   ["an app's own rule allows the port", { rules: ufwRules(`allow tcp ${PORT} 0.0.0.0/0 any 0.0.0.0/0 Queues - in`) }, "open"],
   ["a rule with a comment allows the port", { rules: ufwRules(`${LAN_RULE} comment=6f7574`) }, "open"],
@@ -141,9 +170,39 @@ for (const [name, ufw, expected] of [
   test(`the firewall counts as ${expected} when ${name}`, async (t) => {
     const home = await homeFolder(t);
     if (ufw) await home.ufw(ufw);
-    assert.equal(await firewallOf(PORT, home.place), expected);
+    assert.equal(await firewallOf(PORT, home.place, 0, NETWORK), expected);
   });
 }
+
+test("the firewall is not named on an unknown network, or once a queue came through a rule for part of the known one", async (t) => {
+  const home = await homeFolder(t);
+  await home.ufw({ rules: ufwRules(LAN_RULE) });
+  assert.equal(await firewallOf(PORT, home.place), "open");
+  await home.ufw({ rules: ufwRules(`allow tcp ${PORT} 0.0.0.0/0 any 192.0.2.20 in`) });
+  assert.equal(await firewallOf(PORT, home.place, Date.now() + 60_000, NETWORK), "open");
+});
+
+// The rule: a saved rule covers the home's network only when every address of that network is inside the rule's source.
+// Written in binary, a block of size n is every address that starts with its first n digits, so a source covers a
+// network when the network's own digits start with the source's. This tries every source size with every network size
+// `homeAddress` gives, the source being the network's own block of that size or differing from it in any one digit.
+test("a rule's source covers a network only when it holds every address of it", () => {
+  const block = (digits) => digits.padEnd(32, "0").match(/.{8}/g).map((byte) => Number.parseInt(byte, 2)).join(".");
+  let cases = 0;
+  for (const address of ["11000000101010000000000101100101", "00001010101101010101110010100110"]) {
+    for (let own = 8; own <= 30; own++) for (let size = 0; size <= 32; size++) for (let other = 0; other <= size; other++) {
+      const digits = [...address.slice(0, size)];
+      if (other < size) digits[other] = digits[other] === "0" ? "1" : "0";
+      const source = digits.join("");
+      // ufw leaves the size out for one address.
+      const written = size === 32 ? block(source) : `${block(source)}/${size}`;
+      const network = `${block(address.slice(0, own))}/${own}`;
+      assert.equal(covers(written, network), address.slice(0, own).startsWith(source), `${written} and ${network}`);
+      cases++;
+    }
+  }
+  assert.equal(cases, 25_806);
+});
 
 test("a firewall whose rules only an administrator may read is not called blocked", async (t) => {
   const home = await homeFolder(t);

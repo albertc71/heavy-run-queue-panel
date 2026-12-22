@@ -209,7 +209,8 @@ async function install(args) {
   }
   await writeState(state);
   say(`The queue receiver is running on port ${port}.\nHost key: ${hostKey}\n`);
-  const firewall = await firewallLine(port, await firewallOf(port, place, lastArrival(await received(keys))));
+  const network = (await readHomeAddress(place))?.network;
+  const firewall = await firewallLine(port, await firewallOf(port, place, lastArrival(await received(keys)), network));
   if (firewall) say(`${firewall}\n`);
   say(`On the computer whose queue you want here, run:\n${senderCommands(state.sendTo, undefined, "  ")}`);
 }
@@ -283,7 +284,7 @@ async function check([id, ...rest]) {
   const nodes = (await readFile(own.keys, "utf8").catch(() => "")).match(/command="'([^']+)'/)?.[1];
   if (nodes && !await exists(nodes)) line(false, `The Node this receiver was set up with is gone. Run:\n      ${installReceiverCommand}`);
   const saved = await received(keys);
-  const firewall = await firewallOf(port, place, lastArrival(saved));
+  const firewall = await firewallOf(port, place, lastArrival(saved), (await readHomeAddress(place))?.network);
   const closed = await firewallLine(port, firewall);
   if (firewall === "blocked") line(false, closed.replaceAll("\n", "\n    "));
   else if (firewall === "open") line(true, `The firewall lets port ${port} through.`);
