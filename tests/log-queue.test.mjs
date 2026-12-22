@@ -110,17 +110,17 @@ test("a trim that drops a running run's start changes nothing for a reader that 
 test("a reader that starts on a trimmed log says incomplete until Infinitary's number agrees", async (t) => {
   const log = await logFile(t);
   const read = createLogReader(log.path);
-  const long = log.first - 60 * MIN;
+  const now = log.first;
   const seen = async () => {
     const { state, runs } = await read(true);
     return [state, runs.map(({ id }) => id).sort()];
   };
   // The start of a, which still runs, is gone, and at first no line says that anything runs.
-  await log.add(release("z", "APP-9", long), wait("b", "APP-2", long + MIN));
+  await log.add(release("z", "APP-9", now - 60 * MIN), wait("b", "APP-2", now));
   assert.deepEqual(await seen(), ["incomplete", ["b"]]);
-  await log.add(starts("b", "APP-2", long + MIN, 1));
+  await log.add(starts("b", "APP-2", now, 1));
   assert.deepEqual(await seen(), ["incomplete", ["b"]]);
-  await log.add(exited("a", "APP-1", long + 2 * MIN, GB), wait("c", "APP-3", long + 3 * MIN), starts("c", "APP-3", long + 3 * MIN, 1));
+  await log.add(exited("a", "APP-1", now + second, GB), wait("c", "APP-3", now + 2 * second), starts("c", "APP-3", now + 2 * second, 1));
   assert.deepEqual(await seen(), ["ok", ["a", "b", "c"]]);
 });
 
