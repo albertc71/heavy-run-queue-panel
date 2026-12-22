@@ -28,6 +28,8 @@ const HOME_INSTALLER = "~/.local/libexec/herq-queue-helper/helper/install-receiv
 const place = thisPlace();
 const mac = place.platform === "darwin";
 const windows = place.platform === "win32";
+/** How Windows refuses to move a folder that some program was started in. */
+const IN_USE = new Set(["EACCES", "EBUSY", "EPERM"]);
 const programs = () => {
   if (mac) return join(place.home, "Library", "Application Support");
   if (windows) return place.env.LOCALAPPDATA || join(place.home, "AppData", "Local");
@@ -201,13 +203,16 @@ async function install(args) {
   if (await lacksSsh()) throw new Stop(NO_SSH);
   const { config, hostKey } = await settings(args);
   for (const path of [folder, config.data]) plainPath(path);
-  // Windows moves no folder a running program is in.
-  if (windows) await task.stop();
-  await installScripts(own.app, FILES);
+  await installScripts(own.app, FILES).catch((error) => {
+    if (!windows || !IN_USE.has(error.code)) throw error;
+    throw new Stop(`Another program is using ${own.app}. Close any window that is open in that folder, then run this again.`);
+  });
   await ownKey();
   if (windows) await lockKey(own.key);
   if (hostKey) await writeWhole(own.hosts, `${HOST_ALIAS} ${hostKey}\n`);
   await writeWhole(own.config, JSON.stringify({ v: 1, ...config }, null, 2));
+  // Only now, so a setup that stops earlier leaves the old sender running, and before its last status is removed.
+  if (windows) await task.stop();
   await rm(own.status, { force: true });
   await startService(config);
   say("Connecting to the home computer. This can take a minute.");
@@ -253,6 +258,8 @@ async function uninstall(args) {
 await start(async (args) => {
   if (!mac && !windows && place.platform !== "linux") throw new Stop("Only a Mac, Linux or Windows computer can send its queue.");
   if (!windows && place.uid === 0) throw new Stop("Run this as yourself, without sudo.");
+  // This program may have been started in the sender's folder, which Windows then neither moves nor removes.
+  if (windows) process.chdir(place.home);
   if (args[0] === "check") return check(args.slice(1));
   if (args[0] === "uninstall") return uninstall(args.slice(1));
   return install(args);

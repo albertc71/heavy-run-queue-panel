@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readdir, rm } from "node:fs/promises";
+import { chmod, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { ID, computer, connected, gone, infinitary, lineWith, missing, nearby, readText, setUp, until } from "./helper-fixtures.mjs";
@@ -65,6 +65,19 @@ test("setting a Windows sender up again, by the panel's command or its own scrip
     // The sender's Node and its ssh.
     assert.equal((await started((word) => word.startsWith(folder) || word === String(port))).length, 2);
   }
+});
+
+// Reading of Windows 11: it moves no folder that some program was started in, and setup then left no sender at all.
+test("a setup that Windows does not let replace the sender's folder says what to close and leaves the sender running", { skip }, async (t) => {
+  const { work, port, read } = await setUp(t, { system: "win32" });
+  const folder = folderOf(work.home);
+  await chmod(folder, 0o500);
+  const { code, err } = await work.sh(`node "${installerOf(work.home)}"`);
+  await chmod(folder, 0o700);
+  const before = (await read()).queue.receivedAt;
+  assert.deepEqual([code, err.trim()], [1, `Another program is using ${join(folder, "app")}. Close any window that is open in that folder, then run this again.`]);
+  assert.equal((await started((word) => word.startsWith(folder) || word === String(port))).length, 2);
+  assert.ok(await until(async () => (await read()).queue.receivedAt > before), "the queue still arrives");
 });
 
 test("the sender on Windows can open no file of Infinitary's but its log and its lock", { skip }, async (t) => {

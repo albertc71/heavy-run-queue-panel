@@ -88,7 +88,11 @@ export async function installScripts(target, files) {
   }
   await chmod(join(next, "helper"), 0o500);
   await chmod(next, 0o500);
-  await rename(target, old).catch((error) => { if (error.code !== "ENOENT") throw error; });
+  await rename(target, old).catch(async (error) => {
+    if (error.code === "ENOENT") return;
+    await removeFolder(next);
+    throw error;
+  });
   await rename(next, target);
   await removeFolder(old);
 }
