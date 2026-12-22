@@ -249,6 +249,13 @@ const store = {
   },
 };
 const boardListeners = new Set();
+// order.mjs holds back what a new board subscription hears, since the app's answer takes time to arrive.
+let boardHeld = false;
+window.holdBoard = () => { boardHeld = true; };
+window.answerBoard = () => {
+  boardHeld = false;
+  for (const send of boardListeners) send();
+};
 const board = () => ({
   tasks,
   projects: [...new Set(tasks.map((entry) => entry.projectId))].map((id) => ({ id, key: id.replace("project-", ""), name: id })),
@@ -288,7 +295,7 @@ const reads = {
       const whole = args === undefined;
       const send = () => receive(whole ? { ...board(), tasks: [...board().tasks, ...closedWeek] } : board());
       boardListeners.add(send);
-      send();
+      if (!boardHeld) send();
       return release(() => boardListeners.delete(send));
     }
     // A task that is not there is a read that fails: the listener is never called.

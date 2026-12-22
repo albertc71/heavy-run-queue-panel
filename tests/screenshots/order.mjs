@@ -117,10 +117,16 @@ try {
     await page.close();
   }
 
-  // Three tasks join a queue that is already drawn, and each run takes its place at once.
+  // Three tasks join a queue that is already drawn, and each run takes its place before the board answers for them.
   const live = await draw("zen", { runs: runs.slice(0, 5) });
-  await live.evaluate(([key, line]) => window.queueStore.set(key, line), [LINE_KEY, { at: start, runs }]);
-  await both(live, { words: SURE, keys: STARTS }, "joined-later");
+  await live.evaluate(([key, line]) => {
+    window.holdBoard();
+    return window.queueStore.set(key, line);
+  }, [LINE_KEY, { at: start, runs }]);
+  for (const id of ["rail", "list"]) await live.locator(`#${id} button[data-block-key]`).nth(runs.length - 1).waitFor();
+  await both(live, { words: SURE, keys: STARTS }, "joined-before-the-board");
+  await live.evaluate(() => window.answerBoard());
+  await both(live, { words: SURE, keys: STARTS }, "joined-after-the-board");
   assert.deepEqual(errors, []);
   console.log(`Start order drawn in 8 views: ${STARTS.join(", ")} (joined ${JOINED.join(", ")}).`);
 } finally {
