@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { ID, RECEIVER, computer, connected, gone, infinitary, lineWith, missing, nearby, readText, setUp, until } from "./helper-fixtures.mjs";
 import { admit, text, wait } from "./journal-fixtures.mjs";
 
@@ -116,7 +117,7 @@ test("without Windows' OpenSSH client the setup stops with the one command that 
   const work = await computer(t, { system: "win32" });
   await infinitary(work.home, ID, { data: join(work.home, "AppData", "Roaming", "infinitary") });
   await rm(join(work.home, "Windows", "System32", "OpenSSH", "ssh.exe"));
-  const { code, out, err } = await work.sh(`node "${new URL("../helper/install-sender.mjs", import.meta.url).pathname}"`);
+  const { code, out, err } = await work.sh(`node "${fileURLToPath(new URL("../helper/install-sender.mjs", import.meta.url))}"`);
   assert.deepEqual([code, out, err], [1, "", `${NO_SSH}\n`]);
   assert.equal(await gone(folderOf(work.home)), true);
 });

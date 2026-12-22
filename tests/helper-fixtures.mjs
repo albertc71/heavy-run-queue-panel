@@ -5,6 +5,7 @@ import { chmod, cp, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } fr
 import { createServer } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createPairedServer } from "../paired.server.ts";
 import { homeAddress, receiverPaths } from "../receiver.server.ts";
 import { serverContext } from "./paired-fixtures.mjs";
@@ -12,7 +13,7 @@ import { serverContext } from "./paired-fixtures.mjs";
 // Two computers in temporary folders, for the helper's own installers: each has a home folder, its own services and
 // Infinitary's saved files. OpenSSH, ssh-keygen and git are the real ones.
 
-const REPO = new URL("..", import.meta.url).pathname;
+const REPO = fileURLToPath(new URL("..", import.meta.url));
 const SOURCE = "https://github.com/albertc71/heavy-run-queue-panel";
 
 /** Runs a command and keeps everything it said, whether or not it worked. */
