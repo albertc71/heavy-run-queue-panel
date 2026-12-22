@@ -5,6 +5,7 @@ import test from "node:test";
 import { save } from "../helper/receive-queue.mjs";
 import { SIGNAL_KEY, nativeQueues, parseMessage, signalOf } from "../paired.ts";
 import { createPairedServer } from "../paired.server.ts";
+import { pairedCaveat, queueCountLabel } from "../words.ts";
 import { GB, RECEIVED_AT, connection, homeFolder, message, running, serverContext, waiting } from "./paired-fixtures.mjs";
 
 // Another computer's queue: what a sender may send, what the home saves and what the panel's server answers.
@@ -52,6 +53,7 @@ test("every allowed computer gets its own counts, and one that sent nothing gets
 for (const [sent, status, listed] of [
   [{ state: "incomplete" }, "incomplete", true],
   [{ verified: false }, "last-saved", true],
+  [{ state: "incomplete", verified: false }, "last-saved-incomplete", true],
   [{ state: "unreadable", runs: [] }, "unreadable", false],
   [{ state: "command-off", runs: [] }, "command-off", false],
 ]) {
@@ -63,6 +65,15 @@ for (const [sent, status, listed] of [
     assert.equal(counts[0].running, listed ? 1 : undefined);
   });
 }
+
+// Plan: a queue that is not known to be whole says so and is never an empty one, also while its Infinitary is closed.
+test("a last saved queue that is not whole says both, and never that there were no heavy runs", async (t) => {
+  const { read } = await serverWith(t, { [WINDOWS]: message(RECEIVED_AT, { state: "incomplete", verified: false, runs: [] }) });
+  const { queue: { status }, counts: [count] } = await read(WINDOWS);
+  assert.equal(pairedCaveat({ status, label: "Office PC", why: "not-running", none: true }),
+    "Last saved: Infinitary isn’t running on Office PC. The queue may be missing runs or still show ended ones.");
+  assert.equal(queueCountLabel(count), "last saved 0 run · 0 wait, incomplete");
+});
 
 // Plan: HERQ's store holds only a small signal, under 1 KiB, and never a queue.
 test("the store gets one small signal without runs, and only when what a window draws changed", async (t) => {
@@ -115,11 +126,16 @@ test("a queue Infinitary shares is read from the computer's reading, and a queue
       { id: "b", taskId: "MILL-72", state: "waiting", demand: { cpu: 4, memoryBytes: 6 * GB }, ageMs: 30_000 },
     ],
   });
-  const queues = nativeQueues({ computers: [{ computerId: MAC, load: load("fresh") }, { computerId: WINDOWS, load: load("unknown") }, { computerId: "old" }] }, RECEIVED_AT, new Map());
-  assert.deepEqual([...queues.keys()], [MAC, WINDOWS]);
+  const partly = load("unknown");
+  delete partly.runs[1].demand;
+  const queues = nativeQueues({ computers: [
+    { computerId: MAC, load: load("fresh") }, { computerId: WINDOWS, load: load("unknown") }, { computerId: "partly", load: partly }, { computerId: "old" },
+  ] }, RECEIVED_AT, new Map());
+  assert.deepEqual([...queues.keys()], [MAC, WINDOWS, "partly"]);
   assert.deepEqual(queues.get(MAC).runs, [running("a", "MILL-71", RECEIVED_AT), waiting("b", "MILL-72", RECEIVED_AT)]);
   assert.equal(queues.get(MAC).status, "live");
   assert.equal(queues.get(WINDOWS).status, "last-saved");
+  assert.equal(queues.get("partly").status, "last-saved-incomplete");
 });
 
 // Finding from the Windows 11 proof: a second connection with the same key and a lower number replaced the newest

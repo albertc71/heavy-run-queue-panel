@@ -143,6 +143,9 @@ export const installReceiverCommand = fetched('bash "$d/helper/install-receiver.
 /** Naming the computer lets the sender's installer refuse to run on a different one. */
 export const installSenderCommand = (sendTo: string, computerId?: string) =>
   fetched(`node "$d/helper/install-sender.mjs" ${computerId ? `--computer ${computerId} ` : ""}${sendTo}`);
+/** The same for PowerShell, which reads the comma between two addresses as a list unless it is quoted. */
+export const windowsSenderCommand = (sendTo: string, computerId?: string) =>
+  `$d = Join-Path $env:TEMP (New-Guid); git clone -q --depth 1 ${SOURCE} $d; if ($?) { node "$d\\helper\\install-sender.mjs" ${computerId ? `--computer ${computerId} ` : ""}${sendTo.replace(/^--to (\S+)/, "--to '$1'")} }`;
 
 const tilde = (path: string, home: string) => path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
 /** The installed copy of the installer, as someone types it. Only characters a shell leaves alone may go unquoted. */
@@ -171,7 +174,10 @@ export function nextStep(facts: SetupFacts, computerId: string, place: Place, ne
   if (!state.computers.includes(computerId)) {
     // An id the receiver could never accept has no command that works.
     return isComputerId(computerId)
-      ? { step: "install-sender", on: "paired", command: installSenderCommand(state.sendTo, computerId) }
+      ? {
+        step: "install-sender", on: "paired",
+        command: installSenderCommand(state.sendTo, computerId), windows: windowsSenderCommand(state.sendTo, computerId),
+      }
       : { step: "check", on: "home", command: installerCommand(place, "check") };
   }
   return { step: "check", on: "home", command: installerCommand(place, `check ${computerId}`) };

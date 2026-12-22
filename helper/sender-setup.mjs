@@ -1,4 +1,4 @@
-// Sets up, checks and removes the sender on a Mac or Linux computer. install-sender.mjs starts it.
+// Sets up, checks and removes the sender on a Mac, Linux or Windows computer. install-sender.mjs starts it.
 import { readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
@@ -6,7 +6,8 @@ import { parseArgs } from "node:util";
 import { isObject } from "../line.ts";
 import { isComputerId } from "../paired.ts";
 import { dataFolder, thisPlace } from "../place.server.ts";
-import { HOST_ALIAS, OTHER_KEY, REFUSED, createCollector, openConnection } from "./queue-sender.mjs";
+import { HOST_ALIAS, OTHER_KEY, REFUSED, lockOf, logOf, openConnection, readQueue } from "./queue-sender.mjs";
+import { NO_SSH, lockKey, sshTool, windowsTask } from "./windows.mjs";
 import {
   Stop, installScripts, keyPair, must, plainPath, publicKey, removeFolder, removeUnit, run, stableNode, start, startUnit,
   userUnit, writeWhole,
@@ -15,6 +16,7 @@ import {
 const FILES = [
   "journal.ts", "line.ts", "paired.ts", "place.server.ts",
   "helper/install-sender.mjs", "helper/sender-setup.mjs", "helper/queue-sender.mjs", "helper/setup.mjs",
+  "helper/log-queue.mjs", "helper/windows.mjs",
 ];
 const UNIT = "herq-queue-sender.service";
 const AGENT = "herq.queue-sender";
@@ -25,9 +27,18 @@ const HOME_INSTALLER = "~/.local/libexec/herq-queue-helper/helper/install-receiv
 
 const place = thisPlace();
 const mac = place.platform === "darwin";
-const folder = mac
-  ? join(place.home, "Library", "Application Support", "herq-queue-helper")
-  : join(place.env.XDG_DATA_HOME || join(place.home, ".local", "share"), "herq-queue-helper");
+const windows = place.platform === "win32";
+/** Windows neither moves nor removes a folder that some program was started in. Anything else is thrown on. */
+const inUse = (error) => {
+  if (!windows || !["EACCES", "EBUSY", "EPERM"].includes(error.code)) throw error;
+  return true;
+};
+const programs = () => {
+  if (mac) return join(place.home, "Library", "Application Support");
+  if (windows) return place.env.LOCALAPPDATA || join(place.home, "AppData", "Local");
+  return place.env.XDG_DATA_HOME || join(place.home, ".local", "share");
+};
+const folder = join(programs(), "herq-queue-helper");
 const own = {
   app: join(folder, "app"),
   key: join(folder, "id_ed25519"),
@@ -83,8 +94,18 @@ async function stopAgent() {
   for (let tries = 0; tries < 50 && (await run("launchctl", ["print", agent])).ok; tries++) await wait(100);
 }
 
-async function startService() {
-  const words = [await stableNode(), join(own.app, "helper", "queue-sender.mjs"), folder];
+const sender = join(own.app, "helper", "queue-sender.mjs");
+const task = windowsTask(sender, HOST_ALIAS);
+/** Node itself then refuses the sender every other file, so no mistake here can ever open Infinitary's saved queue. */
+const only = ({ data }) => [
+  "--permission", "--allow-child-process",
+  ...[logOf(data), lockOf(data), join(folder, "*")].map((path) => `--allow-fs-read=${path}`),
+  `--allow-fs-write=${own.status}`,
+];
+
+async function startService(config) {
+  const words = [await stableNode(), sender, folder];
+  if (windows) return task.start([words[0], ...only(config), sender, folder]);
   if (!mac) return startUnit(own.unit, UNIT, unitText(words));
   await writeWhole(own.agent, agentText(words), 0o644);
   await stopAgent();
@@ -92,9 +113,19 @@ async function startService() {
   await must("launchctl", ["bootstrap", `gui/${place.uid}`, own.agent], "The service could not be started. Run this in Terminal while you are signed in on this Mac.");
 }
 
-const serviceRuns = async () => mac
-  ? /^\s*state = running$/m.test((await run("launchctl", ["print", agent])).out)
-  : (await run("systemctl", ["--user", "is-active", UNIT])).ok;
+const serviceRuns = async () => {
+  if (windows) return task.runs();
+  if (mac) return /^\s*state = running$/m.test((await run("launchctl", ["print", agent])).out);
+  return (await run("systemctl", ["--user", "is-active", UNIT])).ok;
+};
+
+const lacksSsh = async () => windows && !await exists(sshTool("ssh"));
+const ownKey = () => keyPair(own.key, sshTool("ssh-keygen"));
+/** This file as its reader starts it again: Windows does not run a script by its path alone. */
+const installer = () => {
+  const path = join(own.app, "helper", "install-sender.mjs");
+  return windows ? `node "${path}"` : `'${path}'`;
+};
 
 /** The id the home computer knows this computer by. The file also holds a private key, so nothing else of it is kept. */
 async function ownId(data) {
@@ -159,7 +190,7 @@ async function nextStep(config, status, mayBeBlocked = true) {
   if (status?.state === "connected") return "";
   const said = status?.said ?? "it gave no answer";
   if (refused(status)) {
-    return `Now run this on the home computer:\n  ${HOME_INSTALLER} add ${config.computer} '${await keyPair(own.key)}'`;
+    return `Now run this on the home computer:\n  ${HOME_INSTALLER} add ${config.computer} '${await ownKey()}'`;
   }
   if (OTHER_KEY.test(said)) return `The home computer's key has changed. ${HOW}`;
   if (mayBeBlocked && await onlyServiceBlocked(config)) {
@@ -172,14 +203,20 @@ async function nextStep(config, status, mayBeBlocked = true) {
 }
 
 async function install(args) {
+  if (await lacksSsh()) throw new Stop(NO_SSH);
   const { config, hostKey } = await settings(args);
   for (const path of [folder, config.data]) plainPath(path);
-  await installScripts(own.app, FILES);
-  await keyPair(own.key);
+  if (await installScripts(own.app, FILES).catch(inUse)) {
+    throw new Stop(`Another program is using ${own.app}. Close any window that is open in that folder, then run this again.`);
+  }
+  await ownKey();
+  if (windows) await lockKey(own.key);
   if (hostKey) await writeWhole(own.hosts, `${HOST_ALIAS} ${hostKey}\n`);
   await writeWhole(own.config, JSON.stringify({ v: 1, ...config }, null, 2));
+  // Only now, so a setup that stops earlier leaves the old sender running, and before its last status is removed.
+  if (windows) await task.stop();
   await rm(own.status, { force: true });
-  await startService();
+  await startService(config);
   say("Connecting to the home computer. This can take a minute.");
   const status = await outcome(CONNECT_WITHIN_MS);
   const step = await nextStep(config, status);
@@ -191,14 +228,14 @@ async function check(args) {
   if (args.length) throw new Stop("Usage: install-sender.mjs check");
   const config = await saved();
   if (!config) throw new Stop(`The sender is not installed. ${HOW}`);
-  const queue = await createCollector(config.data)();
+  const queue = await readQueue(config.data);
   const id = await ownId(config.data).catch(() => undefined);
   const runs = await serviceRuns();
   const step = runs ? await nextStep(config, await outcome(0)) : "";
   const lines = [
     // Setting it up again also helps where a restart cannot: its Node may be gone, or a Mac may no longer know the service.
-    [runs, runs ? "The sender is running." : `The sender is not running. Start it again with:\n      '${join(own.app, "helper", "install-sender.mjs")}'`],
-    [queue.state === "ok", queue.state === "ok" ? "This computer's queue can be read." : "This computer's queue can't be read. An Infinitary update may have changed how it saves it."],
+    await lacksSsh() ? [false, NO_SSH] : [runs, runs ? "The sender is running." : `The sender is not running. Start it again with:\n      ${installer()}`],
+    [queue.state !== "unreadable", queue.state !== "unreadable" ? "This computer's queue can be read." : "This computer's queue can't be read. An Infinitary update may have changed how it saves it."],
     ...(id === config.computer ? [] : [[false, `This computer is connected to a home computer under another name now. ${HOW}`]]),
     ...(runs ? [[!step, step ? step.replaceAll("\n", "\n    ") : "The queue is arriving on the home computer."]] : []),
   ];
@@ -210,18 +247,22 @@ async function check(args) {
 async function uninstall(args) {
   if (args.length) throw new Stop("Usage: install-sender.mjs uninstall");
   const config = await saved();
-  if (mac) {
+  if (windows) await task.stop();
+  else if (mac) {
     await stopAgent();
     await rm(own.agent, { force: true });
   } else await removeUnit(own.unit, UNIT);
-  await removeFolder(folder);
+  const held = await removeFolder(folder).catch(inUse);
   say("The sender is removed.");
+  if (held) say(`Another program is using its folder. Close any window that is open in it, then delete ${folder}`);
   if (config) say(`To stop allowing it, run this on the home computer:\n  ${HOME_INSTALLER} remove ${config.computer}`);
 }
 
 await start(async (args) => {
-  if (!mac && place.platform !== "linux") throw new Stop("Only a Mac or Linux computer can send its queue for now.");
-  if (place.uid === 0) throw new Stop("Run this as yourself, without sudo.");
+  if (!mac && !windows && place.platform !== "linux") throw new Stop("Only a Mac, Linux or Windows computer can send its queue.");
+  if (!windows && place.uid === 0) throw new Stop("Run this as yourself, without sudo.");
+  // This program may have been started in the sender's folder, which Windows then neither moves nor removes.
+  if (windows) process.chdir(place.home);
   if (args[0] === "check") return check(args.slice(1));
   if (args[0] === "uninstall") return uninstall(args.slice(1));
   return install(args);

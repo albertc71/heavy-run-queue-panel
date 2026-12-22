@@ -1082,6 +1082,7 @@
   color: var(--fg-3);
 }
 .hrq-paired > .hrq-note { margin: 0; }
+.hrq-comp-notice p.hrq-command-system { margin: 2px 0 -2px; color: var(--fg-3); }
 .hrq-command {
   display: flex;
   align-items: center;

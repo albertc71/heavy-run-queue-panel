@@ -1,8 +1,9 @@
 // What the receiver's and the sender's installers share.
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmod, cp, lstat, mkdir, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
-import { delimiter, dirname, join, resolve, sep } from "node:path";
+import { chmod, cp, lstat, mkdir, readdir, realpath, rename, rm, rmdir, writeFile } from "node:fs/promises";
+import { platform } from "node:os";
+import { basename, delimiter, dirname, join, resolve, sep } from "node:path";
 
 const SOURCE = resolve(import.meta.dirname, "..");
 
@@ -19,20 +20,20 @@ export async function start(main) {
   }
 }
 
-export function run(command, args) {
-  return new Promise((done) => execFile(command, args, { timeout: 30_000 }, (error, out, err) =>
+export function run(command, args, options) {
+  return new Promise((done) => execFile(command, args, { timeout: 30_000, windowsHide: true, ...options }, (error, out, err) =>
     done({ ok: !error, out: out.trim(), err: err.trim() || error?.message || "" })));
 }
 
-export async function must(command, args, words) {
-  const result = await run(command, args);
+export async function must(command, args, words, options) {
+  const result = await run(command, args, options);
   if (!result.ok) throw new Stop(`${words}\n${result.err || result.out}`);
   return result.out;
 }
 
 /** A path goes into a shell command, a service file and ssh's settings, which each quote these characters differently. */
 export function plainPath(path) {
-  if (/["'`\\$%#\n]/.test(path)) throw new Stop(`This folder's name has a character the setup cannot use: ${path}`);
+  if ((platform() === "win32" ? /["`$%\n]/ : /["'`\\$%#\n]/).test(path)) throw new Stop(`This folder's name has a character the setup cannot use: ${path}`);
   return path;
 }
 
@@ -54,7 +55,7 @@ export async function stableNode(node = process.execPath, version = process.vers
   const major = version.split(".")[0];
   const parts = real.split(sep);
   const candidates = [parts.map((part) => part === version ? major : part === `v${version}` ? `v${major}` : part).join(sep)];
-  for (const place of (process.env.PATH ?? "").split(delimiter)) if (place && !place.includes(version)) candidates.push(join(place, "node"));
+  for (const place of (process.env.PATH ?? "").split(delimiter)) if (place && !place.includes(version)) candidates.push(join(place, basename(real)));
   for (const path of candidates) if (path !== real && await same(path)) return plainPath(path);
   return plainPath(real);
 }
@@ -67,38 +68,56 @@ export async function writeWhole(path, text, mode = 0o600) {
   await rename(part, path);
 }
 
-/** The installed scripts' folders are read-only, which would also stop their removal. */
+/**
+ * The installed scripts' folders are read-only, which would also stop their removal. A folder Windows holds for some
+ * program is refused only once everything else is gone.
+ */
 export async function removeFolder(path) {
   if (!await lstat(path).then((found) => found.isDirectory(), () => false)) return;
   await chmod(path, 0o700);
-  for (const entry of await readdir(path, { withFileTypes: true })) if (entry.isDirectory()) await removeFolder(join(path, entry.name));
-  await rm(path, { recursive: true, force: true });
+  let refused;
+  for (const entry of await readdir(path, { withFileTypes: true })) {
+    const inner = join(path, entry.name);
+    await (entry.isDirectory() ? removeFolder(inner) : rm(inner, { force: true })).catch((error) => { refused ??= error; });
+  }
+  if (refused) throw refused;
+  await rmdir(path);
 }
 
-/** Copies the scripts beside their target and swaps the whole folder in, so an update never mixes two versions. */
+/**
+ * Copies the scripts beside their target and swaps the whole folder in, so an update never mixes two versions. One that
+ * fails puts the old folder back and removes its copy.
+ */
 export async function installScripts(target, files) {
   await mkdir(dirname(target), { recursive: true, mode: 0o700 });
   const next = `${target}.${randomUUID()}.new`;
   const old = `${target}.${randomUUID()}.old`;
-  await mkdir(join(next, "helper"), { recursive: true, mode: 0o700 });
-  for (const file of files) {
-    await cp(join(SOURCE, file), join(next, file));
-    await chmod(join(next, file), 0o500);
+  let moved = false;
+  try {
+    await mkdir(join(next, "helper"), { recursive: true, mode: 0o700 });
+    for (const file of files) {
+      await cp(join(SOURCE, file), join(next, file));
+      await chmod(join(next, file), 0o500);
+    }
+    await chmod(join(next, "helper"), 0o500);
+    await chmod(next, 0o500);
+    await rename(target, old).then(() => { moved = true; }, (error) => { if (error.code !== "ENOENT") throw error; });
+    await rename(next, target);
+  } catch (error) {
+    if (moved) await rename(old, target);
+    await removeFolder(next);
+    throw error;
   }
-  await chmod(join(next, "helper"), 0o500);
-  await chmod(next, 0o500);
-  await rename(target, old).catch((error) => { if (error.code !== "ENOENT") throw error; });
-  await rename(next, target);
   await removeFolder(old);
 }
 
 /** Makes a key pair at `path` unless one is there, and returns its public half. */
-export async function keyPair(path) {
+export async function keyPair(path, keygen = "ssh-keygen") {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   if (!await lstat(path).then(() => true, () => false)) {
-    await must("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", "", "-f", path], "The key could not be made.");
+    await must(keygen, ["-q", "-t", "ed25519", "-N", "", "-C", "", "-f", path], "The key could not be made.");
   }
-  return publicKey(await must("ssh-keygen", ["-y", "-f", path], "The key could not be read."));
+  return publicKey(await must(keygen, ["-y", "-f", path], "The key could not be read."));
 }
 
 /** An Ed25519 public key without its comment. Its bytes are checked, so nothing else can reach the home's key file. */

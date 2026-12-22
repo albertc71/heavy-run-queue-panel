@@ -909,7 +909,7 @@ export function homeButtonLabel(homeLabel: string): string {
 }
 const capital = (text: string) => `${text[0].toUpperCase()}${text.slice(1)}`;
 
-export type PairedNotice = { text: string; command?: string };
+export type PairedNotice = { text: string; command?: string; /** The same step on Windows, beside `command`. */ windows?: string };
 
 /**
  * One short line for a paired computer without a queue to draw, and the command for the next step. It says only what
@@ -926,13 +926,13 @@ export function pairedNotice({ status, setup, label, homeLabel, outOfReach }: {
   if (status === "unreadable") return { text: `Can’t read the heavy runs on ${label}. An Infinitary update there may have changed how it saves them.` };
   if (status === "command-off") return { text: `Heavy runs are turned off on ${label}.` };
   const nothing = status === "waiting" ? `No queue has arrived from ${label}.` : `${label}’s queue stopped arriving.`;
-  const step = (words: string): PairedNotice => ({ text: words, ...(setup?.command ? { command: setup.command } : {}) });
+  const step = (words: string): PairedNotice => ({ text: words, ...(setup?.command ? { command: setup.command } : {}), ...(setup?.windows ? { windows: setup.windows } : {}) });
   switch (setup?.step) {
     case "home-unsupported": return { text: `${label}’s queue can’t show here yet: only a Linux home computer can receive it.` };
-    case "install-receiver": return step(`${label} can send its queue here if it runs macOS or Linux and is on the same network. Run this on ${home}:`);
+    case "install-receiver": return step(`${label} can send its queue here if it is on the same network. Run this on ${home}:`);
     case "start-receiver": return step(`The queue receiver on ${home} isn’t running. Run this on ${home}:`);
     case "open-firewall": return step(`${capital(home)}’s firewall blocks other computers’ queues. Run this on ${home}:`);
-    case "install-sender": return step(`${label} isn’t sending its queue yet. Run this on ${label} (Mac or Linux), then the line it prints on ${home}:`);
+    case "install-sender": return step(`${label} isn’t sending its queue yet. Run this on ${label}, then the line it prints on ${home}:`);
     case "check":
       return status === "unavailable" && outOfReach
         ? { text: `${nothing} Infinitary can’t reach ${label} either.` }
@@ -949,11 +949,14 @@ export function pairedCaveat({ status, label, why, none }: {
   why?: "not-running" | "out-of-reach";
   none: boolean;
 }): string {
-  if (status === "incomplete") return `Some of ${label}’s runs are missing here.`;
-  if (status !== "last-saved") return "";
-  const saved = none ? "Last saved with no heavy runs" : "Last saved";
-  if (!why) return `${saved}, so it may have changed since.`;
-  return `${saved}: Infinitary ${why === "not-running" ? `isn’t running on ${label}` : `can’t reach ${label}`}.`;
+  const partly = "may be missing runs or still show ended ones.";
+  if (status === "incomplete") return `${label}’s queue ${partly}`;
+  if (status !== "last-saved" && status !== "last-saved-incomplete") return "";
+  const whole = status === "last-saved";
+  const saved = none && whole ? "Last saved with no heavy runs" : "Last saved";
+  const since = !why ? `${saved}, so it may have changed since.`
+    : `${saved}: Infinitary ${why === "not-running" ? `isn’t running on ${label}` : `can’t reach ${label}`}.`;
+  return whole ? since : `${since} The queue ${partly}`;
 }
 
 /** A computer's runs in the computer menu, or why there is no count. */
@@ -961,6 +964,7 @@ export function queueCountLabel(count: Pick<PairedCount, "status" | "running" | 
   switch (count?.status) {
     case "last-saved": return `last saved ${countWords(count)}`;
     case "incomplete": return `${countWords(count)}, incomplete`;
+    case "last-saved-incomplete": return `last saved ${countWords(count)}, incomplete`;
     case "unavailable": return "queue unavailable";
     case "unreadable": return "queue unreadable";
     case "command-off": return "heavy runs off";
@@ -972,7 +976,8 @@ export function queueCountLabel(count: Pick<PairedCount, "status" | "running" | 
 export function queueNoteLabel(count: Pick<PairedCount, "status" | "running" | "waiting"> | undefined): string {
   switch (count?.status) {
     case "live": return countWords(count);
-    case "last-saved": return "last saved";
+    case "last-saved":
+    case "last-saved-incomplete": return "last saved";
     case "incomplete": return "incomplete";
     case "unavailable": return "unavailable";
     case "unreadable": return "unreadable";

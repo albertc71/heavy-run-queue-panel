@@ -51,7 +51,7 @@ export function newestSeq(names: readonly string[], computerId: string): number 
   return newest;
 }
 
-/** `command-off`: heavy runs are turned off there. The Mac and Linux sender has no way to tell and never sends it. */
+/** `command-off`: heavy runs are turned off there. The sender has no way to tell and never sends it. */
 export type SenderState = "ok" | "incomplete" | "unreadable" | "command-off";
 const SENDER_STATES = new Set<unknown>(["ok", "incomplete", "unreadable", "command-off"]);
 
@@ -141,21 +141,25 @@ export function leaseLeftMs(receivedAt: number, now: number, heldMs = 0): number
 
 /**
  * `live`: arriving, from a computer where Infinitary runs. `last-saved`: what its Infinitary last saved, not known to
- * be current. `waiting`: allowed, but nothing has arrived. `unavailable`: it arrived before and stopped.
+ * be current. `incomplete` and `last-saved-incomplete`: the same two, but not known to be the whole queue. `waiting`:
+ * allowed, but nothing has arrived. `unavailable`: it arrived before and stopped.
  */
-export type PairedStatus = "live" | "last-saved" | "incomplete" | "unreadable" | "command-off" | "waiting" | "unavailable";
+export type PairedStatus =
+  | "live" | "last-saved" | "incomplete" | "last-saved-incomplete" | "unreadable" | "command-off" | "waiting" | "unavailable";
 
-const LISTED = new Set<PairedStatus>(["live", "last-saved", "incomplete"]);
+const LISTED = new Set<PairedStatus>(["live", "last-saved", "incomplete", "last-saved-incomplete"]);
 /** Whether the status comes with runs to draw. Every other status says why there are none, never that there are none. */
 export const listsRuns = (status: PairedStatus) => LISTED.has(status);
+
+const listedStatus = (current: boolean, whole: boolean): PairedStatus =>
+  current ? whole ? "live" : "incomplete" : whole ? "last-saved" : "last-saved-incomplete";
 
 export function statusOf(saved: Saved | undefined, remainingMs: number): PairedStatus {
   if (!saved) return "waiting";
   if (remainingMs === 0) return "unavailable";
   const { state, verified } = saved.message;
   if (state === "unreadable" || state === "command-off") return state;
-  if (!verified) return "last-saved";
-  return state === "incomplete" ? "incomplete" : "live";
+  return listedStatus(verified, state !== "incomplete");
 }
 
 /** What to add to the sender's times to read them on the home's clock; kept while it moves less than the slack, so rows do not jitter. */
@@ -209,7 +213,13 @@ export type PairedQueue = {
 export type SetupStep =
   | "home-unsupported" | "install-receiver" | "start-receiver" | "open-firewall" | "install-sender" | "check";
 /** The next thing to do for one computer's queue to arrive. No command: there is nothing to run yet. */
-export type Setup = { step: SetupStep; on?: "home" | "paired"; command?: string };
+export type Setup = {
+  step: SetupStep;
+  on?: "home" | "paired";
+  command?: string;
+  /** The command for Windows, on a step for the other computer: nothing here says which system that one runs. */
+  windows?: string;
+};
 
 /** What server.ts answers a window that has another computer chosen, or its computer menu open. */
 export type PairedAnswer = {
@@ -312,7 +322,7 @@ function nativeQueue(entry: unknown, now: number, before: PairedQueue | undefine
   }
   return {
     id: entry.computerId.trim(),
-    status: status === "unknown" ? "last-saved" : runs.length === listed.length ? "live" : "incomplete",
+    status: listedStatus(status === "fresh", runs.length === listed.length),
     remainingMs: LEASE_MS,
     runs: steadyRuns(runs, before?.runs),
   };

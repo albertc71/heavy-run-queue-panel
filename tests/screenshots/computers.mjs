@@ -668,7 +668,7 @@ try {
   assert.equal(await rail.locator(".hrq-total-bars").getAttribute("aria-label"), "MacBook Air resource total");
   assert.equal(await rail.locator(".hrq-zen-row, .hrq-rrow, .hrq-wait-row, .hrq-lane, .hrq-tile, .hrq-tl-row").count(), 0, "zero home queue rows render under paired computer");
   const noticeText = (await rail.locator(".hrq-comp-notice").innerText()).replace(/\s+/g, " ");
-  assert.match(noticeText, /^MacBook Air can send its queue here if it runs macOS or Linux and is on the same network\. Run this on Workstation: /);
+  assert.match(noticeText, /^MacBook Air can send its queue here if it is on the same network\. Run this on Workstation: /);
   assert.ok(noticeText.includes(noReceiver.command), "the notice holds the receiver's whole install command");
   assert.doesNotMatch(noticeText, /\d (running|waiting)/, "the home's own runs are not counted under another computer");
 

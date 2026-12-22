@@ -9,7 +9,7 @@ import { LEASE_MS, RECEIVER_PORT, isComputerId, newestSeq, parseSaved, savedName
 import { thisPlace } from "../place.server.ts";
 import {
   RECEIVER_UNIT, firewallOf, installReceiverCommand, installSenderCommand, installerCommand, parseReceiverState, readHomeAddress,
-  readReceiverState, receiverPaths, receiverRuns, ufwCommand,
+  readReceiverState, receiverPaths, receiverRuns, ufwCommand, windowsSenderCommand,
 } from "../receiver.server.ts";
 import {
   Stop, findProgram, installScripts, keyPair, must, plainPath, publicKey, removeFolder, removeUnit, run, stableNode, start,
@@ -211,8 +211,12 @@ async function install(args) {
   say(`The queue receiver is running on port ${port}.\nHost key: ${hostKey}\n`);
   const firewall = await firewallLine(port, await firewallOf(port, place, lastArrival(await received(keys))));
   if (firewall) say(`${firewall}\n`);
-  say(`On the Mac or Linux computer whose queue you want here, run:\n  ${installSenderCommand(state.sendTo)}`);
+  say(`On the computer whose queue you want here, run:\n${senderCommands(state.sendTo, undefined, "  ")}`);
 }
+
+const senderCommands = (sendTo, computer, indent) => [
+  "Mac or Linux:", `  ${installSenderCommand(sendTo, computer)}`, "Windows, in PowerShell:", `  ${windowsSenderCommand(sendTo, computer)}`,
+].map((line) => `${indent}${line}`).join("\n");
 
 async function newest(id) {
   const seq = newestSeq(await readdir(paths.queues).catch(() => []), id);
@@ -293,13 +297,14 @@ async function check([id, ...rest]) {
       continue;
     }
     arriving = false;
-    if (!keys.has(computer)) line(false, `${computer} is not added. On that Mac or Linux computer, run:\n      ${installSenderCommand(state.sendTo, computer)}`);
+    if (!keys.has(computer)) line(false, `${computer} is not added. On that computer, run:\n${senderCommands(state.sendTo, computer, "      ")}`);
     else line(false, `${computer}: ${queue ? "its queue stopped arriving" : "no queue has arrived"}. On that computer, run:
-      Mac:    ~/Library/Application\\ Support/herq-queue-helper/app/helper/install-sender.mjs check
-      Linux:  ~/.local/share/herq-queue-helper/app/helper/install-sender.mjs check
-    If there is no such file, run this there instead:\n      ${installSenderCommand(state.sendTo, computer)}`);
+      Mac:      ~/Library/Application\\ Support/herq-queue-helper/app/helper/install-sender.mjs check
+      Linux:    ~/.local/share/herq-queue-helper/app/helper/install-sender.mjs check
+      Windows:  node "$env:LOCALAPPDATA\\herq-queue-helper\\app\\helper\\install-sender.mjs" check
+    If there is no such file, run this there instead:\n${senderCommands(state.sendTo, computer, "      ")}`);
   }
-  if (!asked.length) say(`    No computer is added yet. On a Mac or Linux computer, run:\n      ${installSenderCommand(state.sendTo)}`);
+  if (!asked.length) say(`    No computer is added yet. On the computer whose queue you want here, run:\n${senderCommands(state.sendTo, undefined, "      ")}`);
   // A sender behind a closed port never gets as far as being added, so this may not wait for that.
   if (!arriving && closed && firewall !== "blocked" && firewall !== "open") say(`    ${closed.replaceAll("\n", "\n    ")}`);
   return wrong ? 1 : 0;

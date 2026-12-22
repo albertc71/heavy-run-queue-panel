@@ -4,7 +4,7 @@ Shows another computer's heavy-run queue in the panel. The other computer sends 
 
 | | Home computer | Other computer |
 | --- | --- | --- |
-| Runs on | Linux with systemd | macOS, or Linux with systemd |
+| Runs on | Linux with systemd | macOS, Linux with systemd, or Windows |
 | Needs | OpenSSH's server, Git, Node 24 or later | OpenSSH's client, Git, Node 24 or later |
 | Installs | A receiver on port 28722 | A sender that starts by itself |
 
@@ -22,10 +22,16 @@ Choose the other computer in the panel's picker. It shows each command in turn, 
 
    It prints the firewall command when one is needed, then the exact command for step 2.
 
-2. On the other computer, run that command. It ends with one line for the home computer.
+2. On the other computer, run that command. It ends with one line for the home computer. On Windows, use PowerShell.
 3. On the home computer, run that line. The queue arrives within seconds.
 
 On a Mac, macOS may ask whether node may find devices on your local network. Choose **Allow**.
+
+On Windows, everything goes into `%LOCALAPPDATA%\herq-queue-helper`, and the sender starts when you sign in. If the OpenSSH client is missing, setup stops and gives the command that adds it. That one needs an administrator:
+
+```powershell
+Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0
+```
 
 On Linux, the sender and the receiver normally stop when you sign out and start again when you sign in.
 
@@ -51,6 +57,12 @@ On a Linux computer that sends:
 ~/.local/share/herq-queue-helper/app/helper/install-sender.mjs check
 ```
 
+On Windows, in PowerShell:
+
+```powershell
+node "$env:LOCALAPPDATA\herq-queue-helper\app\helper\install-sender.mjs" check
+```
+
 Each line starts with `OK`, or with `Fix` and the command to run.
 
 ## Remove
@@ -60,6 +72,14 @@ Run the same script with `uninstall` in place of `check`, on each computer. On t
 ```sh
 ~/.local/libexec/herq-queue-helper/helper/install-receiver.sh remove <computer>
 ```
+
+## A queue from Windows
+
+Reading Infinitary's saved queue on Windows can stop Infinitary from saving it, so the sender there reads only Infinitary's log and rebuilds the queue from it.
+
+The log does not say everything. When the rebuilt queue and the numbers in the log differ, the panel says that it may be missing runs or still show ended ones. That can happen after setup, after Infinitary restarts, and now and then for a few minutes. It clears by itself as runs start and end.
+
+The numbers cannot show every difference. A run that was already waiting before the log's first line can be missing until a later line names it. If a line never reaches the log, an ended run can stay listed until a later line shows the difference.
 
 ## What it opens
 

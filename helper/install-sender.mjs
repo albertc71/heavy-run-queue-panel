@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Makes this Mac or Linux computer send its heavy-run queue to the home computer. The queue panel gives the whole
-// command, with the home's address in it. It needs no administrator.
+// Makes this Mac, Linux or Windows computer send its heavy-run queue to the home computer. The queue panel gives the
+// whole command, with the home's address in it. It needs no administrator.
 //   install-sender.mjs --to <user>@<address> --port <port> --host-key '<key>' [--computer <id>] [--data <folder>]
 //   install-sender.mjs              update, with the settings from before
 //   install-sender.mjs check        say what is missing
