@@ -43,7 +43,7 @@ const jobs = () => {
         bytes += fields[21] * 4_096;
       } catch {}
     }
-    return [`${leader}-${BigInt((booted + 11_644_473_600) * 100 + fieldsOf(leader)[19]) * 100_000n}`, [ticks, bytes, [], null, seen.get(leader)]];
+    return [`${leader}-${BigInt((booted + 11_644_473_600) * 100 + fieldsOf(leader)[19]) * 100_000n}`, [ticks, bytes, [], null, seen.get(leader), null]];
   }));
 };
 

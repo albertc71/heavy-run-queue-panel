@@ -14,7 +14,8 @@ const MB = 2 ** 20;
 /**
  * A Windows computer whose clock moves only when told. A program group is born, gets its job at `made`, and ends at
  * `end`; a run's first line is written `save` after its job is made, and its last one `lag` after its end. Each uses its own
- * `cpu`, and as many MB as its `size` says, so a reading tells whose it is. Since the first listing, the names are looked
+ * `cpu`, and as many MB as its `size` says, so a reading tells whose it is. A shell's command begins
+ * with it, and what a run runs begins at its first line. Since the first listing, the names are looked
  * at ten times a second.
  */
 function computer(groups, beside = {}) {
@@ -36,7 +37,7 @@ function computer(groups, beside = {}) {
       return { ...beside, ...Object.fromEntries(groups.filter(there).map((group) => [keyOf(group), [
       (at - time(group.made)) * 10_000 * (group.cpu ?? 0), group.size * MB,
       groups.filter((other) => other.inside === group.number && there(other)).map(keyOf),
-        ...seenAround(time(group.made)),
+        ...seenAround(time(group.made)), group.id ? time(group.made + (group.save ?? 0)) <= at ? time(group.made + (group.save ?? 0)) : null : time(group.born),
       ]])) };
     },
     close() {},
@@ -127,7 +128,7 @@ test("jobs that are slow to come hold the queue back for a second at most", asyn
 test("a listing that fails, or names a job that is no program's, never stops the queue", async () => {
   const failing = createWindowsUse({ reader: { list: async () => { throw new Error("spawn UNKNOWN"); }, close() {} } });
   assert.equal(await failing.sample({ runs: [{ id: "build" }], startedAt: new Map(), loggedAt: Date.now(), verified: true }), undefined);
-  const { sampleAt } = computer([{ number: 100, born: 0.5, made: 1, size: 300, id: "build" }], { "of-another-kind": [0, MB, [], null, START] });
+  const { sampleAt } = computer([{ number: 100, born: 0.5, made: 1, size: 300, id: "build" }], { "of-another-kind": [0, MB, [], null, START, null] });
   await sampleAt(2);
   assert.deepEqual(sizes(await sampleAt(7)), { build: 300 });
 });
@@ -142,8 +143,7 @@ test("bounded check: no order of two runs and a shell gives a run another's read
     for (const after of [-3, -1, -0.15, 0, 0.05, 1, 3]) for (const otherAsks of [0.2, 3]) for (const otherLife of LIVES) {
       // The last shell waited behind the first run's slow save, so its job came just after that run's line.
       for (const save of [0, 2]) for (const shell of [undefined, -0.5, 0.5, 2, "waited"]) for (const shellLife of shell === undefined ? [0] : [1.5, 60]) {
-        for (const inside of shell === undefined ? [undefined] : [undefined, 40]) for (const lookFrom of asks > 120 ? [0] : [0, 20]) {
-          // After more than two minutes unanswered, a run's job is known for its own only if it was seen to appear.
+        for (const inside of shell === undefined ? [undefined] : [undefined, 40]) for (const lookFrom of [0, 20]) {
           const made = 5 + first + Math.min(asks, 3);
           const line = made + save;
           const opened = shell === "waited" ? { born: line - 0.3, made: line + 0.04 } : { born: 5 + first + shell, made: 5 + first + shell };
@@ -165,6 +165,6 @@ test("bounded check: no order of two runs and a shell gives a run another's read
       }
     }
   }
-  assert.equal(cases, 2 * (2 * 2 + 1) * 3 * 7 * 2 * 3 * 2 * (1 + 4 * 2 * 2));
+  assert.equal(cases, 2 * 3 * 2 * 3 * 7 * 2 * 3 * 2 * (1 + 4 * 2 * 2));
   assert.ok(given > cases, `only ${given} readings in ${cases} orders`);
 });

@@ -9,7 +9,7 @@ import { system } from "./windows.mjs";
 
 /**
  * Answers each line with every job Infinitary keeps in this sign-in: `{"<number>-<start>":[ticks, bytes, [jobs begun
- * inside it], last time it was not there yet, first time it was]}`. Ticks are 100 ns of processor time, with ended
+ * inside it], last time it was not there yet, first time it was, start of the oldest program in it but the first]}`. Ticks are 100 ns of processor time, with ended
  * programs counted. A job that cannot be read stays listed with nulls, since a missing one could give its run another's
  * figures. Between answers it looks for new names ten times a second: Windows keeps no time for when a job was made, and
  * the closer it is known, the fewer jobs could be a run's. The numbers are 64-bit Windows' own layouts.
@@ -136,15 +136,15 @@ public static class HerqJobs {
     }
     List<string> all = new List<string>();
     foreach (string key in programs.Keys) {
-      string when = "," + (times[key][0] == 0 ? "null" : times[key][0].ToString()) + "," + times[key][1] + "]";
-      if (programs[key] == null) { all.Add("\"" + key + "\":[null,null,[]" + when); continue; }
-      long bytes = 0; List<string> inside = new List<string>();
+      string when = "," + (times[key][0] == 0 ? "null" : times[key][0].ToString()) + "," + times[key][1] + ",";
+      if (programs[key] == null) { all.Add("\"" + key + "\":[null,null,[]" + when + "null]"); continue; }
+      long bytes = 0, oldest = long.MaxValue; List<string> inside = new List<string>();
       foreach (long number in programs[key]) {
         long[] row; string leads;
-        if (table.TryGetValue(number, out row)) bytes += row[1];
+        if (table.TryGetValue(number, out row)) { bytes += row[1]; if (!key.StartsWith(number + "-", StringComparison.Ordinal)) oldest = Math.Min(oldest, row[0]); }
         if (leaders.TryGetValue(number, out leads) && leads != key) inside.Add("\"" + leads + "\"");
       }
-      all.Add("\"" + key + "\":[" + ticks[key] + "," + bytes + ",[" + string.Join(",", inside.ToArray()) + "]" + when);
+      all.Add("\"" + key + "\":[" + ticks[key] + "," + bytes + ",[" + string.Join(",", inside.ToArray()) + "]" + when + (oldest == long.MaxValue ? "null" : (oldest / 10000 - 11644473600000L).ToString()) + "]");
     }
     return "{" + string.Join(",", all.ToArray()) + "}";
   }
@@ -216,10 +216,11 @@ const LOG_LAG_MS = 4_000;
  */
 const JOB_TO_LINE_MS = 5_000;
 /**
- * From the start of a run's first program to its first line, for a job that was there before the first listing: without a
- * limit, every old shell could be such a run's. Infinitary gives up an unanswered ask after a minute, and the run asks again.
+ * For a job that was there before the first listing: without a limit, every old shell could be a run's. Until its first
+ * line a run's job holds its first program and one ask at a time, which ends within this time, and what it runs starts
+ * later. A shell's command starts with the shell. The first program's own age says nothing, as a run can go unanswered for long.
  */
-const START_TO_LINE_MS = 2 * 60_000;
+const ASK_MS = 2 * 60_000;
 /** The PowerShell ends once Infinitary has not run, and no run was listed, for this long. */
 const IDLE_MS = 5 * 60_000;
 const TICKS_PER_MS = 10_000;
@@ -272,8 +273,8 @@ export function createWindowsUse({ reader = createJobReader(), now = Date.now, c
     const mayBe = new Map(runs.flatMap(({ id }) => {
       const line = startedAt.get(id);
       if (own.has(id) || line === undefined || line > list.askedAt) return [];
-      const keys = Object.entries(list.jobs).filter(([key, [, , inside, absentAt, seenAt]]) => !taken.has(key) && bornAt(key) <= line
-        && (absentAt === null ? bornAt(key) >= line - START_TO_LINE_MS : absentAt <= line) && seenAt >= line - JOB_TO_LINE_MS
+      const keys = Object.entries(list.jobs).filter(([key, [, , inside, absentAt, seenAt, oldestOther]]) => !taken.has(key) && bornAt(key) <= line
+        && (absentAt === null ? oldestOther === null || oldestOther >= line - ASK_MS : absentAt <= line) && seenAt >= line - JOB_TO_LINE_MS
         // Whatever a run starts begins after its first line, so a job around an older one is the shell that started it.
         && !inside.some((other) => bornAt(other) <= line)).map(([key]) => key);
       return keys.length ? [[id, keys]] : [];
