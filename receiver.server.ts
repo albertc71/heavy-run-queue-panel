@@ -76,6 +76,8 @@ export async function receiverRuns(state: ReceiverState, { root }: Place): Promi
 
 export type UfwRule = {
   source: string;
+  /** Whether the rule lets its source in through one interface, to one destination or from one source port alone. */
+  limited: boolean;
   /** Whether the rule is for this port alone, as one opened for the receiver is. */
   portAlone: boolean;
   /** Takes the rule back. */
@@ -89,13 +91,16 @@ export type UfwRule = {
 export function ufwAllows(file: string, port: number): UfwRule[] {
   return file.split("\n").flatMap((line) => {
     const words = /^### tuple ### (.+)$/.exec(line)?.[1].split(" ").filter((word) => !word.startsWith("comment=")) ?? [];
-    const [action, protocol, ports, , , source] = words;
+    const [action, protocol, ports, destination, sourcePort, source] = words;
     const direction = words.at(-1);
     if (!/^(allow|limit)/.test(action ?? "") || (protocol !== "tcp" && protocol !== "any") || !/^in/.test(direction ?? "")) return [];
     return ports === "any" || ports.split(",").some((part) => {
       const [from, to = from] = part.split(":").map(Number);
       return port >= from && port <= to;
-    }) ? [{ source, portAlone: ports === String(port) && words.length < 8, deletion: `sudo ufw delete ${ufwWords(words)}` }] : [];
+    }) ? [{
+      source, limited: destination !== ANYWHERE || sourcePort !== "any" || direction !== "in",
+      portAlone: ports === String(port) && words.length < 8, deletion: `sudo ufw delete ${ufwWords(words)}`,
+    }] : [];
   });
 }
 
@@ -134,11 +139,13 @@ export async function savedUfwAllows(port: number, place: Place): Promise<UfwRul
 }
 
 /**
- * What ufw's files say about the port. `open` only when the readable rules let in all of every one of `networks`, or
- * anyone when none is known. `blocked` only when ufw is on, drops by default, lets in none of them whole, and no queue
- * shows otherwise by coming through since the rules were saved: something other than ufw may let the port in, or another
- * network this home is also on. Rules that let in some of them claim nothing, since no fact here says which one another
- * computer is on. Nor does a file that only an administrator may read, as ufw's rules are on many systems.
+ * What ufw's files say about the port. `open` when ufw lets in everything by default, when its readable rules let in all
+ * of every one of `networks`, or anyone when none is known, and when a queue came through since the rules were saved:
+ * something other than ufw may let the port in, or another network this home is also on. `blocked` when ufw is on, none
+ * of that is so and the rules let in none of the networks whole. Rules that let in some of them claim nothing, since no
+ * fact here says which one another computer is on. On a home with several networks a `limited` rule claims nothing
+ * either, as it may be for the VPN alone. Nor does a file that only an administrator may read, as ufw's rules are on
+ * many systems.
  */
 export async function firewallOf(port: number, place: Place, lastArrival = 0, networks: string[] = [], now = Date.now()): Promise<Firewall> {
   const conf = await readUfw(place, "ufw/ufw.conf");
@@ -147,12 +154,12 @@ export async function firewallOf(port: number, place: Place, lastArrival = 0, ne
   const [defaults, rules] = await Promise.all([readUfw(place, "default/ufw"), savedUfwAllows(port, place)]);
   if (defaults && /^DEFAULT_INPUT_POLICY=["']?ACCEPT/m.test(defaults)) return "open";
   if (!rules || !defaults) return "unknown";
-  const sources = rules.map(({ source }) => source);
-  const letIn = networks.filter((network) => sources.some((source) => covers(source, network)));
-  if (networks.length ? letIn.length === networks.length : sources.length) return "open";
-  if (letIn.length) return "unknown";
+  const letIn = (among: UfwRule[]) => networks.filter((network) => among.some(({ source }) => covers(source, network))).length;
+  const counted = networks.length > 1 ? rules.filter(({ limited }) => !limited) : rules;
+  if (networks.length ? letIn(counted) === networks.length : rules.length) return "open";
+  if (letIn(rules)) return "unknown";
   // Rules for other networks alone explain a queue that came before this home moved, unless it is still arriving.
-  const elsewhere = sources.length > 0 && !sources.some((source) => networks.some((network) => covers(network, source)));
+  const elsewhere = rules.length > 0 && !rules.some(({ source }) => networks.some((network) => covers(network, source)));
   if (elsewhere && !leaseLeftMs(lastArrival, now)) return "blocked";
   const saved = await Promise.all(["ufw/ufw.conf", "default/ufw", "ufw/user.rules"].map((path) => stat(join(place.root, "etc", path))));
   return lastArrival > Math.max(...saved.map(({ mtimeMs }) => mtimeMs)) ? "open" : "blocked";
