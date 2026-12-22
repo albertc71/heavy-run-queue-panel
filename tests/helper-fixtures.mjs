@@ -256,3 +256,33 @@ export async function setUp(t, options) {
   await both.follow(both.home, lineWith(said, " add "));
   return { ...both, said, command };
 }
+
+/**
+ * Waits until the home's panel is given the CPU of run `a`, and compares that reading with what Linux counted for the
+ * run's one program in the same seconds. A crowded computer can give a program any share of a processor, so nothing else
+ * says what a right reading is. The sender must not know the run long before this is called: a reading's seconds have to
+ * be counted here too.
+ */
+export async function assertRealUse(pid, read) {
+  const counters = [];
+  const count = async () => {
+    const stat = await readText(`/proc/${pid}/stat`);
+    const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ").map(Number);
+    // Linux counts time in hundredths of a second and memory in pages of 4 KiB.
+    counters.push({ at: Date.now(), seconds: (fields[11] + fields[12]) / 100, bytes: fields[21] * 4_096 });
+  };
+  const use = await until(async () => {
+    await count();
+    const { runs, at } = (await read()).queue.use ?? {};
+    return runs?.a?.cpu != null && { ...runs.a, at };
+  }, 25_000);
+  assert.ok(use, "a reading arrives");
+  const nearest = (at) => counters.reduce((best, each) => Math.abs(each.at - at) < Math.abs(best.at - at) ? each : best);
+  const [from, to] = [nearest(use.at - use.windowMs), nearest(use.at)];
+  const used = (to.seconds - from.seconds) / ((to.at - from.at) / 1000);
+  // The panel's figure is rounded to a hundredth, which is much of a small share. Half of a small share still has to fail.
+  const slack = Math.max(0.02, used * 0.1);
+  assert.ok(used > 0 && Math.abs(use.cpu - used) < slack, `the run used ${used.toFixed(2)} processors; the panel is given ${use.cpu}`);
+  assert.ok(Math.abs(use.memoryBytes - to.bytes) < to.bytes * 0.1, `the run holds ${to.bytes} bytes; the panel is given ${use.memoryBytes}`);
+  return use;
+}
