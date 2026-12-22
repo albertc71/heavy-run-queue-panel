@@ -468,10 +468,12 @@ export function FinishedTip({ tipRef, run, task, now, pinned, wide, point, askHo
   );
 }
 
-function RestDetails({ kind, layout, computer, pinned }: {
+function RestDetails({ kind, layout, computer, supported, pinned }: {
   kind: RestKind;
   layout: ReturnType<typeof barSegments>;
   computer: ComputerSize;
+  /** Whether this computer gives readings, so the block stands for one that has not come rather than for what is left. */
+  supported: boolean;
   pinned: boolean;
 }) {
   const left = Math.max(0, layout.scale - layout.totalAsked);
@@ -480,11 +482,13 @@ function RestDetails({ kind, layout, computer, pinned }: {
   return (
     <>
       <div className="hrq-tip-h">
-        <span className="hrq-key">Not asked for</span>
+        <span className="hrq-key">{supported ? "No reading" : "Not asked for"}</span>
       </div>
-      <p className="hrq-tip-tt">{remaining} of this computer’s {total}</p>
+      <p className="hrq-tip-tt">{remaining} of this computer’s {total}{supported && " not asked for"}</p>
       <p className="hrq-tip-nt">
-        Other programs use part of this, and Infinitary keeps some free, so the line has less room.
+        {supported
+          ? "Other apps and free room show here once every reading is in."
+          : "Other programs use part of this, and Infinitary keeps some free, so the line has less room."}
       </p>
       {!pinned && <p className="hrq-tip-nt">Click to keep this open.</p>}
     </>
@@ -1351,11 +1355,11 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
                 type="button"
                 className={`hrq-seg rest${activeKey === restKey ? " lit" : ""}`}
                 style={{ flex: `${Math.max(0, (layout.scale - layout.totalAsked) / layout.scale)} 1 0` }}
-                aria-label={`Not asked for by running ${field === "cpu" ? "processors" : "memory"}`}
+                aria-label={supported ? `No reading of the other ${field === "cpu" ? "processors" : "memory"}` : `Not asked for by running ${field === "cpu" ? "processors" : "memory"}`}
                 {...(coveredKeys.has(restKey) ? hidden : {})}
                 {...blockHandlers(restKey)}
               >
-                {display.showGuide && <span className="hrq-seg-txt">not asked for</span>}
+                {display.showGuide && <span className="hrq-seg-txt">{supported ? "no reading" : "not asked for"}</span>}
               </button>
             )}
             {roomShown && roomSum > 0 && (
@@ -1952,7 +1956,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       )}
       {activeRest && computer && (
         <div ref={tipRef} className={`hrq-tip${pinned ? " pin" : ""}${rail ? "" : " wide"}`} role={pinned ? "dialog" : "status"}>
-          <RestDetails kind={activeRest} layout={activeRest === "cpu" ? cpuRunning : memRunning} computer={computer} pinned={pinned} />
+          <RestDetails kind={activeRest} layout={activeRest === "cpu" ? cpuRunning : memRunning} computer={computer} supported={supported} pinned={pinned} />
         </div>
       )}
     </>

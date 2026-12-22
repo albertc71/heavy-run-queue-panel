@@ -12,6 +12,7 @@ import { FoldedNews } from "./folded-news.tsx";
 import { useHeaderMenus } from "./menu-popover.tsx";
 import { PaceMenu } from "./pace.tsx";
 import styles from "./queue.css";
+import { StoppedNotice, StoppedTotals } from "./stopped-view.tsx";
 import {
   useDisplaySettings,
   useFinishedList,
@@ -22,6 +23,7 @@ import {
   useReadOnEnable,
   useReadingsSupported,
   useRunSections,
+  useStopped,
   useSurfaceReadings,
   useSurfaceVisible,
   useTasks,
@@ -46,8 +48,11 @@ const LINGER = 2 * 60_000;
 
 export default function Panel({ store, invoke, reads, asks, rail, cards, point, view }: PanelProps) {
   const line = useLine({ store, invoke });
-  const { runs, live, waiting } = useRunSections(line);
   const now = useMinute();
+  const stoppedAt = useStopped({ store, invoke }, line, now);
+  const stopped = stoppedAt !== undefined;
+  // While stopped, the saved runs are old and most have ended, so nothing below may count or draw them.
+  const { runs, live, waiting } = useRunSections(stopped ? null : line);
   const [viewReady, setViewReady] = useState(false);
   const [displayReady, setDisplayReady] = useState(false);
   const viewSetting = useViewSetting(store, setViewReady);
@@ -63,7 +68,7 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
   const { focus, toggleShowAll } = useFocus({ reads, store, view, runs, tasks, finishedRows: finishedShown ?? NO_FINISHED, saveLastViewed: true });
   const focusBox = focus.box && <FocusBoxView box={focus.box} onToggleShowAll={toggleShowAll} />;
   const mode = activeViewFor(viewSetting, "rail");
-  const unreadable = !!line && "unreadable" in line;
+  const unreadable = !stopped && !!line && "unreadable" in line;
 
   // `asks` is already the header buttons' presses.
   const requests = useMemo(() => taskRequests(tasks.values(), runs), [tasks, runs]);
@@ -75,7 +80,7 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
   const [pickedComputerId, selectComputer] = usePickedRailComputer(rail);
   // Tracks whether the rail has shown and has not yet hidden after its linger period so a hidden empty rail holds no resource subscription.
   const [railState, setRailState] = useState<"initial" | "shown" | "hidden">("initial");
-  const computerActive = !unreadable && (runs.length > 0 || pickedComputerId !== null || railState === "shown");
+  const computerActive = !unreadable && (stopped || runs.length > 0 || pickedComputerId !== null || railState === "shown");
   // Readings are asked for while the rail can be seen and shows a live run. The server measures every run still
   // holding its place, so ended runs get readings while a live one is shown beside them, and none without one.
   const { paceMs, liveUsage, computer, resourceSync, computers } = useSurfaceReadings({
@@ -96,7 +101,7 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
   }, [computers.hasSnapshot, computers.list, pickedComputerId, selectComputer]);
 
   // Most runs last seconds, so the panel stays up for two minutes after the last one leaves, or while inspecting a paired computer.
-  const visible = unreadable || runs.length > 0 || computers.isPaired;
+  const visible = stopped || unreadable || runs.length > 0 || computers.isPaired;
   const shown = useRef(false);
   const loaded = line !== null;
   const waitingForKeptComputer = pickedComputerId !== null && !computers.hasSnapshot;
@@ -126,7 +131,7 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
     data: formatKeptComputer(computers.effectiveId),
   });
   const layeredTotals = layersTotals(mode, display, waiting.length, surface.pageShown && surface.near && !rail?.collapsed);
-  const stale = line && !unreadable && !computers.isPaired ? staleLabel(line.at, now) : undefined;
+  const stale = line && !stopped && !unreadable && !computers.isPaired ? staleLabel(line.at, now) : undefined;
   const menus = useHeaderMenus(asks, root);
 
   // One tree in every state, so header menus stay open while the first reading arrives.
@@ -139,6 +144,7 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
         tasks={tasks}
         shown={visible}
         unreadable={unreadable}
+        stoppedAt={stoppedAt}
         collapsed={!!rail?.collapsed}
       />
       <PaceMenu
@@ -176,8 +182,15 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
               homeLabel={computers.homeLabel}
               runningCount={live.length}
               waitingCount={waiting.length}
+              stoppedAt={stoppedAt}
+              now={now}
               onShowHome={() => selectComputer(null)}
             />
+          ) : stopped ? (
+            <>
+              {display.showTotalBars && <StoppedTotals computer={computer} computerLabel={computers.hasPaired ? computers.homeLabel : undefined} />}
+              <StoppedNotice at={stoppedAt} now={now} />
+            </>
           ) : (
             <BlockView
               mode={mode}

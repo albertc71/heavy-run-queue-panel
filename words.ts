@@ -1,4 +1,4 @@
-import type { PanelStore } from "@infinitary/contracts";
+import type { PanelStore, PanelSummaryPart } from "@infinitary/contracts";
 export {
   type ComputerResources,
   type ComputerSize,
@@ -252,11 +252,29 @@ export function paceSeconds(value: unknown): number | undefined {
   return typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0 ? seconds : undefined;
 }
 
-/** Last read at, and only once the reading is over two minutes old. A value never read has no time to show. */
-export function staleLabel(at: number | undefined, now: number): string | undefined {
-  if (at === undefined || now - at <= 2 * 60_000) return undefined;
-  return `Last read at ${clock(at)}`;
+/** Whether a reading is over two minutes old. A value never read has no time to be old by. */
+export function isOld(at: number | undefined, now: number): at is number {
+  return at !== undefined && now - at > 2 * 60_000;
 }
+
+/** Last read at, and only once the reading is old. */
+export function staleLabel(at: number | undefined, now: number): string | undefined {
+  return isOld(at, now) ? `Last read at ${clock(at)}` : undefined;
+}
+
+/** A stop lasts until someone presses Retry, so a reading from another day names the day. */
+function readTime(at: number, now: number): string {
+  return new Date(at).toDateString() === new Date(now).toDateString()
+    ? clock(at)
+    : `${clock(at)}, ${new Date(at).toLocaleDateString([], { day: "numeric", month: "short" })}`;
+}
+/** `on` names the home computer where another computer's name is also in view. */
+export const stoppedLabel = (at: number, now: number, on?: string) => `Stopped${on ? ` on ${on}` : ""}. Queue last read at ${readTime(at, now)}`;
+/** The dot and Retry are Infinitary's own, in the panel's header; no panel can press them. */
+export const STOPPED_STEP = "Press the orange dot beside Heavy-run queue, then Retry.";
+/** The folded header's words; the time is said on rest, as the title leaves room for a word or two. */
+export const stoppedSummary = (at: number, now: number): PanelSummaryPart[] =>
+  [{ text: "Stopped", strong: true }, { text: `last read ${readTime(at, now)}`, onRest: true }];
 
 const round = (n: number) => Math.round(Math.max(0, n) * 100) / 100;
 export const round2 = round;

@@ -8,6 +8,7 @@ import { FocusBoxView } from "../focus-box.tsx";
 import { type Ended, type Run, type RunUsage } from "../line.ts";
 import { useOverlayHeight } from "../menu-popover.tsx";
 import styles from "../queue.css";
+import { StoppedNotice, StoppedTotals } from "../stopped-view.tsx";
 import { SurfaceDisplayEditor, TotalBars } from "../usage-views.tsx";
 import {
   useDisplaySettings,
@@ -19,6 +20,7 @@ import {
   useReadOnEnable,
   useReadingsSupported,
   useRunSections,
+  useStopped,
   useSurfaceReadings,
   useSurfaceVisible,
   useTasks,
@@ -47,8 +49,11 @@ const NO_USAGE: Record<string, RunUsage | undefined> = {};
 
 export default function LineCard({ store, invoke, reads, point, view, card }: PanelProps) {
   const line = useLine({ store, invoke });
-  const { runs, live, waiting } = useRunSections(line);
   const now = useMinute();
+  const stoppedAt = useStopped({ store, invoke }, line, now);
+  const stopped = stoppedAt !== undefined;
+  // While stopped, the saved runs are old and most have ended, so nothing below may count or draw them.
+  const { runs, live, waiting } = useRunSections(stopped ? null : line);
   const viewSetting = useViewSetting(store);
   const displaySettings = useDisplaySettings(store);
   const display = displaySettings.list;
@@ -59,7 +64,7 @@ export default function LineCard({ store, invoke, reads, point, view, card }: Pa
   const { focus, toggleShowAll } = useFocus({ reads, store, view, runs, tasks, finishedRows: finished?.runs ?? NO_FINISHED, saveLastViewed: false });
   const focusBox = focus.box && <FocusBoxView box={focus.box} onToggleShowAll={toggleShowAll} />;
   const mode = activeViewFor(viewSetting, "list");
-  const unreadable = !!line && "unreadable" in line;
+  const unreadable = !stopped && !!line && "unreadable" in line;
 
   const cardRoot = useRef<HTMLDivElement>(null);
   const [pickedComputerId, selectComputer] = usePickedCardComputer(card);
@@ -118,7 +123,7 @@ export default function LineCard({ store, invoke, reads, point, view, card }: Pa
 
   const asks = useMemo(() => taskRequests(tasks.values(), runs), [tasks, runs]);
   const host = useMemo(() => ({ invoke, reads, point }), [invoke, reads, point]);
-  const stale = line && !computers.isPaired ? staleLabel(line.at, now) : undefined;
+  const stale = line && !stopped && !computers.isPaired ? staleLabel(line.at, now) : undefined;
   const usageByRun = liveUsage?.runs ?? {};
   const pairedTotals = computers.isPaired && computers.paired ? (
     <TotalBars
@@ -130,7 +135,9 @@ export default function LineCard({ store, invoke, reads, point, view, card }: Pa
       computerLabel={computers.paired.label}
     />
   ) : null;
-  const homeTotals = runs.length > 0 && display.showTotalBars ? (
+  const homeTotals = stopped && display.showTotalBars ? (
+    <StoppedTotals computer={computer} computerLabel={computers.hasPaired ? computers.homeLabel : undefined} />
+  ) : runs.length > 0 && display.showTotalBars ? (
     <TotalBars
       scope={display.totalScope}
       visible={display.showTotalBars}
@@ -157,7 +164,7 @@ export default function LineCard({ store, invoke, reads, point, view, card }: Pa
           onOpen={computers.flushFleet}
           registerOverlay={registerPicker}
         />
-        {!computers.hasPaired && (runs.length > 0 ? homeTotals : <span />)}
+        {!computers.hasPaired && (stopped || runs.length > 0 ? homeTotals : <span />)}
         <Button
           size="sm"
           variant="secondary"
@@ -259,10 +266,12 @@ export default function LineCard({ store, invoke, reads, point, view, card }: Pa
             homeLabel={computers.homeLabel}
             runningCount={live.length}
             waitingCount={waiting.length}
+            stoppedAt={stoppedAt}
+            now={now}
             onShowHome={() => selectComputer(null)}
           />
         </div>
-      ) : !runs.length && !finished ? <Empty>No heavy runs right now</Empty> : (
+      ) : stopped ? <StoppedNotice at={stoppedAt} now={now} /> : !runs.length && !finished ? <Empty>No heavy runs right now</Empty> : (
         <BlockView
           mode={mode}
           rail={false}

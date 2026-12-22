@@ -49,7 +49,11 @@ async function bundle(panelRoot) {
           return () => {};
         },
       };
-      const invoke = async (name) => name === "supported" ? false : saved.get(LINE_KEY);
+      let refuses = false;
+      const invoke = async (name) => {
+        if (refuses) throw new Error("the background process has ended");
+        return name === "supported" ? false : saved.get(LINE_KEY);
+      };
       const calls = [];
       const rail = (collapsed) => ({ collapsed, show: () => {}, summarize: (parts) => calls.push(parts) });
       const props = { store, reads, invoke, point: {}, asks: { subscribe: () => () => {} }, cards: { emit: () => {} } };
@@ -63,6 +67,7 @@ async function bundle(panelRoot) {
       window.lab = {
         draw: (collapsed) => mount.render(<Panel {...props} rail={rail(collapsed)} />),
         line: (runs) => store.set(LINE_KEY, { at: Date.now(), runs }),
+        stop: () => { refuses = true; },
         unreadable: () => store.set(LINE_KEY, { at: Date.now(), unreadable: true }),
         // A new computer reading redraws the panel, as it does every few seconds while runs exist.
         read: () => { used += GB / 8; for (const receive of resources) receive(current()); },
@@ -274,6 +279,23 @@ try {
   assert.deepEqual(folded.errors, []);
   await page.close();
 
+  // Asked for: once the background process has stopped the header says so in place of the old counts, though a folded
+  // panel asks for no readings of its own.
+  const ended = await open(root, true);
+  await runs(ended.page, [["r1", "APP-7", "running", 5_000, 13 * MIN], ["w1", "QA-12", "waiting", 9 * MIN]]);
+  await settle(ended.page);
+  await ended.page.evaluate(() => lab.stop());
+  await settle(ended.page, 2 * MIN);
+  assert.deepEqual((await said(ended.page)).map((part) => part.text), ["1 wait", "1 run"], "a queue two minutes old still counts");
+  await settle(ended.page, 2 * MIN);
+  const [word, when] = await said(ended.page);
+  assert.deepEqual([word, when.onRest], [{ text: "Stopped", strong: true }, true]);
+  assert.match(when.text, /^last read /);
+  assert.deepEqual(await strip(ended.page, "folded-stopped"), ["Stopped"]);
+  assert.deepEqual(await strip(ended.page, "folded-stopped-300", NARROWEST), ["Stopped"], "it fits the narrowest rail");
+  assert.deepEqual(ended.errors, []);
+  await ended.page.close();
+
   // Folded: a redraw after a change moment but before its timer fires must still read the change.
   const race = await open(root, true);
   await runs(race.page, [["w1", "QA-12", "waiting", 9 * MIN + 30_000]]);
@@ -306,7 +328,7 @@ try {
     assert.deepEqual(shots[1], shots[0], "the open panel draws the same HTML as before the change");
     console.log("The open panel's HTML matches the baseline at the start and three minutes later.");
   }
-  console.log("Folded summary: both counts fit at a 349 px rail, strong and first past 10m, start line for two minutes, replacement and unreadable all held.");
+  console.log("Folded summary: both counts fit at a 349 px rail, strong and first past 10m, start line for two minutes, replacement, unreadable and stopped all held.");
 } finally {
   await browser.close();
 }

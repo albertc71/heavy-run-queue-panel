@@ -45,8 +45,8 @@ idle) and the orange end of the second drawn inside them, its other-apps (2.1) a
 proportion, with "other" on the rail and "other apps" in the list, or when hovering a run, other apps or free does not
 say the idle part is free because Infinitary counts processors from use, name the share Infinitary keeps back, memory and
 the line's order. It fails when the key line under the bars does not read the hollow sentence (shorter on the rail). It
-checks that the list's guide covers both bars, that a missing run CPU or computer CPU in use keeps "not asked for" and
-"7 of 12" while the memory bar keeps its room, that the ended run, once hidden, moves its 0.1 into other apps with free
+checks that the list's guide covers both bars, that a missing run CPU or computer CPU in use reads "no reading" and
+"7 of 12" while the memory bar keeps its room, that a system without run readings keeps "not asked for", that the ended run, once hidden, moves its 0.1 into other apps with free
 unchanged, and that a 0.3-processor other-apps block draws no label.
 
 It also fails when the Room map's memory bar does not read "2.8 GB free for runs" with its other-apps and free
@@ -125,6 +125,18 @@ does not draw the running and waiting counts whole side by side, two-digit count
 300 px rail does not lead with the running count, or with the strong waiting count once a wait passes 10 minutes. The stand-in's title face is a little wider than the host's, so
 its room errs small. Pass a new directory to keep a picture of each state. Set
 `BASELINE` to a copy of the panel from before a change to also check that the open panel draws the same HTML.
+
+It also stops the background process behind a folded panel and fails when the header keeps the old counts past two minutes.
+
+Run `node stopped.mjs` from this directory, on Linux, to check what the panel says when its background process stops. It
+runs `server.ts` in a process of its own (`queue-server.mjs`) over a temporary data folder with two real programs in it,
+draws the rail, the full list and a folded rail, then kills that process and moves the pages' clocks on. It fails when an
+old run, count or bar stays, when the last reading's time or the Retry step is missing, also with a paired computer picked, when the CPU and RAM totals go,
+stop following the computer or read zero under **Running only**, when a stopped panel with an empty saved queue hides,
+when a process that still answers behind an old queue is called stopped, or when the queue does not come back once the
+process runs again. It also checks that a bar whose first reading has not come reads "no reading". The window, its orange
+dot and its Retry are not drawn. Pass a new directory name to keep pictures; set `BASELINE` to a copy of an older panel to
+only take the same pictures of it.
 
 Run `node finished.mjs` from this directory to check the **Finished runs** option in the same offline Chromium: it is off until
 switched on in the rail's menu or the full list's **Customize**, then shows the section after Waiting in each view with the

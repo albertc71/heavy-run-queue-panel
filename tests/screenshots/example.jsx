@@ -211,6 +211,8 @@ let liveUsage = longKeys ? {
   },
 };
 
+// What server.ts answers on a system that gives no run readings.
+if (window.givesNoReadings) liveUsage = { at: nowAt, supported: false, runs: {}, history: {} };
 if (missingReading) delete liveUsage.runs.b;
 if (missingCpu) liveUsage.runs.a = { ...liveUsage.runs.a, cpu: null, windowMs: null };
 
@@ -304,9 +306,17 @@ window.setUsage = (at, patch) => {
   const runs = Object.fromEntries(Object.entries(liveUsage.runs).map(([id, reading]) => [id, { ...reading, ...patch[id], at }]));
   liveUsage = { ...liveUsage, at, runs };
 };
-window.usageAsked = () => window.invoked.filter((name) => name === "usage").length;
+// Asks of one surface: both draw on this page at their own times, so a total cannot say which has the new reading.
+window.usageAsked = (surface) => window.asksBy[surface];
 // finished.mjs reads which commands the panel sent.
 window.invoked = [];
+window.asksBy = { rail: 0, list: 0 };
+const invokeFrom = (surface) => (name) => {
+  if (name === "usage") window.asksBy[surface]++;
+  return invoke(name);
+};
+const railInvoke = invokeFrom("rail");
+const listInvoke = invokeFrom("list");
 async function invoke(name) {
   window.invoked.push(name);
   if (name === "read") return line;
@@ -320,7 +330,7 @@ async function invoke(name) {
       ])),
     };
   }
-  if (name === "supported") return true;
+  if (name === "supported") return liveUsage.supported;
   throw new Error(`Unexpected command: ${name}`);
 }
 
@@ -370,12 +380,12 @@ function Example() {
         ))}
         <Icon name="down" />
       </header>
-      <section><Panel {...props} /></section>
+      <section><Panel {...props} invoke={railInvoke} /></section>
     </aside>
     {window.twoRails && <aside id="rail2" style={{ width: 320 }}><section><Panel {...props} view={otherView} /></section></aside>}
     {card && <article id="list">
       <header>{card.title}<span>×</span></header>
-      <section><LineCard {...props} /></section>
+      <section><LineCard {...props} invoke={listInvoke} /></section>
     </article>}
   </>;
 }

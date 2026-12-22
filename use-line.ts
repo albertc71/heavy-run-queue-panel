@@ -41,6 +41,7 @@ import {
   unpackFinished,
   usageFreshMs,
 } from "./line.ts";
+import { askRefused, isStopped } from "./stopped.ts";
 import {
   type ComputerResources,
   type ComputerSize,
@@ -54,10 +55,32 @@ import {
   VIEW_KEY,
   type ViewSetting,
   homeComputerResources,
+  isOld,
   loadDisplaySettings,
   paceSeconds,
   parseViewSetting,
 } from "./words.ts";
+
+/**
+ * When the queue was last read, while the background process is stopped; undefined while it works. Once the saved queue
+ * is old, asks each minute whether the process answers, on a folded rail too, where nothing else calls it.
+ */
+export function useStopped({ store, invoke }: Pick<PanelProps, "store" | "invoke">, line: Shown | null, now: number): number | undefined {
+  const at = line?.at;
+  const old = isOld(at, now);
+  const [refusedAt, setRefusedAt] = useState<number | undefined>(undefined);
+  useEffect(() => {
+    if (!old) return;
+    let live = true;
+    void askRefused({ store, invoke }).then((refused) => {
+      if (live && refused !== null) setRefusedAt(refused);
+    });
+    return () => {
+      live = false;
+    };
+  }, [store, invoke, at, old, now]);
+  return isStopped(at, refusedAt, now) ? at : undefined;
+}
 
 /** The line as the server last saved it. A time ahead of this window still shows. */
 export function useLine({ store, invoke }: Pick<PanelProps, "store" | "invoke">): Shown | null {

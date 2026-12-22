@@ -15,6 +15,7 @@ import {
 } from "./computers.ts";
 import type { Run, RunUsage } from "./line.ts";
 import { Check } from "./menu-popover.tsx";
+import { StoppedNotice } from "./stopped-view.tsx";
 import { TotalBars } from "./usage-views.tsx";
 
 const NO_RUNS: Run[] = [];
@@ -320,11 +321,14 @@ export function PairedComputerStatus({ status, unknownReason, memoryPressure }: 
 }
 
 /** Shown in place of home's queue rows so home runs are never mistaken for the paired computer's. */
-export function PairedComputerNotice({ pairedLabel, homeLabel, runningCount, waitingCount, onShowHome }: {
+export function PairedComputerNotice({ pairedLabel, homeLabel, runningCount, waitingCount, stoppedAt, now, onShowHome }: {
   pairedLabel: string;
   homeLabel: string;
   runningCount: number;
   waitingCount: number;
+  /** When home's queue was last read, while the background process is stopped. */
+  stoppedAt: number | undefined;
+  now: number;
   onShowHome: () => void;
 }) {
   const possessive = homePossessive(homeLabel);
@@ -341,6 +345,7 @@ export function PairedComputerNotice({ pairedLabel, homeLabel, runningCount, wai
           {parts.join(", ")} on {homeNameInSentence(homeLabel)}.
         </p>
       )}
+      {stoppedAt !== undefined && <StoppedNotice at={stoppedAt} now={now} on={homeNameInSentence(homeLabel)} />}
       <Button size="sm" variant="secondary" onClick={onShowHome}>
         {homeButtonLabel(homeLabel)}
       </Button>
@@ -348,7 +353,7 @@ export function PairedComputerNotice({ pairedLabel, homeLabel, runningCount, wai
   );
 }
 
-export function PairedRailView({ paired, homeLabel, runningCount, waitingCount, onShowHome }: {
+export function PairedRailView({ paired, homeLabel, runningCount, waitingCount, stoppedAt, now, onShowHome }: {
   paired: {
     id: string;
     label: string;
@@ -360,6 +365,9 @@ export function PairedRailView({ paired, homeLabel, runningCount, waitingCount, 
   homeLabel: string;
   runningCount: number;
   waitingCount: number;
+  /** When home's queue was last read, while the background process is stopped. */
+  stoppedAt: number | undefined;
+  now: number;
   onShowHome: () => void;
 }) {
   return (
@@ -382,6 +390,8 @@ export function PairedRailView({ paired, homeLabel, runningCount, waitingCount, 
         homeLabel={homeLabel}
         runningCount={runningCount}
         waitingCount={waitingCount}
+        stoppedAt={stoppedAt}
+        now={now}
         onShowHome={onShowHome}
       />
     </div>

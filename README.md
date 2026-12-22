@@ -25,6 +25,7 @@ A personal side-rail panel for Infinitary that shows live resource usage, wait r
 - **Run details & Ask to start sooner** — Hover or click any run for timing, wait notes, and whether its memory fits now. Pinned waiting runs let you draft a request to mark a task urgent or skip the wait (nothing is sent until you send it).
 - **Follows your focus** — When a project is focused in Infinitary, runs from other projects dim and the task on screen is highlighted.
 - **Optional history & reserve** — Turn on **Finished runs** to review recent completed runs (**1 h** default, up to **All kept**) and **Reserved room** to show the headroom Infinitary keeps back.
+- **Says when it has stopped** — If the panel's background process stops, the rail, full list and folded header drop the old runs and say so, with the time the queue was last read. Press the orange dot beside the panel's title, then **Retry**, to start it again. CPU and RAM totals stay live.
 - **Compact when folded** — Shows running and waiting counts on the collapsed header, surfacing long waits and recent starts first.
 
 ## Views at a glance
@@ -71,7 +72,7 @@ To update, copy the newer files over the same folder and reopen Infinitary if th
 
 </details>
 
-The panel stays hidden while the queue is empty on its first reading, unless this window kept a paired computer selected in the picker. If work is active or waiting and it does not appear, quit and reopen Infinitary.
+The panel stays hidden while the queue is empty on its first reading, unless its background process has stopped or this window kept a paired computer selected in the picker. If work is active or waiting and it does not appear, quit and reopen Infinitary.
 
 ## Privacy and permissions
 
