@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
 import { readStatus } from "../helper/queue-sender.mjs";
-import { readHomeAddress, readReceiverState, ufwAllows } from "../receiver.server.ts";
+import { readReceiverState, ufwAllows } from "../receiver.server.ts";
 import { ufwRules } from "./paired-fixtures.mjs";
 import { ID, RECEIVER, SENDER, command, connected, gone, lineWith, missing, readText, setUp, until } from "./helper-fixtures.mjs";
 
@@ -101,35 +101,41 @@ const hasUfw = !(await gone("/etc/default/ufw"));
 const HIDDEN_RULES = "mount -t tmpfs none /etc/ufw && echo ENABLED=yes > /etc/ufw/ufw.conf";
 const cannotHideRules = cannotSetApart || (!hasUfw && "this computer has no ufw");
 
-test("a home whose firewall rules cannot be read names the port to open before any computer is added", { skip: cannotHideRules }, async (t) => {
+/** A home on a network of its own, which its default route goes through. */
+const ON_LAN = "mount -t tmpfs none /run && export PATH=$PATH:/usr/sbin:/sbin && ip link set lo up"
+  + " && ip link add lan0 type dummy && ip addr add 192.168.1.20/24 dev lan0 && ip link set lan0 up && ip route add default dev lan0 metric 100"
+  // It is no real network card, so the system's own list of them is replaced by one in which it is.
+  + " && mount -t tmpfs none /sys/class/net && mkdir -p /sys/class/net/lan0/device";
+/** The same home with a VPN that its default route goes through. */
+const WITH_VPN = `${ON_LAN} && ip link add vpn0 type dummy && ip addr add 10.0.0.7/24 dev vpn0 && ip link set vpn0 up && ip route add default dev vpn0 && mkdir /sys/class/net/vpn0`;
+const cannotMakeVpn = cannotSetApart || ((await apart(process.env, WITH_VPN, "true", "--net")).code ? "this account cannot make network interfaces" : false);
+/** Asked for: with a VPN the command lets in the network the other computers are on, and without one it stays as it was. */
+const HOMES = [
+  ["on one network", ON_LAN, (port) => `sudo ufw allow from 192.168.1.0/24 to any port ${port} proto tcp`],
+  ["with a VPN", WITH_VPN, (port) => `sudo ufw allow from 192.168.1.0/24 to any port ${port} proto tcp && sudo ufw allow from 10.0.0.0/24 to any port ${port} proto tcp`],
+];
+const cannotMakeHomes = cannotMakeVpn || cannotHideRules;
+
+for (const [name, networks, opening] of HOMES) test(`a home ${name} whose firewall rules cannot be read names the port to open before any computer is added`, { skip: cannotMakeHomes }, async (t) => {
   const { home, port, read } = await connected(t);
-  const run = async (line) => (await apart(home.env, HIDDEN_RULES, line)).out;
-  await run(`${(await read()).setup.command} --port ${port}`);
-  // A sender behind the closed port is sent to the first of these, which is about a computer the home does not know.
-  for (const words of [`check ${ID}`, "check"]) {
-    assert.match(lineWith(await run(`${RECEIVER} ${words}`), "sudo ufw") ?? "", new RegExp(`^sudo ufw allow from \\S+ to any port ${port} proto tcp$`), words);
+  const run = async (line) => (await apart(home.env, `${networks} && ${HIDDEN_RULES}`, line, "--net")).out;
+  // A sender behind the closed port is sent to the first check, which is about a computer the home does not know.
+  for (const line of [`${(await read()).setup.command} --port ${port}`, `${RECEIVER} check ${ID}`, `${RECEIVER} check`]) {
+    assert.equal(lineWith(await run(line), "sudo ufw"), opening(port), line);
   }
 });
 
 // Asked for: a saved rule counts as open only when its source covers the network the home is on now.
-test("a home whose firewall lets in another network alone is told to open the port to its own", { skip: cannotHideRules }, async (t) => {
+for (const [name, networks, opening] of HOMES) test(`a home ${name} whose firewall lets in another network alone is told to open the port to its own`, { skip: cannotMakeHomes }, async (t) => {
   const { home, port, read } = await connected(t);
-  const rules = `${HIDDEN_RULES} && echo 'DEFAULT_INPUT_POLICY="DROP"' > /etc/ufw/default && mount --bind /etc/ufw/default /etc/default/ufw`
+  const rules = `${networks} && ${HIDDEN_RULES} && echo 'DEFAULT_INPUT_POLICY="DROP"' > /etc/ufw/default && mount --bind /etc/ufw/default /etc/default/ufw`
     + ` && echo '### tuple ### allow tcp ${port} 0.0.0.0/0 any 203.0.113.0/24 in' > /etc/ufw/user.rules`;
-  const { network } = await readHomeAddress(home.place);
   for (const line of [`${(await read()).setup.command} --port ${port}`, `${RECEIVER} check`]) {
-    const { out } = await apart(home.env, rules, line);
-    assert.match(out, new RegExp(`This computer's firewall blocks port ${port}\\. Run:\n +sudo ufw allow from ${network} to any port ${port} proto tcp\n`), line);
+    const { out } = await apart(home.env, rules, line, "--net");
+    const [, shown] = /This computer's firewall blocks port \d+\. Run:\n +(.*)\n/.exec(out) ?? [];
+    assert.equal(shown, opening(port), `${line}\n${out}`);
   }
 });
-
-/** A home on a network of its own and on a VPN that its default route goes through. */
-const WITH_VPN = "mount -t tmpfs none /run && export PATH=$PATH:/usr/sbin:/sbin && ip link set lo up"
-  + " && ip link add lan0 type dummy && ip addr add 192.168.1.20/24 dev lan0 && ip link set lan0 up"
-  + " && ip link add vpn0 type dummy && ip addr add 10.0.0.7/24 dev vpn0 && ip link set vpn0 up && ip route add default dev vpn0"
-  // Neither is a real network card, so the system's own list of them is replaced by one in which the first is.
-  + " && mount -t tmpfs none /sys/class/net && mkdir -p /sys/class/net/lan0/device /sys/class/net/vpn0";
-const cannotMakeVpn = cannotSetApart || ((await apart(process.env, WITH_VPN, "true", "--net")).code ? "this account cannot make network interfaces" : false);
 
 // Asked for: on such a home the sender's install command names an address the other computer can reach.
 test("a home whose default route is a VPN gives its own network's address before the VPN's", { skip: cannotMakeVpn }, async (t) => {
@@ -141,17 +147,20 @@ test("a home whose default route is a VPN gives its own network's address before
 
 // Asked for: uninstall names each saved rule that lets the port in. Where the rules cannot be read it can only guess, so
 // it also gives the command that lists them.
-for (const [firewall, change, prefix, opens, undoes, rest, unfit] of [
-  ["firewalld", hasUfw ? "mount -t tmpfs none /etc/ufw" : "true", "sudo firewall-cmd", / --add-port=(\d+)\/tcp /, ["--add-port", "--remove-port"], [], cannotSetApart],
-  ["ufw", HIDDEN_RULES, "sudo ufw", / to any port (\d+) /, ["ufw allow", "ufw delete allow"], ["sudo ufw show added"], cannotHideRules],
+for (const [firewall, change, unshare, prefix, opens, undone, unfit] of [
+  ["firewalld", hasUfw ? "mount -t tmpfs none /etc/ufw" : "true", [], "sudo firewall-cmd", / --add-port=(\d+)\/tcp /, (opening) => [opening.replace("--add-port", "--remove-port")], cannotSetApart],
+  ...HOMES.map(([name, networks]) => [
+    `ufw (${name})`, `${networks} && ${HIDDEN_RULES}`, ["--net"], "sudo ufw", / to any port (\d+) /,
+    (opening) => [...opening.split(" && ").map((line) => line.replace("ufw allow", "ufw delete allow")), "sudo ufw show added"], cannotMakeHomes,
+  ]),
 ]) {
   test(`removing a receiver gives the ${firewall} command that takes back the one its setup gave`, { skip: unfit }, async (t) => {
     const { home, port, read } = await connected(t);
     if (firewall === "firewalld") await writeFile(join(home.home, "firewalld"), "");
-    const said = async (line) => commandsIn((await apart(home.env, change, line)).out, prefix);
+    const said = async (line) => commandsIn((await apart(home.env, change, line, ...unshare)).out, prefix);
     const [opening] = await said(`${(await read()).setup.command} --port ${port}`);
     assert.equal(opens.exec(opening)?.[1], String(port), opening);
-    assert.deepEqual(await said(`${RECEIVER} uninstall`), [opening.replace(...undoes), ...rest]);
+    assert.deepEqual(await said(`${RECEIVER} uninstall`), undone(opening));
   });
 }
 

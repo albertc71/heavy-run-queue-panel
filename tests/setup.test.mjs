@@ -7,7 +7,7 @@ import test from "node:test";
 import { save } from "../helper/receive-queue.mjs";
 import { LEASE_MS, parseMessage } from "../paired.ts";
 import { createPairedServer } from "../paired.server.ts";
-import { covers, firewallOf, homeAddress, parseReceiverState, readSendAddresses, ufwCommand } from "../receiver.server.ts";
+import { covers, firewallOf, homeAddress, openPortCommand, parseReceiverState, readHomeNetworks, readSendAddresses } from "../receiver.server.ts";
 import { pairedNotice } from "../words.ts";
 import { HOST_KEY, RECEIVED_AT, SEND_TO, homeFolder, message, serverContext, ufwRules } from "./paired-fixtures.mjs";
 
@@ -25,6 +25,16 @@ async function lineFor(t, prepare, { platform, after = 1_000, outOfReach = false
   const server = createPairedServer(home.place, () => RECEIVED_AT + after);
   const { queue, setup } = await server.read({ computerId }, serverContext().context);
   return pairedNotice({ status: queue.status, setup, label: "MacBook Air", homeLabel: "Workstation", outOfReach });
+}
+
+/** Gives this process the network interfaces `interfaces` answers, for the length of one test. */
+function onNetworks(t, interfaces) {
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  t.mock.method(os, "networkInterfaces", interfaces);
+  syncBuiltinESMExports();
 }
 
 const sent = (home, id = MAC) => save(home.paths.queues, id, parseMessage(message(RECEIVED_AT)), () => RECEIVED_AT);
@@ -71,7 +81,7 @@ test("a home whose firewall blocks the port is told to open it", async (t) => {
 });
 
 test("the firewall command opens the port to the home's own network alone when that is known", () => {
-  assert.equal(ufwCommand(28722, "192.0.2.0/24"), "sudo ufw allow from 192.0.2.0/24 to any port 28722 proto tcp");
+  assert.equal(openPortCommand(28722, ["192.0.2.0/24"]), "sudo ufw allow from 192.0.2.0/24 to any port 28722 proto tcp");
 });
 
 // A port can be let in by something other than ufw, and a queue that came through shows it.
@@ -104,12 +114,7 @@ for (const [name, prepare, after, expected] of [
   }],
 ]) {
   test(`a home whose rule is for one network and which is now on another ${name}`, async (t) => {
-    t.after(() => {
-      t.mock.restoreAll();
-      syncBuiltinESMExports();
-    });
-    t.mock.method(os, "networkInterfaces", () => ({ eth0: [{ address: "10.0.0.7", cidr: "10.0.0.7/24", family: "IPv4", internal: false }] }));
-    syncBuiltinESMExports();
+    onNetworks(t, () => ({ eth0: [{ address: "10.0.0.7", cidr: "10.0.0.7/24", family: "IPv4", internal: false }] }));
     assert.deepEqual(await lineFor(t, receiving([MAC, "linux-9"], async (home) => {
       await home.ufw({ rules: ufwRules(`allow tcp ${PORT} 0.0.0.0/0 any 192.168.1.0/24 in`) });
       for (const path of ["ufw/ufw.conf", "default/ufw", "ufw/user.rules"]) {
@@ -119,6 +124,32 @@ for (const [name, prepare, after, expected] of [
       await writeFile(join(home.place.root, "proc/net/route"), ROUTES);
       await prepare?.(home);
     }), { after }), expected);
+  });
+}
+
+// Asked for: on a home whose default route goes through a VPN, the command lets in the network the other computers are on.
+// A rule for one of that home's two networks shows neither an open nor a blocked port, as the other computer may be on
+// either, so the panel goes on to the next step.
+for (const [name, rules, expected] of [
+  ["nothing", [], {
+    text: "Workstation’s firewall blocks other computers’ queues. Run this on Workstation:",
+    command: "sudo ufw allow from 192.168.1.0/24 to any port 28722 proto tcp && sudo ufw allow from 10.8.0.0/24 to any port 28722 proto tcp",
+  }],
+  ["the VPN alone", ["10.8.0.0/24"], { text: "No queue has arrived from MacBook Air. To see why, run this on Workstation:", command: CHECK }],
+  ["its own network alone", ["192.168.1.0/24"], { text: "No queue has arrived from MacBook Air. To see why, run this on Workstation:", command: CHECK }],
+]) {
+  test(`a home with a VPN whose firewall lets in ${name} is told ${rules.length ? "to run the check" : "to open the port to its own network and the VPN's"}`, async (t) => {
+    onNetworks(t, () => ({
+      eth0: [{ address: "192.168.1.20", cidr: "192.168.1.20/24", family: "IPv4", internal: false }],
+      wg0: [{ address: "10.8.0.2", cidr: "10.8.0.2/24", family: "IPv4", internal: false }],
+    }));
+    assert.deepEqual(await lineFor(t, receiving([MAC], async (home) => {
+      await home.ufw({ rules: ufwRules(...rules.map((source) => `allow tcp ${PORT} 0.0.0.0/0 any ${source} in`)) });
+      await mkdir(join(home.place.root, "proc/net"), { recursive: true });
+      await writeFile(join(home.place.root, "proc/net/route"), ROUTES.replace("\t100\t00000000", "\t1000\t00000000"));
+      await mkdir(join(home.place.root, "sys/class/net/eth0/device"), { recursive: true });
+      await mkdir(join(home.place.root, "sys/class/net/wg0"));
+    })), expected);
   });
 }
 
@@ -178,7 +209,7 @@ for (const [name, ufw, expected] of [
   test(`the firewall counts as ${expected} when ${name}`, async (t) => {
     const home = await homeFolder(t);
     if (ufw) await home.ufw(ufw);
-    assert.equal(await firewallOf(PORT, home.place, 0, NETWORK), expected);
+    assert.equal(await firewallOf(PORT, home.place, 0, [NETWORK]), expected);
   });
 }
 
@@ -187,7 +218,40 @@ test("the firewall is not named on an unknown network, or once a queue came thro
   await home.ufw({ rules: ufwRules(LAN_RULE) });
   assert.equal(await firewallOf(PORT, home.place), "open");
   await home.ufw({ rules: ufwRules(`allow tcp ${PORT} 0.0.0.0/0 any 192.0.2.20 in`) });
-  assert.equal(await firewallOf(PORT, home.place, Date.now() + 60_000, NETWORK), "open");
+  assert.equal(await firewallOf(PORT, home.place, Date.now() + 60_000, [NETWORK]), "open");
+});
+
+// The rule, for a ufw that drops by default and no queue since its rules were saved: the port counts as open only when
+// the rules let in all of every network the home names, as blocked only when they let in all of none of them, and as
+// neither otherwise. On a home that names several, a rule for one interface, destination or source port shows none of
+// them let in, as it may be for the VPN alone; on a home that names one, it counts like any other. This tries one to
+// three networks with each of five rules for every one of them, beside no other rule or one of four.
+test("the port counts as open or blocked only when it is so for every network the home names", async (t) => {
+  const home = await homeFolder(t);
+  const named = ["192.168.1.0/24", "172.16.5.0/24", "10.8.0.0/24"];
+  const from = (source) => `allow tcp ${PORT} 0.0.0.0/0 any ${source} in`;
+  const kinds = {
+    none: () => [], all: (network) => [from(network)], more: (network) => [from(network.replace(/\d+\.0\/24$/, "0.0/16"))],
+    part: (network) => [from(network.replace(/0\/24$/, "20"))], limited: (network) => [`${from(network)}_eth0`],
+  };
+  // As `ufw allow in on wg0` and its like save them.
+  const beside = {
+    none: [], elsewhere: [from("203.0.113.0/24")], limitedToInterface: ["allow any any 0.0.0.0/0 any 0.0.0.0/0 in_wg0"],
+    limitedToAddress: [`allow tcp ${PORT} 10.8.0.2 any 0.0.0.0/0 in`], limitedToSourcePort: [`allow tcp ${PORT} 0.0.0.0/0 500 0.0.0.0/0 in`],
+  };
+  const every = (count) => count ? every(count - 1).flatMap((rules) => Object.keys(kinds).map((kind) => [...rules, kind])) : [[]];
+  let cases = 0;
+  for (const rules of [1, 2, 3].flatMap(every)) for (const [other, tuples] of Object.entries(beside)) {
+    const networks = named.slice(0, rules.length);
+    const saved = [...tuples, ...rules.flatMap((kind, at) => kinds[kind](networks[at]))];
+    await home.ufw({ rules: ufwRules(...saved) });
+    const whole = rules.filter((kind) => kind === "all" || kind === "more").length;
+    const limited = other.startsWith("limited") || rules.includes("limited");
+    const expected = whole === rules.length || (rules.length === 1 && limited) ? "open" : whole || limited ? "unknown" : "blocked";
+    assert.equal(await firewallOf(PORT, home.place, 0, networks), expected, `${networks} with ${saved.join(", ")}`);
+    cases++;
+  }
+  assert.equal(cases, 775);
 });
 
 // The rule: a saved rule covers the home's network only when every address of that network is inside the rule's source.
@@ -251,42 +315,68 @@ const NETWORKS = {
   containerBridge: { reachable: false, lists: { "": ["bridge", "lower_veth"], veth: ["brport", "master"] } },
   vpn: { reachable: false, lists: { "": [] } },
 };
-test("the sender's command names the home on each network of its own cards, whatever the default route goes through", async (t) => {
+/**
+ * Every home with one to three networks of `kinds` and no default route, one, or two of which the first has the lower
+ * metric. `address` gives each network's address with its size.
+ */
+async function* everyHome(t, kinds, address) {
   const { place } = await homeFolder(t);
   const folder = (...names) => mkdir(join(place.root, ...names), { recursive: true });
   const names = [0, 1, 2];
-  for (const [kind, { lists }] of Object.entries(NETWORKS)) for (const at of names) for (const [below, parts] of Object.entries(lists)) {
+  for (const [kind, { lists }] of Object.entries(kinds)) for (const at of names) for (const [below, parts] of Object.entries(lists)) {
     await folder("sys/class/net", `${kind}${at}${below}`);
     for (const part of parts) await folder("sys/class/net", `${kind}${at}${below}`, part.replace("lower_", `lower_${kind}${at}`));
   }
   await folder("proc/net");
   let interfaces;
-  t.after(() => {
-    t.mock.restoreAll();
-    syncBuiltinESMExports();
-  });
-  t.mock.method(os, "networkInterfaces", () => interfaces);
-  syncBuiltinESMExports();
-  const homes = (count) => count ? homes(count - 1).flatMap((home) => Object.keys(NETWORKS).map((kind) => [...home, kind])) : [[]];
-  let cases = 0;
-  for (const kinds of [1, 2, 3].flatMap(homes)) {
-    const own = kinds.map((kind, at) => ({ name: `${kind}${at}`, address: `10.0.${at}.7`, reachable: NETWORKS[kind].reachable }));
-    interfaces = Object.fromEntries([{ name: "lo", address: "127.0.0.1", internal: true }, ...own].map(({ name, address, internal = false }) =>
-      [name, [{ address: "fe80::7", cidr: "fe80::7/64", family: "IPv6", internal }, { address, cidr: `${address}/24`, family: "IPv4", internal }]]));
-    // No default route, one, or two of which the first has the lower metric.
+  onNetworks(t, () => interfaces);
+  const homes = (count) => count ? homes(count - 1).flatMap((home) => Object.keys(kinds).map((kind) => [...home, kind])) : [[]];
+  for (const home of [1, 2, 3].flatMap(homes)) {
+    const own = home.map((kind, at) => ({ name: `${kind}${at}`, cidr: address(at, kind), reachable: kinds[kind].reachable }));
+    interfaces = Object.fromEntries([{ name: "lo", cidr: "127.0.0.1/8", internal: true }, ...own].map(({ name, cidr, internal = false }) =>
+      [name, [{ address: "fe80::7", cidr: "fe80::7/64", family: "IPv6", internal }, { address: cidr.split("/")[0], cidr, family: "IPv4", internal }]]));
     const routes = [[], ...own.flatMap((first) => [[first], ...own.filter((other) => other !== first).map((other) => [first, other])])];
     for (const [first, second] of routes) {
       const rows = [[second, 200], [first, 50]].flatMap(([via, metric]) => via ? [`${via.name}\t00000000\t00000000\t0001\t0\t0\t${metric}\t00000000\t0\t0\t0\n`] : []);
       await writeFile(join(place.root, "proc/net/route"), `${ROUTES.split("\n")[0]}\n${rows.join("")}`);
-      const named = await readSendAddresses(place);
-      const home = `${kinds} with a default route through ${first?.name ?? "nothing"}, then ${second?.name ?? "nothing"}`;
-      const reachable = own.filter((network) => network.reachable).map(({ address }) => address);
-      assert.deepEqual(named.toSorted(), [...new Set([...reachable, ...(first ? [first.address] : [])])].sort(), home);
-      if (first) assert.equal(first.reachable ? named[0] : named.at(-1), first.address, home);
-      cases++;
+      yield { place, own, first, words: `${home} with a default route through ${first?.name ?? "nothing"}, then ${second?.name ?? "nothing"}` };
     }
   }
+}
+
+test("the sender's command names the home on each network of its own cards, whatever the default route goes through", async (t) => {
+  let cases = 0;
+  for await (const { place, own, first, words } of everyHome(t, NETWORKS, (at) => `10.0.${at}.7/24`)) {
+    const named = await readSendAddresses(place);
+    const address = ({ cidr }) => cidr.split("/")[0];
+    const reachable = own.filter((network) => network.reachable).map(address);
+    assert.deepEqual(named.toSorted(), [...new Set([...reachable, ...(first ? [address(first)] : [])])].sort(), words);
+    if (first) assert.equal(first.reachable ? named[0] : named.at(-1), address(first), words);
+    cases++;
+  }
   assert.equal(cases, 1_385);
+});
+
+// Asked for: on a home whose default route goes through a VPN and whose firewall is on, the ufw command lets in the
+// network the other computers are on. The rule: when the default route goes through one of the home's own network cards,
+// the command names that card's network alone, and otherwise the network of every own card and then the default route's,
+// each once and nothing else. `vpnOfOne` is a VPN that gives the home an address without a network, as many do.
+test("the firewall command names the network of each own card, then the VPN's, when the default route goes through no card", async (t) => {
+  const kinds = { ...NETWORKS, vpnOfOne: NETWORKS.vpn };
+  const homes = {
+    apart: (at, kind) => `10.0.${at}.7/${kind === "vpnOfOne" ? 32 : 24}`,
+    // As with a cable and Wi-Fi to one router: the third network is the first one again.
+    twice: (at, kind) => `10.0.${at % 2}.${7 + at}/${kind === "vpnOfOne" ? 32 : 24}`,
+  };
+  const network = ({ cidr }) => cidr.endsWith("/24") ? [cidr.replace(/\d+\/24$/, "0/24")] : [];
+  let cases = 0;
+  for (const address of Object.values(homes)) for await (const { place, own, first, words } of everyHome(t, kinds, address)) {
+    const cards = own.filter((each) => each.reachable).flatMap(network);
+    const expected = first?.reachable ? network(first) : [...new Set([...cards, ...(first ? network(first) : [])])];
+    assert.deepEqual(await readHomeNetworks(place), expected, `${own.map(({ cidr }) => cidr)}: ${words}`);
+    cases++;
+  }
+  assert.equal(cases, 4_704);
 });
 
 test("a receiver's settings with anything a shell would act on give no command", () => {

@@ -281,8 +281,8 @@ test("4: a setup line names a cause only when it is so, and always names a known
   let cases = 0;
   for (const platform of ["linux", "darwin", "win32"]) for (const receiver of [null, state([]), state(["linux-9"]), state([ID])])
     for (const runs of [false, true]) for (const firewall of ["open", "blocked", "unknown", "none"])
-      for (const network of [undefined, "192.0.2.0/24"]) for (const status of ["waiting", "unavailable"]) for (const outOfReach of [false, true]) {
-        const setup = nextStep({ platform, state: receiver, runs, firewall }, ID, place, network);
+      for (const networks of [[], ["192.0.2.0/24"], ["192.0.2.0/24", "10.8.0.0/24"]]) for (const status of ["waiting", "unavailable"]) for (const outOfReach of [false, true]) {
+        const setup = nextStep({ platform, state: receiver, runs, firewall }, ID, place, networks);
         const { text, command = "", windows = "" } = pairedNotice({ status, setup, label: "MacBook Air", homeLabel: "Workstation", outOfReach });
         const facts = JSON.stringify({ platform, receiver: receiver?.computers, runs, firewall, status, outOfReach, text, command, windows });
         const linux = platform === "linux";
@@ -306,7 +306,7 @@ test("4: a setup line names a cause only when it is so, and always names a known
         assert.doesNotMatch(text, /No heavy runs|Nothing/, facts);
         cases++;
       }
-  assert.equal(cases, 3 * 4 * 2 * 4 * 2 * 2 * 2);
+  assert.equal(cases, 3 * 4 * 2 * 4 * 3 * 2 * 2);
 });
 
 test("5: a window draws only the computer it chose, whichever answers arrive", async (t) => {

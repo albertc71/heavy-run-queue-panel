@@ -93,7 +93,7 @@ Personal panels run as your own code without Infinitary checking them. Review `s
 - On Windows, reads only `load/journal.jsonl` there. Opening `holds.json` or watching its folder can make Infinitary's next save fail, and then no heavy run starts until Infinitary restarts.
 - On Linux, while a surface has active runs, reads every program's `/proc/<pid>/stat` line: its number, name, state, parent, group, start time, and CPU and memory counters. This finds the programs each run started. Between checks it keeps, in memory only, the numbers and counters of those programs and of any that had just started, but no names. It never reads command arguments or environments, and never writes any of this to disk.
 - Reads computer resources (this computer and any paired work computers), task details, and (when a project is focused) the board's project keys from Infinitary.
-- Once a paired computer is chosen, or a receiver is installed, reads the receiver's settings and the queues it received. While a queue is not arriving it also reads ufw's saved rules and the route table, to name the next step. It opens no network connection and changes none of these.
+- Once a paired computer is chosen, or a receiver is installed, reads the receiver's settings and the queues it received. While a queue is not arriving it also reads ufw's saved rules, the route table and the list of network interfaces, to name the next step. It opens no network connection and changes none of these.
 - Does not send messages by itself.
 
 The [helper](helper/README.md) is separate and optional. It sends task keys, times, wait reasons, and the CPU and memory runs asked for or reached; never commands or file names.
