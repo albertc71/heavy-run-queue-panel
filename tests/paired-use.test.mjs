@@ -28,7 +28,8 @@ async function processorSeconds(pid) {
 
 test("a message says how much CPU and memory a real run uses", { skip: !["darwin", "linux"].includes(process.platform) && "no readings here", timeout: 30_000 }, async (t) => {
   // The run asks for 6 processors and 2 GB. Its own program only waits, as the reported run's did, for one it started in
-  // a process group of its own, which keeps one processor busy and holds 300 MB.
+  // a process group of its own, which never rests and holds 300 MB. A crowded computer can give it any share of a
+  // processor, so only the computer's own counters say what a right reading is.
   const work = "const b=Buffer.alloc(300*2**20,1),e=Date.now()+25000;while(Date.now()<e);b[0]";
   const leader = spawn(process.execPath, ["-e", `const{spawn}=require("node:child_process");console.log(spawn(process.execPath,["-e",${JSON.stringify(work)}],{detached:true,stdio:"ignore"}).pid)`],
     { detached: true, stdio: ["ignore", "pipe", "ignore"] });
@@ -57,7 +58,7 @@ test("a message says how much CPU and memory a real run uses", { skip: !["darwin
   const line = lineOf(await collect(at), at, at);
   const cpu = (await spent() - began[1]) / ((performance.now() - began[0]) / 1000);
   const memoryBytes = (Number(ps(leader.pid, "rss=")) + Number(ps(worker, "rss="))) * 1024;
-  assert.ok(cpu > 0.3 && memoryBytes > 300 * MB, `the computer itself reads ${cpu.toFixed(2)} CPU and ${Math.round(memoryBytes / MB)} MB`);
+  assert.ok(cpu > 0 && memoryBytes > 300 * MB, `the computer itself reads ${cpu.toFixed(2)} CPU and ${Math.round(memoryBytes / MB)} MB`);
   const { runs, use } = parseMessage(JSON.parse(line));
   assert.deepEqual(runs.map((run) => [run.id, run.demand]), [["run", demand]]);
   const found = use?.runs.run;
