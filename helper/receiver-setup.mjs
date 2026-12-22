@@ -9,7 +9,7 @@ import { LEASE_MS, RECEIVER_PORT, isComputerId, newestSeq, parseSaved, savedName
 import { thisPlace } from "../place.server.ts";
 import {
   RECEIVER_UNIT, firewallOf, installReceiverCommand, installSenderCommand, installerCommand, parseReceiverState, readHomeAddress,
-  readReceiverState, readSendAddresses, receiverPaths, receiverRuns, ufwCommand, windowsSenderCommand,
+  readReceiverState, readSendAddresses, receiverPaths, receiverRuns, savedUfwAllows, ufwCommand, windowsSenderCommand,
 } from "../receiver.server.ts";
 import {
   Stop, findProgram, installScripts, keyPair, must, plainPath, publicKey, removeFolder, removeUnit, run, stableNode, start,
@@ -178,10 +178,27 @@ async function firewallLine(port, firewall) {
   return "";
 }
 
-/** What takes back the command `firewallLine` gave, for someone who ran it. */
-async function closingLine(port, firewall) {
-  if ((await run("systemctl", ["is-active", "firewalld"])).ok) return `sudo firewall-cmd --permanent --remove-port=${port}/tcp && sudo firewall-cmd --reload`;
-  return firewall === "open" || firewall === "unknown" ? ufwCommand(port, (await readHomeAddress(place))?.network, "delete allow") : "";
+/** What closes the port again, for someone who opened it. */
+async function closingLines(port) {
+  const lines = (words, commands) => commands.length ? [[words, ...new Set(commands)].join("\n  ")] : [];
+  const close = (commands) => lines(`If you opened port ${port} for it, close it again:`, commands);
+  if ((await run("systemctl", ["is-active", "firewalld"])).ok) {
+    return close([`sudo firewall-cmd --permanent --remove-port=${port}/tcp && sudo firewall-cmd --reload`]);
+  }
+  // Each saved rule in its own words: a home that moved can hold one for every network it was on.
+  const rules = await savedUfwAllows(port, place);
+  if (rules) {
+    const deletions = (portAlone) => rules.filter((rule) => rule.portAlone === portAlone).map((rule) => rule.deletion);
+    return [
+      ...close(deletions(true)),
+      ...lines(`Rules that let in port ${port} and more. Delete one only if nothing else needs it:`, deletions(false)),
+    ];
+  }
+  if (await firewallOf(port, place) === "none") return [];
+  return [
+    ...close([ufwCommand(port, (await readHomeAddress(place))?.network, "delete allow")]),
+    ...lines(`This account cannot read ufw's rules, so that is a guess. List them, then delete each one for port ${port}:`, ["sudo ufw show added"]),
+  ];
 }
 
 async function install(args) {
@@ -313,13 +330,13 @@ async function check([id, ...rest]) {
 async function uninstall(args) {
   if (args.length) throw new Stop("Usage: install-receiver.sh uninstall");
   const state = await readReceiverState(place);
-  const closing = state && await closingLine(state.port, await firewallOf(state.port, place));
+  const closing = state ? await closingLines(state.port) : [];
   // The panel stops offering the receiver before anything of it goes.
   await rm(paths.state, { force: true });
   await removeUnit(own.unit, RECEIVER_UNIT);
   for (const folder of [paths.config, paths.runtime, paths.scripts]) await removeFolder(folder);
   say("The queue receiver is removed.");
-  if (closing) say(`If you opened port ${state.port} for it, close it again:\n  ${closing}`);
+  for (const lines of closing) say(lines);
 }
 
 await start(async ([command = "install", ...args]) => {

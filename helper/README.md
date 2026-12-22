@@ -69,7 +69,11 @@ Each line starts with `OK`, or with `Fix` and the command to run.
 
 ## Remove
 
-Run the same script with `uninstall` in place of `check`, on each computer. On the home computer it also prints the command that closes the firewall port again. To stop one computer and keep the others, run this on the home computer:
+Run the same script with `uninstall` in place of `check`, on each computer. On the home computer it also prints the commands that close the firewall port again: one for each ufw rule that lets it in. Rules that also open other ports come last, on their own.
+
+On Debian and Ubuntu, only an administrator may read ufw's rules. The home computer then prints the command for the network it is on now. If it was on another network before, run `sudo ufw show added` and delete each rule for the port with `sudo ufw delete` and the words after `ufw`.
+
+To stop one computer and keep the others, run this on the home computer:
 
 ```sh
 ~/.local/libexec/herq-queue-helper/helper/install-receiver.sh remove <computer>
