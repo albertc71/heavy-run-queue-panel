@@ -72,6 +72,23 @@ test("a lost line is noticed at the next number, and the queue is whole again on
   assert.deepEqual([queue.whole(), listed(queue)], [true, ["d running"]]);
 });
 
+// Finding from the Windows proof: a queue that only asks for no more runs ahead than it lists missed most lost ends of
+// waiting runs.
+test("a waiting run whose end was lost is noticed by a lower number ahead, and gone once nothing is first in line", () => {
+  const queue = follow([
+    wait("a", "APP-1", at), starts("a", "APP-1", at, 0),
+    wait("b", "APP-2", at + MIN), blocked("b", "APP-2", at + MIN, 1),
+    { ...wait("c", "APP-3", at + 2 * MIN), ahead: 1 },
+    // Lost: c leaves the line.
+    { ...wait("d", "APP-4", at + 3 * MIN), ahead: 1 },
+  ]);
+  assert.deepEqual([queue.whole(), listed(queue)], [false, ["a running", "b waiting", "c waiting", "d waiting"]]);
+  queue.apply(starts("b", "APP-2", at + 4 * MIN, 1));
+  queue.apply(starts("d", "APP-4", at + 4 * MIN, 2));
+  queue.settle(at + 4 * MIN + 5 * second);
+  assert.deepEqual([queue.whole(), listed(queue)], [true, ["a running", "b running", "d running"]]);
+});
+
 test("a queue with a run of unknown size is not whole and leaves that run out", () => {
   const { demand, ...disk } = blocked("a", "APP-1", at, 0);
   const queue = follow([disk]);

@@ -231,7 +231,8 @@ export async function connected(t, { system = "linux", holds = [], prepare = asy
 export async function setUp(t, options) {
   const both = await connected(t, options);
   await both.follow(both.home, `${(await both.read()).setup.command} --port ${both.port}`);
-  const said = await both.follow(both.work, nearby((await both.read()).setup.command));
+  const command = nearby((await both.read()).setup.command);
+  const said = await both.follow(both.work, command);
   await both.follow(both.home, lineWith(said, " add "));
-  return { ...both, said };
+  return { ...both, said, command };
 }

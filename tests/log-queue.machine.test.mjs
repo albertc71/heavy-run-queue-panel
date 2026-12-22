@@ -14,7 +14,7 @@ import { GB, admit, exited, release, text, wait } from "./journal-fixtures.mjs";
 //   2. A log that starts part-way: a queue called whole lists every running run and nothing that left. Missing can only
 //      be a run that has waited since before the log's first line and that no later line names.
 //   3. One lost line, whichever: a queue is not called whole when a line counts another number of running runs than are
-//      listed, or more runs ahead of a new one than are listed as waiting.
+//      listed, or more or fewer runs ahead of a new one than the listed waiting runs that go before it.
 //   4. Trims: a reader that follows the log lists the same runs, and calls them whole at the same moments, as if the log
 //      had never been trimmed.
 
@@ -101,6 +101,13 @@ class Line {
   }
 }
 
+/** How many of the listed runs Infinitary's order puts before `joining`: `Line.ranked`'s rule, on what the queue tells. */
+function listedBefore(runs, joining) {
+  const using = (task) => running(runs).filter((run) => run.taskId === task).reduce((sum, run) => sum + run.demand.memoryBytes, 0);
+  return runs.filter((run) => run.state === "waiting" && run.id !== joining.id
+    && (using(run.taskId) - using(joining.taskId) || run.joined - joining.joined) <= 0).length;
+}
+
 const told = ({ id, task, state, joined, exitedAt }) => `${id} ${task} ${state} ${joined} ${exitedAt ?? ""}`;
 const names = (runs) => runs.map((run) => told({ ...run, task: run.taskId ?? run.task })).sort();
 const running = (runs) => runs.filter((run) => run.state === "running" && run.exitedAt === undefined);
@@ -156,7 +163,7 @@ test("1 and 2: a queue called whole lists the runs that are held, on every log o
 
 test("3: whichever line is lost, a queue whose runs differ from the line's numbers is not whole, on every log of 6 steps", (t) => {
   let cases = 0;
-  let noticed = 0;
+  const other = { running: 0, "more ahead": 0, "fewer ahead": 0 };
   for (const { taken, lines } of orders(6)) for (let lost = 0; lost < lines.length; lost++) {
     const queue = new LogQueue(true);
     lines.forEach((line, index) => {
@@ -165,16 +172,19 @@ test("3: whichever line is lost, a queue whose runs differ from the line's numbe
       if (index < lost || (line.running ?? line.ahead) === undefined) return;
       cases++;
       const runs = queue.runs();
+      let differs;
+      if (line.event === "wait") {
+        const before = listedBefore(runs, runs.find(({ id }) => id === line.hold));
+        if (line.ahead !== before) differs = line.ahead > before ? "more ahead" : "fewer ahead";
       // A line that starts a run counts those before it.
-      const right = line.event === "wait"
-        ? runs.filter((run) => run.state === "waiting" && run.id !== line.hold).length >= line.ahead
-        : running(runs).length === line.running + (line.event === "admit" ? 1 : 0);
-      if (!right) noticed++;
-      assert.ok(right || !queue.whole(), factsOf(taken, `without line ${lost}, at line ${index}`));
+      } else if (running(runs).length !== line.running + (line.event === "admit" ? 1 : 0)) differs = "running";
+      if (!differs) return;
+      other[differs]++;
+      assert.ok(!queue.whole(), factsOf(taken, `without line ${lost}, at line ${index}: ${differs}`));
     });
   }
-  t.diagnostic(`${cases} numbers after a lost line, ${noticed} of them other than the runs listed`);
-  assert.ok(noticed > 1_000);
+  t.diagnostic(`${cases} numbers after a lost line; other than the runs listed: ${JSON.stringify(other)}`);
+  assert.ok(Object.values(other).every((count) => count > 0), JSON.stringify(other));
 });
 
 test("4: a reader that follows a log through a trim tells the same as without the trim, on every log of 4 steps", async (t) => {

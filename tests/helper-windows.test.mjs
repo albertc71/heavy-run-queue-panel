@@ -52,6 +52,21 @@ ${join(folder, "id_ed25519")} /inheritance:r /grant:r *S-1-5-21-1-2-3-1001:F\n`)
   assert.deepEqual(await started((word) => word.startsWith(folder) || word === String(port)), []);
 });
 
+// The helper's guide: step 2 again updates the sender, and its own check gives the installed script as the repair.
+test("setting a Windows sender up again, by the panel's command or its own script, keeps its key and leaves one sender", { skip }, async (t) => {
+  const { work, port, read, follow, command } = await setUp(t, { system: "win32" });
+  const folder = folderOf(work.home);
+  const key = await readText(join(folder, "id_ed25519"));
+  for (const again of [command, `node "${installerOf(work.home)}"`]) {
+    const before = (await read()).queue.receivedAt;
+    assert.match(await follow(work, again), /^This computer's queue is arriving on the home computer\.$/m);
+    assert.ok(await until(async () => (await read()).queue.receivedAt > before), "a new queue arrives");
+    assert.equal(await readText(join(folder, "id_ed25519")), key);
+    // The sender's Node and its ssh.
+    assert.equal((await started((word) => word.startsWith(folder) || word === String(port))).length, 2);
+  }
+});
+
 test("the sender on Windows can open no file of Infinitary's but its log and its lock", { skip }, async (t) => {
   const { work } = await setUp(t, { system: "win32" });
   const [words] = await started((word) => word === join(folderOf(work.home), "app", "helper", "queue-sender.mjs"));
