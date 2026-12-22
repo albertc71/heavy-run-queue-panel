@@ -41,8 +41,9 @@ const OWN = `$own = { Get-CimInstance Win32_Process -Filter "Name='conhost.exe' 
 
 /**
  * `sender` is the path of the installed queue-sender.mjs, and `alias` the name its ssh gives the home.
- * A second trigger tries every five minutes and starts nothing while the sender runs, so one that ended comes back
- * without a new sign-in.
+ * A second trigger tries every minute and starts nothing while the sender runs, so one that ended comes back without a
+ * new sign-in. The one at sign-in can fail: conhost needs Windows' console driver, which is loaded only once some other
+ * console program has started.
  */
 export const windowsTask = (sender, alias) => {
   const values = { HERQ_SENDER: sender, HERQ_ALIAS: `HostKeyAlias=${alias}` };
@@ -50,7 +51,7 @@ export const windowsTask = (sender, alias) => {
     async start(words) {
       await powerShell(`$me = "$env:USERDOMAIN\\$env:USERNAME"
 $action = New-ScheduledTaskAction -Execute $env:HERQ_CONHOST -Argument $env:HERQ_ARGUMENTS
-$triggers = (New-ScheduledTaskTrigger -AtLogOn -User $me), (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5))
+$triggers = (New-ScheduledTaskTrigger -AtLogOn -User $me), (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 1))
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0 -MultipleInstances IgnoreNew
 Register-ScheduledTask -TaskName $env:HERQ_TASK -Action $action -Trigger $triggers -Settings $settings -Force | Out-Null
 Start-ScheduledTask -TaskName $env:HERQ_TASK`, {
