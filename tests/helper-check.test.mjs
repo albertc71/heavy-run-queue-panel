@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { copyFile, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import test from "node:test";
-import { readReceiverState } from "../receiver.server.ts";
+import { readHomeAddress, readReceiverState } from "../receiver.server.ts";
 import { ID, RECEIVER, SENDER, command, connected, gone, lineWith, missing, readText, setUp, until } from "./helper-fixtures.mjs";
 
 // The helper's checks and its removal, run as the guide shows them, on two temporary homes joined over real SSH.
@@ -102,6 +102,18 @@ test("a home whose firewall rules cannot be read names the port to open before a
   // A sender behind the closed port is sent to the first of these, which is about a computer the home does not know.
   for (const words of [`check ${ID}`, "check"]) {
     assert.match(lineWith(await run(`${RECEIVER} ${words}`), "sudo ufw") ?? "", new RegExp(`^sudo ufw allow from \\S+ to any port ${port} proto tcp$`), words);
+  }
+});
+
+// Asked for: a saved rule counts as open only when its source covers the network the home is on now.
+test("a home whose firewall lets in another network alone is told to open the port to its own", { skip: cannotHideRules }, async (t) => {
+  const { home, port, read } = await connected(t);
+  const rules = `${HIDDEN_RULES} && echo 'DEFAULT_INPUT_POLICY="DROP"' > /etc/ufw/default && mount --bind /etc/ufw/default /etc/default/ufw`
+    + ` && echo '### tuple ### allow tcp ${port} 0.0.0.0/0 any 203.0.113.0/24 in' > /etc/ufw/user.rules`;
+  const { network } = await readHomeAddress(home.place);
+  for (const line of [`${(await read()).setup.command} --port ${port}`, `${RECEIVER} check`]) {
+    const { out } = await apart(home.env, rules, line);
+    assert.match(out, new RegExp(`This computer's firewall blocks port ${port}\\. Run:\n +sudo ufw allow from ${network} to any port ${port} proto tcp\n`), line);
   }
 });
 

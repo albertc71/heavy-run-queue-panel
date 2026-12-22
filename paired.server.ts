@@ -165,10 +165,10 @@ export function createPairedServer(
       const queue: PairedQueue = state?.computers.includes(computerId) ? queueOf(computerId, at) : { id: computerId, status: "waiting", remainingMs: 0 };
       if (queue.remainingMs > 0) return { ...answer, queue };
       const lastArrival = Math.max(0, ...[...kept.values()].map(({ saved }) => saved.receivedAt));
+      const network = state ? (await readHomeAddress(place))?.network : undefined;
       const [runs, firewall] = state
-        ? await Promise.all([receiverRuns(state, place), firewallOf(state.port, place, lastArrival)])
+        ? await Promise.all([receiverRuns(state, place), firewallOf(state.port, place, lastArrival, network, at)])
         : [false, "unknown" as const];
-      const network = firewall === "blocked" ? (await readHomeAddress(place))?.network : undefined;
       const setup = nextStep({ platform: place.platform, state, runs, firewall }, computerId, place, network);
       return { ...answer, queue, setup };
     },
