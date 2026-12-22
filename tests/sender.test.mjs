@@ -203,6 +203,7 @@ test("on Windows the sender reads Infinitary's log each second and never its sav
   const seen = onWindows(t);
   const stop = new AbortController();
   const sent = [];
+  let took;
   const send = async ({ queue }) => {
     const { finished, ...message } = await queue.collect();
     sent.push(message);
@@ -212,12 +213,14 @@ test("on Windows the sender reads Infinitary's log each second and never its sav
     const began = Date.now();
     await appendFile(join(files.load, "journal.jsonl"), text(wait("b", "APP-2", began), { ...admit("b", "APP-2", began), running: 1 }));
     await queue.next(10_000);
-    assert.ok(Date.now() - began < 3_000, `a change took ${Date.now() - began} ms`);
+    // The sender takes what `send` throws for a lost connection and tries again, so the check waits for its end.
+    took = Date.now() - began;
   };
   await sendQueue({ config: { hosts: ["192.0.2.10"], data: files.data }, folder: files.data, stopped: stop.signal, tell: async () => {}, send });
   assert.deepEqual([sent[0].state, sent[0].verified, sent[0].runs.map(({ id }) => id)], ["ok", true, ["a"]]);
   assert.deepEqual([sent[1].state, sent[1].runs.map(({ id }) => id)], ["ok", ["a", "b"]]);
   assert.deepEqual([...seen].sort(), ["journal.jsonl", "running.lock"]);
+  assert.ok(took < 3_000, `a change took ${took} ms`);
 });
 
 test("on Windows a trim while the home does not answer loses no run", async (t) => {
