@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { sections, totalDemand } from "../line.ts";
+import { startOrder, totalDemand } from "../line.ts";
 
 // Room map's waiting list counts requests, not tasks or fractions of computer capacity.
-test("waiting keeps arrival order and totals each request once, even for repeated tasks", () => {
+test("one task's waiting runs keep the order they joined, and the total counts each request once", () => {
   const MiB = 2 ** 20;
   const start = Date.parse("2026-01-15T11:48:00.000Z");
   const small = { cpu: 2, memoryBytes: 768 * MiB };
   const large = { cpu: 8, memoryBytes: 8192 * MiB };
 
   function check(runs, waitingIds, smallCount, largeCount) {
-    const { waiting } = sections(runs);
+    const { waiting } = startOrder(runs, () => 2);
     assert.deepEqual(waiting.map((run) => run.id), waitingIds);
     assert.deepEqual(totalDemand(waiting), {
       cpu: smallCount * small.cpu + largeCount * large.cpu,

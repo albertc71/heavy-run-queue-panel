@@ -111,7 +111,6 @@ export function asPairedRuns(value: unknown): Run[] | null {
       ...(isCount(raw.tries) && raw.tries >= 2 ? { tries: raw.tries } : {}),
       ...(isTime(raw.firstAsked) ? { firstAsked: raw.firstAsked } : {}),
       ...(block ? { block } : {}),
-      ...(!running && isCount(raw.aheadAtJoin) ? { aheadAtJoin: raw.aheadAtJoin } : {}),
       ...(basis ? { basis } : {}),
     };
   });
@@ -184,6 +183,7 @@ const LISTED = new Set<PairedStatus>(["live", "last-saved", "incomplete", "last-
 /** Whether the status comes with runs to draw. Every other status says why there are none, never that there are none. */
 export const listsRuns = (status: PairedStatus) => LISTED.has(status);
 export const mayMissRuns = (status: PairedStatus) => status === "incomplete" || status === "last-saved-incomplete";
+export const isLastSaved = (status: PairedStatus) => status === "last-saved" || status === "last-saved-incomplete";
 
 const listedStatus = (current: boolean, whole: boolean): PairedStatus =>
   current ? whole ? "live" : "incomplete" : whole ? "last-saved" : "last-saved-incomplete";

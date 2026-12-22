@@ -57,7 +57,7 @@ const bundle = await build({
           { id: "d", taskId: "QA-12", state: "waiting", joined: ago(13), demand: demand(3, 4),
             block: { at: ago(10), free: demand(1, 2) }, tries: 3, firstAsked: ago(24) },
           { id: "f", taskId: "WEB-3", state: "waiting", joined: ago(6), demand: demand(3, 4) },
-          { id: "g", taskId: "API-8", state: "waiting", joined: ago(4), demand: demand(1, 2), aheadAtJoin: 2 },
+          { id: "g", taskId: "API-8", state: "waiting", joined: ago(4), demand: demand(1, 2) },
         ],
       });
 
@@ -650,7 +650,7 @@ try {
   await settle();
   await rail.locator(".hrq-lane-s").first().waitFor();
   assert.equal(await rail.locator(".hrq-lane-s").nth(0).innerText(), "4.2 free for runs");
-  await rail.getByRole("region", { name: "Waiting requests" }).getByRole("button").first().click();
+  await rail.getByRole("region", { name: "Waiting requests" }).getByRole("button", { name: /^QA-12\./ }).first().click();
   await rail.getByRole("button", { name: "Ask to start QA-12 sooner" }).click();
   await rail.getByRole("radio", { name: /Skip the wait for this version only/ }).check();
   const costText = (await rail.locator(".hrq-cost").innerText()).replace(/\s+/g, " ");

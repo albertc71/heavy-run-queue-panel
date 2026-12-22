@@ -854,16 +854,36 @@ export function rowAge(runs: Run[], now: number): string {
   return shortAge(longestMs(runs, now));
 }
 
-export function waitReason(run: Run): string {
-  if (run.block) {
-    const { at, free, pressure } = run.block;
-    const why = pressure ? "the computer was low on memory"
-      : free ? `only ${processors(free.cpu)} and ${gb(free.memoryBytes)} were free` : "Infinitary could not tell how much was free";
-    return `First in line at ${clock(at)}, but ${why}.`;
-  }
-  const ahead = run.aheadAtJoin ?? 0;
-  return ahead === 1 ? "One run was ahead when this run joined."
-    : ahead > 1 ? `${ahead} runs were ahead when this run joined.` : "No wait reason is available.";
+/** Why a run waits. `ahead` is how many runs start before it now; left out while that is not known. */
+export function waitReason(run: Run, ahead?: number): string {
+  const place = ahead === undefined ? "" : ahead === 0 ? "Next in line." : ahead === 1 ? "One run is ahead." : `${ahead} runs are ahead.`;
+  if (!run.block) return place || "No wait reason is available.";
+  const { at, free, pressure } = run.block;
+  const why = pressure ? "the computer was low on memory"
+    : free ? `only ${processors(free.cpu)} and ${gb(free.memoryBytes)} were free` : "Infinitary could not tell how much was free";
+  return ahead ? `${place} It was first at ${clock(at)}, but ${why}.` : `First in line at ${clock(at)}, but ${why}.`;
+}
+
+/**
+ * What the Waiting heading says of the order below it, and whether the top run is known to be next. One run has no
+ * order to explain.
+ */
+export function waitingOrder({ count, unknown, old, incomplete }: {
+  count: number;
+  /** Waiting runs whose task's priority is not known. */
+  unknown: number;
+  /** The queue is one that may have changed since it was read. */
+  old: boolean;
+  /** The queue may be missing runs. */
+  incomplete: boolean;
+}): { words?: string; known: boolean } {
+  const known = !old && !incomplete && unknown === 0;
+  if (count < 2) return { known };
+  if (old) return { words: "order when last read", known };
+  if (incomplete) return { words: "order uncertain", known };
+  if (unknown === count) return { words: "priorities unknown, longest wait first", known };
+  if (unknown > 0) return { words: `priority unknown for ${unknown}, listed last`, known };
+  return { words: "next on top, can change", known };
 }
 
 /** The mark's hover title and the full list's words for a run that started by skipping the wait. */
@@ -894,10 +914,10 @@ export function skipNoteParts(over: { cpu: boolean; memory: boolean }, keys: str
 }
 
 /** What is worth knowing about one run, in the order to read it. */
-export function notes(run: Run): string[] {
+export function notes(run: Run, ahead?: number): string[] {
   const out: string[] = [];
   if (run.exitedAt !== undefined) out.push("Its program ended, but others it started are still open and hold its place.");
-  if (run.block || run.state === "waiting") out.push(waitReason(run));
+  if (run.block || run.state === "waiting") out.push(waitReason(run, ahead));
   if (run.tries) out.push(`Asked ${run.tries} times${run.firstAsked ? ` since ${clock(run.firstAsked)}` : ""}.`);
   return out;
 }

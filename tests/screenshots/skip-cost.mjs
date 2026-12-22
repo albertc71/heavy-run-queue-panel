@@ -47,7 +47,7 @@ try {
     // QA-12 has two waiting runs asking 3 + 2 processors and 4 + 2 GB; the computer has 12 processors and 16 GB, with
     // 11.4 GB in use and 7.8 processors busy.
     const readersBefore = await page.evaluate(() => window.resourceReaders());
-    await frame.getByRole("region", { name: "Waiting requests" }).getByRole("button").first().click();
+    await frame.getByRole("region", { name: "Waiting requests" }).getByRole("button", { name: /^QA-12\./ }).first().click();
     await frame.getByRole("button", { name: "Ask to start QA-12 sooner" }).click();
     // Opening the choices puts keyboard focus on their heading, before any radio is picked.
     await frame.getByText("How should QA-12 start sooner?").waitFor();

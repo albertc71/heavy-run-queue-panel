@@ -26,9 +26,22 @@ In **Zen**, running rows show their use as **Text**. To see bars instead, set **
 
 In **Room map**, each bar is this computer. The outline always ends at the computer's size. If what the runs ask for or hold, plus what other apps use, comes to more than that, the extra hangs outside as an orange dashed striped end. Hover it to see how far past the computer it goes and what the bar counts, or keep it open to open the runs it covers.
 
+### What runs next
+
+The waiting list reads from the top down, and the top run is next. This is the same in every view, and for a paired computer's queue. More urgent tasks come first. Between tasks of the same priority, the one whose running runs hold less memory goes first, then the run that joined first.
+
+The order can change. A new run can join ahead of the others, and when the top run does not fit, another one may start before it.
+
+The panel says so beside the **Waiting** heading when it is not sure of the order:
+
+- A task's priority is unknown. Its runs are listed last.
+- The queue is old, or may be missing runs.
+
+One thing it cannot tell you. If a run uses more memory than it asked for, Infinitary counts what it used, and the panel cannot read that number. So two tasks of the same priority that both have runs going may be listed the wrong way round.
+
 ### Run details
 
-Hover or click a run to see its timing and wait notes. For a waiting run, the details also say whether its memory fits right now.
+Hover or click a run to see its timing and wait notes. For a waiting run, the details also say when it joined, how many runs are ahead of it and whether its memory fits right now.
 
 If you pin a waiting run on the home computer, **Ask to start sooner** drafts a message asking to make the task urgent or let it skip the wait. Nothing is sent until you send it.
 

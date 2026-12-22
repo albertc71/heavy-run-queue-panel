@@ -128,9 +128,9 @@ const line = {
     { id: "c", taskId: "UI-5", state: "running", joined: ago(14), admitted: ago(12), exitedAt: ago(3), demand: demand(1, 1) },
     { id: "d", taskId: "QA-12", state: "waiting", joined: ago(13), demand: demand(3, 4),
       block: { at: ago(10), free: demand(1, 2) }, tries: 3, firstAsked: ago(24) },
-    { id: "e", taskId: "QA-12", state: "waiting", joined: ago(9), demand: demand(2, 2), aheadAtJoin: 1 },
+    { id: "e", taskId: "QA-12", state: "waiting", joined: ago(9), demand: demand(2, 2) },
     { id: "f", taskId: "WEB-3", state: "waiting", joined: ago(6), demand: demand(3, 4) },
-    { id: "g", taskId: swap["API-8"] ?? "API-8", state: "waiting", joined: ago(4), demand: demand(1, 2), aheadAtJoin: 3 },
+    { id: "g", taskId: swap["API-8"] ?? "API-8", state: "waiting", joined: ago(4), demand: demand(1, 2) },
     { id: "h", taskId: "OPS-4", state: "waiting", joined: ago(2), demand: demand(2, 3) },
     ...(skipped ? [{ id: "r", taskId: "REL-1", state: "running", joined: ago(5), admitted: ago(4), demand: demand(4, window.skippedAsk ?? 8), basis: "override" }] : []),
     ...(mixed ? [{ id: "i", taskId: "QA-12", state: "running", joined: ago(20), admitted: ago(18), demand: demand(2, 2) }] : []),
@@ -141,7 +141,7 @@ if (longKeys) {
   line.runs = [
     { id: "r", taskId: longKeys.running, state: "running", joined: ago(19), admitted: ago(17), demand: demand(2, 3) },
     { id: "f", taskId: longKeys.urgent[0], state: "waiting", joined: ago(6), demand: demand(3, 4) },
-    { id: "g", taskId: longKeys.urgent[1], state: "waiting", joined: ago(4), demand: demand(1, 2), aheadAtJoin: 3 },
+    { id: "g", taskId: longKeys.urgent[1], state: "waiting", joined: ago(4), demand: demand(1, 2) },
     { id: "h", taskId: longKeys.urgent[2], state: "waiting", joined: ago(2), demand: demand(2, 3) },
     { id: "n", taskId: longKeys.normal, state: "waiting", joined: ago(1), demand: demand(1, 2) },
   ];

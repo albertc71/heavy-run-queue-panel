@@ -152,6 +152,13 @@ board does not list, no box while only a task is shown with no project focused, 
 view. It then draws 60 generated queues in every view, on both surfaces, with no focus, a focus and **Show all**, and fails when
 the focus changes any total, bar length, count or row place. Pass a new directory name to keep pictures.
 
+Run `node order.mjs` from this directory to check that the waiting runs read in the order they start, next on top. It
+draws six waiting runs whose start order differs from the order they joined, in all four views on the rail and in the full
+list, and reads the rows by where they are drawn. It fails when a run is out of place, when a run's words give another
+place than its row, or when the details do not say when the run joined. It also checks the heading's words when the order
+is known, when one or all priorities are unknown, when the queue is old or may be missing runs, with **Labels and legend**
+off, and that no run says how many are ahead while the order is not known. Pass a new directory name to keep pictures.
+
 Run `node pace.mjs` from this directory to check that every reading and redraw path on the rail and the full list
 (processors bar, memory bar, other apps, free, reserved, totals, run rows across all four views, Recent trends,
 run/room details, Ask-to-start-sooner CostBox, stale clears and waiting-to-running transitions) follows the check
@@ -171,6 +178,6 @@ dropdown opens immediately. Pass a new directory name to keep pictures.
 Run `node paired.mjs` from this directory to check another computer's queue in place of the home's, on ten fictional Mac,
 Linux and Windows computers: its own runs and names in every view, counts in the menu and on the closed bar at 300 px without
 overflow, queues that are last saved, incomplete, unreadable or turned off, a queue that stops arriving and comes back, each
-setup line with its command and **Copy**, what a Mac's runs use with its other apps and free room, two windows on two computers, and a home whose own queue cannot be read. It also
+setup line with its command and **Copy**, its waiting runs in the order they start, what a Mac's runs use with its other apps and free room, two windows on two computers, and a home whose own queue cannot be read. It also
 checks a home queue that may not be whole, as on Windows: the line above its runs, no claim that it is empty, also with
 **Finished runs** on, and a rail that stays. Pass a new directory name to keep pictures.

@@ -218,11 +218,14 @@ export function useTasks(reads: PanelProps["reads"], runs: Run[], finished: Ende
   const ids = useMemo(() => wanted ? wanted.split("\n") : [], [wanted]);
   // Lower is newer: a task in the line first, then by the newest finished run, which `finished` lists first.
   const rank = useRef(new Map<string, number>());
+  // A run of a task that just joined needs its priority at once: until the new subscription answers, the last board has it.
+  const lastBoard = useRef<PanelTaskBoard["tasks"]>([]);
   rank.current = new Map();
   for (const run of runs) if (!rank.current.has(run.taskId)) rank.current.set(run.taskId, -1);
   finished.forEach((run, index) => { if (!rank.current.has(run.taskId)) rank.current.set(run.taskId, index); });
   useEffect(() => {
     if (!ids.length) {
+      lastBoard.current = [];
       setTasks(NO_TASKS);
       return;
     }
@@ -240,6 +243,7 @@ export function useTasks(reads: PanelProps["reads"], runs: Run[], finished: Ende
     const newestFirst = [...ids].sort((a, b) => (rank.current.get(a) ?? Infinity) - (rank.current.get(b) ?? Infinity));
     const stop = reads.subscribe("tasks.board", (board: PanelTaskBoard) => {
       if (!live) return;
+      lastBoard.current = board.tasks;
       const listed = new Map(board.tasks.map((task) => [task.id, task]));
       for (const id of newestFirst) {
         const task = listed.get(id);
@@ -272,7 +276,8 @@ export function useTasks(reads: PanelProps["reads"], runs: Run[], finished: Ende
     if (!ids.length) return NO_TASKS;
     const current = new Map<string, TaskInfo>();
     for (const id of ids) {
-      const task = tasks.get(id);
+      const listed = tasks.has(id) ? undefined : lastBoard.current.find((task) => task.id === id);
+      const task = tasks.get(id) ?? (listed && pick(listed));
       if (task) current.set(id, task);
     }
     return current;

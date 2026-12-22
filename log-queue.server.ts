@@ -214,9 +214,13 @@ export class LogQueue {
       && ![...this.#runs.values()].some(({ demand }) => !demand);
   }
 
-  /** The runs a message can carry. One known only from a line without its size is left out, and the queue is not whole. */
+  /**
+   * The runs a message can carry, in the order they joined, as Infinitary saves them: one that took back a place comes
+   * before the runs that joined after it did. One known only from a line without its size is left out, and the queue is
+   * not whole.
+   */
   runs(): Run[] {
-    return [...this.#runs.values()].flatMap(({ id, taskId, state, demand, joined, admitted, exitedAt }) => demand ? [{
+    return [...this.#runs.values()].sort((a, b) => a.joined - b.joined).flatMap(({ id, taskId, state, demand, joined, admitted, exitedAt }) => demand ? [{
       id, taskId, state, demand, joined, ...(admitted !== undefined ? { admitted } : {}), ...(exitedAt !== undefined ? { exitedAt } : {}),
     }] : []);
   }

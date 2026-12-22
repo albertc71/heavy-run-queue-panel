@@ -60,6 +60,18 @@ for (const [name, back, joined] of [
   });
 }
 
+// The panel lists runs of one priority in this order, next on top, so a kept place has to show here.
+test("a run that takes back its place is listed before the runs that joined after it did", () => {
+  const queue = follow([
+    wait("a", "APP-1", at), starts("a", "APP-1", at, 0),
+    wait("b", "APP-2", at + MIN), blocked("b", "APP-2", at + MIN, 1),
+    { ...wait("c", "APP-3", at + 90 * second), ahead: 1 },
+    { ...release("b", "APP-2", at + 2 * MIN), why: LEFT },
+    { ...wait("b2", "APP-2", at + 3 * MIN), why: TOOK },
+  ]);
+  assert.deepEqual(listed(queue), ["a running", "b2 waiting", "c waiting"]);
+});
+
 test("a lost line is noticed at the next number, and the queue is whole again once the numbers agree", () => {
   const lines = [
     wait("a", "APP-1", at), starts("a", "APP-1", at, 0),
