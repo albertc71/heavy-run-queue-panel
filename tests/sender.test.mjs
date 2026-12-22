@@ -110,9 +110,11 @@ test("a queue over 256 KiB gives up its finished runs first, then its last runs,
 
 /**
  * Puts a program named ssh first on the PATH that hands the queue to the home's receiver without a network. It keeps
- * the hosts it was asked for; a name ending in .local leads nowhere, and 192.0.2.66 has another host key.
+ * the hosts it was asked for; a name ending in .local leads nowhere, and 192.0.2.66 has another host key. The home
+ * refuses the first `refusals` tries of each address. The stand-in counts them itself: a key that the test added between
+ * two tries would come too early or too late on a computer where programs start slowly.
  */
-async function direct(t, home) {
+async function direct(t, home, { refusals = 0 } = {}) {
   const bin = join(home, "bin");
   const folder = join(home, "received");
   await mkdir(bin);
@@ -125,7 +127,7 @@ case "$host" in
   192.0.2.66) fail "Host key verification failed.";;
 esac
 [ -e "${home}/offline" ] && fail "connect to host: No route to host"
-[ -e "${home}/refuses" ] && fail "alex@$host: Permission denied (publickey)."
+[ "$(grep -cFx "$host" "${home}/asked")" -le ${refusals} ] && fail "alex@$host: Permission denied (publickey)."
 echo "Welcome"
 exec "${process.execPath}" "${RECEIVE_QUEUE}" --folder "${folder}" ${ID}\n`);
   await chmod(join(bin, "ssh"), 0o755);
@@ -179,22 +181,28 @@ test("a sender whose clock was set back still replaces its last queue", async (t
 
 test("an address that leads nowhere holds back neither the one that works nor what it answered", async (t) => {
   const { home, files } = await sending(t);
-  const received = await direct(t, home);
+  // The home's panel shows the refusal's next step, so the key is added there while the sender keeps trying.
+  const received = await direct(t, home, { refusals: 2 });
   await files.holds([]);
   const said = [];
+  const times = [];
   const stop = new AbortController();
   cleanUp(t, () => stop.abort());
-  await writeFile(join(home, "refuses"), "");
   const config = { user: "alex", hosts: ["home.local", "192.0.2.10"], port: 28722, data: files.data };
-  const done = sendQueue({ config, folder: home, stopped: stop.signal, tell: async ({ state, said: words }) => { said.push(words ? `${state}: ${words}` : state); } });
-  // The home now has the refusal's next step to show, so the key is added there while the sender keeps trying.
-  assert.ok(await until(async () => (await received.asked()).length === 3));
-  await rm(join(home, "refuses"));
-  assert.ok(await until(received.newest));
+  const done = sendQueue({ config, folder: home, stopped: stop.signal, tell: async ({ state, said: words }) => {
+    said.push(words ? `${state}: ${words}` : state);
+    times.push(performance.now());
+  } });
+  // The home saves a queue before the sender hears of it, so only the sender's own word ends the wait. The sender gives
+  // each of the five answers 15 seconds, and pauses for three between its tries.
+  await until(() => said.includes("connected"), 80_000);
   stop.abort();
   await done;
   assert.deepEqual(said, ["retrying: alex@192.0.2.10: Permission denied (publickey).", "connected"]);
   assert.deepEqual(await received.asked(), ["home.local", "192.0.2.10", "192.0.2.10", "192.0.2.10"]);
+  assert.ok(await received.newest(), "the queue is at the home");
+  const between = times[1] - times[0];
+  assert.ok(between >= 2_000, `two more tries took ${Math.round(between)} ms, without a second's pause before each`);
 });
 
 test("another host key at one address is what the sender says, not the silence at the next", async (t) => {
