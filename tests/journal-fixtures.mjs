@@ -27,6 +27,10 @@ export const release = (hold, taskId, at, peakBytes, gb = 4) => ({
   at: iso(at), event: "release", taskId, hold, demand: demand(gb),
   ...(peakBytes === undefined ? {} : { peakBytes, readings: 12 }), why: "its process group ended",
 });
+export const lapse = (hold, taskId, at, gb = 4) => ({
+  at: iso(at), event: "lapse", taskId, hold, demand: demand(gb),
+  why: "no claim collected its admission, so it reserves nothing and waits in its place for its wrapper's next verified claim",
+});
 export const text = (...lines) => lines.map((line) => JSON.stringify(line)).join("\n") + "\n";
 
 // server.ts, against a temporary data folder holding a journal written as Infinitary writes it.

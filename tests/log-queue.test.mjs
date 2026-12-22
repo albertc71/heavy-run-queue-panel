@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { LogQueue, createLogReader } from "../helper/log-queue.mjs";
-import { GB, MIN, admit, exited, release, text, wait } from "./journal-fixtures.mjs";
+import { GB, MIN, admit, exited, lapse, release, text, wait } from "./journal-fixtures.mjs";
 
 // The queue of a Windows computer, rebuilt from Infinitary's log. The source is the accepted plan: check the rebuilt
 // runs against the numbers in the log, say incomplete when they differ, never show an empty queue instead, and go on
@@ -87,6 +87,28 @@ test("a waiting run whose end was lost is noticed by a lower number ahead, and g
   queue.apply(starts("d", "APP-4", at + 4 * MIN, 2));
   queue.settle(at + 4 * MIN + 5 * second);
   assert.deepEqual([queue.whole(), listed(queue)], [true, ["a running", "b running", "d running"]]);
+});
+
+// Finding from review: a start that nobody collects for 2 minutes lapses, and the run starts again later.
+test("a run that starts again is listed as running, also when the line that put it back in line was lost", () => {
+  const queue = follow([
+    wait("a", "APP-1", at), starts("a", "APP-1", at, 0),
+    // Lost: a lapses.
+    starts("a", "APP-1", at + 3 * MIN, 0),
+  ]);
+  assert.deepEqual([queue.whole(), listed(queue)], [true, ["a running"]]);
+});
+
+// Finding from review: only a run that is back in line is named as first.
+test("a run whose start lapsed counts among those ahead again once it is named as first in line", () => {
+  const queue = follow([
+    wait("a", "APP-1", at), starts("a", "APP-1", at, 0),
+    wait("b", "APP-2", at + MIN), starts("b", "APP-2", at + MIN, 1),
+    lapse("a", "APP-1", at + 2 * MIN),
+    blocked("a", "APP-1", at + 3 * MIN, 1),
+    { ...wait("c", "APP-3", at + 4 * MIN), ahead: 1 },
+  ]);
+  assert.deepEqual([queue.whole(), listed(queue)], [true, ["a waiting", "b running", "c waiting"]]);
 });
 
 test("a queue with a run of unknown size is not whole and leaves that run out", () => {

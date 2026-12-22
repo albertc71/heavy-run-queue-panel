@@ -138,7 +138,11 @@ export class LogQueue {
       if (event !== "wait") this.#waitingAgrees = false;
       return run;
     };
-    if (event === "admit" || event === "blocked") this.#countRunning(entry);
+    if (event === "admit" || event === "blocked") {
+      // Infinitary names only a run that waited until then. If it is listed as running here, the log lost its lapse.
+      if (run) Object.assign(run, { state: "waiting", lapsed: false, admitted: undefined, exitedAt: undefined });
+      this.#countRunning(entry);
+    }
     if (run && demand) run.demand ??= demand;
     this.#sure(hold);
     switch (event) {
@@ -165,7 +169,7 @@ export class LogQueue {
         return;
       case "admit":
         run ??= learn("running");
-        Object.assign(run, { state: "running", admitted: at, lapsed: false, diskHeld: false, exitedAt: undefined });
+        Object.assign(run, { state: "running", admitted: at, diskHeld: false });
         break;
       case "exited":
         run ??= learn("running");
@@ -173,7 +177,7 @@ export class LogQueue {
         break;
       case "lapse":
         run ??= learn("waiting");
-        Object.assign(run, { state: "waiting", lapsed: true, admitted: undefined });
+        Object.assign(run, { state: "waiting", lapsed: true, admitted: undefined, exitedAt: undefined });
         return;
       case "release":
         if (run?.state === "waiting" && KEPT_PLACE.test(entry.why)) this.#places.push({ taskId, demand, joined: run.joined, left: at });
