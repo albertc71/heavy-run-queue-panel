@@ -205,6 +205,53 @@ test("a program that moves from one run to another leaves both a dash, and then 
     linux.use(moving, 70);
     assert.deepEqual(await read(), { from: { usedMs: 20, pages: 1 }, to: { usedMs: 130, pages: 2 } }, seen);
   }
+
+  // The check reads it in the other run once, between readings that find it in its first run and then gone or back.
+  for (const back of [false, true]) {
+    const linux = smallLinux();
+    const from = linux.start(null, { hold: "from" });
+    const to = linux.start(null, { group: "own", hold: "to" });
+    const worker = linux.start(from, { oldMs: 420 });
+    const read = linux.sampler();
+    await read();
+    linux.advance(1_000);
+    const leave = () => {
+      linux.use(worker, 400);
+      if (back) return linux.join(worker, from);
+      linux.end(worker);
+      linux.collect(from);
+    };
+    const left = back ? 2 : 1;
+    assert.deepEqual(await read([[3, () => linux.join(worker, to)], [6, leave]]), { from: { usedMs: null, pages: left }, to: { usedMs: null, pages: 1 } }, `back ${back}`);
+    linux.advance(1_000);
+    linux.use(from, 20);
+    linux.use(to, 60);
+    assert.deepEqual(await read(), { from: { usedMs: 20, pages: left }, to: { usedMs: 60, pages: 1 } }, `back ${back}`);
+  }
+});
+
+// A launcher that ends has collected its workers, so its own counters hold theirs already when it is collected in turn.
+// A worker it did not collect is still missed.
+test("a worker collected by a launcher that is collected in turn counts once", { skip: LINUX_ONLY }, async () => {
+  for (const [oldMs, usedMs, collected] of [[420, 400, true], [0, 0, true], [420, 400, false]]) {
+    const linux = smallLinux();
+    const run = linux.start(null, { hold: "run" });
+    const launcher = linux.start(run);
+    const middle = linux.start(launcher);
+    const worker = linux.start(middle, { oldMs });
+    const read = linux.sampler();
+    await read();
+    linux.advance(1_000);
+    linux.use(worker, usedMs);
+    if (collected) linux.end(worker);
+    else linux.vanish(worker);
+    linux.collect(middle);
+    linux.end(middle);
+    linux.collect(launcher);
+    linux.end(launcher);
+    // The check reads the run and the ended launcher before the run collects it.
+    assert.deepEqual(await read([[2, () => linux.collect(run)]]), { run: { usedMs: collected ? usedMs : null, pages: 1 } }, `${oldMs} ms, collected ${collected}`);
+  }
 });
 
 // A program is known by its number and birth together, as Linux gives a number out again.
@@ -361,12 +408,16 @@ test("a run whose programs never stop ending while they are read shows no CPU un
 });
 
 /*
- * Bounded check of whose CPU a reading counts. The rules, from the ask and its review: a run's CPU is never more than
- * its own programs used from the start of the last check to the end of this one, so nothing older and no other run's;
- * two readings in a row never count anything twice or leave anything out between them; and a reading is a dash, never
- * a low figure, where a program's CPU left the run uncollected or it moved to another run, and only there or where a
- * program joined the run or another run's CPU came or may have come into it. Only what a program used that left the run
- * before any check read it may be missing, and one that moves is its first run's until a check reads it in the other.
+ * Bounded check of whose CPU a reading counts, from the ask. A figure is never more than the run's own programs used
+ * from the start of the last check to the end of this one, so nothing older and no other run's, and never less than they
+ * used between the two, so CPU that nobody in the run collected cannot be left out of it. Two figures in a row never
+ * count anything twice or leave anything out between them. Only what a program used that left the run before any check
+ * read it may be missing, and one that moves is its first run's until a check reads it in the other. A dash shows only
+ * where a program's CPU left the run uncollected, a program joined the run or left it for another, or another run's CPU
+ * came or may have come into it.
+ *
+ * It does not ask for a dash there: a figure within those limits passes. That both runs show one when a program moves is
+ * left to the test of such moves above. A run the app no longer holds has no reading to check.
  *
  * One run holds a sandboxed worker, its two parts, and a second run nested below it; an unrelated program stands beside
  * them. Between two checks each of them works, by an amount of its own, and the worker starts a new part, so an event
@@ -459,7 +510,7 @@ async function wrongReadings({ before = [], inside = [], after = [], newestFirst
   return { wrong, readings };
 }
 
-test("bounded check: a run is charged once for what its own programs used since the last check, and for all of it they left", { skip: LINUX_ONLY }, async (t) => {
+test("bounded check: a figure counts what a run's own programs used since the last check once, and a dash shows only where that is unclear", { skip: LINUX_ONLY }, async (t) => {
   // Each sampler keeps its readings on a timer for 20 s, which would hold every order's at once.
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let checked = 0;

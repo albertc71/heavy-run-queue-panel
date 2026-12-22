@@ -52,9 +52,10 @@ export type ProcRow = {
 
 /**
  * A scan that accounted for every process. began is on the clock of its rows' seenAt; bootAt is the time since boot
- * the scan read before listing processes, in milliseconds, or null when it could not read it.
+ * the scan read before listing processes, in milliseconds, or null when it could not read it. moved is each reading that
+ * found a run's process in another group than the one before it did; rows can lack the process, or have it back.
  */
-export type CompletePass = { rows: ProcRow[]; began: number; bootAt: number | null };
+export type CompletePass = { rows: ProcRow[]; began: number; bootAt: number | null; moved?: ProcRow[] };
 /** rows is null when the scan could not account for every process. */
 export type ProcPass = CompletePass | { rows: null };
 
@@ -234,8 +235,8 @@ export async function readLinuxProcPass(source: ProcSource = liveProc, runProgra
   if (!rows) return { rows: null };
   const runs = [...runPrograms(rows)];
   const inRuns = new Set(runs.flat());
-  const settled = await settle(runs, readRows);
-  return { rows: [...rows.filter((row) => !inRuns.has(row)), ...settled], began, bootAt };
+  const { settled, moved } = await settle(runs, readRows);
+  return { rows: [...rows.filter((row) => !inRuns.has(row)), ...settled], began, bootAt, moved };
 }
 
 /**
@@ -247,8 +248,9 @@ export async function readLinuxProcPass(source: ProcSource = liveProc, runProgra
  * its CPU counters, so neither this pass nor the next counts from them. The runs still open are read together, so a
  * scan never has more than READ_CONCURRENCY files open.
  */
-async function settle(runs: ProcRow[][], readRows: (pids: number[]) => Promise<ProcRow[] | null>): Promise<ProcRow[]> {
+async function settle(runs: ProcRow[][], readRows: (pids: number[]) => Promise<ProcRow[] | null>): Promise<{ settled: ProcRow[]; moved: ProcRow[] }> {
   const settled: ProcRow[] = [];
+  const moved: ProcRow[] = [];
   let open = runs;
   for (let round = 0; round < SETTLE_ROUNDS && open.length > 0; round++) {
     const again = await readRows(open.flat().map((row) => row.pid));
@@ -257,19 +259,21 @@ async function settle(runs: ProcRow[][], readRows: (pids: number[]) => Promise<P
     const moving: ProcRow[][] = [];
     for (const programs of open) {
       const next: ProcRow[] = [];
-      let moved = false;
+      let changed = false;
       for (const row of programs) {
         const later = byPid.get(row.pid);
         const still = later?.started === row.started;
         if (still) next.push(later);
-        if (!still || later.collectedMs !== row.collectedMs || later.group !== row.group) moved = true;
+        if (still && later.group !== row.group) moved.push(later);
+        if (!still || later.collectedMs !== row.collectedMs || later.group !== row.group) changed = true;
       }
-      if (moved) moving.push(next);
+      if (changed) moving.push(next);
       else settled.push(...programs.map((row, n) => ({ ...row, collectedFaults: next[n].collectedFaults })));
     }
     open = moving;
   }
-  return [...settled, ...open.flat().map(({ cpuMs: _own, collectedMs: _collected, ...row }) => row)];
+  settled.push(...open.flat().map(({ cpuMs: _own, collectedMs: _collected, ...row }) => row));
+  return { settled, moved };
 }
 
 /** All the CPU a process had used when it was read, its collected children's included: what its parent takes on. */
@@ -371,12 +375,12 @@ function bornInRun(...readings: Map<ProcRow, HeldIdentity>[]): Set<string> {
   return born;
 }
 
-function groupRows(runs: Map<ProcRow, HeldIdentity>): Map<HeldIdentity, ProcRow[]> {
-  const out = new Map<HeldIdentity, ProcRow[]>();
-  for (const [row, held] of runs) {
-    const list = out.get(held);
+function groupRows<T>(owners: Map<ProcRow, T>): Map<T, ProcRow[]> {
+  const out = new Map<T, ProcRow[]>();
+  for (const [row, owner] of owners) {
+    const list = out.get(owner);
     if (list) list.push(row);
-    else out.set(held, [row]);
+    else out.set(owner, [row]);
   }
   return out;
 }
@@ -387,7 +391,10 @@ type Collected = {
    * used before it joined is unknown.
    */
   beforeMs: number;
-  /** All the CPU and page faults they had when they were last read, which is the least their collector gains from them. */
+  /**
+   * All the CPU and page faults they had when they were last read, which is the least their collector gains from them.
+   * One that collected another before that reading holds the other's already, which then counts once.
+   */
   leastMs: number;
   leastFaults: number;
   /** The first and the last of the moments the last pass read them at; Infinity and -Infinity when it read none. */
@@ -415,7 +422,7 @@ type Ended = {
 function endedSince(
   holds: HeldIdentity[],
   prevPass: CompletePass,
-  rows: ProcRow[],
+  { rows, moved = [] }: CompletePass,
   runs: Map<ProcRow, HeldIdentity>,
   trust: GroupTrust,
   found: Map<ProcRow, HeldIdentity>,
@@ -431,6 +438,7 @@ function endedSince(
   const prev = new Map(prevPass.rows.map((row) => [memberKey(row), row]));
   const read = [...prevPass.rows, ...found.keys()];
   const readByPid = byNumber(read);
+  const collectors = new Map<ProcRow, ProcRow>();
   for (const row of new Map(read.map((each) => [memberKey(each), each])).values()) {
     const current = now(row);
     const before = prev.get(memberKey(row));
@@ -441,7 +449,8 @@ function endedSince(
     const was = before
       ? groups.get(before.group) ?? last.get(memberKey(row))
       : seen && !leads(row, seen) && parent ? found.get(parent) : undefined;
-    const owners = new Set([was, seen, current && runs.get(current)].filter((held) => held !== undefined));
+    const between = moved.filter((each) => memberKey(each) === memberKey(row)).map((each) => groups.get(each.group));
+    const owners = new Set([was, seen, ...between, current && runs.get(current)].filter((held) => held !== undefined));
     if (owners.size > 1) for (const held of owners) ended.lost.add(held);
     if (current) continue;
     // Undefined for a program of a run that is over, whose parent may be another run's.
@@ -456,6 +465,7 @@ function endedSince(
       if (still && at === parent) break;
     }
     if (held && collector) {
+      collectors.set(row, collector);
       const sum = ended.collected.get(collector)
         ?? { beforeMs: 0, leastMs: 0, leastFaults: 0, firstReadAt: Infinity, lastReadAt: -Infinity };
       if (before) {
@@ -463,11 +473,30 @@ function endedSince(
         sum.firstReadAt = Math.min(sum.firstReadAt, before.seenAt);
         sum.lastReadAt = Math.max(sum.lastReadAt, before.seenAt);
       }
-      sum.leastMs += totalMs(row);
-      // A program read before it first ran has no page faults yet, and has one by the time it ends.
-      sum.leastFaults += Math.max(1, (row.faults ?? 0) + (row.collectedFaults ?? 0));
       ended.collected.set(collector, sum);
     } else if (held && !before?.exited) ended.lost.add(held);
+  }
+
+  // Each program under its parent when that one ended too, and else under its collector.
+  const below = groupRows(new Map([...collectors].map(([row, collector]) => {
+    const parent = parentOf(row, readByPid);
+    return [row, parent && collectors.get(parent) === collector ? parent : collector];
+  })));
+  const leastFrom = (under: ProcRow) => {
+    const least = { ms: 0, faults: 0 };
+    for (const row of below.get(under) ?? []) {
+      const before = prev.get(memberKey(row));
+      const own = leastFrom(row);
+      least.ms += (row.cpuMs ?? NaN) + Math.max(row.collectedMs ?? 0, (before?.collectedMs ?? 0) + own.ms);
+      // A program read before it first ran has no page faults yet, and has one by the time it ends.
+      least.faults += Math.max(1, (row.faults ?? 0) + Math.max(row.collectedFaults ?? 0, (before?.collectedFaults ?? 0) + own.faults));
+    }
+    return least;
+  };
+  for (const [collector, sum] of ended.collected) {
+    const least = leastFrom(collector);
+    sum.leastMs = least.ms;
+    sum.leastFaults = least.faults;
   }
   return ended;
 }
@@ -519,7 +548,7 @@ export function computeGroupUsage({ holds, pass, prevPass, at, trust, found = ne
   const runs = programsByRun(holds, pass.rows, trust, found);
   const programs = groupRows(runs);
   const prevByPid = byNumber(prevPass?.rows ?? []);
-  const ended = prevPass && endedSince(holds, prevPass, pass.rows, runs, trust, found);
+  const ended = prevPass && endedSince(holds, prevPass, pass, runs, trust, found);
   const born = bornInRun(found, runs);
 
   for (const held of holds) {

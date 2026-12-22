@@ -47,7 +47,7 @@ test("bounded stat extraction across command names, separators, states and missi
           }
           if (input !== "missing-rss" && input !== "bad-rss") expected.residentBytes = 19 * page;
           if (state !== "S") expected.exited = true;
-          assert.deepEqual(pass, { rows: [expected], bootAt: 5000, began: 0 }, label);
+          assert.deepEqual(pass, { rows: [expected], bootAt: 5000, began: 0, moved: [] }, label);
         }
       }
     }
