@@ -90,10 +90,11 @@ test("removing both sides leaves nothing of them behind", { skip }, async (t) =>
   assert.deepEqual((await readdir(join(work.home, ".config/infinitary/work"))).sort(), ["home.json", "load", "running.lock"]);
 });
 
-const hasUfw = !(await gone("/etc/ufw"));
+// Debian's openssh-server package makes the folder /etc/ufw too, on a computer without ufw.
+const hasUfw = !(await gone("/etc/default/ufw"));
 /** ufw is on and its rules are out of reach, as on the many systems where only an administrator may read them. */
 const HIDDEN_RULES = "mount -t tmpfs none /etc/ufw && echo ENABLED=yes > /etc/ufw/ufw.conf";
-const cannotHideRules = cannotSetApart || (!hasUfw && "this computer has no folder for ufw's settings");
+const cannotHideRules = cannotSetApart || (!hasUfw && "this computer has no ufw");
 
 test("a home whose firewall rules cannot be read names the port to open before any computer is added", { skip: cannotHideRules }, async (t) => {
   const { home, port, read } = await connected(t);

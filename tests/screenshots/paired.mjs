@@ -302,7 +302,7 @@ try {
   await rail.getByRole("button", { name: "Copy" }).click();
   await until(() => rail.locator(".hrq-command button").innerText(), "Copied", "Copy says it did");
   await page.locator("#paste").focus();
-  await page.keyboard.press("Control+V");
+  await page.keyboard.press("ControlOrMeta+V");
   assert.equal(await page.locator("#paste").inputValue(), install, "Copy puts the whole command on the clipboard");
   await pass(3_000);
   assert.equal(await rail.locator(".hrq-command button").innerText(), "Copy");
@@ -317,7 +317,7 @@ try {
   await rail.getByRole("button", { name: "Copy" }).last().click();
   await until(() => rail.locator(".hrq-command button").allInnerTexts(), ["Copy", "Copied"], "only the pressed Copy says it did");
   await page.locator("#paste").fill("");
-  await page.keyboard.press("Control+V");
+  await page.keyboard.press("ControlOrMeta+V");
   assert.match(await page.locator("#paste").inputValue(), /^\$d = Join-Path .*install-sender\.mjs" --computer mac-air --to '[^']+' .* \}$/);
   await pass(3_000);
   assert.deepEqual(await overflow(rail), []);
