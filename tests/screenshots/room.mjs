@@ -357,13 +357,14 @@ try {
     assert.match(await sentence(), /^0\.9 of the 4 processors it asked for are idle\. Infinitary counts processors from use, so the bar shows them as free\.$/, `${id} all of the hollow is free`);
     // Each step moves the clock on, answers the next poll with the reading, and waits for it to be drawn.
     async function step(change, expected, state) {
-      const before = await pinned.evaluate((id) => window.usageAsked(id), id);
       if (change.idle !== undefined) await pinned.evaluate((idle) => window.setResources(11.4, idle), change.idle);
       if (change.usage) {
         at += 200;
         await pinned.clock.setFixedTime(new Date(at));
         await pinned.evaluate(([at, usage]) => window.setUsage(at, usage), [at, change.usage]);
       }
+      // Counted from here: an ask made before the reading was set does not carry it.
+      const before = await pinned.evaluate((id) => window.usageAsked(id), id);
       // The surface's second ask comes a pace after the first was answered and drawn.
       await pinned.waitForFunction(([id, before]) => window.usageAsked(id) >= before + 2, [id, before]);
       await pinned.evaluate(() => new Promise((done) => requestAnimationFrame(() => setTimeout(done))));
