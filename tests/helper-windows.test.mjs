@@ -35,6 +35,7 @@ test("a Windows computer's queue arrives from Infinitary's log, checks itself an
     const { queue } = await read();
     return queue.status === "live" && queue.runs.length === 2 && queue;
   });
+  assert.ok(arrived, "both runs arrive");
   assert.deepEqual(arrived.runs.map(({ id, state }) => `${id} ${state}`), ["a running", "b waiting"]);
 
   const folder = folderOf(work.home);
