@@ -3,6 +3,7 @@ import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { readStatus } from "../helper/queue-sender.mjs";
 import { ID, RECEIVER, computer, connected, gone, infinitary, lineWith, missing, nearby, readText, setUp, until } from "./helper-fixtures.mjs";
 import { admit, text, wait } from "./journal-fixtures.mjs";
 
@@ -128,8 +129,8 @@ test("a sender whose OpenSSH client was removed stops, and its check gives the c
   await both.follow(both.work, nearby((await both.read()).setup.command));
   await rm(join(both.work.home, "Windows", "System32", "OpenSSH", "ssh.exe"));
   const status = await until(async () => {
-    const found = JSON.parse(await readText(join(folderOf(both.work.home), "status.json")) || "{}");
-    return found.state === "stopped" && found;
+    const found = await readStatus(folderOf(both.work.home));
+    return found?.state === "stopped" && found;
   });
   assert.equal(status.said, NO_SSH);
   const { code, out } = await both.work.sh(`node "${installerOf(both.work.home)}" check`);
