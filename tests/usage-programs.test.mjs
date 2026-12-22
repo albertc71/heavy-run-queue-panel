@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { createUsageSampler } from "../proc-usage.ts";
+import { createUsageSampler, readLinuxProcPass } from "../proc-usage.ts";
 import { LINUX_ONLY, smallLinux } from "./proc-fixtures.mjs";
 
 // Reported: running tasks do not show the CPU and memory they use. A sandbox, `timeout` and `setsid` work in a process
@@ -43,7 +43,8 @@ test("a run counts the programs it started in any group, and those that started 
 });
 
 // The same on this Linux, with real programs. Each holds 64 MiB and, once told to, uses 400 ms of CPU: itself, or in
-// programs of 100 ms each. Amounts rather than speeds are compared, so a busy computer changes nothing.
+// programs of 100 ms each. The CPU used is compared, not its speed, which other work on the computer changes. The two
+// checks must still come within the sampler's longest gap, 3.5 s at this interval.
 test("real programs under setsid and timeout, and short ones, read as the CPU and memory they use", { skip: LINUX_ONLY, timeout: 20_000 }, async (t) => {
   const USE = "const use=ms=>{const from=process.cpuUsage();for(;;){const c=process.cpuUsage(from);if(c.user+c.system>=ms*1000)return}};";
   const program = (work) => `const held=Buffer.alloc(64*2**20,1);${USE}process.stdin.once("data",()=>{${work};console.log("done",held.length)});console.log("ready")`;
@@ -82,7 +83,7 @@ test("real programs under setsid and timeout, and short ones, read as the CPU an
   }
 });
 
-// Found in review of the first repair: one worker was charged to both of two nested runs.
+// A run can start another inside it: its programs are below both, and their CPU can be collected by either.
 test("a program below two runs counts for the nearer one alone, and the outer run never takes on its CPU", { skip: LINUX_ONLY }, async () => {
   const linux = smallLinux();
   const outer = linux.start(null, { hold: "outer" });
@@ -108,7 +109,7 @@ test("a program below two runs counts for the nearer one alone, and the outer ru
   assert.deepEqual(await read(), { outer: { usedMs: 40, pages: 1 } });
 });
 
-// Found in review of the first repair: 420 ms of CPU from before the last check read as 0.39 and 0.43 processors.
+// A program brings its whole CPU with it when it joins a run, and leaves it whole to the parent that collects it.
 test("CPU from before a program joined a run, or before the last check, is never charged", { skip: LINUX_ONLY }, async () => {
   const joined = smallLinux();
   const run = joined.start(null, { hold: "run" });
@@ -139,7 +140,7 @@ test("CPU from before a program joined a run, or before the last check, is never
   assert.deepEqual(await readEnded(), { run: { usedMs: 0, pages: 1 } });
 });
 
-// Asked for in review: a program is known by its number and birth together, as Linux gives a number out again.
+// A program is known by its number and birth together, as Linux gives a number out again.
 test("a program is not counted for a run whose new program took its ended parent's number", { skip: LINUX_ONLY }, async () => {
   const linux = smallLinux({ newestFirst: true });
   const run = linux.start(null, { hold: "run" });
@@ -156,8 +157,9 @@ test("a program is not counted for a run whose new program took its ended parent
   assert.deepEqual(await read([[1, reuse]]), { run: { usedMs: 30, pages: 2 } });
 });
 
-// Seen on real runs: a browser that closes ends before its pages do, so nobody in the run collects what they used.
-test("a program that ended after its parent, out of its run's sight, leaves a dash and not a low figure", { skip: LINUX_ONLY }, async () => {
+// A browser that closes ends before its pages do, so nobody in the run collects what they used. Nor does anybody when
+// a parent has asked Linux to ignore its children's end, or the parent is outside the run.
+test("a program whose last CPU nobody in its run collected leaves a dash and not a low figure", { skip: LINUX_ONLY }, async () => {
   const linux = smallLinux();
   const run = linux.start(null, { hold: "run" });
   const browser = linux.start(run, { group: "own", oldMs: 270 });
@@ -174,6 +176,73 @@ test("a program that ended after its parent, out of its run's sight, leaves a da
   linux.advance(1_000);
   linux.use(run, 80);
   assert.deepEqual(await read(), { run: { usedMs: 80, pages: 1 } });
+
+  const ignored = linux.start(run, { oldMs: 420 });
+  const left = linux.start(null, { group: run.pid, oldMs: 420 });
+  linux.join(left, run);
+  linux.advance(1_000);
+  await read();
+  linux.advance(1_000);
+  linux.use(ignored, 400);
+  linux.vanish(ignored);
+  assert.deepEqual(await read(), { run: { usedMs: null, pages: 2 } });
+  linux.advance(1_000);
+  linux.use(left, 400);
+  linux.end(left);
+  assert.deepEqual(await read(), { run: { usedMs: null, pages: 1 } });
+  linux.advance(1_000);
+  assert.deepEqual(await read(), { run: { usedMs: 0, pages: 1 } });
+});
+
+// `setsid` and a daemon's launcher start a program and end at once, which leaves it to a parent outside the run. A
+// check reads a run's programs more than once, and can find the launcher only the first time, or only as a parent.
+test("a program whose launcher ends while a check reads them stays with its run", { skip: LINUX_ONLY }, async () => {
+  // Three programs are read first: with the oldest first, the launcher ends after all three; with the newest first,
+  // it ends after its program and before its own first read.
+  for (const [newestFirst, at] of [[false, 3], [true, 1]]) {
+    const linux = smallLinux({ newestFirst });
+    const run = linux.start(null, { hold: "run" });
+    const launcher = linux.start(run, { oldMs: 30 });
+    const read = linux.sampler();
+    await read();
+    linux.advance(1_000);
+    const daemon = linux.start(launcher, { group: "own" });
+    linux.use(daemon, 200);
+    const end = () => {
+      linux.end(launcher);
+      linux.collect(run);
+    };
+    assert.deepEqual(await read([[at, end]]), { run: { usedMs: 200, pages: 2 } }, `launcher ends before read ${at}`);
+    linux.advance(1_000);
+    linux.use(daemon, 250);
+    assert.deepEqual(await read(), { run: { usedMs: 250, pages: 2 } }, `after a launcher ended before read ${at}`);
+  }
+});
+
+// A process may open only so many files at once, whatever the number of runs.
+test("a check never reads more than 32 files at once, however many runs it reads again", { skip: LINUX_ONLY }, async () => {
+  const linux = smallLinux();
+  const runs = Array.from({ length: 6 }, (_, n) => {
+    const run = linux.start(null, { hold: `run ${n}` });
+    return [run, ...Array.from({ length: 39 }, () => linux.start(run))].map((p) => p.pid);
+  });
+  let open = 0;
+  let most = 0;
+  let reads = 0;
+  const source = {
+    ...linux.source,
+    read: async (path) => {
+      most = Math.max(most, ++open);
+      reads++;
+      await new Promise((resolve) => setImmediate(resolve));
+      open--;
+      return linux.source.read(path);
+    },
+  };
+  const { rows } = await readLinuxProcPass(source, (scanned) => runs.map((pids) => scanned.filter((row) => pids.includes(row.pid))));
+  assert.equal(rows.length, 240);
+  assert.ok(reads >= 480, `${reads} reads`);
+  assert.equal(most, 32);
 });
 
 test("a run whose programs never stop ending while they are read shows no CPU until they do", { skip: LINUX_ONLY }, async () => {
@@ -201,89 +270,131 @@ test("a run whose programs never stop ending while they are read shows no CPU un
 
 /*
  * Bounded check of whose CPU a reading counts. The rules, from the ask and its review: a run's CPU is never more than
- * its own programs used from the start of the last check to the end of this one, so nothing older, no other run's and
- * nothing twice; and where every program that ended left its CPU with its run, the reading is there and is never less
- * than they used between the two checks.
+ * its own programs used from the start of the last check to the end of this one, so nothing older and no other run's;
+ * two readings in a row never count anything twice or leave anything out between them; and a reading is a dash, never
+ * a low figure, where a program's CPU left the run uncollected, and only there or where a program joined the run or
+ * another run's CPU came or may have come into it. Only what a program used that left the run before any check read it
+ * may be missing.
  *
  * One run holds a sandboxed worker, its part, and a second run nested below it; an unrelated program stands beside them.
- * Each has old CPU that would show if it were charged. Three checks are made, and every order of events is tried: any
- * three between the checks, and any two with one or both inside the second check, before each of its reads, read oldest
- * first and newest first.
+ * Between two checks each of them works, by an amount of its own, and the worker starts a new part, so an event that
+ * ends or collects a program always has CPU to lose or to count twice. Each has old CPU that would show if it were
+ * charged. That is more than the program that started it uses between two checks: with less, the collector's gain could
+ * hide that a program had left its CPU with nobody, which the panel cannot see.
+ *
+ * The rules depend only on the order of events and reads, and three events put a program's work, its end and its
+ * collection anywhere around a check or a read, so the sampler itself is run over every such order instead of a model
+ * of it: any three events between three checks, and any two with one or both inside the second check, before every
+ * read that check makes, with the reads oldest first and newest first.
  */
 const EVENTS = {
-  "worker works": { does: (l, p) => l.use(p.worker, 300) },
-  "part works": { does: (l, p) => l.use(p.part, 500) },
-  "nested part works": { does: (l, p) => l.use(p.nestedPart, 700) },
-  "worker starts a part": { does: (l, p) => p.worker.ended || l.use(l.start(p.worker), 900) },
-  "part leaves its group": { does: (l, p) => l.leave(p.part) },
-  "part ends": { does: (l, p) => l.end(p.part) },
-  "part ends uncollected": { strands: true, does: (l, p) => l.vanish(p.part) },
-  "nested part ends": { does: (l, p) => l.end(p.nestedPart) },
-  "worker collects": { does: (l, p) => l.collect(p.worker) },
-  "nested run collects": { does: (l, p) => l.collect(p.nested) },
-  "run collects": { does: (l, p) => l.collect(p.run) },
-  "worker ends": { strands: true, does: (l, p) => l.end(p.worker) },
-  "nested run ends": { strands: true, does: (l, p) => l.end(p.nested) },
-  "unrelated joins and works": { strands: true, does: (l, p) => { l.join(p.unrelated, p.run); l.use(p.unrelated, 1_100); } },
+  "worker works": (l, p) => l.use(p.worker, 300),
+  "part works": (l, p) => l.use(p.part, 500),
+  "nested part works": (l, p) => l.use(p.nestedPart, 700),
+  "worker starts a part": (l, p) => p.worker.ended || l.use(l.start(p.worker), 900),
+  "part leaves its group": (l, p) => l.leave(p.part),
+  "part ends": (l, p) => l.end(p.part),
+  "part ends uncollected": (l, p) => l.vanish(p.part),
+  "nested part ends": (l, p) => l.end(p.nestedPart),
+  "worker collects": (l, p) => l.collect(p.worker),
+  "nested run collects": (l, p) => l.collect(p.nested),
+  "run collects": (l, p) => l.collect(p.run),
+  "worker ends": (l, p) => l.end(p.worker),
+  "nested run ends": (l, p) => l.end(p.nested),
+  "unrelated joins and works": (l, p) => { l.join(p.unrelated, p.run); l.use(p.unrelated, 1_100); },
 };
 
-function* orders() {
-  const names = Object.keys(EVENTS);
-  // Each event's place: 0 and 2 are before and after the second check, 1 is inside it.
-  for (const a of names) for (const b of names) {
-    for (const newestFirst of [false, true]) {
-      for (const places of [[0, 1], [1, 1], [1, 2]]) for (let at = 0; at < 14; at++) yield { events: [a, b], places, at, newestFirst };
+/** Runs three checks with these events before, inside and after the second; null if that made too few reads for one. */
+async function wrongReadings({ before = [], inside = [], after = [], newestFirst = false }) {
+  const linux = smallLinux({ newestFirst });
+  const run = linux.start(null, { hold: "run" });
+  const unrelated = linux.start(null, { group: "own", oldMs: 7_000 });
+  const worker = linux.start(run, { group: "own", oldMs: 5_000 });
+  const part = linux.start(worker, { oldMs: 2_000 });
+  const nested = linux.start(worker, { group: "own", hold: "nested", oldMs: 4_000 });
+  const nestedPart = linux.start(nested, { group: "own", oldMs: 1_000 });
+  const programs = { run, unrelated, worker, part, nested, nestedPart };
+  const happen = (name) => EVENTS[name](linux, programs);
+  const work = () => {
+    linux.advance(500);
+    [run, unrelated, worker, part, nested, nestedPart].forEach((p, n) => linux.use(p, 10 * 2 ** n));
+    if (!worker.ended) linux.use(linux.start(worker), 640);
+  };
+
+  const sample = linux.sampler();
+  const checks = [];
+  const check = async (happens) => {
+    linux.advance(500);
+    const start = linux.account();
+    const runs = await sample(happens);
+    checks.push({ start, runs, end: linux.account() });
+  };
+  await check();
+  work();
+  before.forEach(happen);
+  await check(inside.map(([at, name]) => [at, () => happen(name)]));
+  if (linux.waiting()) return null;
+  work();
+  after.forEach(happen);
+  await check();
+
+  const wrong = [];
+  let readings = 0;
+  // What the readings from one check to another may add up to.
+  const compare = (id, usedMs, from, to, label) => {
+    const most = to.end.used[id] - from.start.used[id];
+    const unread = to.end.unread[id] - from.start.unread[id];
+    const least = to.start.used[id] - from.end.used[id] - unread;
+    if (usedMs > most || usedMs < least) wrong.push({ label, id, usedMs, least, most });
+  };
+  for (const id of ["run", "nested"]) {
+    const [first, second, third] = checks;
+    const reading = (at) => at.runs[id] && at.runs[id].usedMs;
+    for (const [from, to] of [[first, second], [second, third]]) {
+      const usedMs = reading(to);
+      if (usedMs === undefined) continue;
+      if (usedMs !== null) {
+        readings++;
+        compare(id, usedMs, from, to, `check ${checks.indexOf(to) + 1}`);
+      } else if (to.end.unclear[id] === from.start.unclear[id]) wrong.push({ label: `check ${checks.indexOf(to) + 1}`, id, usedMs });
     }
-    // The order of the reads decides nothing while nothing happens between them.
-    for (const c of names) for (const places of [[0, 0, 0], [0, 0, 2], [0, 2, 2]]) yield { events: [a, b, c], places, at: 0, newestFirst: false };
+    if (typeof reading(second) === "number" && typeof reading(third) === "number") compare(id, reading(second) + reading(third), first, third, "both");
   }
+  return { wrong, readings };
 }
 
-test("bounded check: a run is charged only for what its own programs used since the last check, and for all of it they left", { skip: LINUX_ONLY }, async (t) => {
+test("bounded check: a run is charged once for what its own programs used since the last check, and for all of it they left", { skip: LINUX_ONLY }, async (t) => {
   // Each sampler keeps its readings on a timer for 20 s, which would hold every order's at once.
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let checked = 0;
-  let read = 0;
+  let readings = 0;
   const wrong = [];
-  for (const { events, places, at, newestFirst } of orders()) {
-    const linux = smallLinux({ newestFirst });
-    const run = linux.start(null, { hold: "run" });
-    const unrelated = linux.start(null, { group: "own", oldMs: 7_000 });
-    const worker = linux.start(run, { group: "own", oldMs: 5_000 });
-    const part = linux.start(worker, { oldMs: 2_000 });
-    const nested = linux.start(worker, { group: "own", hold: "nested", oldMs: 4_000 });
-    const nestedPart = linux.start(nested, { group: "own", oldMs: 1_000 });
-    const programs = { run, unrelated, worker, part, nested, nestedPart };
-    const happening = (place) => events.filter((_, n) => places[n] === place).map((name) => () => EVENTS[name].does(linux, programs));
-    const strands = events.some((name) => EVENTS[name].strands);
-
-    const sample = linux.sampler();
-    let began = { ...linux.used };
-    await sample();
-    let done = { ...linux.used };
-    for (const check of [1, 2]) {
-      linux.advance(500);
-      for (const happen of happening(check === 1 ? 0 : 2)) happen();
-      linux.advance(500);
-      const start = { ...linux.used };
-      const runs = await sample(check === 1 ? happening(1).map((happen) => [at, happen]) : []);
-      for (const [id, { usedMs }] of Object.entries(runs)) {
-        const label = { events, places, at, newestFirst, check, id, usedMs };
-        if (usedMs === null) {
-          if (!strands) wrong.push({ ...label, problem: "no reading" });
-          continue;
-        }
-        read++;
-        if (usedMs > linux.used[id] - began[id]) wrong.push({ ...label, problem: "too much", most: linux.used[id] - began[id] });
-        if (!strands && usedMs < start[id] - done[id]) wrong.push({ ...label, problem: "too little", least: start[id] - done[id] });
-      }
-      began = start;
-      done = { ...linux.used };
-    }
+  const tryOrder = async (order) => {
+    const found = await wrongReadings(order);
     t.mock.timers.runAll();
+    if (!found) return false;
     checked++;
+    readings += found.readings;
+    if (found.wrong.length) wrong.push({ order, wrong: found.wrong });
+    return true;
+  };
+  const names = Object.keys(EVENTS);
+  for (const a of names) for (const b of names) {
+    // The order of the reads decides nothing while nothing happens between them.
+    for (const c of names) {
+      await tryOrder({ before: [a, b, c] });
+      await tryOrder({ before: [a, b], after: [c] });
+      await tryOrder({ before: [a], after: [b, c] });
+    }
+    for (const newestFirst of [false, true]) {
+      // The scan makes no read at the first place where an event does not happen, nor at any later one.
+      for (let at = 0; await tryOrder({ before: [a], inside: [[at, b]], newestFirst }); at++);
+      for (let at = 0; await tryOrder({ inside: [[at, a]], after: [b], newestFirst }); at++) {
+        for (let then = at; await tryOrder({ inside: [[at, a], [then, b]], newestFirst }); then++);
+      }
+    }
   }
-  assert.deepEqual(wrong.slice(0, 3), [], `${wrong.length} wrong readings in ${checked} orders`);
-  assert.equal(checked, 14 ** 2 * 2 * 3 * 14 + 14 ** 3 * 3);
-  assert.ok(read > 0.7 * checked * 4, `${read} readings`);
+  t.diagnostic(`${checked} orders, ${readings} readings`);
+  assert.equal(wrong.length, 0, `${wrong.length} of ${checked} orders read wrong, such as ${JSON.stringify(wrong.slice(0, 3), null, 1)}`);
+  assert.ok(readings > 2 * checked, `${readings} readings in ${checked} orders`);
 });

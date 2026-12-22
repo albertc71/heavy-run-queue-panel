@@ -81,10 +81,12 @@ test("bounded check: running-only total sums live runs, withholds on any missing
  * while that group is verifiably the hold's: its leader is seen with the saved birth stamp, or, after the leader has
  * gone, a member the previous pass verified is still in it. A reused leader number or a leader in another group ends
  * the run's readings. Memory counts living processes; one that exited holds none, but the CPU it used since the last
- * pass is still the run's, and a run with no living process has no reading. CPU counts only time spent in the group,
- * so a process the last pass saw in another group withholds it, however young that process is. Each process's CPU is
- * its counters' change over the time between the two scans' readings of it, which a scan takes at different moments;
- * one born since the last scan read the time since boot counts from that scan's start, when its counters were zero.
+ * pass is still the run's, and a run with no living process has no reading. A leader that is gone took its last CPU with
+ * it, so the run has no CPU reading then, unless the last pass found the leader exited already. CPU counts only time
+ * spent in the group, so a process the last pass saw in another group withholds it, however young that process is. Each
+ * process's CPU is its counters' change over the time between the two scans' readings of it, which a scan takes at
+ * different moments; one born since the last scan read the time since boot counts from that scan's start, when its
+ * counters were zero.
  *
  * Every combination of the leader in two consecutive passes (5 x 5) and one child (7) is checked: 175 cases,
  * each beside a second run of the same task whose reading must not change.
@@ -155,7 +157,8 @@ function expectedFirstRun(leader1, leader2, child) {
   const cpuMs = child === "no-cpu" || joined ? null : child === "born-between" ? 400 : 300;
   members.push({ ram, cpuMs, spanMs: SEEN.child.curr - (child === "born-between" ? PREV.began : SEEN.child.prev) });
   const memoryBytes = members.some((m) => m.ram === null) ? null : members.reduce((sum, m) => sum + m.ram, 0);
-  if (members.some((m) => m.cpuMs === null)) return { cpu: null, windowMs: null, memoryBytes, at: READ_AT.curr };
+  const leaderCpuLost = leader1 === "match" && leader2 === "absent";
+  if (leaderCpuLost || members.some((m) => m.cpuMs === null)) return { cpu: null, windowMs: null, memoryBytes, at: READ_AT.curr };
   // Processors in use, to the hundredth, over the longest of the members' spans.
   const cpu = Math.round(members.reduce((sum, m) => sum + m.cpuMs / m.spanMs, 0) * 100) / 100;
   return { cpu, windowMs: Math.max(...members.map((m) => m.spanMs)), memoryBytes, at: READ_AT.curr };
@@ -231,9 +234,12 @@ function recordedProc(processes, { readMs = 0, startAt = 0, uptimeMs = 0, uptime
       if (failure === "garbled") return `${proc.pid} ${name.slice(0, 4)}`;
       // Fields are numbered from 1 as in proc(5); fields from 3 on follow the name.
       const own = [...fields];
+      own[4 - 3] = String(proc.parent ?? 1);
       own[5 - 3] = String(proc.group);
       own[14 - 3] = String(proc.ticks ?? 0);
       own[15 - 3] = "0";
+      own[16 - 3] = String(proc.collectedTicks ?? 0);
+      own[17 - 3] = "0";
       own[22 - 3] = String(proc.start);
       own[24 - 3] = String(proc.pages);
       return `${proc.pid} ${name} ${own.join(" ")}\n`;
@@ -291,6 +297,15 @@ test("CPU is each process's counter change over the time between its own two rea
   const second = await readLinuxProcPass(recordedProc([{ ...leader, ticks: 2 * ticks, seenAt: 2_100 }, { ...child, seenAt: 2_200 }], { startAt: 2_000 }).source);
   const { cpu, windowMs } = computeGroupUsage({ holds, pass: second, prevPass: first, at: 52_000, trust: new Map() }).h1;
   assert.deepEqual({ cpu, windowMs }, { cpu: 1, windowMs: 2000 });
+
+  // The child keeps one processor busy from 0.1 s, when the first scan reads it, to 2 s, and its parent, which the
+  // scans read 1 s apart, then holds those 1.9 s. They were used in the 2.1 s from the first scan's start.
+  const idle = { ...leader, ticks: 0 };
+  const busy = { ...child, parent: 100 };
+  const before = await readLinuxProcPass(recordedProc([{ ...idle, seenAt: 1_100 }, { ...busy, seenAt: 100 }]).source);
+  const after = await readLinuxProcPass(recordedProc([{ ...idle, collectedTicks: 1.9 * ticks, seenAt: 2_100 }], { startAt: 2_000 }).source);
+  const collected = computeGroupUsage({ holds, pass: after, prevPass: before, at: 52_000, trust: new Map() }).h1;
+  assert.deepEqual({ cpu: collected.cpu, windowMs: collected.windowMs }, { cpu: 0.9, windowMs: 2100 });
 });
 
 /*

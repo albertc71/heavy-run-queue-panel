@@ -20,8 +20,6 @@ const exec = promisify(execFile);
 const READ_CONCURRENCY = 32;
 /** How often a scan reads a run's programs again before it gives up placing their ended children's CPU. */
 const SETTLE_ROUNDS = 6;
-/** Linux counts each program's CPU in whole 10 ms ticks, user and system apart, so two sums of it can differ by this. */
-const TICK_SLACK_MS = 20;
 
 /** Per-run readings come from Linux's /proc; other systems show requests alone. */
 export function readingsSupported(name: string = platform()): boolean {
@@ -229,34 +227,40 @@ export async function readLinuxProcPass(source: ProcSource = liveProc, runProgra
   if (!rows) return { rows: null };
   const runs = [...runPrograms(rows)];
   const inRuns = new Set(runs.flat());
-  const settled = await Promise.all(runs.map((programs) => settle(programs, readRows)));
-  return { rows: [...rows.filter((row) => !inRuns.has(row)), ...settled.flat()], began, bootAt };
+  const settled = await settle(runs, readRows);
+  return { rows: [...rows.filter((row) => !inRuns.has(row)), ...settled], began, bootAt };
 }
 
 /**
- * One run's programs as they were at one moment. A scan reads them one after another, so a program can end between its
- * own reading and its parent's, which then holds the same CPU again. They are read until a second reading finds that
- * no CPU went from an ended program to its parent since the first, which is then the reading kept. One that never
- * settles loses its CPU counters, so neither this pass nor the next counts from them.
+ * Each run's programs as they were at one moment. A scan reads them one after another, so a program can end between
+ * its own reading and its parent's, which then holds the same CPU again. They are read until a second reading finds
+ * that no CPU went from an ended program to its parent since the first, which is then the reading kept. A run that
+ * never settles loses its CPU counters, so neither this pass nor the next counts from them. The runs still open are
+ * read together, so a scan never has more than READ_CONCURRENCY files open.
  */
-async function settle(programs: ProcRow[], readRows: (pids: number[]) => Promise<ProcRow[] | null>): Promise<ProcRow[]> {
-  let kept = programs;
-  for (let round = 0; round < SETTLE_ROUNDS; round++) {
-    const again = await readRows(kept.map((row) => row.pid));
+async function settle(runs: ProcRow[][], readRows: (pids: number[]) => Promise<ProcRow[] | null>): Promise<ProcRow[]> {
+  const settled: ProcRow[] = [];
+  let open = runs;
+  for (let round = 0; round < SETTLE_ROUNDS && open.length > 0; round++) {
+    const again = await readRows(open.flat().map((row) => row.pid));
     if (!again) continue;
-    const byPid = new Map(again.map((row) => [row.pid, row]));
-    const next: ProcRow[] = [];
-    let moved = false;
-    for (const row of kept) {
-      const later = byPid.get(row.pid);
-      const still = later?.started === row.started;
-      if (still) next.push(later);
-      if (still ? later.collectedMs !== row.collectedMs : totalMs(row) !== 0) moved = true;
+    const byPid = byNumber(again);
+    const moving: ProcRow[][] = [];
+    for (const programs of open) {
+      const next: ProcRow[] = [];
+      let moved = false;
+      for (const row of programs) {
+        const later = byPid.get(row.pid);
+        const still = later?.started === row.started;
+        if (still) next.push(later);
+        if (still ? later.collectedMs !== row.collectedMs : totalMs(row) !== 0) moved = true;
+      }
+      if (moved) moving.push(next);
+      else settled.push(...programs);
     }
-    if (!moved) return kept;
-    kept = next;
+    open = moving;
   }
-  return kept.map(({ cpuMs: _own, collectedMs: _collected, ...row }) => row);
+  return [...settled, ...open.flat().map(({ cpuMs: _own, collectedMs: _collected, ...row }) => row)];
 }
 
 /** All the CPU a process had used when it was read, its collected children's included: what its parent takes on. */
@@ -289,23 +293,32 @@ function parentOf(row: ProcRow, byPid: Map<number, ProcRow>): ProcRow | undefine
 
 const leads = (row: ProcRow, held: HeldIdentity) => row.group === held.pid && row.started === held.started;
 
+/** The run each program was last seen in, by the last pass and then by this scan's first reading, in `found`. */
+function lastRuns(holds: HeldIdentity[], trust: GroupTrust, found: Map<ProcRow, HeldIdentity>): Map<string, HeldIdentity> {
+  const last = new Map<string, HeldIdentity>();
+  for (const held of holds) for (const key of trust.get(holdKey(held)) || []) last.set(key, held);
+  for (const [row, held] of found) last.set(memberKey(row), held);
+  return last;
+}
+
 /**
  * The one run each program counts for: the run whose process group it is in, else its parent's, so nothing below
  * another run's program is counted twice. A sandbox, `timeout` or `setsid` works in a group of its own, and only its
- * parent says whose it is. One whose parent ended has a new parent outside the run, and stays with the run that counted
- * it last. One that left its parent before any scan saw it belongs to no run.
+ * parent says whose it is. One whose parent ended has a new parent outside the run, and stays with the run it, or the
+ * parent it was read under, was last seen in. One that left its parent before any scan saw it belongs to no run.
  */
-function programsByRun(holds: HeldIdentity[], rows: ProcRow[], trust: GroupTrust): Map<ProcRow, HeldIdentity> {
+function programsByRun(holds: HeldIdentity[], rows: ProcRow[], trust: GroupTrust, found: Map<ProcRow, HeldIdentity> = new Map()): Map<ProcRow, HeldIdentity> {
   const byPid = byNumber(rows);
   const groups = new Map<number, HeldIdentity>();
-  const counted = new Map<string, HeldIdentity>();
   for (const held of holds) {
-    const known = trust.get(holdKey(held));
     const leader = byPid.get(held.pid);
-    if (known === false || (leader && !leads(leader, held)) || groups.has(held.pid)) continue;
+    if (trust.get(holdKey(held)) === false || (leader && !leads(leader, held)) || groups.has(held.pid)) continue;
     groups.set(held.pid, held);
-    for (const key of known ?? []) counted.set(key, held);
   }
+  const last = lastRuns(holds, trust, found);
+  const lastByPid = new Map([...last].map(([key, held]) => [Number.parseInt(key, 10), held]));
+  const lastRun = (row: ProcRow) =>
+    last.get(memberKey(row)) ?? (row.parent === undefined || byPid.has(row.parent) ? undefined : lastByPid.get(row.parent));
 
   const runs = new Map<ProcRow, HeldIdentity | undefined>();
   for (const row of rows) {
@@ -319,7 +332,7 @@ function programsByRun(holds: HeldIdentity[], rows: ProcRow[], trust: GroupTrust
     }
     let held = at && runs.get(at);
     for (const program of below.reverse()) {
-      held = groups.get(program.group) ?? held ?? counted.get(memberKey(program));
+      held = groups.get(program.group) ?? held ?? lastRun(program);
       runs.set(program, held);
     }
   }
@@ -338,38 +351,64 @@ function groupRows(runs: Map<ProcRow, HeldIdentity>): Map<HeldIdentity, ProcRow[
   return out;
 }
 
+type Ended = {
+  /**
+   * By the program that collected them: all the CPU its run's ended programs had used at the last pass, and when they
+   * were last read. NaN when one was not this run's at the last pass: how much it used before it joined is unknown.
+   */
+  collected: Map<ProcRow, { before: number; least: number }>;
+  /** Programs whose collected CPU may include another run's, whose last use nobody read. */
+  mixed: Set<ProcRow>;
+  /** Runs with a program that ended where none of the run's others could collect it, so its last use is unknown. */
+  lost: Set<HeldIdentity>;
+};
+
 /**
- * How much of what each program has collected was used before this reading: the CPU its run's ended programs had when
- * the last pass read them, by the nearest of their parents that is still there. NaN where part of it may be another
- * run's, whose last use nobody read.
+ * Where the CPU went of each program that ended since the last pass, or during this scan. The parent it was last read
+ * under collects it, or, when that one ended too, may have left it to any parent further up.
  */
-function collectedBefore(
-  prevRows: ProcRow[],
+function endedSince(
+  holds: HeldIdentity[],
+  prevPass: CompletePass,
   rows: ProcRow[],
   runs: Map<ProcRow, HeldIdentity>,
   trust: GroupTrust,
-): Map<ProcRow, number> {
-  const before = new Map<ProcRow, number>();
-  const add = (row: ProcRow, ms: number) => before.set(row, (before.get(row) ?? 0) + ms);
+  found: Map<ProcRow, HeldIdentity>,
+): Ended {
+  const ended: Ended = { collected: new Map(), mixed: new Set(), lost: new Set() };
   const byPid = byNumber(rows);
-  const prevByPid = byNumber(prevRows);
   const now = (row: ProcRow) => {
     const same = byPid.get(row.pid);
     return same?.started === row.started ? same : undefined;
   };
-  for (const row of prevRows) {
+  const groups = new Map(holds.map((held) => [held.pid, held]));
+  const last = lastRuns(holds, trust, found);
+  const prev = new Map(prevPass.rows.map((row) => [memberKey(row), row]));
+  const read = [...prevPass.rows, ...found.keys()];
+  const readByPid = byNumber(read);
+  for (const row of new Map(read.map((each) => [memberKey(each), each])).values()) {
     if (now(row)) continue;
+    // Undefined for a program of a run that is over, whose parent may be another run's.
+    const held = groups.get(row.group) ?? last.get(memberKey(row));
+    const parent = parentOf(row, readByPid);
+    let collector: ProcRow | undefined;
     const passed = new Set<ProcRow>();
-    let at = parentOf(row, prevByPid);
-    while (at && !now(at) && !passed.has(at)) {
+    for (let at = parent; at && !passed.has(at); at = parentOf(at, readByPid)) {
       passed.add(at);
-      at = parentOf(at, prevByPid);
+      const still = now(at);
+      if (still && held && runs.get(still) === held) collector ??= still;
+      else if (still) ended.mixed.add(still);
+      if (still && at === parent) break;
     }
-    const collector = at && now(at);
-    const held = collector && runs.get(collector);
-    if (held) add(collector, wasCounted(row, held, trust) ? totalMs(row) : NaN);
+    const before = prev.get(memberKey(row));
+    if (held && collector) {
+      const sum = ended.collected.get(collector) ?? { before: 0, least: 0 };
+      if (before) sum.before += wasCounted(before, held, trust) ? totalMs(before) : NaN;
+      sum.least += totalMs(row);
+      ended.collected.set(collector, sum);
+    } else if (held && !before?.exited) ended.lost.add(held);
   }
-  return before;
+  return ended;
 }
 
 /**
@@ -397,10 +436,12 @@ export type ComputeUsageInput = {
   prevPass: CompletePass | null;
   at: number;
   trust: GroupTrust;
+  /** The run of each program in the scan's first reading; its later readings can find that program's parent gone. */
+  found?: Map<ProcRow, HeldIdentity>;
   maxGapMs?: number;
 };
 
-export function computeGroupUsage({ holds, pass, prevPass, at, trust, maxGapMs = sampleGapMs(DEFAULT_PACE_MS) }: ComputeUsageInput): Record<string, RunUsage> {
+export function computeGroupUsage({ holds, pass, prevPass, at, trust, found = new Map(), maxGapMs = sampleGapMs(DEFAULT_PACE_MS) }: ComputeUsageInput): Record<string, RunUsage> {
   const out: Record<string, RunUsage> = {};
   const none = (): RunUsage => ({ cpu: null, windowMs: null, memoryBytes: null, at });
   if (!pass.rows) {
@@ -409,10 +450,10 @@ export function computeGroupUsage({ holds, pass, prevPass, at, trust, maxGapMs =
   }
 
   const byPid = byNumber(pass.rows);
-  const runs = programsByRun(holds, pass.rows, trust);
+  const runs = programsByRun(holds, pass.rows, trust, found);
   const programs = groupRows(runs);
   const prevByPid = byNumber(prevPass?.rows ?? []);
-  const before = collectedBefore(prevPass?.rows ?? [], pass.rows, runs, trust);
+  const ended = prevPass && endedSince(holds, prevPass, pass.rows, runs, trust, found);
 
   for (const held of holds) {
     const key = holdKey(held);
@@ -457,53 +498,46 @@ export function computeGroupUsage({ holds, pass, prevPass, at, trust, maxGapMs =
     // at different moments; the run's CPU is the sum of those rates and its window the longest of those spans.
     let cpu: number | null = null;
     let windowMs = 0;
-    if (prevPass) {
+    if (prevPass && ended) {
       let rate = 0;
-      let cpuValid = true;
+      let cpuValid = !ended.lost.has(held);
+      const add = (usedMs: number, spanMs: number) => {
+        if (!(spanMs > 0 && spanMs <= maxGapMs)) cpuValid = false;
+        rate += usedMs / spanMs;
+        windowMs = Math.max(windowMs, spanMs);
+      };
       for (const row of mine) {
         if (row.cpuMs === undefined) {
           cpuValid = false;
           break;
         }
         const prev = prevByPid.get(row.pid);
-        let usedMs: number;
         let collectedMs = row.collectedMs ?? 0;
-        let sinceAt: number;
         if (prev && prev.started === row.started) {
           // Time a process spent before it joined this run is not this run's, however young the process is.
           if (!wasCounted(prev, held, trust) || prev.cpuMs === undefined || row.cpuMs < prev.cpuMs) {
             cpuValid = false;
             break;
           }
-          usedMs = row.cpuMs - prev.cpuMs;
+          add(row.cpuMs - prev.cpuMs, row.seenAt - prev.seenAt);
           collectedMs -= prev.collectedMs ?? 0;
-          sinceAt = prev.seenAt;
         } else if (bornSince(row, prevPass)) {
           // Its counters were zero when the last pass began, before it was born.
-          usedMs = row.cpuMs;
-          sinceAt = prevPass.began;
+          add(row.cpuMs, row.seenAt - prevPass.began);
         } else {
           cpuValid = false;
           break;
         }
         // Programs that ended since the last pass left their CPU with the parent that collected them, from which what
-        // they had used by then is taken out. Where more has to come out than was collected, some of them left it
-        // elsewhere, and which part of the rest is new is unknown. A parent that collected nothing took on nothing.
-        if (collectedMs !== 0) {
-          collectedMs -= before.get(row) ?? 0;
-          if (!(collectedMs >= -TICK_SLACK_MS)) {
-            cpuValid = false;
-            break;
-          }
-          usedMs += Math.max(0, collectedMs);
-        }
-        const spanMs = row.seenAt - sinceAt;
-        if (!(spanMs > 0 && spanMs <= maxGapMs)) {
+        // they had used by then is taken out. Linux adds an ended program's counters whole, so a parent that gained
+        // less than they last showed did not collect them all, and what the rest used last is unknown.
+        const { before, least } = ended.collected.get(row) ?? { before: 0, least: 0 };
+        if (!(collectedMs >= Math.max(before, least)) || (collectedMs > 0 && ended.mixed.has(row))) {
           cpuValid = false;
           break;
         }
-        rate += usedMs / spanMs;
-        windowMs = Math.max(windowMs, spanMs);
+        // Some of them may have started, and worked, before the last pass read their parent.
+        if (collectedMs > before) add(collectedMs - before, row.seenAt - prevPass.began);
       }
       if (cpuValid) cpu = Math.round(rate * 100) / 100;
     }
@@ -528,7 +562,7 @@ export type SamplerDeps = {
 };
 
 type SamplerState = {
-  /** Held groups' processes, and processes born during the pass, from the last complete pass. */
+  /** The processes counted for runs, held groups' and those born during the pass, from the last complete pass. */
   prevPass: CompletePass | null;
   /** The last reading and when the scan that made it began. */
   last: { snapshot: LiveUsage; startedAt: number } | null;
@@ -632,7 +666,11 @@ export function createUsageSampler(deps: SamplerDeps) {
       return finish({ at: startedAt, supported: true, runs: {}, history: {} });
     }
 
-    const pass = await boundedPass((rows) => programsToSettle(programsByRun(holds, rows, s.trust)));
+    let found = new Map<ProcRow, HeldIdentity>();
+    const pass = await boundedPass((rows) => {
+      found = programsByRun(holds, rows, s.trust);
+      return programsToSettle(found);
+    });
     const sampledAt = now();
     const activeIds = new Set(holds.map((h) => h.id));
     for (const id of [...s.history.keys()]) {
@@ -644,7 +682,7 @@ export function createUsageSampler(deps: SamplerDeps) {
     }
 
     const runs = computeGroupUsage({
-      holds, pass, prevPass: s.prevPass, at: sampledAt, trust: s.trust, maxGapMs: sampleGapMs(sampleIntervalMs),
+      holds, pass, prevPass: s.prevPass, at: sampledAt, trust: s.trust, found, maxGapMs: sampleGapMs(sampleIntervalMs),
     });
     // Keep the runs' processes for the next CPU delta, not the whole process table. Processes born during this pass
     // stay too: without their row here, a later pass would count one that moved into a run as a newborn.

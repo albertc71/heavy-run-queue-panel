@@ -25,8 +25,12 @@ export function ownStat() {
  * A small Linux: programs use CPU, start others, end, are collected and change group, and the scan reads them through
  * the same /proc files, in this system's own stat format. Memory is one page for each program. Time stands still while
  * a scan reads, so what a program does between two reads of one scan (`during`) has no time of its own. Beside
- * the counters it keeps what each run really used: a program is its starter's run's, unless it leads or joins a held
- * group.
+ * the counters it keeps each run's own account, which the scan never sees. `used` is the CPU its programs really used: a
+ * program is its starter's run's, unless it leads or joins a held group, and no run's once it lost its parent before any
+ * scan read it. `unread` is the part of that whose program left the run before any scan read it. `unclear` counts the
+ * times a scan cannot tell what the run used: CPU left it without one of its programs collecting it, a program joined
+ * it, or another run's CPU came into it, or may have for all that shows, as when that run's program ended after its
+ * parent did.
  */
 export function smallLinux({ newestFirst = false } = {}) {
   const hz = getconf("CLK_TCK");
@@ -37,20 +41,37 @@ export function smallLinux({ newestFirst = false } = {}) {
   const [ownTerminal, ownThreads, ownSize, ownRest] = [own(6, 13), own(18, 21), own(23, 23), own(25, fields.length + 2)];
   const programs = new Map();
   const used = {};
+  const unread = {};
+  const unclear = {};
   const holds = [];
   let time = 10_000;
   let nextPid = 100;
   let reads = 0;
   let during = [];
   const living = (p) => p && programs.get(p.pid) === p && !p.ended;
+  const blur = (run) => run && unclear[run]++;
+  const detach = (p) => {
+    if (p.run) unread[p.run] += p.ownMs + p.collectedMs;
+    p.run = undefined;
+  };
+  /** Ends for good with none of its run's programs collecting it. */
+  const leaveUncollected = (p) => {
+    programs.delete(p.pid);
+    blur(p.run);
+    if (p.leftBy !== p.run) blur(p.leftBy);
+    if (!p.read) detach(p);
+  };
   const linux = {
-    used,
+    /** Each run's account so far. */
+    account: () => ({ used: { ...used }, unread: { ...unread }, unclear: { ...unclear } }),
     advance: (ms) => (time += ms),
-    /** `during` is what happens inside the next scan: [before which of its reads, what]. */
+    /** `during` is what happens inside the next scan: [before which of its reads, what], in order. */
     scan(happens = []) {
       reads = 0;
       during = [...happens];
     },
+    /** How much of it has not happened, as the scan made fewer reads. */
+    waiting: () => during.length,
     start(parent, { group, oldMs = 0, hold, pid = nextPid++ } = {}) {
       const p = { pid, parent: parent?.pid ?? 1, group: group ?? parent?.group ?? pid, bornMs: time, ownMs: oldMs, collectedMs: 0, run: parent?.run };
       if (group === "own") p.group = pid;
@@ -58,7 +79,7 @@ export function smallLinux({ newestFirst = false } = {}) {
       if (hold) {
         p.run = hold;
         holds.push({ id: hold, pid, started: `linux:${ticks(p.bornMs)}` });
-        used[hold] = 0;
+        used[hold] = unread[hold] = unclear[hold] = 0;
       }
       return p;
     },
@@ -71,6 +92,7 @@ export function smallLinux({ newestFirst = false } = {}) {
       if (!living(p)) return;
       p.group = leader.pid;
       p.run = leader.run;
+      blur(p.run);
     },
     leave(p) {
       if (living(p)) p.group = p.pid;
@@ -79,23 +101,33 @@ export function smallLinux({ newestFirst = false } = {}) {
     end(p) {
       if (!living(p)) return;
       p.ended = true;
+      if (p.parent !== 1 && holds.some((held) => held.pid === p.pid)) {
+        // The app drops a run's hold with its leader, which is then a program of the run its parent is in.
+        blur(p.run);
+        p.run = programs.get(p.parent)?.run;
+        blur(p.run);
+      }
       for (const child of programs.values()) {
         if (child.parent !== p.pid) continue;
         child.parent = 1;
-        if (child.ended) programs.delete(child.pid);
+        child.leftBy = p.run;
+        if (child.ended) leaveUncollected(child);
+        else if (!child.read && !holds.some((held) => held.pid === child.group)) detach(child);
       }
-      if (p.parent === 1) programs.delete(p.pid);
+      if (p.parent === 1) leaveUncollected(p);
     },
     /** Ends under a parent that ignores its children's end, as one may ask Linux to: nothing collects its CPU. */
     vanish(p) {
+      if (!living(p)) return;
       linux.end(p);
-      programs.delete(p.pid);
+      if (programs.has(p.pid)) leaveUncollected(p);
     },
     collect(p) {
       if (!living(p)) return;
       for (const child of programs.values()) {
         if (child.parent !== p.pid || !child.ended) continue;
         p.collectedMs += child.ownMs + child.collectedMs;
+        if (child.run !== p.run) [child.run, p.run].forEach(blur);
         programs.delete(child.pid);
       }
     },
@@ -107,6 +139,7 @@ export function smallLinux({ newestFirst = false } = {}) {
         reads++;
         const p = programs.get(Number(path.split("/")[2]));
         if (!p) throw Object.assign(new Error(`${path} is gone`), { code: "ENOENT" });
+        p.read = true;
         return `${p.pid} ${name} ${p.ended ? "Z" : "S"} ${p.parent} ${p.group} ${ownTerminal} ${ticks(p.ownMs)} 0 `
           + `${ticks(p.collectedMs)} 0 ${ownThreads} ${ticks(p.bornMs)} ${ownSize} ${p.ended ? 0 : 1} ${ownRest}\n`;
       },
