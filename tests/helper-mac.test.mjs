@@ -11,7 +11,7 @@ import { MAC_SENDER, gone, missing, readText, setUp, until } from "./helper-fixt
 const skip = await missing();
 
 test("a Mac's sender runs as its account's own launch agent, from a folder with a space in its name", { skip }, async (t) => {
-  const { work, read, follow } = await setUp(t, { mac: true });
+  const { work, read, follow } = await setUp(t, { system: "darwin" });
   assert.equal((await read()).queue.status, "live");
   const agent = join(work.home, "Library/LaunchAgents/herq.queue-sender.plist");
   const text = await readFile(agent, "utf8");
@@ -25,7 +25,7 @@ test("a Mac's sender runs as its account's own launch agent, from a folder with 
 /** A Mac whose service, unlike a program in Terminal, gets no connection while a file named `blocked` is there. */
 async function blocking(t) {
   const both = await setUp(t, {
-    mac: true,
+    system: "darwin",
     prepare: ({ work: { home } }) => writeFile(join(home, "bin", "ssh"), `#!/usr/bin/env bash
 PATH="\${PATH#*:}"
 # A program in Terminal has these options from the test; the stand-in for launchd starts its services without them.

@@ -2,7 +2,8 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { chmod, cp, lstat, mkdir, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
-import { delimiter, dirname, join, resolve, sep } from "node:path";
+import { platform } from "node:os";
+import { basename, delimiter, dirname, join, resolve, sep } from "node:path";
 
 const SOURCE = resolve(import.meta.dirname, "..");
 
@@ -19,20 +20,20 @@ export async function start(main) {
   }
 }
 
-export function run(command, args) {
-  return new Promise((done) => execFile(command, args, { timeout: 30_000 }, (error, out, err) =>
+export function run(command, args, options) {
+  return new Promise((done) => execFile(command, args, { timeout: 30_000, windowsHide: true, ...options }, (error, out, err) =>
     done({ ok: !error, out: out.trim(), err: err.trim() || error?.message || "" })));
 }
 
-export async function must(command, args, words) {
-  const result = await run(command, args);
+export async function must(command, args, words, options) {
+  const result = await run(command, args, options);
   if (!result.ok) throw new Stop(`${words}\n${result.err || result.out}`);
   return result.out;
 }
 
 /** A path goes into a shell command, a service file and ssh's settings, which each quote these characters differently. */
 export function plainPath(path) {
-  if (/["'`\\$%#\n]/.test(path)) throw new Stop(`This folder's name has a character the setup cannot use: ${path}`);
+  if ((platform() === "win32" ? /["`$%\n]/ : /["'`\\$%#\n]/).test(path)) throw new Stop(`This folder's name has a character the setup cannot use: ${path}`);
   return path;
 }
 
@@ -54,7 +55,7 @@ export async function stableNode(node = process.execPath, version = process.vers
   const major = version.split(".")[0];
   const parts = real.split(sep);
   const candidates = [parts.map((part) => part === version ? major : part === `v${version}` ? `v${major}` : part).join(sep)];
-  for (const place of (process.env.PATH ?? "").split(delimiter)) if (place && !place.includes(version)) candidates.push(join(place, "node"));
+  for (const place of (process.env.PATH ?? "").split(delimiter)) if (place && !place.includes(version)) candidates.push(join(place, basename(real)));
   for (const path of candidates) if (path !== real && await same(path)) return plainPath(path);
   return plainPath(real);
 }
@@ -93,12 +94,12 @@ export async function installScripts(target, files) {
 }
 
 /** Makes a key pair at `path` unless one is there, and returns its public half. */
-export async function keyPair(path) {
+export async function keyPair(path, keygen = "ssh-keygen") {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   if (!await lstat(path).then(() => true, () => false)) {
-    await must("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", "", "-f", path], "The key could not be made.");
+    await must(keygen, ["-q", "-t", "ed25519", "-N", "", "-C", "", "-f", path], "The key could not be made.");
   }
-  return publicKey(await must("ssh-keygen", ["-y", "-f", path], "The key could not be read."));
+  return publicKey(await must(keygen, ["-y", "-f", path], "The key could not be read."));
 }
 
 /** An Ed25519 public key without its comment. Its bytes are checked, so nothing else can reach the home's key file. */

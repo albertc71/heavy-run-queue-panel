@@ -291,7 +291,7 @@ try {
 
   // 2. No receiver: one line, the exact command and its Copy, with the computer's own CPU and memory kept.
   await pick(rail, "mac-air");
-  await until(() => notice(rail), "MacBook Air can send its queue here if it runs macOS or Linux and is on the same network. Run this on Workstation:", "the first step names the home");
+  await until(() => notice(rail), "MacBook Air can send its queue here if it is on the same network. Run this on Workstation:", "the first step names the home");
   const install = await command(rail);
   assert.match(install, /helper\/install-receiver\.sh"$/);
   assert.deepEqual(await rail.locator(".hrq-total-value").allInnerTexts(), ["2.4 / 8.0", "9.2 / 16.0 GB"]);
@@ -310,8 +310,17 @@ try {
   // 3. The receiver is there and this computer is not allowed yet: the next line is for the other computer.
   await installReceiver(["linux-build-01"]);
   await pass(11_000);
-  await until(() => notice(rail), "MacBook Air isn’t sending its queue yet. Run this on MacBook Air (Mac or Linux), then the line it prints on Workstation:", "the next step moves on by itself");
-  assert.match(await command(rail), /install-sender\.mjs" --computer mac-air --to /);
+  await until(() => notice(rail), "MacBook Air isn’t sending its queue yet. Run this on MacBook Air, then the line it prints on Workstation:", "the next step moves on by itself");
+  // Nothing at home says which system the other computer runs, so each has its own command and Copy.
+  const shown = await rail.locator(".hrq-comp-notice").innerText();
+  assert.match(shown, /Mac or Linux\n+d=.*install-sender\.mjs" --computer mac-air --to .*\nCopy\n+Windows, in PowerShell\n+\$d = .*install-sender\.mjs" --computer mac-air --to '/);
+  await rail.getByRole("button", { name: "Copy" }).last().click();
+  await until(() => rail.locator(".hrq-command button").allInnerTexts(), ["Copy", "Copied"], "only the pressed Copy says it did");
+  await page.locator("#paste").fill("");
+  await page.keyboard.press("Control+V");
+  assert.match(await page.locator("#paste").inputValue(), /^\$d = Join-Path .*install-sender\.mjs" --computer mac-air --to '[^']+' .* \}$/);
+  await pass(3_000);
+  assert.deepEqual(await overflow(rail), []);
   await picture(rail, "setup-sender");
 
   // 4. A blocked firewall and a stopped receiver are named, with their own commands.
@@ -379,7 +388,7 @@ try {
   // 6. Each state in its own words, and never the home's runs or an empty queue in place of a missing one.
   const states = {
     "mac-studio": /Can’t read the heavy runs on mac-studio\./,
-    "win-gpu-rig": /Some of win-gpu-rig’s runs are missing here\.[^]*Installer build/,
+    "win-gpu-rig": /win-gpu-rig’s queue may be missing runs or still show ended ones\.[^]*Installer build/,
     "mac-mini-ci": /No queue has arrived from mac-mini-ci\. To see why, run this on Workstation:/,
     "dev-primary": /Last saved: Infinitary isn’t running on engineering-linux-workstation-primary-01\.[^]*Guide preview/,
     "win-test-vm": /Heavy runs are turned off on win-test-vm\./,

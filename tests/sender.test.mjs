@@ -1,17 +1,19 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import fs from "node:fs";
+import promises, { appendFile, chmod, mkdir, mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import os, { tmpdir } from "node:os";
+import { basename, delimiter, join } from "node:path";
 import test from "node:test";
-import { createCollector, lineOf, sendQueue } from "../helper/queue-sender.mjs";
+import { createCollector, followLog, lineOf, sendQueue } from "../helper/queue-sender.mjs";
 import { unpackFinished } from "../line.ts";
 import { MESSAGE_LIMIT_BYTES, parseMessage } from "../paired.ts";
 import { infinitary, readText, until } from "./helper-fixtures.mjs";
-import { GB, MIN, exited, admit, release, text } from "./journal-fixtures.mjs";
+import { GB, MIN, exited, admit, release, text, wait } from "./journal-fixtures.mjs";
 import { RECEIVE_QUEUE } from "./paired-fixtures.mjs";
 
-// The sender on a Mac or Linux computer: what it reads of Infinitary's saved queue, and how it sends it. The accepted
-// plan is the source of each rule. The connection itself runs over real SSH in helper-install.test.mjs.
+// The sender: what it reads of what Infinitary saves, and how it sends it. The accepted plan is the source of each rule.
+// The connection itself runs over real SSH in helper-install.test.mjs.
 
 const ID = "mac-b3f1";
 const hold = (id, state, at, over = {}) => ({
@@ -174,4 +176,62 @@ test("another host key at one address is what the sender says, not the silence a
   stop.abort();
   await done;
   assert.deepEqual(said, ["retrying: Host key verification failed."]);
+});
+
+/** Makes Node report Windows, and returns the name of every file and folder read, opened or watched from then on. */
+function onWindows(t) {
+  const seen = new Set();
+  const before = { platform: os.platform, watch: fs.watch, ...promises };
+  os.platform = () => "win32";
+  fs.watch = (path, ...rest) => { seen.add(`watched ${basename(path)}`); return before.watch(path, ...rest); };
+  for (const name of ["open", "readFile", "stat", "readdir"]) promises[name] = (path, ...rest) => { seen.add(basename(path)); return before[name](path, ...rest); };
+  syncBuiltinESMExports();
+  t.after(() => {
+    os.platform = before.platform;
+    fs.watch = before.watch;
+    for (const name of ["open", "readFile", "stat", "readdir"]) promises[name] = before[name];
+    syncBuiltinESMExports();
+  });
+  return seen;
+}
+
+test("on Windows the sender reads Infinitary's log each second and never its saved queue, which reading could stop", async (t) => {
+  const { files } = await sending(t);
+  const now = Date.now();
+  await files.holds([hold("saved", "waiting", now)]);
+  await files.journal(text(wait("a", "APP-1", now), { ...admit("a", "APP-1", now), running: 0 }));
+  const seen = onWindows(t);
+  const stop = new AbortController();
+  const sent = [];
+  const send = async ({ queue }) => {
+    const { finished, ...message } = await queue.collect();
+    sent.push(message);
+    if (sent.length === 1) await appendFile(join(files.load, "journal.jsonl"), text(wait("b", "APP-2", Date.now()), { ...admit("b", "APP-2", Date.now()), running: 1 }));
+    const began = Date.now();
+    await queue.next(10_000);
+    if (sent.at(-1).runs.length === 2) stop.abort();
+    else assert.ok(Date.now() - began < 3_000, `a change took ${Date.now() - began} ms`);
+  };
+  await sendQueue({ config: { hosts: ["192.0.2.10"], data: files.data }, folder: files.data, stopped: stop.signal, tell: async () => {}, send });
+  assert.deepEqual([sent[0].state, sent[0].verified, sent[0].runs.map(({ id }) => id)], ["ok", true, ["a"]]);
+  assert.deepEqual([sent.at(-1).state, sent.at(-1).runs.map(({ id }) => id)], ["ok", ["a", "b"]]);
+  assert.deepEqual([...seen].sort(), ["journal.jsonl", "running.lock"]);
+});
+
+test("on Windows a trim while the home does not answer loses no run", async (t) => {
+  const { files } = await sending(t);
+  const now = Date.now();
+  const last = { ...admit("b", "APP-2", now), running: 1 };
+  await files.journal(text(wait("a", "APP-1", now), { ...admit("a", "APP-1", now), running: 0 }, wait("b", "APP-2", now)));
+  onWindows(t);
+  const log = followLog(files.data);
+  t.after(log.close);
+  await log.next(10_000);
+  await appendFile(join(files.load, "journal.jsonl"), text(last));
+  await log.next(10_000);
+  const path = join(files.load, "journal.jsonl");
+  await writeFile(`${path}.tmp`, text(last, release("b", "APP-2", now)));
+  await rename(`${path}.tmp`, path);
+  const { state, runs } = await log.collect();
+  assert.deepEqual([state, runs.map(({ id }) => id)], ["ok", ["a"]]);
 });

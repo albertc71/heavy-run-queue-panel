@@ -51,7 +51,7 @@ export function newestSeq(names: readonly string[], computerId: string): number 
   return newest;
 }
 
-/** `command-off`: heavy runs are turned off there. The Mac and Linux sender has no way to tell and never sends it. */
+/** `command-off`: heavy runs are turned off there. The sender has no way to tell and never sends it. */
 export type SenderState = "ok" | "incomplete" | "unreadable" | "command-off";
 const SENDER_STATES = new Set<unknown>(["ok", "incomplete", "unreadable", "command-off"]);
 
@@ -209,7 +209,13 @@ export type PairedQueue = {
 export type SetupStep =
   | "home-unsupported" | "install-receiver" | "start-receiver" | "open-firewall" | "install-sender" | "check";
 /** The next thing to do for one computer's queue to arrive. No command: there is nothing to run yet. */
-export type Setup = { step: SetupStep; on?: "home" | "paired"; command?: string };
+export type Setup = {
+  step: SetupStep;
+  on?: "home" | "paired";
+  command?: string;
+  /** The command for Windows, on a step for the other computer: nothing here says which system that one runs. */
+  windows?: string;
+};
 
 /** What server.ts answers a window that has another computer chosen, or its computer menu open. */
 export type PairedAnswer = {

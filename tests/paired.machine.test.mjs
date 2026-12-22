@@ -278,8 +278,8 @@ test("4: a setup line names a cause only when it is so, and always names a known
     for (const runs of [false, true]) for (const firewall of ["open", "blocked", "unknown", "none"])
       for (const network of [undefined, "192.0.2.0/24"]) for (const status of ["waiting", "unavailable"]) for (const outOfReach of [false, true]) {
         const setup = nextStep({ platform, state: receiver, runs, firewall }, ID, place, network);
-        const { text, command = "" } = pairedNotice({ status, setup, label: "MacBook Air", homeLabel: "Workstation", outOfReach });
-        const facts = JSON.stringify({ platform, receiver: receiver?.computers, runs, firewall, status, outOfReach, text, command });
+        const { text, command = "", windows = "" } = pairedNotice({ status, setup, label: "MacBook Air", homeLabel: "Workstation", outOfReach });
+        const facts = JSON.stringify({ platform, receiver: receiver?.computers, runs, firewall, status, outOfReach, text, command, windows });
         const linux = platform === "linux";
         const allowed = !!receiver?.computers.includes(ID);
         // What each line claims, against what makes it so. The home's steps come in the order they have to be done.
@@ -295,6 +295,8 @@ test("4: a setup line names a cause only when it is so, and always names a known
         if (!known) assert.match(text, status === "waiting" ? /^No queue has arrived from MacBook Air\./ : /^MacBook Air’s queue stopped arriving\./, facts);
         // The command runs where the line says, and there is one exactly when there is something to run.
         assert.equal(command !== "", linux && (known || status === "waiting" || !outOfReach), facts);
+        // Only the other computer can be one that runs Windows.
+        assert.equal(windows !== "", command.includes("install-sender"), facts);
         if (command) assert.match(text, command.includes("install-sender") ? /Run this on MacBook Air/ : /run this on Workstation:$/i, facts);
         assert.doesNotMatch(text, /No heavy runs|Nothing/, facts);
         cases++;

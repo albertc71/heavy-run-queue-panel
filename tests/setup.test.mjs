@@ -37,7 +37,7 @@ for (const platform of ["win32", "darwin"]) {
 
 test("a home without a receiver is told to install it", async (t) => {
   assert.deepEqual(await lineFor(t), {
-    text: "MacBook Air can send its queue here if it runs macOS or Linux and is on the same network. Run this on Workstation:",
+    text: "MacBook Air can send its queue here if it is on the same network. Run this on Workstation:",
     command: `${FETCH}bash "$d/helper/install-receiver.sh"`,
   });
 });
@@ -85,10 +85,11 @@ test("the firewall is not named once a queue came through after its rules were s
   assert.equal((await line(RECEIVED_AT + 1_000)).text, "Workstation’s firewall blocks other computers’ queues. Run this on Workstation:");
 });
 
-test("a computer that is not allowed yet gets the sender's install command, naming it and the home", async (t) => {
+test("a computer that is not allowed yet gets the sender's install command for each system, naming it and the home", async (t) => {
   assert.deepEqual(await lineFor(t, receiving(["linux-9"])), {
-    text: "MacBook Air isn’t sending its queue yet. Run this on MacBook Air (Mac or Linux), then the line it prints on Workstation:",
+    text: "MacBook Air isn’t sending its queue yet. Run this on MacBook Air, then the line it prints on Workstation:",
     command: `${FETCH}node "$d/helper/install-sender.mjs" --computer mac-b3f1 --to alex@workstation.local,192.0.2.10 --port 28722 --host-key '${HOST_KEY}'`,
+    windows: `$d = Join-Path $env:TEMP (New-Guid); git clone -q --depth 1 ${SOURCE} $d; if ($?) { node "$d\\helper\\install-sender.mjs" --computer mac-b3f1 --to 'alex@workstation.local,192.0.2.10' --port 28722 --host-key '${HOST_KEY}' }`,
   });
 });
 

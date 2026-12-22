@@ -1,15 +1,17 @@
 #!/usr/bin/env node
 // Sends this computer's heavy-run queue to the home computer over SSH, on every change and every few seconds.
-// It only reads Infinitary's saved queue, and works on a Mac and on Linux.
+// It only reads what Infinitary saves: its queue on a Mac and on Linux, and on Windows its log alone (log-queue.mjs).
 import { spawn } from "node:child_process";
 import { realpathSync, watch } from "node:fs";
 import { open, readFile, stat, writeFile } from "node:fs/promises";
-import { uptime } from "node:os";
+import { platform, uptime } from "node:os";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { withJournal, withinWindow } from "../journal.ts";
 import { asRuns, packFinished } from "../line.ts";
 import { MESSAGE_LIMIT_BYTES, SEND_EVERY_MS } from "../paired.ts";
+import { createLogReader } from "./log-queue.mjs";
+import { NO_SSH, sshTool } from "./windows.mjs";
 
 const JOURNAL_LIMIT_BYTES = 1024 * 1024;
 /** About 900 finished runs, so a message every few seconds stays light. */
@@ -17,6 +19,7 @@ const FINISHED_LIMIT_BYTES = 48 * 1024;
 const ANSWER_WITHIN_MS = 15_000;
 /** Changes closer together than this go out as one. */
 const SEND_GAP_MS = 250;
+const READ_LOG_EVERY_MS = 1_000;
 const RETRY_MIN_MS = 1_000;
 const RETRY_MAX_MS = 10_000;
 /** A gap this long between two rounds means the computer slept, and the connection from before it is dead. */
@@ -28,6 +31,8 @@ export const REFUSED = /Permission denied/;
 export const OTHER_KEY = /Host key verification failed|IDENTIFICATION HAS CHANGED/;
 
 const missing = (error) => error.code === "ENOENT";
+export const logOf = (data) => join(data, "work", "load", "journal.jsonl");
+export const lockOf = (data) => join(data, "work", "running.lock");
 
 /** Infinitary holds its lock while it runs: the process named in it is alive and the file is from since this start. */
 export async function infinitaryRuns(lock, startedAt = Date.now() - uptime() * 1000) {
@@ -55,17 +60,20 @@ async function journalTail(path) {
   }
 }
 
+const finishedPart = (finished, now) =>
+  finished?.runs.length ? { finished: packFinished(withinWindow(finished, now), FINISHED_LIMIT_BYTES).value } : {};
+
 const stampOf = (path) => stat(path, { bigint: true }).then(({ ino, size, mtimeNs }) => `${ino}.${size}.${mtimeNs}`, (error) => error.code);
 
 /** Reads Infinitary's saved queue into what a message carries; unchanged files are not parsed again. */
 export function createCollector(data) {
   const load = join(data, "work", "load");
   const holds = join(load, "holds.json");
-  const journal = join(load, "journal.jsonl");
+  const journal = logOf(data);
   let last;
   return async function collect(now = Date.now()) {
     const stamp = `${await stampOf(holds)} ${await stampOf(journal)}`;
-    const verified = await infinitaryRuns(join(data, "work", "running.lock"));
+    const verified = await infinitaryRuns(lockOf(data));
     if (last?.stamp !== stamp) {
       let runs = [];
       try {
@@ -83,8 +91,7 @@ export function createCollector(data) {
       }
       last = { stamp, runs: detailed.runs, finished: detailed.finished };
     }
-    const finished = last.finished?.runs.length ? packFinished(withinWindow(last.finished, now), FINISHED_LIMIT_BYTES).value : undefined;
-    return { state: "ok", verified, runs: last.runs, ...(finished ? { finished } : {}) };
+    return { state: "ok", verified, runs: last.runs, ...finishedPart(last.finished, now) };
   };
 }
 
@@ -121,7 +128,7 @@ export function sshArguments({ user, port }, host) {
 
 /** One ssh to the home. Its login shell may print words of its own first, so only the receiver's answers count. */
 export function openConnection(config, folder, host) {
-  const child = spawn("ssh", sshArguments(config, host), { cwd: folder, stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn(sshTool("ssh"), sshArguments(config, host), { cwd: folder, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
   const answers = [];
   let ended = false;
   let said = "";
@@ -129,7 +136,11 @@ export function openConnection(config, folder, host) {
   let wake = () => {};
   const end = () => { ended = true; wake(); };
   const closed = new Promise((resolve) => {
-    child.on("error", (error) => { said = error.message; end(); resolve(); });
+    child.on("error", (error) => {
+      said = error.code === "ENOENT" && platform() === "win32" ? NO_SSH : error.message;
+      end();
+      resolve();
+    });
     child.on("close", () => { end(); resolve(); });
   });
   child.stdin.on("error", () => child.kill());
@@ -168,7 +179,7 @@ export function openConnection(config, folder, host) {
 }
 
 /** Sends over one connection until it ends. `took` is called for every message the home saved. */
-async function sendOver({ config, folder, host, collect, changes, stopped, took }) {
+async function sendOver({ config, folder, host, queue, stopped, took }) {
   const connection = openConnection(config, folder, host);
   const stop = () => void connection.close();
   stopped.addEventListener("abort", stop, { once: true });
@@ -178,30 +189,50 @@ async function sendOver({ config, folder, host, collect, changes, stopped, took 
     const sampledAt = Date.now();
     // The clock keeps the number rising across restarts; the home's last number does when the clock was set back.
     seq = Math.max(sampledAt, seq + 1);
-    connection.send(lineOf(await collect(), seq, sampledAt));
+    connection.send(lineOf(await queue.collect(), seq, sampledAt));
     const reply = await connection.answer();
     if (!reply) break;
     if (reply.word === "ok") took();
     seq = Math.max(seq, reply.seq);
     await wait(SEND_GAP_MS);
-    await changes.next(SEND_EVERY_MS - SEND_GAP_MS);
+    await queue.next(SEND_EVERY_MS - SEND_GAP_MS);
     if (Date.now() - sampledAt > SLEPT_MS) break;
   }
   stopped.removeEventListener("abort", stop);
   return connection.close();
 }
 
+/** Wakes whoever waits when something changed, also when it changed just before the wait. */
+function createBell() {
+  let rang = false;
+  let closed = false;
+  let wake;
+  return {
+    ring() { rang = true; wake?.(); },
+    async wait(withinMs) {
+      if (!rang && !closed) {
+        await new Promise((resolve) => {
+          const timer = setTimeout(resolve, withinMs);
+          wake = () => { clearTimeout(timer); resolve(); };
+        });
+      }
+      wake = undefined;
+      rang = false;
+    },
+    close() { closed = true; wake?.(); },
+  };
+}
+
 /** Wakes the sender when Infinitary's queue folder changes. Without the folder the regular send still finds it. */
 export function followChanges(folder) {
+  const bell = createBell();
   let watcher;
-  let wake;
-  let changed = false;
   let closed = false;
   /** Whether a watch began just now. */
   const follow = () => {
     if (watcher || closed) return false;
     try {
-      const active = watch(folder, () => { changed = true; wake?.(); });
+      const active = watch(folder, bell.ring);
       const lost = () => { if (watcher === active) watcher = undefined; };
       active.on("error", () => { lost(); active.close(); });
       active.on("close", lost);
@@ -216,33 +247,73 @@ export function followChanges(folder) {
   follow();
   return {
     async next(withinMs) {
-      if (follow()) changed = true;
-      if (!changed && !closed) {
-        await new Promise((resolve) => {
-          const timer = setTimeout(resolve, withinMs);
-          wake = () => { clearTimeout(timer); resolve(); };
-        });
-      }
-      wake = undefined;
-      changed = false;
+      if (follow()) bell.ring();
+      await bell.wait(withinMs);
     },
     close() {
       closed = true;
       watcher?.close();
-      wake?.();
+      bell.close();
     },
   };
 }
 
 /**
- * Sends until stopped. Each round tries every address of the home before it pauses, starting with the one the home last
- * answered on: a name that finds nothing must not hold back the address that works. `tell` hears only when what happens
- * changes.
+ * The queue from Infinitary's log, for Windows. It is read every second whether or not the home answers: a trim takes
+ * the log's older half, and what the sender has not read by then is lost to it.
+ */
+export function followLog(data) {
+  const readLog = createLogReader(logOf(data));
+  const bell = createBell();
+  let latest;
+  let detailed;
+  let reading;
+  const read = () => reading ??= (async () => {
+    const verified = await infinitaryRuns(lockOf(data));
+    const log = { ...await readLog(verified), verified };
+    if (["text", "state", "verified"].some((key) => log[key] !== latest?.[key])) bell.ring();
+    latest = log;
+  })().finally(() => { reading = undefined; });
+  const timer = setInterval(read, READ_LOG_EVERY_MS);
+  return {
+    async collect(now = Date.now()) {
+      await read();
+      const { state, verified, runs, text } = latest;
+      // A quiet log can only lose runs from this list, so the same text and count mean the same runs.
+      if (detailed?.text !== text || detailed.count !== runs.length) {
+        detailed = { ...withJournal(runs, text, now, Infinity), text, count: runs.length };
+      }
+      return { state, verified, runs: detailed.runs, ...finishedPart(detailed.finished, now) };
+    },
+    next: bell.wait,
+    close() {
+      clearInterval(timer);
+      bell.close();
+    },
+  };
+}
+
+/** One reading, for the installer's check. */
+export async function readQueue(data) {
+  if (platform() !== "win32") return createCollector(data)();
+  const verified = await infinitaryRuns(lockOf(data));
+  return { ...await createLogReader(logOf(data), 1)(verified), verified };
+}
+
+/** Infinitary's queue on this computer: `collect` reads it, and `next` waits for a change. */
+function followQueue(data) {
+  if (platform() === "win32") return followLog(data);
+  return { collect: createCollector(data), ...followChanges(join(data, "work", "load")) };
+}
+
+/**
+ * Sends until stopped, or until Windows turns out to have no ssh. Each round tries every address of the home before it
+ * pauses, starting with the one the home last answered on: a name that finds nothing must not hold back the address
+ * that works. `tell` hears only when what happens changes.
  */
 export async function sendQueue({ config, folder, stopped, tell, send = sendOver }) {
-  const collect = createCollector(config.data);
-  const changes = followChanges(join(config.data, "work", "load"));
-  stopped.addEventListener("abort", changes.close, { once: true });
+  const queue = followQueue(config.data);
+  stopped.addEventListener("abort", queue.close, { once: true });
   let hosts = config.hosts;
   let pause = RETRY_MIN_MS;
   let last;
@@ -256,10 +327,15 @@ export async function sendQueue({ config, folder, stopped, tell, send = sendOver
     let said = "";
     for (const host of hosts) {
       const words = await send({
-        config, folder, host, collect, changes, stopped,
+        config, folder, host, queue, stopped,
         took: () => { if (!taken) void now("connected", ""); taken = true; },
       }) || (taken ? "the connection ended" : "the home computer did not answer");
       if (stopped.aborted) return;
+      if (words === NO_SSH) {
+        queue.close();
+        await now("stopped", NO_SSH);
+        return;
+      }
       // Another key at one address says more than silence at the next.
       if (taken || !OTHER_KEY.test(said)) said = words;
       // The home's key is pinned, so a refusal comes from the home itself and its other addresses would say the same.
@@ -275,8 +351,9 @@ export async function sendQueue({ config, folder, stopped, tell, send = sendOver
   }
 }
 
-// Node gives this file's real path, while the command that starts it may lead through a symbolic link.
-if (process.argv[1] && import.meta.filename === realpathSync(process.argv[1])) {
+// The command that starts this file may lead through a symbolic link. Only the native call works under --permission,
+// where the other one also reads each folder above the file.
+if (process.argv[1] && realpathSync.native(import.meta.filename) === realpathSync.native(process.argv[1])) {
   const folder = process.argv[2];
   const stop = new AbortController();
   for (const signal of ["SIGTERM", "SIGINT"]) process.on(signal, () => { stop.abort(); setTimeout(() => process.exit(0), 200); });

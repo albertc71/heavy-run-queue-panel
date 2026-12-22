@@ -57,7 +57,7 @@ function copyText(text: string): boolean {
   }
 }
 
-function Command({ text }: { text: string }) {
+function Command({ text, system }: { text: string; system?: string }) {
   const code = useRef<HTMLElement>(null);
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -73,10 +73,13 @@ function Command({ text }: { text: string }) {
     setCopied(done);
   };
   return (
-    <div className="hrq-command">
-      <code ref={code} tabIndex={0} aria-label="Command to run">{text}</code>
-      <Button size="sm" variant="secondary" onClick={copy}>{copied ? "Copied" : "Copy"}</Button>
-    </div>
+    <>
+      {system && <p className="hrq-command-system">{system}</p>}
+      <div className="hrq-command">
+        <code ref={code} tabIndex={0} aria-label={system ? `Command to run, ${system}` : "Command to run"}>{text}</code>
+        <Button size="sm" variant="secondary" onClick={copy}>{copied ? "Copied" : "Copy"}</Button>
+      </div>
+    </>
   );
 }
 
@@ -119,7 +122,8 @@ export function PairedQueueView({ paired, homeLabel, lines, stoppedAt, now, onSh
       {(notice || failed || stopped) && (
         <section className="hrq-comp-notice" aria-label={`${label} heavy-run queue status`}>
           {notice && <p className="hrq-comp-notice-text" role="status">{notice.text}</p>}
-          {notice?.command && <Command key={notice.command} text={notice.command} />}
+          {notice?.command && <Command key={notice.command} text={notice.command} system={notice.windows && "Mac or Linux"} />}
+          {notice?.windows && <Command key={notice.windows} text={notice.windows} system="Windows, in PowerShell" />}
           {stopped && <StoppedNotice at={stoppedAt} now={now} on={homeInSentence(homeLabel)} />}
           <Button size="sm" variant="secondary" onClick={onShowHome}>{homeButtonLabel(homeLabel)}</Button>
         </section>

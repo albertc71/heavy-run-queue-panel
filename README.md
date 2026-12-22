@@ -81,7 +81,7 @@ Choose the computer in the picker. While its queue is not arriving, the panel sh
 1. **Home computer** — install the receiver. If its firewall blocks port 28722, open it.
 2. **The other computer** — install the sender. It prints one more line to run on the home computer.
 
-The home computer has to run Linux for now, and the other one macOS or Linux. Both have to be on the same network, and need Git and Node 24 or later. The [helper's guide](helper/README.md) says how to check it, remove it, and what it opens.
+The home computer has to run Linux for now. The other one can run macOS, Linux or Windows. Both have to be on the same network, and need Git and Node 24 or later. The [helper's guide](helper/README.md) says how to check it, remove it, and what it opens.
 
 ## Privacy and permissions
 

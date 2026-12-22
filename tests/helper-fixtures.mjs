@@ -4,7 +4,7 @@ import { rmSync } from "node:fs";
 import { chmod, cp, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { createPairedServer } from "../paired.server.ts";
 import { homeAddress, receiverPaths } from "../receiver.server.ts";
 import { serverContext } from "./paired-fixtures.mjs";
@@ -38,8 +38,8 @@ export const freePort = () => new Promise((resolve) => {
 const MANAGER = `
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
-const [, , ...args] = process.argv;
+import { join } from "node:path";
+const [, , program, ...args] = process.argv;
 const pids = join(process.env.HOME, "services");
 mkdirSync(pids, { recursive: true });
 const pidOf = (name) => { try { return Number(readFileSync(join(pids, name), "utf8")); } catch { return 0; } };
@@ -65,7 +65,7 @@ const start = (name, program, words) => {
   writeFileSync(join(pids, name), String(child.pid));
   child.unref();
 };
-if (basename(process.argv[1]).startsWith("systemctl")) {
+if (program === "systemctl") {
   if (args[0] !== "--user") process.exit(args[1] === "firewalld" && existsSync(join(process.env.HOME, "firewalld")) ? 0 : 3);
   const [, verb] = args;
   const name = args.at(-1);
@@ -89,36 +89,61 @@ if (basename(process.argv[1]).startsWith("systemctl")) {
 }
 `;
 
-/** Makes Node report macOS, for the one branch that cannot run on Linux otherwise. */
-const MAC = `import os from "node:os"; import { syncBuiltinESMExports } from "node:module"; os.platform = () => "darwin"; syncBuiltinESMExports();`;
+/** Makes Node report another system, for the branches that cannot run on Linux otherwise. */
+const reports = (system) => `import os from "node:os"; import { syncBuiltinESMExports } from "node:module"; os.platform = () => "${system}"; syncBuiltinESMExports();`;
+
+const WINDOWS_PROGRAMS = join(REPO, "tests", "windows-programs.mjs");
+const ownNode = (...words) => `GIVEN_OPTIONS="$NODE_OPTIONS" NODE_OPTIONS= exec ${[process.execPath, ...words].map((word) => `"${word}"`).join(" ")} "$@"`;
+/** Windows' own programs by their place in its System32 folder. Its OpenSSH is this computer's. */
+const WINDOWS = {
+  // The sender may read nothing but what it needs, and here that includes what makes Node report Windows.
+  "conhost.exe": 'shift; NODE_OPTIONS="$GIVEN_OPTIONS --allow-fs-read=$HOME/bin/*" exec "$@"',
+  "OpenSSH/ssh.exe": 'exec ssh "$@"',
+  "OpenSSH/ssh-keygen.exe": 'exec ssh-keygen "$@"',
+  "whoami.exe": ownNode(WINDOWS_PROGRAMS, "whoami"),
+  "icacls.exe": ownNode(WINDOWS_PROGRAMS, "icacls"),
+  "WindowsPowerShell/v1.0/powershell.exe": ownNode(WINDOWS_PROGRAMS, "powershell"),
+};
+const SERVICES = {
+  linux: { bin: "systemctl", stop: [["systemctl", ["--user", "disable", "herq-queue-receiver.service"]], ["systemctl", ["--user", "disable", "herq-queue-sender.service"]]] },
+  darwin: { bin: "launchctl", stop: [["launchctl", ["bootout"]]] },
+};
+const INFINITARY_DATA = { linux: ".config", darwin: "Library/Application Support", win32: "AppData/Roaming" };
 
 /** One computer: its home folder and the environment its commands run in. */
-export async function computer(t, { mac = false } = {}) {
+export async function computer(t, { system = "linux" } = {}) {
   const home = await mkdtemp(join(tmpdir(), "queue-computer-"));
   const bin = join(home, "bin");
   await mkdir(bin);
-  for (const name of mac ? ["launchctl"] : ["systemctl"]) {
-    await writeFile(join(bin, `${name}.mjs`), MANAGER);
-    await writeFile(join(bin, name), `#!/usr/bin/env bash\nNODE_OPTIONS= exec "${process.execPath}" "${join(bin, `${name}.mjs`)}" "$@"\n`, { mode: 0o755 });
+  const programs = system === "win32"
+    ? Object.entries(WINDOWS).map(([name, line]) => [join(home, "Windows", "System32", name), line])
+    : [[join(bin, SERVICES[system].bin), ownNode(join(bin, "manager.mjs"), SERVICES[system].bin)]];
+  await writeFile(join(bin, "manager.mjs"), MANAGER);
+  for (const [path, line] of programs) {
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, `#!/usr/bin/env bash\n${line}\n`, { mode: 0o755 });
   }
-  await writeFile(join(bin, "mac.mjs"), MAC);
+  await writeFile(join(bin, "system.mjs"), reports(system));
   // The published repository's address leads to a copy of these files, so the shown commands run as they are.
   const env = {
     PATH: `${bin}${delimiter}${process.env.PATH}`, HOME: home, USER: process.env.USER, TMPDIR: home, LANG: "C",
     XDG_RUNTIME_DIR: join(home, "run"),
     GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `url.file://${await published()}.insteadOf`, GIT_CONFIG_VALUE_0: SOURCE,
-    ...(mac ? { NODE_OPTIONS: `--import=file://${join(bin, "mac.mjs")}` } : {}),
+    ...(system === "linux" ? {} : { NODE_OPTIONS: `--import=file://${join(bin, "system.mjs")}` }),
+    ...(system === "win32" ? {
+      SystemRoot: join(home, "Windows"), APPDATA: join(home, "AppData", "Roaming"), LOCALAPPDATA: join(home, "AppData", "Local"),
+    } : {}),
   };
-  const services = mac ? [["launchctl", ["bootout"]]] : [["systemctl", ["--user", "disable", "herq-queue-receiver.service"]], ["systemctl", ["--user", "disable", "herq-queue-sender.service"]]];
   t.after(async () => {
-    for (const [program, args] of services) await command(join(bin, program), args, env);
+    if (system === "win32") await command(programs.at(-1)[0], ["Stop-Process"], { ...env, HERQ_SENDER: "queue-sender.mjs", HERQ_ALIAS: "HostKeyAlias=" });
+    else for (const [program, args] of SERVICES[system].stop) await command(join(bin, program), args, env);
     await command("chmod", ["-R", "u+w", home], env);
     await rm(home, { recursive: true, force: true });
   });
   // Its processes and network are this computer's; its firewall is none, whatever this computer has.
   await mkdir(join(home, "root"));
   await symlink("/proc", join(home, "root", "proc"));
-  const place = { platform: mac ? "darwin" : "linux", home, env, uid: process.getuid(), root: join(home, "root") };
+  const place = { platform: system, home, env, uid: process.getuid(), root: join(home, "root") };
   return { home, env, place, paths: receiverPaths(place), sh: (line) => command("bash", ["-c", line], env) };
 }
 
@@ -185,11 +210,11 @@ export const lineWith = (text, words) => text.split("\n").find((line) => line.in
 export const gone = (path) => lstat(path).then(() => false, () => true);
 
 /** Both computers with the queue arriving. */
-export async function connected(t, { mac = false, holds = [], prepare = async () => {} } = {}) {
+export async function connected(t, { system = "linux", holds = [], prepare = async () => {} } = {}) {
   const home = await computer(t);
-  const work = await computer(t, { mac });
+  const work = await computer(t, { system });
   await prepare({ home, work });
-  const files = await infinitary(work.home, ID, mac ? { data: join(work.home, "Library", "Application Support", "infinitary") } : {});
+  const files = await infinitary(work.home, ID, { data: join(work.home, INFINITARY_DATA[system], "infinitary") });
   await files.holds(holds);
   const port = await freePort();
   const { context } = serverContext();
