@@ -1,6 +1,8 @@
 import { type CSSProperties, Fragment } from "react";
 import { DEFAULT_PACE_MS, FINISHED_WINDOW_OPTIONS, type Run, type RunUsage, type UsagePoint } from "./line.ts";
+import type { TaskInfo } from "./use-line.ts";
 import {
+  CLOSED_TASK,
   DEFAULT_SURFACE_DISPLAY,
   RUN_DISPLAY_OPTIONS,
   SURFACE_TOGGLES,
@@ -109,7 +111,7 @@ function RunMath({ mode, value, asked, now, ask, points, metric, nowAt, paceMs, 
   return (
     <span className={`hrq-math${mode === "compact" ? " is-compact" : ""}`}>
       <span className={`hrq-meter${cls ? ` ${cls}` : ""}`} aria-hidden="true">
-        <span className="hrq-meter-fill" style={{ width: `${pct}%` }} />
+        <span className="hrq-meter-fill" style={{ transform: `translateX(${pct - 100}%)` }} />
       </span>
       {mode !== "compact" && number}
     </span>
@@ -129,6 +131,26 @@ export function numberColumns(runs: Run[], usageByRunId: Record<string, RunUsage
     "--hrq-ram-now": longest(1, "now"),
     "--hrq-ram-ask": longest(1, "ask"),
   } as CSSProperties;
+}
+
+/**
+ * The number columns of the Room map's waiting list, as the longest text of each in characters of the mono font. Every row
+ * takes its widths from here, so a row lays out alone; columns shared as one grid would lay out every row for a change
+ * to one.
+ */
+export function waitColumns(waiting: Run[], total: { cpu: number; memoryBytes: number }, ages: string[]): CSSProperties {
+  const demands = [total, ...waiting.map((run) => run.demand)];
+  const longest = (words: string[]) => Math.max(0, ...words.map((word) => word.length));
+  return {
+    "--hrq-wait-cpu": longest(demands.map((ask) => String(round2(ask.cpu)))),
+    "--hrq-wait-ram": longest(demands.map((ask) => String(gbValue(ask.memoryBytes)))),
+    "--hrq-wait-age": longest(ages),
+  } as CSSProperties;
+}
+
+/** The rail Timeline's label column, as its longest task key in characters of the mono font; each lane lays out alone, as above. */
+export function laneColumns(runs: Run[], tasks: Map<string, TaskInfo>): CSSProperties {
+  return { "--hrq-lane-key": Math.max(0, ...runs.map((run) => (tasks.get(run.taskId)?.key || CLOSED_TASK).length)) } as CSSProperties;
 }
 
 /**

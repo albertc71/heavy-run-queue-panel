@@ -1,14 +1,25 @@
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 
 // Only the host primitives needed by the static examples live here. The panel owns the views.
-export function useMinute() {
-  const [, tick] = useState(0);
-  useEffect(() => {
-    const timer = setInterval(() => tick((count) => count + 1), 60_000);
-    return () => clearInterval(timer);
-  }, []);
-  return Date.now();
+// As in the host: one stored time that every reader shares and that moves once a minute. A time read anew at each drawing
+// would rebuild every row whose age turned over, which the host never does between two minutes.
+let minute = Date.now();
+let timer;
+const readers = new Set();
+function subscribeMinute(read) {
+  readers.add(read);
+  if (!timer) {
+    minute = Date.now();
+    timer = setInterval(() => { minute = Date.now(); for (const reader of readers) reader(); }, 60_000);
+  }
+  return () => {
+    readers.delete(read);
+    if (readers.size) return;
+    clearInterval(timer);
+    timer = undefined;
+  };
 }
+export const useMinute = () => useSyncExternalStore(subscribeMinute, () => minute);
 export const useRestLabel = () => ({});
 export const usePopoverPresence = (open) => open;
 export const focusWithRing = (element) => element.focus({ focusVisible: true });

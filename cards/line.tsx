@@ -167,7 +167,7 @@ export default function LineCard({ store, invoke, reads, point, view, card, card
   const pairedDisplay = useMemo(() => ({ ...display, showTotalBars: true, totalScope: "computer" as const }), [display]);
   const blocks = {
     mode, rail: false, runs, tasks, now, reads, point, computerActive: true, asks, askHost: host, menuOpen: pickerOpen,
-    rootRef: cardRoot, finished, focus, focusBox, paceMs,
+    rootRef: cardRoot, finished, focus, focusBox, paceMs, shown: pageShown && near,
     incomplete: paired ? !!lines.queue && mayMissRuns(lines.queue.status) : incomplete,
     old: paired ? !!lines.queue && isLastSaved(lines.queue.status) : isOld(line?.at, now),
   };

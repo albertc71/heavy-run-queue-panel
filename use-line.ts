@@ -31,6 +31,7 @@ import {
   createPaceClock,
   createPaceGate,
   isFreshAt,
+  keepUnchanged,
   paceToMs,
   parseLiveUsage,
   type Run,
@@ -101,7 +102,7 @@ export function useLine({ store, invoke }: Pick<PanelProps, "store" | "invoke">)
           if (prior && "runs" in prior) {
             if (serialized === savedRuns && next.at === prior.at && next.incomplete === prior.incomplete) return;
             // Keeping the old objects keeps every memoized drawing of them.
-            if (serialized === savedRuns) next.runs = prior.runs;
+            next.runs = serialized === savedRuns ? prior.runs : keepUnchanged(prior.runs, next.runs);
           }
           savedRuns = serialized;
         } else {
@@ -272,15 +273,22 @@ export function useTasks(reads: PanelProps["reads"], runs: Run[], finished: Ende
       closed.forEach((detail) => detail.stop?.());
     };
   }, [reads, ids]);
+  // The board comes as new objects each time, so a task that did not change is given back as the object drawn before.
+  const drawn = useRef<TaskInfo[]>([]);
+  const drawnById = useRef(NO_TASKS);
   return useMemo(() => {
-    if (!ids.length) return NO_TASKS;
-    const current = new Map<string, TaskInfo>();
+    const current: TaskInfo[] = [];
     for (const id of ids) {
       const listed = tasks.has(id) ? undefined : lastBoard.current.find((task) => task.id === id);
       const task = tasks.get(id) ?? (listed && pick(listed));
-      if (task) current.set(id, task);
+      if (task) current.push(task);
     }
-    return current;
+    const kept = keepUnchanged(drawn.current, current);
+    if (kept !== drawn.current) {
+      drawn.current = kept;
+      drawnById.current = new Map(kept.map((task) => [task.id, task]));
+    }
+    return drawnById.current;
   }, [ids, tasks]);
 }
 

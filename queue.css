@@ -268,25 +268,39 @@
    --hrq-seg-pad stays, which blocks.tsx reads to tell when the words fit with their padding again. */
 .hrq-bar .hrq-seg[data-tight="true"] { justify-content: center; }
 .hrq-bar .hrq-seg[data-tight="true"] .hrq-seg-txt { padding: 0; }
-.hrq-seg-fill { position: absolute; inset: auto 0 0; height: 3px; background: var(--accent); pointer-events: none; transition: width var(--dur-med) var(--ease-out); }
+/* A bar's fill keeps its full length and eases a transform, here and in the meters: easing its width would lay out and paint
+   the whole panel again on every frame of the ease. */
+.hrq-seg-fill { position: absolute; inset: auto 0 0; height: 3px; background: var(--accent); pointer-events: none; transform-origin: 0 50%; transition: transform var(--dur-med) var(--ease-out); }
 .hrq-seg-fill.excess { background: var(--warn); }
 .hrq-seg-fill.gap { height: 0; background: none; border-bottom: 1px dashed var(--fg-3); }
 
+/* Waiting rows, in every view. A long line holds hundreds, so each row lays out and counts for style alone, and a change
+   to one row or its neighbour's words leaves the others be. A long list near the screen is one drawing layer
+   (layersWaiting says when), never one a row. No row is skipped while off screen: a fast scroll would then show it blank. */
+.hrq-wait-row, .hrq-zen-row, .hrq-tile, .hrq-tl-row { contain: layout style; }
+.hrq-waits.is-layered, .hrq-zen-waits.is-layered, .hrq-tiles.is-layered, .hrq-tl-waits.is-layered { will-change: transform; }
+
+/* Each row is its own grid, and they line up because all take their number columns from the longest text of each in the
+   list, which usage-views.tsx sets in characters (waitColumns). The mono font on the row makes ch those characters'
+   width. The em floors are the widths of the headings "CPU", "RAM · GB" and "Wait" in Space Grotesk, the app's own font;
+   a wider one spills into the gap. */
 .hrq-waits {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) repeat(3, max-content);
-  gap: 1px 8px;
+  --hrq-wait-cols: max(var(--hrq-wait-cpu) * 1ch, 2em) max(var(--hrq-wait-ram) * 1ch, 4.28em) max(var(--hrq-wait-age) * 1ch, 2.19em);
   min-width: 0;
-  font-size: var(--text-xs);
 }
+/* The gap between rows is each row's own margin, not one a sibling selector gives: a row that joins or leaves would then
+   have the style of every row below it worked out again. */
+.hrq-wait-row, .hrq-wait-total { margin-top: 1px; }
 .hrq-wait-head, .hrq-wait-row, .hrq-wait-total {
-  grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: subgrid;
+  grid-template-columns: minmax(0, 1fr) var(--hrq-wait-cols);
+  column-gap: 8px;
   align-items: center;
   padding: 5px;
+  font: var(--text-xs)/1.4 var(--font-mono);
   text-align: end;
 }
+.hrq-wait-head > span { font-family: var(--font-ui); white-space: nowrap; }
 .hrq-wait-head { color: var(--fg-3); padding-block: 1px 3px; }
 .hrq-wait-row {
   width: 100%;
@@ -298,7 +312,6 @@
   cursor: pointer;
 }
 .hrq-wait-row:hover { background: var(--bg-3); }
-.hrq-wait-row, .hrq-wait-total { font: var(--text-xs)/1.4 var(--font-mono); }
 .hrq-waits > * > span:first-child { text-align: start; overflow-wrap: anywhere; }
 .hrq-wait-task { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .hrq-wait-task .hrq-title { flex: 1; font: var(--text-xs)/1.4 var(--font-ui); color: var(--fg-2); }
@@ -310,10 +323,10 @@
 .hrq-wait-total { border-top: 1px solid var(--line-2); color: var(--fg-1); }
 .hrq-wait-total > span:first-child { grid-column: 1 / -4; font-family: var(--font-ui); font-weight: 500; }
 @container (width >= 560px) {
-  .hrq-card .hrq-waits {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) minmax(48px, max-content) minmax(68px, max-content) minmax(36px, max-content);
-    column-gap: 12px;
-  }
+  .hrq-card .hrq-waits { --hrq-wait-cols: minmax(0, 1.6fr) max(var(--hrq-wait-cpu) * 1ch, 48px) max(var(--hrq-wait-ram) * 1ch, 68px) max(var(--hrq-wait-age) * 1ch, 31px); }
+  /* The first cell holds the row's start padding, so the reason's column starts at its share of the whole row. */
+  .hrq-card .hrq-waits > * { column-gap: 12px; padding-inline-start: 0; }
+  .hrq-card .hrq-waits > * > span:first-child { padding-inline-start: 5px; }
   .hrq-card .hrq-wait-row { min-height: 28px; }
   .hrq-card .hrq-wait-task { gap: 6px; }
   .hrq-card .hrq-wait-task .hrq-title { font-size: var(--text-sm); }
@@ -358,13 +371,16 @@
 .hrq-tile-use { display: grid; gap: 3px; width: 100%; }
 .is-rail .hrq-tile-name { display: none; }
 
-.hrq-tl { display: grid; grid-template-columns: 200px minmax(0, 1fr); column-gap: 10px; row-gap: 3px; align-items: center; overflow-x: clip; }
-/* The label column holds the widest key, its gap and its mark, but never more than a share of the rail, so the lanes
-   stay aligned without scrolling sideways. Past that share the key shortens and the mark stays. */
-.is-rail .hrq-tl { grid-template-columns: fit-content(55%) minmax(0, 1fr); column-gap: 6px; }
-.is-rail .hrq-tl-lab { min-width: 64px; }
-.hrq-tl-sec { grid-column: 1 / -1; }
-.hrq-tl-row { display: contents; }
+.hrq-tl { display: grid; grid-template-columns: minmax(0, 1fr); row-gap: 3px; overflow-x: clip; }
+/* Each lane is its own grid, and they line up because the label column is the same on each. On the rail it holds the
+   widest key (laneColumns), the 37px of the dot, the mark, their gaps and padding, and a tenth so that rounding never
+   shortens a key that fits, but never more than a share of the rail: past that the key shortens and the mark stays. The
+   mono font on the lane makes ch the key's characters; its cells take the panel's font back. */
+.hrq-tl-row, .hrq-tl-axis { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 3px 10px; align-items: center; font-family: var(--font-mono); font-size: var(--text-xs); }
+.hrq-tl .hrq-tl-row > * { font-family: var(--font-ui); }
+.is-rail :is(.hrq-tl-row, .hrq-tl-axis) { grid-template-columns: clamp(64px, var(--hrq-lane-key) * 1ch + 37.1px, 55%) minmax(0, 1fr); column-gap: 6px; }
+.hrq-tl-waits { margin-top: -3px; }
+.hrq-tl-waits > .hrq-tl-row { margin-top: 3px; }
 .hrq-tl-lab { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; overflow: hidden; }
 .hrq-tl-lab > :not(.hrq-key, .hrq-tl-name) { flex: none; }
 .is-rail .hrq-tl-lab .hrq-key { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -384,7 +400,7 @@
 }
 .hrq-bk { position: absolute; top: 50%; width: 8px; height: 8px; margin: -4px 0 0 -4px; transform: rotate(45deg); background: var(--warn); pointer-events: none; }
 .hrq-now { position: absolute; top: -2px; bottom: -2px; right: 0; width: 1px; background: var(--accent); pointer-events: none; }
-.hrq-ax { position: relative; height: 16px; font-family: var(--font-mono); font-size: var(--text-xs); color: var(--fg-3); }
+.hrq-ax { grid-column: 2; position: relative; height: 16px; font-family: var(--font-mono); font-size: var(--text-xs); color: var(--fg-3); }
 .hrq-ax span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
 .hrq-ax .hrq-ax-end { transform: translateX(-100%); color: var(--accent); }
 
@@ -454,7 +470,8 @@
   display: block;
   overflow: hidden;
 }
-.hrq-meter-fill { display: block; height: 100%; border-radius: var(--radius-xs); background: var(--accent); transition: width var(--dur-med) var(--ease-out); }
+/* It slides in from the left behind the meter's cut edge, so its rounded end keeps its shape at any length. */
+.hrq-meter-fill { display: block; height: 100%; border-radius: var(--radius-xs); background: var(--accent); transition: transform var(--dur-med) var(--ease-out); }
 .hrq-meter.excess .hrq-meter-fill { background: var(--warn); }
 .hrq-meter.gap { height: 0; border-bottom: 1px dashed var(--fg-3); background: none; border-radius: 0; overflow: visible; }
 .hrq-meter.gap .hrq-meter-fill { display: none; }
@@ -721,6 +738,7 @@
 .hrq-fin-reach { display: grid; gap: 3px; padding: 0 8px 4px 28px; }
 .hrq-fin-reach .hrq-menu-label { padding: 0 2px; text-transform: none; letter-spacing: 0; }
 
+.hrq-zen-waits { display: grid; gap: 2px; min-width: 0; }
 .hrq-zen-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; width: 100%; gap: 2px 8px; text-align: left; font: inherit; padding: 5px; color: inherit; background: none; border: 0; border-radius: var(--radius-s); cursor: pointer; }
 .hrq-zen-row:hover { background: var(--bg-3); }
 

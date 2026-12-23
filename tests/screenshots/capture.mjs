@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { build } from "esbuild-wasm";
 import { chromium } from "playwright";
 import { LINE_KEY } from "../../line.ts";
+import { eased } from "./eased.mjs";
 import { checkOverEnd, renderedLines } from "./over-end.mjs";
 
 const output = process.argv[2];
@@ -131,6 +132,7 @@ try {
     // covering the 40% that its use is of its ask.
     const ended = bar.locator(".hrq-seg.run.hrq-ended");
     if (await ended.count()) {
+      await eased(bar);
       // The fill is placed inside the block's border, so it is measured against the block's padding box.
       const { fill, inner } = await ended.evaluate((el) => ({
         fill: el.querySelector(".hrq-seg-fill").getBoundingClientRect().width,
@@ -177,6 +179,7 @@ try {
       }
     }
     // The use line ends where the hollow end begins, and an ended run's block is all use.
+    await eased(bar);
     for (const block of await bar.locator(".hrq-seg.run").all()) {
       const { fill, inner, idle, over, key } = await block.evaluate((el) => ({
         fill: el.querySelector(".hrq-seg-fill").getBoundingClientRect().width,

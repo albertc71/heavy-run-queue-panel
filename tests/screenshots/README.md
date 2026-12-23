@@ -71,10 +71,24 @@ opens the rail and the full list in the same offline Chromium and checks which g
 and which each reading paints again. With long waiting lists, computer totals use two isolated smooth bar rows in every view.
 On Room map, a reading that keeps each number's width paints those rows, each lane's heading, other-apps block and free block, and the Held unused
 key line, nine on the rail and eighteen while the full list is open.
+A waiting list of 50 runs or more is one more layer on its surface in every view, whatever the totals show; no reading
+paints it, and no row has a layer of its own.
 It also covers every view, total, waiting-list and visibility choice, that closing, hiding or
 shortening a list drops its layers, that Reserved room on adds each bar's reserved block as a layer (the processors
 one repaints with a reading, the memory one does not), that a surface scrolled just below the screen keeps them, and that a surface
 hidden and shown again holds them in the first layer tree Chromium reports.
+
+Run `node redraw.mjs` from this directory after changing a waiting row, or what the panel keeps from one queue to the
+next. With 130 waiting runs, in every view on the rail and in the full list, it checks that the pointer changing row builds
+at most three rows, that a run leaving or joining builds only rows whose words changed, and that a new reading builds no
+waiting row and lays the page out at most three times while the bars ease. It then makes 60 changes to a generated queue in each
+of those eight places, such as runs leaving, starting or losing their id, tasks taking another name or priority, and a minute
+passing. After each one it draws the same queue again from nothing beside the first and checks that every row reads the same,
+that no waiting run is missing and that the number columns and lanes line up. Pass a number, as in `node redraw.mjs 7`, for
+other queues.
+
+The stand-in page eases its bars for 360 ms and moves its clock once a minute, as the app does. A check that measures a bar waits
+for it with `eased.mjs`.
 
 Run `node subscriptions.mjs` from this directory to check subscription cleanup across empty,
 replaced and overlapping queues, and tasks leaving and rejoining the board. It uses the same

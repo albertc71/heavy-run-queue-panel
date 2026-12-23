@@ -3,6 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { build } from "esbuild-wasm";
 import { chromium } from "playwright";
+import { eased } from "./eased.mjs";
 import { checkBlockScale, checkOverEnd, renderedLines } from "./over-end.mjs";
 
 // Asked for (HERQ-130 parts processor-asks): a memory block past its ask grows an orange end; a Reserved room switch for
@@ -92,6 +93,7 @@ try {
   for (const [id, frame] of [["rail", over.locator("#rail")], ["list", over.locator("#list")]]) {
     assert.deepEqual(await headings(frame), ["4.2 free for runs", "3.4 GB free for runs"], `${id} headings`);
     const block = lane(frame, 1).locator(".hrq-seg.run", { hasText: "DOC-2" });
+    await eased(block);
     const parts = await block.evaluate((el) => {
       const edge = el.getBoundingClientRect().left + el.clientLeft;
       return {

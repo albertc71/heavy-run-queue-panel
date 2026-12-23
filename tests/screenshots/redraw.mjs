@@ -1,0 +1,307 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { build } from "esbuild-wasm";
+import { chromium } from "playwright";
+import { eased } from "./eased.mjs";
+
+// Asked for: the panel lagged with a long queue, because the pointer moving, or one run leaving, built every waiting row
+// again and each reading laid the whole panel out some twenty times. The approved plan's bounds, with 130 waiting runs:
+// at most three rows built when the pointer changes row, only the rows whose words changed when a run leaves or joins,
+// none on a reading, and at most three layouts a reading while the bars ease.
+// Rows kept from an earlier drawing bring two rules that no example settles, so generated queues check them in every view
+// on both surfaces: a reused row always shows the newest data, and no waiting run is missing.
+// node redraw.mjs [seed] draws other queues than the fixed ones.
+const SEED = Number(process.argv[2] ?? 20250101);
+const WAITS = 130;
+const VIEWS = ["room", "zen", "tiles", "timeline"];
+const SURFACES = ["rail", "list"];
+const STEPS = 60;
+const WAITING = 'button[data-block-key][aria-label*=". Waiting for "]';
+
+const modules = join(import.meta.dirname, "node_modules");
+const bundle = await build({
+  absWorkingDir: import.meta.dirname,
+  stdin: { sourcefile: "redraw.jsx", resolveDir: import.meta.dirname, loader: "jsx", contents: `
+    import { createRoot } from "react-dom/client";
+    import Panel from "../../panel.tsx";
+    import LineCard from "../../cards/line.tsx";
+    import { LINE_KEY } from "../../line.ts";
+    import { DISPLAY_KEYS, PACE_KEY, VIEW_KEY } from "../../words.ts";
+    import frame from "./frame.css";
+
+    const GB = 2 ** 30;
+    let reading = { idle: 0.35, used: 21.4 };
+    let line, tasks, uses, round = 0;
+    const saved = new Map([[PACE_KEY, { seconds: 0.01 }]]);
+    const listeners = new Set(), resources = new Set(), boards = new Set();
+    // As in the host, every read gives objects of its own.
+    const store = {
+      async get(key) { return structuredClone(saved.get(key)); },
+      async set(key, value) { saved.set(key, value); for (const notify of listeners) notify(key); },
+      subscribe(notify) { listeners.add(notify); return () => listeners.delete(notify); },
+    };
+    const current = () => ({ computers: [{ computerId: null, reading: { status: "fresh", memoryUsedBytes: reading.used * GB,
+      observation: { cpu: { logicalCpus: 20, idleFraction: reading.idle }, memory: { totalBytes: 32 * GB } } } }] });
+    const reads = {
+      subscribe(name, args, receive) {
+        const take = receive ?? args;
+        const [set, value] = name === "computers.resources" ? [resources, current()] : name === "tasks.board" ? [boards, structuredClone({ tasks })] : [];
+        if (!set) return () => {};
+        set.add(take);
+        take(value);
+        return () => set.delete(take);
+      },
+    };
+    const usage = () => ({ at: Date.now(), supported: true, history: {}, runs: Object.fromEntries(line.runs.filter((run) => run.id && run.state === "running").map((run, i) =>
+      [run.id, { cpu: 1 + (round * 3 + i) % 5 / 4, windowMs: 1000, memoryBytes: (1 + (round + i) % 4 / 3) * GB, at: Date.now() }])) });
+    const invoke = async (name) => name === "supported" ? true : name === "usage" ? usage() : structuredClone(line);
+    const props = { store, reads, invoke, point: {}, asks: { subscribe: () => () => {} }, cards: { emit: () => {} } };
+    const styles = document.createElement("style");
+    styles.textContent = frame;
+    document.head.append(styles);
+
+    const shown = new Map();
+    const draw = (surface, name = surface) => {
+      const article = document.createElement("article"), body = document.createElement("section");
+      article.id = surface;
+      article.dataset.name = name;
+      article.append(body);
+      document.getElementById("root").append(article);
+      const root = createRoot(body);
+      root.render(surface === "rail" ? <Panel {...props} rail={{ collapsed: false, show() {}, summarize() {} }} /> : <LineCard {...props} />);
+      shown.set(name, { root, article });
+    };
+    window.lab = {
+      draw,
+      close(name) { const { root, article } = shown.get(name); root.unmount(); article.remove(); shown.delete(name); },
+      view: (view) => saved.set(VIEW_KEY, { view, where: "both" }),
+      queue(next) { line = next; return store.set(LINE_KEY, next); },
+      board(next) { tasks = next; for (const take of boards) take(structuredClone({ tasks })); },
+      display: (setting) => Promise.all(["rail", "list"].map((surface) => store.set(DISPLAY_KEYS[surface], setting))),
+      read() { round++; reading = { idle: 0.3 + round % 5 * 0.07, used: 20 + round % 6 * 0.7 }; for (const take of resources) take(current()); },
+    };
+  ` },
+  bundle: true,
+  write: false,
+  jsx: "automatic",
+  loader: { ".css": "text" },
+  nodePaths: [modules],
+  define: { "process.env.NODE_ENV": '"production"' },
+  plugins: [{ name: "count", setup(b) {
+    b.onResolve({ filter: /^@infinitary\/ui$/ }, () => ({ path: join(import.meta.dirname, "ui.jsx") }));
+    b.onResolve({ filter: /^react$/ }, () => ({ path: join(modules, "react/index.js") }));
+    b.onResolve({ filter: /^react\/jsx-runtime$/ }, ({ importer }) => importer === "counted"
+      ? { path: join(modules, "react/jsx-runtime.js") } : { path: "counted", namespace: "counted" });
+    // Notes the run of every waiting row the panel builds, whether or not the page then changes.
+    b.onLoad({ filter: /.*/, namespace: "counted" }, () => ({ resolveDir: import.meta.dirname, contents: `
+      import * as real from "react/jsx-runtime";
+      window.built = [];
+      const note = (make) => (type, props, key) => {
+        if (type === "button" && /hrq-wait-row|hrq-zen-row(?!.* is-running)|hrq-tile wait|hrq-sg wait/.test(props.className)) window.built.push(props["data-block-key"]);
+        return make(type, props, key);
+      };
+      export const jsx = note(real.jsx), jsxs = note(real.jsxs), Fragment = real.Fragment;
+    ` }));
+  } }],
+});
+
+const GB = 2 ** 30;
+const start = Date.parse("2025-01-01T17:15:00Z");
+/** Numbers from 0 to 1 that are the same for the same seed (mulberry32). */
+function seeded(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
+  };
+}
+
+/** A queue and its board, and the changes the server and the board make to them. */
+function world(seed) {
+  const random = seeded(seed);
+  const below = (n) => Math.floor(random() * n);
+  const pick = (list) => list[below(list.length)];
+  let named = 0, now = start, display = { showNames: true };
+  const tasks = Array.from({ length: 40 }, (_, i) => ({ id: `t${i}`, key: `${pick(["APP", "WEB", "QA"])}-${i + 1}`, title: `Check the sample project ${i}`, shortTitle: `Check ${i}`, priority: i % 4, status: "active" }));
+  const ask = () => ({ cpu: pick([0.5, 1, 2, 3, 4, 12]), memoryBytes: pick([0.5, 1.25, 2, 4, 10.5]) * GB });
+  const joins = (minutes = 0) => ({ id: `r${named++}`, taskId: pick(tasks).id, state: "waiting", joined: now - minutes * 60_000, demand: ask() });
+  let runs = [...Array.from({ length: 3 }, () => ({ ...joins(70), state: "running", admitted: now - 50 * 60_000 })),
+    ...Array.from({ length: WAITS }, (_, i) => joins(90 - i / 2))];
+  const waiting = () => runs.filter((run) => run.state === "waiting");
+  const change = (run, next) => { runs = runs.map((each) => each === run ? { ...each, ...next } : each); };
+  const steps = {
+    leaves: () => { const gone = pick(waiting()); runs = runs.filter((run) => run !== gone); },
+    joins: () => { runs = [...runs, joins()]; },
+    "one leaves and one joins": () => { steps.leaves(); steps.joins(); },
+    "several leave": () => { runs = runs.filter((run) => run.state !== "waiting" || random() > 0.2); },
+    starts: () => change(pick(waiting()), { state: "running", admitted: now }),
+    ends: () => { const gone = runs.find((run) => run.state === "running"); runs = runs.filter((run) => run !== gone); },
+    "is first but cannot start": () => change(pick(waiting()), { block: { at: now, free: { cpu: below(3), memoryBytes: below(4) * GB } } }),
+    "asks again": () => change(pick(waiting()), { tries: 2 + below(5), firstAsked: now - 100 * 60_000 }),
+    // A run saved by an older program has no id, so nothing tells whether it is the one drawn before.
+    "loses its id": () => change(pick(waiting()), { id: undefined }),
+    "is asked for anew under its id": () => change(pick(waiting()), { demand: ask(), taskId: pick(tasks).id }),
+    "takes another priority": () => { const task = pick(tasks); tasks[tasks.indexOf(task)] = { ...task, priority: below(4) }; },
+    "takes another name": () => { const task = pick(tasks); tasks[tasks.indexOf(task)] = { ...task, shortTitle: `Named ${named++}` }; },
+    "takes another key": () => { const task = pick(tasks); tasks[tasks.indexOf(task)] = { ...task, key: `NEW-${named++}` }; },
+    "a minute passes": () => { now += 60_000; },
+    "names are shown or hidden": () => { display = { ...display, showNames: !display.showNames }; },
+    "runs are drawn compact or not": () => { display = { ...display, runDisplay: display.runDisplay === "compact" ? "meters" : "compact" }; },
+    "queue is read again": () => {},
+  };
+  return {
+    steps, pick, below,
+    line: () => ({ at: now, runs }),
+    board: () => tasks,
+    waiting,
+    now: () => now,
+    display: () => display,
+  };
+}
+
+const browser = await chromium.launch();
+try {
+  const errors = [];
+  /** One surface in one view, drawn from a queue of its own. */
+  async function open(view, surface, seed) {
+    const page = await browser.newPage({ viewport: { width: surface === "rail" ? 420 : 1000, height: 1000 }, locale: "en-US", timezoneId: "UTC", offline: true });
+    page.on("pageerror", (error) => errors.push(`${view} ${surface}: ${error.message}`));
+    await page.setContent('<main id="root"></main>');
+    // The page's time stands still until a step moves it on, which is when the host's minute clock ticks too.
+    await page.evaluate((at) => {
+      const every = setInterval, ticks = [];
+      let now = at;
+      Date.now = () => now;
+      window.setInterval = (tick, ms, ...rest) => ms === 60_000 ? ticks.push(tick) : every(tick, ms, ...rest);
+      window.moveTo = (at) => { if (at === now) return; now = at; for (const tick of ticks) tick(); };
+    }, start);
+    await page.addScriptTag({ content: bundle.outputFiles[0].text });
+    const its = world(seed);
+    const settle = () => page.evaluate(async () => { for (let i = 0; i < 4; i++) await new Promise((done) => requestAnimationFrame(() => setTimeout(done))); });
+    const send = () => page.evaluate(async ([line, board, display, now]) => { moveTo(now); await lab.display(display); lab.board(board); await lab.queue(line); }, [its.line(), its.board(), its.display(), its.now()]);
+    await page.evaluate((view) => lab.view(view), view);
+    await send();
+    await page.evaluate((surface) => lab.draw(surface), surface);
+    await page.locator(WAITING).first().waitFor();
+    await settle();
+    /** Each waiting run's row as the page holds it, by the run's key. */
+    const rows = (name = surface) => page.evaluate((rows) => Object.fromEntries([...document.querySelectorAll(rows)]
+      .map((button) => [button.dataset.blockKey, (button.closest(".hrq-tl-row") ?? button).outerHTML])), `[data-name=${name}] ${WAITING}`);
+    /** The runs whose rows the panel built while `act` ran. */
+    const built = async (act) => { await page.evaluate(() => { window.built.length = 0; }); await act(); await settle(); return page.evaluate(() => [...window.built]); };
+    return { page, its, settle, send, rows, built };
+  }
+
+  const counted = async (view, surface, seed) => {
+    const name = `${view} on the ${surface}`;
+    const { page, its, settle, send, rows, built } = await open(view, surface, seed);
+    const keys = Object.keys(await rows());
+    const at = async (key) => {
+      await page.evaluate(([surface, key]) => [...document.querySelectorAll(`#${surface} [data-block-key]`)].find((row) => row.dataset.blockKey === key).dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" })), [surface, key]);
+    };
+    let most = 0;
+    await at(keys[4]);
+    await settle();
+    for (const key of [keys[5], keys[60], keys[61]]) {
+      const made = await built(() => at(key));
+      assert.ok(made.includes(key), `${name}: the row under the pointer is built again to light it`);
+      most = Math.max(most, made.length);
+    }
+    assert.ok(most <= 3, `${name}: the pointer changing row builds ${most} rows, not at most 3`);
+
+    let changedRows = 0;
+    for (const step of ["one leaves and one joins", "leaves", "joins"]) {
+      const before = await rows();
+      its.steps[step]();
+      const made = new Set(await built(send));
+      const after = await rows();
+      const changed = Object.keys(after).filter((key) => after[key] !== before[key]);
+      assert.ok(changed.length > 0 || step === "leaves", `${name}: a run that ${step} changes a row`);
+      assert.deepEqual([...made].filter((key) => !changed.includes(key)), [], `${name}: ${step} builds only rows whose words changed`);
+      changedRows += changed.length;
+    }
+
+    // One reading moves the computer's numbers and, on the next read of them, the running runs' own.
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Performance.enable");
+    const layouts = async () => (await cdp.send("Performance.getMetrics")).metrics.find((metric) => metric.name === "LayoutCount").value;
+    const totals = () => page.evaluate((surface) => document.querySelector(`#${surface} .hrq-total-value`)?.textContent, surface);
+    await eased(page.locator(`#${surface}`));
+    const READS = 5;
+    let laid = 0;
+    for (let i = 0; i < READS; i++) {
+      const [before, count] = [await totals(), await layouts()];
+      const made = await built(() => page.evaluate(() => lab.read()));
+      await eased(page.locator(`#${surface}`));
+      laid += await layouts() - count;
+      if (before !== undefined) assert.notEqual(await totals(), before, `${name}: the reading is drawn`);
+      assert.deepEqual(made, [], `${name}: a reading builds no waiting row`);
+    }
+    assert.ok(laid / READS <= 3, `${name}: a reading lays the page out ${laid / READS} times, not at most 3`);
+    await page.close();
+    return `${name}: ${most} rows for the pointer, ${changedRows} changed rows for three queue changes, ${laid / READS} layouts a reading`;
+  };
+
+  const generated = async (view, surface, seed) => {
+    const { page, its, settle, send, rows } = await open(view, surface, seed);
+    const names = Object.keys(its.steps);
+    let reused = 0;
+    for (let step = 0; step < STEPS; step++) {
+      // Each kind of change comes once by itself, where nothing else can hide a row left as it was, then any one to three together.
+      const doing = step < names.length ? [names[step]] : Array.from({ length: 1 + its.below(3) }, () => its.pick(names));
+      const label = `${view} on the ${surface}, seed ${seed}, step ${step}: ${doing.join(", ")}`;
+      const lit = its.below(3) === 0 ? its.pick(Object.keys(await rows())) : undefined;
+      const point = (type) => page.evaluate(([surface, key, type]) => [...document.querySelectorAll(`#${surface} [data-block-key]`)].find((row) => row.dataset.blockKey === key)
+        ?.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: "mouse", relatedTarget: document.body })), [surface, lit, type]);
+      if (lit) await point("pointerover");
+      const old = await rows();
+      for (const each of doing) if (its.waiting().length > 60 || !/leave/.test(each)) its.steps[each]();
+      if (its.below(5) === 0) await page.evaluate(() => lab.read());
+      await send();
+      await settle();
+      if (lit) { await point("pointerout"); await settle(); }
+
+      // The same queue drawn from nothing has no earlier row to reuse, so it says what each row must show.
+      await page.evaluate((surface) => lab.draw(surface, "fresh"), surface);
+      await page.locator(`[data-name=fresh] ${WAITING}`).first().waitFor();
+      await settle();
+      const [live, fresh] = [await rows(), await rows("fresh")];
+      await page.evaluate(() => lab.close("fresh"));
+      const stale = Object.keys(fresh).find((key) => live[key] !== fresh[key]);
+      assert.equal(live[stale], fresh[stale], `${label}: the row of ${stale} shows the newest data`);
+      assert.deepEqual(Object.keys(live), Object.keys(fresh), `${label}: in the same order`);
+      const wanted = its.waiting();
+      assert.equal(Object.keys(live).length, wanted.length, `${label}: one row for each waiting run`);
+      assert.deepEqual(Object.keys(live).filter((key) => key.startsWith("run:")).sort(), wanted.filter((run) => run.id).map((run) => `run:${run.id}`).sort(), `${label}: no waiting run is missing`);
+      reused += Object.keys(live).filter((key) => live[key] === old[key]).length;
+
+      // Each row is laid out alone, so its number columns must still stand under the others' and hold their words.
+      const columns = await page.evaluate((surface) => {
+        const root = document.getElementById(surface);
+        const edges = (selector, cells) => [...root.querySelectorAll(selector)].map((row) => cells(row).map((cell) => Math.round(cell.getBoundingClientRect().right * 10) / 10).join(" "));
+        return {
+          // The heading, the rows and the total all end with the CPU and RAM columns, the total without the wait's.
+          room: [...new Set([...edges(".hrq-wait-head, .hrq-wait-row", (row) => [...row.children].slice(2, 4)), ...edges(".hrq-wait-total", (row) => [...row.children].slice(1))])],
+          lanes: [...new Set(edges(".hrq-tl-row", (row) => [row.children[0]]))],
+          cut: [...root.querySelectorAll(".hrq-wait-row > span:not(.hrq-wait-why, .hrq-wait-task), .hrq-tl-lab .hrq-key")].filter((cell) => cell.scrollWidth > cell.clientWidth + 1 && getComputedStyle(cell).display !== "inline").map((cell) => cell.textContent),
+        };
+      }, surface);
+      assert.ok(columns.room.length <= 1, `${label}: the waiting rows' columns line up: ${columns.room}`);
+      assert.ok(columns.lanes.length <= 1, `${label}: the lanes line up: ${columns.lanes}`);
+      assert.deepEqual(columns.cut, [], `${label}: every number and key fits its column`);
+    }
+    assert.ok(reused > 0, `${view} on the ${surface}: rows that did not change are there to be reused`);
+    await page.close();
+    return `${view} on the ${surface}: ${STEPS} generated queues, ${reused} unchanged rows, all as a panel drawn from nothing shows them`;
+  };
+
+  const places = VIEWS.flatMap((view) => SURFACES.map((surface) => [view, surface]));
+  // One at a time: the count of layouts is the renderer's, and pages here share one.
+  for (const [i, [view, surface]] of places.entries()) console.log(await counted(view, surface, SEED + i));
+  for (const line of await Promise.all(places.map(([view, surface], i) => generated(view, surface, SEED + 100 + i)))) console.log(line);
+  assert.deepEqual(errors, []);
+} finally {
+  await browser.close();
+}

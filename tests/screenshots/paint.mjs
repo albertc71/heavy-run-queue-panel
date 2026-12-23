@@ -14,6 +14,8 @@ import { chromium } from "playwright";
 // layer of its own too (nine a surface, eighteen while the full list is open, and twenty-two with Reserved room on),
 // keeping the page layer unrepainted on every default reading.
 // A surface put away and brought back holds its layers from its first frame, so none has to be added by painting again.
+// Asked for (plan for a lighter panel): a long waiting list is one drawing layer of its own in every view, whatever the
+// totals show, so scrolling it or changing one row leaves the page alone; no row has a layer; and no reading paints it.
 // Chosen: today's spacing stays, so a number that gains or loses a digit may also repaint the text it moves.
 // Nearby off-screen surfaces keep their hints; distant ones release them.
 // Drives the real rail and full list, and reads from Chromium which layers exist and which of them it repaints.
@@ -180,7 +182,10 @@ try {
 
   // Long enough for a saved change to be read and drawn, and for the visibility observer to answer a moved surface.
   const settle = () => page.evaluate(async () => {
-    for (let i = 0; i < 6; i++) await new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+    const frame = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+    for (let i = 0; i < 6; i++) await frame();
+    // While a bar eases to its length it holds a layer of its own.
+    while (document.getAnimations().some((animation) => animation instanceof CSSTransition)) await frame();
   });
 
   /**
@@ -258,13 +263,13 @@ try {
   /** The panels hold exactly these layers, and the hint adds no layer anywhere else. */
   async function expectLayers(names, state) {
     await settle();
-    assert.deepEqual(await panelLayers(), [...names].sort(), `${state}: one layer per total on screen`);
+    assert.deepEqual(await panelLayers(), [...names].sort(), `${state}: exactly these layers`);
     if (!names.length) return;
     const hinted = layers.length;
     await page.evaluate(() => lab.unhinted(true));
     await settle();
     assert.deepEqual(await panelLayers(), [], `${state}: no panel layers without the hint`);
-    assert.equal(layers.length, hinted - names.length, `${state}: the hint adds the total layers only`);
+    assert.equal(layers.length, hinted - names.length, `${state}: the hint adds these layers only`);
     await page.evaluate(() => lab.unhinted(false));
     await settle();
   }
@@ -277,10 +282,16 @@ try {
   ];
   const rail = ["rail CPU", "rail RAM", ...room("rail")];
   const both = ["list CPU", "list RAM", ...room("list"), ...rail];
+  const LISTS = { zen: "hrq-zen-waits", room: "hrq-waits", tiles: "hrq-tiles", timeline: "hrq-tl-waits" };
+  const listLayer = (id, view = "room") => `${id} div.${LISTS[view]}.is-layered`;
+  /** What a surface holds: the layers its readings repaint and its waiting list. */
+  const railHeld = [...rail, listLayer("rail")];
+  const bothHeld = [...both, listLayer("rail"), listLayer("list")];
+  const heldWith = (names) => names === both ? bothHeld : railHeld;
   async function expectTotalsOnly(names, state) {
     const each = await repaintedByReadings();
     assert.deepEqual(each, each.map(() => [...names].sort()), `${state}: each reading repaints those layers only`);
-    await expectLayers(names, state);
+    await expectLayers(heldWith(names), state);
     console.log(`${state}: each reading repainted ${names.length} layers and nothing else (${names.join(", ")}).`);
   }
 
@@ -295,7 +306,7 @@ try {
       const painted = await repaintedBy(reading);
       assert.ok(painted.after.every((text, i) => text.length !== painted.before[i].length), `every width changes: ${painted.after}`);
       assert.deepEqual(painted.names.filter((name) => name !== "page"), [...names].sort(), `${state}: a new width repaints no other layer`);
-      assert.deepEqual(await panelLayers(), [...names].sort(), `${state}: a new width keeps the same layers`);
+      assert.deepEqual(await panelLayers(), [...heldWith(names)].sort(), `${state}: a new width keeps the same layers`);
     }
     const same = await repaintedBy({ idle: 0.225, used: 8.8 * 2 ** 30 });
     assert.deepEqual(same.names, names, `${state}: the next reading of the same width repaints the numbers alone`);
@@ -354,12 +365,13 @@ try {
   await settle();
   const reserved = (id) => ["memory", "processors"].map((bar) => `${id} ${bar} button.hrq-seg.reserved.is-layered`);
   const withReserved = [...both, ...reserved("rail"), ...reserved("list")];
-  await expectLayers(withReserved, "50 waiting, Reserved room on");
+  const reservedHeld = [...withReserved, listLayer("rail"), listLayer("list")];
+  await expectLayers(reservedHeld, "50 waiting, Reserved room on");
   const keyed = await repaintedBy(readings[sent++ % 2]);
   assert.ok(keyed.names.includes("page"), `the key line is the page's own painting: ${keyed.names}`);
   const hideKeys = await page.addStyleTag({ content: ".hrq-reserved-key { display: none !important; }" });
   await settle();
-  await expectLayers(withReserved, "50 waiting, Reserved room on, key line out of the way");
+  await expectLayers(reservedHeld, "50 waiting, Reserved room on, key line out of the way");
   await page.mouse.move(0, 0);
   const painted = [];
   for (let i = 0; i < 4; i++) painted.push((await repaintedBy(readings[sent++ % 2])).names);
@@ -378,7 +390,7 @@ try {
   await page.evaluate(() => Promise.all(["rail", "list"].map((id) => lab.display(id, {}))));
   await page.evaluate(() => lab.close("list"));
   await settle();
-  await expectLayers(rail, "Reserved room off again, list closed");
+  await expectLayers(railHeld, "Reserved room off again, list closed");
   console.log(`Reserved room on added ${withReserved.length - both.length} layers (${reserved("rail").length} per surface), repainted with each reading except the memory reserve and nothing else, and went away when off.`);
 
   // Short lists keep the page's own painting and take no layer.
@@ -392,7 +404,8 @@ try {
     console.log(`${waits} waiting: no layers.`);
   }
 
-  // Bounded check: a total bar has its own layer exactly when its surface shows the computer total and
+  // Bounded check: the waiting list has its own layer exactly when its surface shows it, it has 50 or more runs, the page is
+  // shown and the rail is unfolded, in every view and for every total choice. A total bar has its own layer exactly when its surface shows the computer total and
   // the waiting list, that list has 50 or more runs, the page is shown and the rail is unfolded. Far off screen the surface drops its layer hints; nearby surfaces keep them. Every view, total choice and waiting choice at 0, 49, 50 and 51 waits, on both surfaces, each
   // seen, far off screen, on a hidden page and, for the rail, folded. Each state reads the layers Chromium holds.
   const views = ["zen", "room", "tiles", "timeline"];
@@ -431,8 +444,9 @@ try {
             const totals = (id, showWaiting) => showWaiting && long && visible[id] && totalScope === "computer" ? [`${id} CPU`, `${id} RAM`] : [];
             // The bars follow the computer reading whatever the total shows, so they are layered on every long Room map.
             const bars = (id, showWaiting) => layered(id, showWaiting) ? room(id) : [];
+            const waitingLayers = (id, showWaiting) => showWaiting && long && visible[id] ? [listLayer(id, view)] : [];
             const expected = [...totals("list", listWaiting), ...totals("rail", railWaiting),
-              ...bars("list", listWaiting), ...bars("rail", railWaiting)];
+              ...bars("list", listWaiting), ...bars("rail", railWaiting), ...waitingLayers("list", listWaiting), ...waitingLayers("rail", railWaiting)];
             await expectLayers(expected, state);
             if (totalScope === "running") {
               // Running-only totals must be numbers here, or their having no layer would prove nothing.
@@ -502,15 +516,15 @@ try {
   await page.evaluate(() => lab.isolateOver(false));
   await settle();
   // No free block is drawn while memory and processors are full, and the memory heading is a layer that no reading here changes.
-  const drawn = ["rail", "list"].flatMap((id) => [...overLayers(id), `${id} memory span.hrq-lane-s.is-layered`, `${id} pseudo ::after`]);
+  const drawn = ["rail", "list"].flatMap((id) => [...overLayers(id), `${id} memory span.hrq-lane-s.is-layered`, `${id} pseudo ::after`, listLayer(id)]);
   await settle();
-  assert.deepEqual(await panelLayers(), [...drawn].sort(), "memory past the computer: one layer per total on screen");
+  assert.deepEqual(await panelLayers(), [...drawn].sort(), "memory past the computer: exactly these layers");
   // Each bar's outline sits over a layered block, so Chromium gives it a layer of its own, which goes with the hint.
   const hinted = layers.length;
   await page.evaluate(() => lab.unhinted(true));
   await settle();
   assert.deepEqual(await panelLayers(), [], "memory past the computer: no panel layers without the hint");
-  assert.equal(layers.length, hinted - drawn.length, "memory past the computer: the hint adds the total layers and one under each outline");
+  assert.equal(layers.length, hinted - drawn.length, "memory past the computer: the hint adds these layers and one under each outline");
   await page.evaluate(() => lab.unhinted(false));
   await settle();
   console.log(`Memory past the computer: each reading repainted ${overNames.length - 1} layers and the key line, nothing else.`);
@@ -529,7 +543,7 @@ try {
     assert.ok(await page.evaluate((surface) => document.getElementById(surface).getBoundingClientRect().top >= innerHeight, id),
       `${id} is wholly below the screen`);
     // A surface that is not seen asks for no per-run readings, so it draws no room and has none of its layers.
-    await expectLayers([`${id} CPU`, `${id} RAM`], `${id} just below the screen`);
+    await expectLayers([`${id} CPU`, `${id} RAM`, listLayer(id)], `${id} just below the screen`);
     await page.evaluate((hidden) => lab.hide([hidden], false), other);
     await restore();
   }
@@ -571,24 +585,24 @@ try {
   let subscriptions;
   for (let cycle = 0; cycle < 6; cycle++) {
     await page.evaluate((n) => lab.waits(n), 500);
-    await expectLayers(both, "long");
+    await expectLayers(bothHeld, "long");
     subscriptions ??= await page.evaluate(() => lab.subscriptions());
     await page.evaluate(() => lab.waits(5));
     await expectLayers([], "shrunk");
     await page.evaluate(() => lab.waits(500));
-    await expectLayers(both, "long again");
+    await expectLayers(bothHeld, "long again");
     await page.evaluate(() => lab.page("hidden"));
     await expectLayers([], "hidden");
     await page.evaluate(() => lab.page("visible"));
-    await expectLayers(both, "restored");
+    await expectLayers(bothHeld, "restored");
     await page.evaluate(() => lab.read({ status: "stale" }));
-    await expectLayers([], "no computer reading");
+    await expectLayers([listLayer("rail"), listLayer("list")], "no computer reading");
     await page.evaluate(() => lab.read({ status: "fresh" }));
-    await expectLayers(both, "reading back");
+    await expectLayers(bothHeld, "reading back");
     await page.evaluate(() => lab.close("list"));
-    await expectLayers(rail, "list closed");
+    await expectLayers(railHeld, "list closed");
     await page.evaluate(() => lab.draw("list"));
-    await expectLayers(both, "list reopened");
+    await expectLayers(bothHeld, "list reopened");
     assert.deepEqual(await page.evaluate(() => lab.subscriptions()), subscriptions, "no added subscriptions");
   }
   // The first layer tree after a return is the one its first frame made. Layers added after that frame would be missing.
@@ -601,7 +615,7 @@ try {
   // surface asks for only once it is seen again, so they take their layers when they arrive, as their blocks do.
   assert.deepEqual(await panelLayers(trees[0]), both.filter((name) => !name.includes("is-layered")).sort(),
     "a returning surface layers its totals in its first frame");
-  await expectLayers(both, "a returning surface layers its bars once its readings arrive");
+  await expectLayers(bothHeld, "a returning surface layers its bars once its readings arrive");
 
   await page.evaluate(() => { lab.close("list"); lab.close("rail"); });
   await expectLayers([], "unmounted");

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { byTask, createPaceClock, keptReading, longestMs, parseLiveUsage, sections, shownReading } from "../line.ts";
+import { byTask, createPaceClock, keepUnchanged, keptReading, longestMs, parseLiveUsage, sections, shownReading } from "../line.ts";
 import { rowAge, staleLabel } from "../words.ts";
 
 const joined = Date.parse("2026-01-15T11:48:00.000Z");
@@ -163,4 +163,33 @@ test("createPaceClock stays monotonic across rounding, frozen Date.now, backward
   perf += 2_000;
   wall += 2_000;
   assert.ok(Math.abs((now() - afterWake) - 2_000) < 1e-6);
+});
+
+// Approved plan for a lighter panel: an unchanged run or task keeps the object drawn before, matched by id, so its row
+// stands. A row drawn from a kept object shows what that object holds, so the list given back must always read as the
+// newest one. Every pair of lists of up to three items is tried, from two ids and an item without one, each with three
+// contents that differ in a nested value and in a field that comes and goes. An id may be there twice.
+test("a kept list always reads as the newest one, with the earlier object of each item that did not change", () => {
+  const contents = [{ demand: { cpu: 1 } }, { demand: { cpu: 2 } }, { demand: { cpu: 1 }, tries: 2 }];
+  const kinds = ["a", "b", undefined].flatMap((id) => contents.map((content) => ({ id, content })));
+  const lists = [[]];
+  for (let size = 1; size <= 3; size++) lists.push(...lists.filter((list) => list.length === size - 1).flatMap((list) => kinds.map((kind) => [...list, kind])));
+  assert.equal(lists.length, 1 + 9 + 81 + 729);
+  const read = (list) => list.map(({ id, content }) => ({ ...(id && { id }), ...structuredClone(content) }));
+  const names = (list) => list.map(({ id, content }) => `${id} ${contents.indexOf(content)}`);
+  const text = lists.map((list) => JSON.stringify(read(list)));
+  for (const [i, earlier] of lists.entries()) {
+    const prior = read(earlier), held = names(earlier);
+    for (const [j, newest] of lists.entries()) {
+      const next = read(newest), kept = keepUnchanged(prior, next), what = `${held} then ${names(newest)}`;
+      if (JSON.stringify(kept) !== text[j]) assert.fail(`${what} reads ${JSON.stringify(kept)}`);
+      if (new Set(kept).size !== kept.length) assert.fail(`${what} gives one object twice`);
+      const once = (list) => new Set(list.map(({ id }) => id)).size === list.length;
+      if (!once(earlier) || !once(newest)) continue;
+      const reused = names(newest).filter((name, at) => newest[at].id && held.includes(name));
+      if (kept.filter((item) => prior.includes(item)).length !== reused.length) assert.fail(`${what} keeps other items than ${reused}`);
+      if (i === j && newest.every(({ id }) => id) && kept !== prior) assert.fail(`${what} gives a new list for an unchanged one`);
+    }
+    if (JSON.stringify(prior) !== text[i]) assert.fail(`${held} was changed`);
+  }
 });
