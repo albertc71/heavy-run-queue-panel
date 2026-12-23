@@ -11,6 +11,7 @@ import { createPairedServer } from "../../paired.server.ts";
 import { receiverPaths } from "../../receiver.server.ts";
 import { DISPLAY_KEYS, PACE_KEY } from "../../words.ts";
 import { SEND_TO } from "../paired-fixtures.mjs";
+import { waitingList } from "./waiting-list.mjs";
 
 // Asked for: choosing another computer shows that computer's own heavy runs, or one short line saying why its queue is
 // not there with the exact command for the next step; its CPU and RAM stay; nothing new shows at home or with one
@@ -68,11 +69,11 @@ const bundle = await build({
       const GB = 2 ** 30;
       const ago = (minutes) => Date.now() - minutes * 60_000;
       const demand = (cpu, gb) => ({ cpu, memoryBytes: gb * GB });
-      const task = (id, shortTitle) => ({ id, key: id, projectId: "project-" + id.split("-")[0], title: shortTitle, shortTitle, priority: 2, status: "active" });
+      const task = (id, shortTitle, priority = 2) => ({ id, key: id, projectId: "project-" + id.split("-")[0], title: shortTitle, shortTitle, priority, status: "active" });
       const tasks = [
         task("APP-7", "Desktop build"), task("QA-12", "Browser tests"),
         task("IOS-31", "iPhone build"), task("IOS-34", "Screen snapshots"), task("MAC-9", "Notarize the app"),
-        task("SRV-5", "Load test"), task("WIN-2", "Installer build"), task("DOC-2", "Guide preview"),
+        task("SRV-5", "Load test", 1), task("WIN-2", "Installer build"), task("DOC-2", "Guide preview"),
       ];
       const homeLine = () => ({
         at: Date.now(),
@@ -212,7 +213,17 @@ try {
   await page.clock.install({ time: new Date(start) });
   await page.clock.pauseAt(new Date(start));
 
-  const server = createPairedServer(place, () => now, () => now - start);
+  // The home's server looks at the received queues in real time and keeps only the newest reading of each look, while
+  // this page's seconds pass faster. `taken` is how many of the counted readings its last finished look could take: a
+  // look asks for the platform before it reads the folder, and for the time after.
+  let sent = 0;
+  let inReach = 0;
+  let taken = 0;
+  const server = createPairedServer(
+    { ...place, get platform() { inReach = sent; return place.platform; } },
+    () => { taken = inReach; return now; },
+    () => now - start,
+  );
   const context = {
     db: {
       get: async () => undefined,
@@ -461,6 +472,24 @@ try {
   assert.equal((await page.evaluate(() => window.openedTasks)).length, 1);
   await page.keyboard.press("Escape");
 
+  // Its waiting runs read from the next one down too, by this home's priorities and its own order, and a queue its
+  // computer saved last says that instead of what starts next.
+  const joined = [run("m1", "IOS-31", "running", 12, 6, 7), run("m2", "IOS-31", "waiting", 9, 4, 6), run("m3", "MAC-9", "waiting", 8, 2, 4), run("m4", "SRV-5", "waiting", 3, 2, 4)];
+  const FIRST_DOWN = ["SRV-5", "MAC-9", "IOS-31"];
+  for (const mode of ["room", "tiles", "timeline", "zen"]) {
+    await page.evaluate((view) => window.lab.view(view), mode);
+    for (const [verified, said] of [[true, "next on top, can change"], [false, "order when last read"]]) {
+      await pass(1_000);
+      await deliver("mac-air", joined, { behind: 65 * MIN, verified });
+      await until(() => waitingList(rail), { words: said, keys: FIRST_DOWN }, `${mode}, ${verified ? "current" : "last saved"}`);
+      assert.deepEqual(await overflow(rail), [], mode);
+      await picture(rail, `order-${mode}-${verified ? "current" : "last-saved"}`);
+    }
+  }
+  await pass(1_000);
+  await everyone();
+  await until(() => rail.locator(".hrq-comp-trig-queue").innerText(), "1 run · 2 wait", "the Mac's own queue again");
+
   // 9. A waiting run starts there, and shows as running here without a press.
   const started = macRuns();
   now += 1_000;
@@ -544,6 +573,8 @@ try {
     for (const gap of [5_000, 5_000, 5_000, 5_000, 8_000]) {
       await pass(gap);
       await deliver("mac-air", macRuns(), using({ m1: use(2.2, 3.6) }));
+      sent += 1;
+      await until(() => taken, sent, "the home's server takes each reading before the next one replaces it");
     }
     await pass(1_000);
     for (const [frame, name] of [[rail, "rail"], [list, "list"]]) {

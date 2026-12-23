@@ -440,13 +440,14 @@ try {
     "Each bar is this computer: 12 processors and 16 GB. On both bars a block is its run’s ask, or its use when larger, or only its use once its program ended; the line inside shows current use, and an orange end shows use past the ask. On the processors bar a hollow end is asked for but idle, which Infinitary counts as free as far as the computer has those processors idle. Free is what is left after the runs and other apps; on the processors bar it counts the free part of the hollow ends too. Infinitary also keeps some back and starts runs in line order, so free room is not a promise to start.",
     "the guide covers both bars",
   );
-  // Room map lists each wait, even when two requests belong to the same task.
+  // Room map lists each wait, next on top, even when two requests belong to the same task.
   for (const frame of [rail, list]) {
     const waiting = frame.getByRole("region", { name: "Waiting requests" });
     const rows = waiting.getByRole("button");
     assert.equal(await rows.count(), 5);
-    assert.match(await rows.nth(0).innerText(), /QA-12.*only 1 processor and 2 GB were free/s);
-    assert.match(await rows.nth(1).innerText(), /QA-12.*One run was ahead/s);
+    assert.match(await rows.nth(0).innerText(), /WEB-3.*Next in line\./s);
+    assert.match(await rows.nth(1).innerText(), /QA-12.*One run is ahead\. It was first at 5:05 PM, but only 1 processor and 2 GB were free\./s);
+    assert.match(await rows.nth(2).innerText(), /QA-12.*2 runs are ahead\./s);
     assert.equal(await waiting.getByRole("group", { name: "Total requested: 11 processors, 15 GB" }).count(), 1);
   }
   // A running run's details offer Open task alone, even when its task has a waiting run.
@@ -454,7 +455,7 @@ try {
   await rail.getByRole("dialog").getByRole("button", { name: "Open task" }).waitFor();
   assert.equal(await rail.getByRole("button", { name: /^Ask to start/ }).count(), 0);
   await page.keyboard.press("Escape");
-  await rail.getByRole("region", { name: "Waiting requests" }).getByRole("button").first().click();
+  await rail.getByRole("region", { name: "Waiting requests" }).getByRole("button", { name: /^QA-12\./ }).first().click();
   await rail.getByRole("button", { name: "Ask to start QA-12 sooner" }).click();
   await rail.getByRole("radio", { name: /Skip the wait for this version only/ }).check();
   await rail.locator(".hrq-cost.over").waitFor();
@@ -728,7 +729,7 @@ try {
   await side.getByRole("dialog").getByRole("button", { name: "Open task" }).waitFor();
   assert.equal(await side.getByRole("button", { name: /^Ask to start/ }).count(), 0);
   await beside.keyboard.press("Escape");
-  await side.getByRole("region", { name: "Waiting requests" }).getByRole("button").first().click();
+  await side.getByRole("region", { name: "Waiting requests" }).getByRole("button", { name: /^QA-12\./ }).first().click();
   await side.getByRole("button", { name: "Ask to start QA-12 sooner" }).waitFor();
   // A run that started by skipping the wait carries a neutral mark: on the rail beside its key, in the full list with
   // words after its name. Runs started on capacity or on an idle computer carry nothing.

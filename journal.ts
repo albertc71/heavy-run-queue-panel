@@ -8,7 +8,6 @@ type Entry = {
   demand: Demand | null;
   capacity: unknown;
   pressure: unknown;
-  ahead?: number;
   basis?: AdmitBasis;
   /** Read only for the Finished section, from release and exited lines. */
   peakBytes?: number;
@@ -83,7 +82,6 @@ function parse(text: string, runs: Run[], finished: boolean): { entries: Entry[]
       capacity: entry.capacity,
       pressure: entry.pressure,
       ...(asBasis(entry.basis) ? { basis: asBasis(entry.basis) } : {}),
-      ahead: typeof entry.ahead === "number" && Number.isSafeInteger(entry.ahead) && entry.ahead >= 0 ? entry.ahead : undefined,
       ...(finished && Number.isSafeInteger(entry.peakBytes) && (entry.peakBytes as number) >= 0
         ? { peakBytes: entry.peakBytes as number } : {}),
     });
@@ -240,8 +238,6 @@ export function withJournal(runs: Run[], text: string, readAt: number, window?: 
       const exitedAt = run.state === "running" ? exited.get(`${run.id}\0${run.taskId}`) : undefined;
       const observed = run.state === "waiting" ? last.get(run.id) : undefined;
       const block = blockOf(observed, run, readAt);
-      const aheadAtJoin = observed?.event === "wait" && observed.at >= run.joined && observed.at <= readAt
-        && sameSize(observed, run) ? observed.ahead : undefined;
       const asked = triesOf(run, lines);
       const admit = run.state === "running" ? started.get(run.id) : undefined;
       const basis = admit?.basis !== undefined && admit.taskId === run.taskId && isTime(admit.at)
@@ -250,7 +246,6 @@ export function withJournal(runs: Run[], text: string, readAt: number, window?: 
         ...run,
         ...(exitedAt !== undefined ? { exitedAt } : {}),
         ...(block ? { block } : {}),
-        ...(aheadAtJoin !== undefined ? { aheadAtJoin } : {}),
         ...(basis ? { basis } : {}),
         ...(asked ?? {}),
       };

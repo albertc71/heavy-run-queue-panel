@@ -4,7 +4,7 @@
 import type { BigIntStats } from "node:fs";
 import { open } from "node:fs/promises";
 import { withJournal, withinWindow } from "./journal.ts";
-import { type Demand, type Finished, type Run, asDemand, isObject, isTime } from "./line.ts";
+import { type Demand, type Finished, type Run, asDemand, compareStart, heldByTask, isObject, isTime } from "./line.ts";
 
 /** How long Infinitary keeps the place of a waiting run that ended: longer when an app restart ended it. */
 const KEPT_PLACE_MS = 2 * 60_000;
@@ -98,13 +98,11 @@ export class LogQueue {
     this.#runningAgrees = entry.running === 0 || entry.running === running.length;
   }
 
-  /** Infinitary's order: the more urgent task first, then the task whose runs hold less memory, then who joined first. */
+  /** The runs that start before a joining one, and itself. */
   #ahead(joining: LogRun) {
-    const held = new Map<string, number>();
-    for (const { taskId, demand } of this.#running()) held.set(taskId, (held.get(taskId) ?? 0) + (demand?.memoryBytes ?? 0));
-    const holding = ({ taskId }: LogRun) => held.get(taskId) ?? 0;
-    return this.#waiting().filter((run) =>
-      (run.priority - joining.priority || holding(run) - holding(joining) || run.joined - joining.joined) <= 0);
+    const held = heldByTask(this.#running());
+    const rank = ({ priority, taskId }: LogRun) => ({ priority, holds: held.get(taskId) ?? 0 });
+    return this.#waiting().filter((run) => (compareStart(rank(run), rank(joining)) || run.joined - joining.joined) <= 0);
   }
 
   #placeOf(taskId: string, demand: Demand | undefined, at: number) {
@@ -214,9 +212,13 @@ export class LogQueue {
       && ![...this.#runs.values()].some(({ demand }) => !demand);
   }
 
-  /** The runs a message can carry. One known only from a line without its size is left out, and the queue is not whole. */
+  /**
+   * The runs a message can carry, in the order they joined, as Infinitary saves them: one that took back a place comes
+   * before the runs that joined after it did. One known only from a line without its size is left out, and the queue is
+   * not whole.
+   */
   runs(): Run[] {
-    return [...this.#runs.values()].flatMap(({ id, taskId, state, demand, joined, admitted, exitedAt }) => demand ? [{
+    return [...this.#runs.values()].sort((a, b) => a.joined - b.joined).flatMap(({ id, taskId, state, demand, joined, admitted, exitedAt }) => demand ? [{
       id, taskId, state, demand, joined, ...(admitted !== undefined ? { admitted } : {}), ...(exitedAt !== undefined ? { exitedAt } : {}),
     }] : []);
   }

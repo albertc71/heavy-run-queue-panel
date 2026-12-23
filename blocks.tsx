@@ -6,7 +6,7 @@ import type { Target } from "./cards/requests.ts";
 import { type FinishedView, peakShare, ranLabel } from "./finished.ts";
 import { type Focus, NO_FOCUS, focusClass } from "./focus.ts";
 import { FinishedSection, finishedKey, shownFinished } from "./finished-view.tsx";
-import { DEFAULT_PACE_MS, type Ended, type LiveUsage, type Run, type RunUsage, type UsagePoint, openSince, sections, skippedWait, totalDemand } from "./line.ts";
+import { DEFAULT_PACE_MS, type Ended, type LiveUsage, type Run, type RunUsage, type UsagePoint, openSince, sections, skippedWait, startOrder, totalDemand } from "./line.ts";
 import { PriorityMark } from "./priority-mark.tsx";
 import { SkipMark } from "./skip-mark.tsx";
 import { RunPair, TotalBars, numberColumns, pairColumns } from "./usage-views.tsx";
@@ -55,6 +55,7 @@ import {
   THIS_COMPUTER,
   trimProcessorBlocks,
   waitReason,
+  waitingOrder,
   wholePercent,
 } from "./words.ts";
 
@@ -221,8 +222,10 @@ function MemoryNow({ room, run, name }: { room: MemoryRoom; run: Run; name: stri
 /** The computer whose queue a view draws, as its details name it in a sentence. */
 export const Place = createContext(THIS_COMPUTER);
 
-export function RunDetails({ run, task, now, computer, computerActive = false, resourceSync, room, processors = null, roomMode = false, usage, supported, endedLeftOut = false, pinned, point, target, askHost, paceMs = DEFAULT_PACE_MS }: {
+export function RunDetails({ run, ahead, task, now, computer, computerActive = false, resourceSync, room, processors = null, roomMode = false, usage, supported, endedLeftOut = false, pinned, point, target, askHost, paceMs = DEFAULT_PACE_MS }: {
   run: Run;
+  /** How many runs start before this waiting one; left out while that is not known. */
+  ahead?: number;
   task?: TaskInfo;
   now: number;
   computer: ComputerResources | null;
@@ -372,7 +375,7 @@ export function RunDetails({ run, task, now, computer, computerActive = false, r
           })}
         </p>
       )}
-      {notes(run).map((line) => (
+      {notes(run, ahead).map((line) => (
         <p key={line} className="hrq-tip-nt">{line}</p>
       ))}
       {closed && (
@@ -943,7 +946,7 @@ export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validK
   return { activeKey, pinned, tipRef, blockHandlers, dismiss, openKey };
 }
 
-export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, display, liveUsage, supported, computer: parentComputer, computerActive, computerLabel, resourceSync, asks, askHost, menuOpen = false, rootRef, layeredTotals, finished = null, onShowAllFinished, focus = NO_FOCUS, focusBox = null, paceMs = DEFAULT_PACE_MS, trendPaceMs = paceMs, trendGapMs, totals = true, incomplete = false }: {
+export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, display, liveUsage, supported, computer: parentComputer, computerActive, computerLabel, resourceSync, asks, askHost, menuOpen = false, rootRef, layeredTotals, finished = null, onShowAllFinished, focus = NO_FOCUS, focusBox = null, paceMs = DEFAULT_PACE_MS, trendPaceMs = paceMs, trendGapMs, totals = true, incomplete = false, old = false }: {
   mode: BlockMode;
   rail: boolean;
   runs: Run[];
@@ -979,9 +982,15 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   totals?: boolean;
   /** Whether runs may be missing, so a section without any must not say that there are none. */
   incomplete?: boolean;
+  /** Whether the queue may have changed since it was read, so its order is the one it had then. */
+  old?: boolean;
 }) {
   const place = useContext(Place);
-  const { live, ended, waiting } = useMemo(() => sections(runs), [runs]);
+  const { live, ended } = useMemo(() => sections(runs), [runs]);
+  const { waiting, unknown } = useMemo(() => startOrder(runs, (taskId) => tasks.get(taskId)?.priority), [runs, tasks]);
+  const order = waitingOrder({ count: waiting.length, unknown, old, incomplete });
+  // The legend setting hides the everyday words, never the ones that say the order may be wrong.
+  const waitingHeading = <SectionHeading name="Waiting" count={waiting.length} order={display.showGuide || !order.known ? order.words : undefined} />;
   const finishedByKey = useMemo(
     () => new Map(shownFinished(finished, !rail).map((run) => [finishedKey(run), run])),
     [finished, rail],
@@ -1251,15 +1260,15 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       <div className="hrq-waits" role="region" aria-label="Waiting requests">
         <div className="hrq-wait-head" aria-hidden="true">
           <span>Asked for</span>
-          <span className="hrq-wait-why">Recorded reason</span>
+          <span className="hrq-wait-why">Why it waits</span>
           <span>CPU</span>
           <span>RAM · GB</span>
           <span>Wait</span>
         </div>
-        {waiting.map((run) => {
+        {waiting.map((run, ahead) => {
           const blockKey = keysByRun.get(run)!;
           const task = tasks.get(run.taskId);
-          const reason = waitReason(run);
+          const reason = waitReason(run, order.known ? ahead : undefined);
           return (
             <button
               key={blockKey}
@@ -1288,7 +1297,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
         </div>
       </div>
     );
-  }, [mode, waiting, keysByRun, tasks, now, waitingKey, display.showNames, display.showWaiting, blockHandlers, focus, incomplete]);
+  }, [mode, waiting, order.known, keysByRun, tasks, now, waitingKey, display.showNames, display.showWaiting, blockHandlers, focus, incomplete]);
 
   const roomLanes = useMemo(() => {
     if (mode !== "room" || !running.length) return null;
@@ -1631,7 +1640,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
         )}
         {display.showWaiting ? (
           <>
-            <SectionHeading name="Waiting" count={waiting.length} order={!rail && display.showGuide ? "longest wait first" : undefined} />
+            {waitingHeading}
             {roomWaiting}
           </>
         ) : running.length === 0 && waiting.length > 0 ? (
@@ -1727,7 +1736,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
         )}
         {display.showWaiting ? (
           <>
-            <SectionHeading name="Waiting" count={waiting.length} order={!rail && display.showGuide ? "longest wait first" : undefined} />
+            {waitingHeading}
             {waiting.length === 0 ? !incomplete && <Empty>{NOTHING_WAITING}</Empty> : (
               <div className="hrq-tiles">{waitingTiles}</div>
             )}
@@ -1873,7 +1882,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
           {display.showWaiting && (
             <>
               <div className="hrq-tl-sec">
-                <SectionHeading name="Waiting" count={waiting.length} order={!rail && display.showGuide ? "longest wait first" : undefined} />
+                {waitingHeading}
               </div>
               {waiting.length === 0 ? !incomplete && <div className="hrq-tl-sec"><Empty>{NOTHING_WAITING}</Empty></div> : waitingLanes}
             </>
@@ -1918,7 +1927,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     {focusBox}
     <SectionHeading name="Running" count={live.length} />
     {running.length ? running.map(zenRow) : !incomplete && <Empty>{NOTHING_RUNNING}</Empty>}
-    {display.showWaiting ? <><SectionHeading name="Waiting" count={waiting.length} />{waiting.length ? waiting.map(zenRow) : !incomplete && <Empty>{NOTHING_WAITING}</Empty>}</> : !running.length && waiting.length > 0 ? <Empty>Waiting runs hidden ({waiting.length})</Empty> : null}
+    {display.showWaiting ? <>{waitingHeading}{waiting.length ? waiting.map(zenRow) : !incomplete && <Empty>{NOTHING_WAITING}</Empty>}</> : !running.length && waiting.length > 0 ? <Empty>Waiting runs hidden ({waiting.length})</Empty> : null}
     {pinnedTips}
     {finishedSection}
   </>;
@@ -1944,6 +1953,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
         <div ref={tipRef} className={`hrq-tip${pinned ? " pin" : ""}${rail ? "" : " wide"}`} role={pinned ? "dialog" : "status"}>
           <RunDetails
             run={displayRun}
+            ahead={order.known && displayRun.state === "waiting" ? waiting.indexOf(displayRun) : undefined}
             task={tasks.get(displayRun.taskId)}
             now={now}
             computer={computer}

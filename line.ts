@@ -19,8 +19,6 @@ export type Run = {
   firstAsked?: number;
   /** When it was first in line but could not start, and why. */
   block?: Block;
-  /** Runs ranked ahead when this wait joined, not its current place. */
-  aheadAtJoin?: number;
   /** Why it started, when the journal still holds its admit line; absent for a waiting run or an unread basis. */
   basis?: AdmitBasis;
 };
@@ -587,6 +585,45 @@ export function sections(runs: Run[]) {
     ended: runs.filter((run) => run.exitedAt !== undefined),
     waiting: runs.filter((run) => run.state === "waiting"),
   };
+}
+
+/** The memory each task's running runs hold. A run of unknown size counts nothing. */
+export function heldByTask(running: { taskId: string; demand: Demand | undefined }[]): Map<string, number> {
+  const held = new Map<string, number>();
+  for (const { taskId, demand } of running) held.set(taskId, (held.get(taskId) ?? 0) + (demand?.memoryBytes ?? 0));
+  return held;
+}
+
+/** Infinitary's rule for which of two waiting runs starts first. Runs that tie start in the order they joined. */
+export function compareStart(a: { priority: number; holds: number }, b: { priority: number; holds: number }): number {
+  return a.priority - b.priority || a.holds - b.holds;
+}
+
+/**
+ * The waiting runs in the order Infinitary starts them, next first: the more urgent task, then the task whose running
+ * runs hold less memory, then the saved order, which is the order they joined. A run whose task has no known priority
+ * has no known place, so it goes after the others in saved order, and `unknown` counts such runs.
+ *
+ * Infinitary counts a run that used more than it asked for by that use, which it neither saves nor shows a panel, so two
+ * tasks of one priority that both hold memory can compare the other way round here. The run it last recorded as first
+ * but unable to start settles that for the first place: its task then holds the least of them.
+ */
+export function startOrder(runs: Run[], priorityOf: (taskId: string) => number | undefined): { waiting: Run[]; unknown: number } {
+  const { live, waiting } = sections(runs);
+  const held = heldByTask(live);
+  let first: Run | undefined;
+  for (const run of waiting) if (run.block && run.block.at > (first?.block?.at ?? -1)) first = run;
+  if (first && held.has(first.taskId)) held.set(first.taskId, Number.MIN_VALUE);
+  const known: { run: Run; priority: number; holds: number }[] = [];
+  const unknown: Run[] = [];
+  for (const run of waiting) {
+    const priority = priorityOf(run.taskId);
+    if (priority === undefined) unknown.push(run);
+    else known.push({ run, priority, holds: held.get(run.taskId) ?? 0 });
+  }
+  // The sort is stable, so runs that tie keep their saved order.
+  known.sort(compareStart);
+  return { waiting: [...known.map(({ run }) => run), ...unknown], unknown: unknown.length };
 }
 
 export function totalDemand(runs: Run[]): Demand {

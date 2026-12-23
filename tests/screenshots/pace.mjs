@@ -39,13 +39,13 @@ const bundle = await build({
         runs: [
           { id: "a", taskId: "APP-7", state: "running", joined: ago(19), admitted: ago(17), demand: demand(4, 6) },
           { id: "b", taskId: "DOC-2", state: "running", joined: ago(10), admitted: ago(7), demand: demand(2, 3) },
-          { id: "d", taskId: "QA-12", state: "waiting", joined: ago(5), demand: demand(3, 4), aheadAtJoin: 0 },
+          { id: "d", taskId: "QA-12", state: "waiting", joined: ago(5), demand: demand(3, 4) },
         ],
       });
       const waitingOnlyLine = () => ({
         at: Date.now(),
         runs: [
-          { id: "d", taskId: "QA-12", state: "waiting", joined: ago(5), demand: demand(3, 4), aheadAtJoin: 0 },
+          { id: "d", taskId: "QA-12", state: "waiting", joined: ago(5), demand: demand(3, 4) },
         ],
       });
 

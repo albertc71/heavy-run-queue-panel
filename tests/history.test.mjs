@@ -75,18 +75,17 @@ test("5,184 dates and times, real and impossible, keep a result reusable only wh
 const free = { cpu: 1, memoryBytes: 2 ** 30 };
 const own = [
   {
-    lines: [["wait", "A", "K", now - 55_000, { ahead: 2 }], ["blocked", "A", "K", now - 30_000, { capacity: free }]],
+    lines: [["wait", "A", "K", now - 55_000], ["blocked", "A", "K", now - 30_000, { capacity: free }]],
     waiting: { block: { at: now - 30_000, free } },
   },
   {
     // Another run of the same task asked first.
-    lines: [["wait", "B", "K", now - 60_000], ["wait", "A", "K", now - 55_000, { ahead: 3 }]],
-    waiting: { aheadAtJoin: 3, tries: 2, firstAsked: now - 60_000 },
+    lines: [["wait", "B", "K", now - 60_000], ["wait", "A", "K", now - 55_000]],
+    waiting: { tries: 2, firstAsked: now - 60_000 },
   },
   {
     // That other run then started, which ends the count.
-    lines: [["wait", "C", "K", now - 70_000], ["admit", "C", "K", now - 60_000], ["wait", "A", "K", now - 55_000, { ahead: 1 }]],
-    waiting: { aheadAtJoin: 1 },
+    lines: [["wait", "C", "K", now - 70_000], ["admit", "C", "K", now - 60_000], ["wait", "A", "K", now - 55_000]],
   },
   {
     // A later line for this hold under another task still ends its block.

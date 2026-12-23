@@ -26,7 +26,7 @@ import {
   useTasks,
   useViewSetting,
 } from "../use-line.ts";
-import { SEND_EVERY_MS, USE_WINDOW_MS, mayMissRuns } from "../paired.ts";
+import { SEND_EVERY_MS, USE_WINDOW_MS, isLastSaved, mayMissRuns } from "../paired.ts";
 import { usePairedLines } from "../use-paired.ts";
 import {
   CARD_ID,
@@ -42,6 +42,7 @@ import {
   WHERE_OPTIONS,
   activeViewFor,
   copySurfaceDisplay,
+  isOld,
   layersTotals,
   queueCountLabel,
   queueNoteLabel,
@@ -168,6 +169,7 @@ export default function LineCard({ store, invoke, reads, point, view, card, card
     mode, rail: false, runs, tasks, now, reads, point, computerActive: true, asks, askHost: host, menuOpen: pickerOpen,
     rootRef: cardRoot, finished, focus, focusBox, paceMs,
     incomplete: paired ? !!lines.queue && mayMissRuns(lines.queue.status) : incomplete,
+    old: paired ? !!lines.queue && isLastSaved(lines.queue.status) : isOld(line?.at, now),
   };
 
   return (
