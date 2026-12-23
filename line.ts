@@ -641,6 +641,31 @@ export function openSince(run: Run): number {
   return run.exitedAt ?? (run.state === "running" ? run.admitted ?? run.joined : run.joined);
 }
 
+/** Whether two values read from JSON hold the same. Many times faster than writing both as text, on every run of a long line. */
+function sameContent(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || !a || !b || Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length
+    && keys.every((key) => Object.hasOwn(b, key) && sameContent((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]));
+}
+
+/**
+ * `next`, with prior's own object for each item prior held under the same id with the same content, so a drawing memoized
+ * on that object stands. When nothing changed it is `prior` itself. Each prior object is given back once at most: two
+ * items under one id stay two objects, because the drawing tells rows apart by object.
+ */
+export function keepUnchanged<T extends { id?: string }>(prior: T[], next: T[]): T[] {
+  const held = new Map(prior.flatMap((item) => item.id ? [[item.id, item] as const] : []));
+  const kept = next.map((item) => {
+    const was = item.id ? held.get(item.id) : undefined;
+    if (!was || !sameContent(was, item)) return item;
+    held.delete(item.id!);
+    return was;
+  });
+  return kept.length === prior.length && kept.every((item, index) => item === prior[index]) ? prior : kept;
+}
+
 /** The longest wait or run in a group. The row shows this, not the first run's time. */
 export function longestMs(runs: Run[], now: number): number {
   return runs.reduce((max, run) => Math.max(max, now - openSince(run)), 0);

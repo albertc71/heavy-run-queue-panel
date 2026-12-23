@@ -1,6 +1,6 @@
 import type { PanelProps, PanelStore } from "@infinitary/contracts";
-import { useEffect, useMemo, useReducer, useState } from "react";
-import { type Finished, type Run, scheduleAfter } from "./line.ts";
+import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { type Finished, type Run, keepUnchanged, scheduleAfter } from "./line.ts";
 import {
   type Asked, type NativeQueues, type PairedAnswer, type PairedCount, type PairedQueue, RECHECK_MS, SIGNAL_KEY, type Setup,
   countRuns, finishedOf, listsRuns, nextAskMs, shownCounts, shownQueue,
@@ -141,7 +141,10 @@ export function usePairedLines({ invoke, store, selectedId, menuOpen, hasPaired,
   }, [leased]);
 
   const refused = failed && !queue;
-  const runs = queue && listsRuns(queue.status) ? queue.runs ?? NO_RUNS : NO_RUNS;
+  const listed = queue && listsRuns(queue.status) ? queue.runs ?? NO_RUNS : NO_RUNS;
+  // Each answer brings new objects for every run, also for those that did not change.
+  const drawn = useRef(NO_RUNS);
+  const runs = useMemo(() => drawn.current = keepUnchanged(drawn.current, listed), [listed]);
   const finished = useMemo(() => finishedOf(queue), [queue]);
   return {
     configured: signalled || !!sent || !!shared,

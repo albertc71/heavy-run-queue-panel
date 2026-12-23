@@ -11,8 +11,8 @@
   --radius-s: 6px;
   --radius-m: 10px;
   --radius-pill: 999px;
-  --dur-med: 0s;
-  --ease-out: ease;
+  --dur-med: 360ms;
+  --ease-out: cubic-bezier(0.32, 0.72, 0, 1);
   --bg-1: #0a0e18;
   --bg-2: #101423;
   --bg-3: #171d30;

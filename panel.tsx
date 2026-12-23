@@ -148,7 +148,8 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
     width: "wide",
     data: formatKeptComputer(computers.effectiveId),
   });
-  const layeredTotals = layersTotals(mode, display, home.waiting.length, surface.pageShown && surface.near && !rail?.collapsed);
+  const near = surface.pageShown && surface.near && !rail?.collapsed;
+  const layeredTotals = layersTotals(mode, display, home.waiting.length, near);
   const stale = line && !stopped && !unreadable && !computers.isPaired ? staleLabel(line.at, now) : undefined;
   const homeCount = queueCountLabel({ status: incomplete ? "incomplete" : "live", running: home.live.length, waiting: home.waiting.length });
   const queueCounts = lines.configured ? (id: string | null) => id !== null
@@ -157,7 +158,7 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
   const queue = paired && lines.queue;
   const blocks = {
     mode, rail: true, runs, tasks, now, reads, point, computerActive, asks: requests, askHost: host, menuOpen: menus.menuOpen,
-    rootRef: root, finished, onShowAllFinished: openLine, focus, focusBox, paceMs,
+    rootRef: root, finished, onShowAllFinished: openLine, focus, focusBox, paceMs, shown: near,
     incomplete: paired ? !!queue && mayMissRuns(queue.status) : incomplete,
     old: paired ? !!queue && isLastSaved(queue.status) : isOld(line?.at, now),
   };

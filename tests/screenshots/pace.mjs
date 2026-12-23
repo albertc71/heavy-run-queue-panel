@@ -280,7 +280,7 @@ try {
             otherFlex: lane.querySelector(".hrq-seg.other")?.style.flex ?? null,
             freeFlex: lane.querySelector(".hrq-seg.rest")?.style.flex ?? null,
             reservedFlex: lane.querySelector(".hrq-seg.reserved")?.style.flex ?? null,
-            fills: [...lane.querySelectorAll(".hrq-seg.run .hrq-seg-fill")].map((f) => f.style.width),
+            fills: [...lane.querySelectorAll(".hrq-seg.run .hrq-seg-fill")].map((f) => f.style.transform),
           })),
           rows: [...el.querySelectorAll(".hrq-matrix .hrq-rrow, .hrq-tile.run, .hrq-tl-couple, .hrq-zen-row.is-running")].map((r) =>
             r.classList.contains("hrq-zen-row") ? [...r.querySelectorAll(".hrq-zen-use span")].map((b) => b.textContent.split(" ")[0]) : [...r.querySelectorAll(".hrq-math-num b")].map((b) => b.textContent)

@@ -244,9 +244,17 @@ export function activeViewFor(setting: ViewSetting, surface: "rail" | "list"): V
  */
 const LONG_WAITS = 50;
 
+/**
+ * Whether a surface's waiting rows share one drawing layer of their own, in any view: a change to the bars or the details
+ * above or over a long list then paints no row again. One layer for the list, never one a row.
+ */
+export function layersWaiting(display: SurfaceDisplaySetting, waiting: number, shown: boolean): boolean {
+  return shown && display.showWaiting && waiting >= LONG_WAITS;
+}
+
 /** Long lists isolate changing graphics; nearby surfaces keep their layers to avoid repainting on small scrolls. */
 export function layersTotals(mode: ViewMode, display: SurfaceDisplaySetting, waiting: number, shown: boolean): boolean {
-  return shown && display.showWaiting && waiting >= LONG_WAITS && (mode === "room" || (display.showTotalBars && display.totalScope === "computer"));
+  return layersWaiting(display, waiting, shown) && (mode === "room" || (display.showTotalBars && display.totalScope === "computer"));
 }
 
 /** Earlier clocks saved milliseconds. Keep new values in seconds to avoid rounding or overflowing on save. */
