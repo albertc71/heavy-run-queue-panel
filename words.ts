@@ -881,7 +881,7 @@ export function waitingOrder({ count, unknown, old, incomplete }: {
   if (count < 2) return { known };
   if (old) return { words: "order when last read", known };
   if (incomplete) return { words: "order uncertain", known };
-  if (unknown === count) return { words: "priorities unknown, longest wait first", known };
+  if (unknown === count) return { words: "priorities unknown, oldest first", known };
   if (unknown > 0) return { words: `priority unknown for ${unknown}, listed last`, known };
   return { words: "next on top, can change", known };
 }

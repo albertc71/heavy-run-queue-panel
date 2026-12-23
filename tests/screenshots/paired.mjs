@@ -213,7 +213,17 @@ try {
   await page.clock.install({ time: new Date(start) });
   await page.clock.pauseAt(new Date(start));
 
-  const server = createPairedServer(place, () => now, () => now - start);
+  // The home's server looks at the received queues in real time and keeps only the newest reading of each look, while
+  // this page's seconds pass faster. `taken` is how many of the counted readings its last finished look could take: a
+  // look asks for the platform before it reads the folder, and for the time after.
+  let sent = 0;
+  let inReach = 0;
+  let taken = 0;
+  const server = createPairedServer(
+    { ...place, get platform() { inReach = sent; return place.platform; } },
+    () => { taken = inReach; return now; },
+    () => now - start,
+  );
   const context = {
     db: {
       get: async () => undefined,
@@ -563,6 +573,8 @@ try {
     for (const gap of [5_000, 5_000, 5_000, 5_000, 8_000]) {
       await pass(gap);
       await deliver("mac-air", macRuns(), using({ m1: use(2.2, 3.6) }));
+      sent += 1;
+      await until(() => taken, sent, "the home's server takes each reading before the next one replaces it");
     }
     await pass(1_000);
     for (const [frame, name] of [[rail, "rail"], [list, "list"]]) {

@@ -65,6 +65,13 @@ try {
       assert.deepEqual(await waitingList(surface), wanted, `${name} on the ${id}`);
       const wide = await surface.locator("section").first().evaluate((section) => section.scrollWidth - section.clientWidth);
       assert.ok(wide <= 1, `${name} on the ${id} scrolls sideways by ${wide}px`);
+      const lines = await surface.locator(".hrq-sec-head").evaluateAll((heads) => heads.map((head) => {
+        const words = document.createRange();
+        words.selectNodeContents(head);
+        const boxes = [...words.getClientRects()];
+        return Math.max(...boxes.map((box) => box.top)) < Math.min(...boxes.map((box) => box.bottom));
+      }));
+      assert.ok(lines.length > 0 && lines.every(Boolean), `${name} on the ${id} breaks a heading over two lines`);
       if (outputDir) await surface.screenshot({ path: join(outputDir, `${name}-${id}.png`), animations: "disabled", omitBackground: true });
     }
   };
@@ -101,7 +108,7 @@ try {
   const board = (without = []) => Object.entries(names).filter(([key]) => !without.includes(key)).map(([key, priority]) => ({ key, priority }));
   for (const [name, line, more, wanted] of [
     ["one-unknown", { runs }, { board: board(["QA-12"]) }, { words: "priority unknown for 1, listed last", keys: ["WEB-3", "APP-7", "API-8", "DOC-2", "OPS-4", "8m"] }],
-    ["none-known", { runs }, { board: [] }, { words: "priorities unknown, longest wait first", keys: ["24m", "20m", "16m", "12m", "8m", "3m"] }],
+    ["none-known", { runs }, { board: [] }, { words: "priorities unknown, oldest first", keys: ["24m", "20m", "16m", "12m", "8m", "3m"] }],
     ["old", { runs, at: start - 3 * 60_000 }, {}, { words: "order when last read", keys: STARTS }],
     ["incomplete", { runs, incomplete: true }, {}, { words: "order uncertain", keys: STARTS }],
     // With Labels and legend off only the everyday words go.

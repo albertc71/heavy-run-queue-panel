@@ -157,7 +157,8 @@ draws six waiting runs whose start order differs from the order they joined, in 
 list, and reads the rows by where they are drawn. It fails when a run is out of place, when a run's words give another
 place than its row, or when the details do not say when the run joined. It also checks the heading's words when the order
 is known, when one or all priorities are unknown, when the queue is old or may be missing runs, with **Labels and legend**
-off, and that no run says how many are ahead while the order is not known. Pass a new directory name to keep pictures.
+off, that each heading stays on one line on a 300 px rail, and that no run says how many are ahead while the order is not
+known. Pass a new directory name to keep pictures.
 
 Run `node pace.mjs` from this directory to check that every reading and redraw path on the rail and the full list
 (processors bar, memory bar, other apps, free, reserved, totals, run rows across all four views, Recent trends,

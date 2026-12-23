@@ -79,7 +79,7 @@ test("the heading says next on top only for a current, whole queue whose priorit
   assert.deepEqual(waitingOrder(sure), { words: "next on top, can change", known: true });
   for (const [change, words] of [
     [{ unknown: 2 }, "priority unknown for 2, listed last"],
-    [{ unknown: 5 }, "priorities unknown, longest wait first"],
+    [{ unknown: 5 }, "priorities unknown, oldest first"],
     [{ incomplete: true }, "order uncertain"],
     [{ old: true }, "order when last read"],
     [{ old: true, incomplete: true, unknown: 2 }, "order when last read"],
