@@ -183,9 +183,12 @@ try {
   // Long enough for a saved change to be read and drawn, and for the visibility observer to answer a moved surface.
   const settle = () => page.evaluate(async () => {
     const frame = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
-    for (let i = 0; i < 6; i++) await frame();
-    // While a bar eases to its length it holds a layer of its own.
-    while (document.getAnimations().some((animation) => animation instanceof CSSTransition)) await frame();
+    // While a bar eases to its length it holds a layer of its own, which Chromium may report as gone only in a frame after the
+    // easing ended, so the frames are counted from there.
+    for (let still = 0; still < 6; still++) {
+      await frame();
+      if (document.getAnimations().some((animation) => animation instanceof CSSTransition)) still = -1;
+    }
   });
 
   /**
