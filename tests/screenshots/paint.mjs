@@ -497,11 +497,14 @@ try {
   const runKeys = await page.evaluate(() => [...document.querySelectorAll("#rail .hrq-lane")].map((lane) => [...lane.querySelectorAll(".hrq-seg.run")].map((run) => run.dataset.blockKey)));
   assert.deepEqual(runKeys.map((keys) => keys.length), [2, 2], "both bars draw the same two runs");
   const mainNames = ["rail", "list"].flatMap((id) => [...overLayers(id), ...["processors", "memory"].flatMap((bar, i) => runKeys[i].map((key) => `${id} ${bar} button.hrq-seg.run[${key}]`))]);
-  const overNames = [...mainNames, "page", ...["rail", "list"].flatMap((id) => [`${id} memory button.hrq-over[rest:memoryOver]`, `${id} pseudo ::after`])].sort();
+  // These readings also change how much of its ask a run is drawn to use of the processors. While that fill eases, Chromium
+  // moves it on a layer of its own, with one more for the key drawn over it, instead of painting the block at every frame.
+  const easing = (id) => [`${id} processors i.hrq-seg-fill`, `${id} processors span.hrq-seg-txt`];
+  const overNames = [...mainNames, "page", ...["rail", "list"].flatMap((id) => [...easing(id), `${id} memory button.hrq-over[rest:memoryOver]`, `${id} pseudo ::after`])].sort();
   // Chromium names a layer that squashes the processors bar's own painting after the bar. Main repainted it with these readings when
   // the runs were not isolated and this change does when they are, so it says nothing about a run and is left out of both.
   const squashed = (names) => names.filter((name) => !/ processors div\.hrq-bar$/.test(name));
-  assert.deepEqual(overEach.map(squashed), overEach.map(() => overNames), "memory past the computer: each reading repaints each run block main repainted, its layers, the end and the outline, and nothing else");
+  assert.deepEqual(overEach.map(squashed), overEach.map(() => overNames), "memory past the computer: each reading repaints each run block main repainted, its layers, the easing fills, the end and the outline, and nothing else");
   // A reading that moves only the processors leaves the memory bar's scale alone: not one of its run blocks nor its end paints.
   const cpuOnly = await paintedByChange(() => lab.read({ idle: 0.03 }));
   assert.deepEqual(cpuOnly.filter((name) => /memory button\.(hrq-over|hrq-seg\.run)|pseudo/.test(name)), [], `a reading that leaves memory alone repaints no memory run block, over end or outline: ${cpuOnly}`);
@@ -611,10 +614,10 @@ try {
   trees = [];
   await page.evaluate(() => lab.hide(["rail", "list"], false));
   await settle();
-  // The totals come from the computer reading the surface keeps; the bars wait for the per-run readings a
+  // The totals and the list come from what the surface keeps; the bars wait for the per-run readings a
   // surface asks for only once it is seen again, so they take their layers when they arrive, as their blocks do.
-  assert.deepEqual(await panelLayers(trees[0]), both.filter((name) => !name.includes("is-layered")).sort(),
-    "a returning surface layers its totals in its first frame");
+  assert.deepEqual(await panelLayers(trees[0]), [...both.filter((name) => !name.includes("is-layered")), listLayer("rail"), listLayer("list")].sort(),
+    "a returning surface layers its totals and its waiting list in its first frame");
   await expectLayers(bothHeld, "a returning surface layers its bars once its readings arrive");
 
   await page.evaluate(() => { lab.close("list"); lab.close("rail"); });
