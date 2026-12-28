@@ -11,6 +11,7 @@ const bundle = await build({
   stdin: { sourcefile: "subscriptions.jsx", resolveDir: import.meta.dirname, loader: "jsx", contents: `
     import { createRoot } from "react-dom/client";
     import { flushSync } from "react-dom";
+    import { useLayoutEffect } from "react";
     import { useTasks } from "../../use-line.ts";
 
     let root = createRoot(document.getElementById("root"));
@@ -22,6 +23,8 @@ const bundle = await build({
     let boards = 0;
     let details = 0;
     let renders = [];
+    // While true, the board arrives after the next render and before that render's effects and cleanups run.
+    let early = false;
     const reads = {
       subscribe(name, args, receive) {
         // The whole board is asked for with the listener second.
@@ -41,6 +44,11 @@ const bundle = await build({
     // Each name is read by task ID, as the panel reads it, so that a name kept under another task's ID shows as wrong.
     function Queue({ runs, finished }) {
       const tasks = useTasks(reads, runs, finished);
+      useLayoutEffect(() => {
+        if (!early) return;
+        early = false;
+        push();
+      });
       const ids = [...new Set([...runs, ...(finished ?? [])].map(run => run.taskId))].sort();
       const names = ids.filter(id => tasks.has(id)).map(id => entry(id, tasks.get(id)));
       if (names.length !== tasks.size) names.push("and " + (tasks.size - names.length) + " under no listed run");
@@ -52,8 +60,9 @@ const bundle = await build({
       for (const read of [...active]) if (read.name === "tasks.board") read.receive({ tasks: board });
     };
     window.queue = {
-      draw: (runs, finished) => {
+      draw: (runs, finished, boardArrivesFirst = false) => {
         renders = [];
+        early = boardArrivesFirst;
         flushSync(() => root.render(<Queue runs={runs} finished={finished} />));
       },
       board: tasks => flushSync(() => {
@@ -187,6 +196,12 @@ try {
   await page.evaluate(() => queue.arrive());
   await page.evaluate(() => queue.draw([]));
 
+  // The board arrives after the render that takes the last run away, while its subscription is still there.
+  await page.evaluate(({ runs }) => queue.draw(runs), { runs: queues[2] });
+  const started = await page.evaluate(() => queue.details());
+  await page.evaluate(() => queue.draw([], undefined, true));
+  assert.equal(await page.evaluate(() => queue.details()), started, "a task is looked up when no run is listed");
+
   // The keeping order: the board arrives listing one task, and the other one's lookup answers.
   await page.evaluate(({ qa, runs }) => {
     queue.hold();
@@ -219,7 +234,7 @@ try {
     // More tasks than the 12 the panel looks up one by one, so that the cap is met and crossed.
     const pool = Array.from({ length: 24 }, (_, index) => `WEB-${index + 1}`);
     const some = share => pool.filter(() => random() < share);
-    const reached = { joins: 0, promoted: 0, reopened: 0, unarrived: 0, empty: 0, capped: 0, late: 0, answers: 0, renames: 0 };
+    const reached = { joins: 0, emptied: 0, promoted: 0, reopened: 0, unarrived: 0, empty: 0, capped: 0, late: 0, answers: 0, renames: 0 };
     let named = 0;
     const task = title => ({ title, priority: below(4) });
     for (let order = 0; order < orders; order++) {
@@ -241,7 +256,9 @@ try {
         let drew = false, reopened = false, event;
         const draw = async () => {
           drew = true;
-          queue.draw(running.map((taskId, index) => ({ id: `${taskId}-${index}`, taskId })), finished.map(taskId => ({ taskId })));
+          const boardFirst = random() < 0.3;
+          if (boardFirst && before && !running.length && !finished.length) reached.emptied++;
+          queue.draw(running.map((taskId, index) => ({ id: `${taskId}-${index}`, taskId })), finished.map(taskId => ({ taskId })), boardFirst);
         };
         const send = () => queue.board(rows());
         const choice = below(15);
