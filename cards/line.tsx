@@ -7,7 +7,7 @@ import { FocusBoxView } from "../focus-box.tsx";
 import { type Ended } from "../line.ts";
 import { useOverlayHeight } from "../menu-popover.tsx";
 import { PairedQueueView, PairedTotals } from "../paired-view.tsx";
-import { HISTORY_SETTING, QueueHistoryView, useHistorySetting } from "../queue-history-view.tsx";
+import { QueueHistoryView } from "../queue-history-view.tsx";
 import styles from "../queue.css";
 import { StoppedNotice, StoppedTotals } from "../stopped-view.tsx";
 import { SurfaceDisplayEditor, TotalBars } from "../usage-views.tsx";
@@ -32,7 +32,6 @@ import { usePairedLines } from "../use-paired.ts";
 import {
   CARD_ID,
   CARD_TITLE,
-  DEFAULT_SURFACE_DISPLAY,
   INCOMPLETE,
   PAIRED_CARD_TITLE,
   READING,
@@ -66,7 +65,6 @@ export default function LineCard({ store, invoke, reads, point, view, card, card
   const viewSetting = useViewSetting(store);
   const displaySettings = useDisplaySettings(store);
   const display = displaySettings.list;
-  const historyEnabled = useHistorySetting(store);
   const finishedList = useFinishedList(store, display.showFinished);
   useReadOnEnable(invoke, display.showFinished ? display.finishedWindow : null);
   const mode = activeViewFor(viewSetting, "list");
@@ -275,19 +273,7 @@ export default function LineCard({ store, invoke, reads, point, view, card, card
             surface={editSurface}
             setting={displaySettings[editSurface]}
             saving={saving}
-            extraChanged={editSurface === "list" && historyEnabled}
-            extraToggle={editSurface === "list" && <label className="hrq-toggle-row">
-              <input type="checkbox" checked={historyEnabled} disabled={saving} onChange={(event) => {
-                const enabled = event.target.checked;
-                void saveDisplay(() => store.set(HISTORY_SETTING, enabled));
-              }} />
-              <span><strong>Waiting history</strong><small>Show an optional history in the full list</small></span>
-            </label>}
             onChange={(patch) => void saveDisplay(() => saveSurfaceDisplay(store, editSurface, patch))}
-            onReset={() => void saveDisplay(async () => {
-              await saveSurfaceDisplay(store, editSurface, { ...DEFAULT_SURFACE_DISPLAY });
-              if (editSurface === "list") await store.set(HISTORY_SETTING, false);
-            })}
           />
           {saveError && <small role="alert" className="hrq-menu-error">Couldn’t save. Try again.</small>}
         </section>
@@ -325,7 +311,7 @@ export default function LineCard({ store, invoke, reads, point, view, card, card
               layeredTotals={layersTotals(mode, display, home.waiting.length, pageShown && near)}
             />
           ) : !incomplete && <Empty>No heavy runs right now</Empty>}
-          {historyEnabled && <QueueHistoryView invoke={invoke} runs={runs} readAt={line.at ?? now} />}
+          {display.showHistory && <QueueHistoryView invoke={invoke} runs={runs} readAt={line.at ?? now} />}
         </>
       )}
       {stale && <p className="hrq-note">{stale}</p>}

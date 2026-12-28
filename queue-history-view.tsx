@@ -3,30 +3,12 @@ import { useEffect, useState } from "react";
 import type { Run } from "./line.ts";
 import type { QueueHistory } from "./queue-history.ts";
 
-export const HISTORY_SETTING = "queue-history.enabled";
 type HistoryReading = QueueHistory & { waitingIds: (string | null)[] };
-
-export function useHistorySetting(store: PanelProps["store"]): boolean {
-  const [enabled, setEnabled] = useState(false);
-  useEffect(() => {
-    let live = true;
-    let latest = 0;
-    const load = () => {
-      const mine = ++latest;
-      void store.get(HISTORY_SETTING).then((value) => {
-        if (live && mine === latest) setEnabled(value === true);
-      }).catch(() => { if (live && mine === latest) setEnabled(false); });
-    };
-    load();
-    const stop = store.subscribe((key) => { if (key === HISTORY_SETTING) load(); });
-    return () => { live = false; stop(); };
-  }, [store]);
-  return enabled;
-}
 
 export function QueueHistoryView({ invoke, runs, readAt }: { invoke: PanelProps["invoke"]; runs: Run[]; readAt: number }) {
   const [open, setOpen] = useState(false);
   const [history, setHistory] = useState<HistoryReading | null | undefined>();
+  const [readFailed, setReadFailed] = useState(false);
   const waiting = runs.filter((run) => run.state === "waiting");
   const signature = JSON.stringify(waiting.map((run) => run.id ?? null).sort());
   useEffect(() => {
@@ -36,8 +18,16 @@ export function QueueHistoryView({ invoke, runs, readAt }: { invoke: PanelProps[
     const read = () => {
       const mine = ++serial;
       void invoke("queueHistory", null).then((value) => {
-        if (active && mine === serial) setHistory((value as HistoryReading | undefined) ?? null);
-      }).catch(() => { if (active && mine === serial) setHistory(null); });
+        if (!active || mine !== serial) return;
+        const next = value as HistoryReading | undefined;
+        setReadFailed(!next?.reconciled);
+        setHistory((previous) => next?.reconciled ? next : previous?.reconciled ? previous : next ?? null);
+      }).catch(() => {
+        if (active && mine === serial) {
+          setReadFailed(true);
+          setHistory((previous) => previous ?? null);
+        }
+      });
     };
     read();
     const timer = setInterval(read, 30_000);
@@ -70,12 +60,15 @@ export function QueueHistoryView({ invoke, runs, readAt }: { invoke: PanelProps[
           <path d={path} fill="none" stroke="var(--accent)" strokeWidth="2" vectorEffect="non-scaling-stroke" />
           <circle cx="596" cy={110 - waiting.length * 100 / max} r="3" fill="var(--accent)" vectorEffect="non-scaling-stroke" />
         </svg>
+        <div aria-hidden="true" />
+        <div className="hrq-history-axis">{[0, 0.25, 0.5, 0.75, 1].map((fraction) => <span key={fraction}>{fraction === 1 ? "Now" : new Date(history.from + span * fraction).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>)}</div>
       </div>
-      <div className="hrq-history-ends"><span>{new Date(history.from).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span><span>{waiting.length} waiting now</span></div>
-      <div className="hrq-history-counts" aria-label="Recorded in the last hour">
+      <p className="hrq-history-current">{waiting.length} waiting now</p>
+      <p className="hrq-history-hour">{history.hourComplete && matches ? "In the last hour" : "In the last hour, may be incomplete"}</p>
+      <div className="hrq-history-counts">
         <span><strong>{history.joined}</strong> joined</span><span><strong>{history.started}</strong> started</span><span><strong>{history.left}</strong> left unstarted</span>
       </div>
-      <p className="hrq-history-note">{history.hourComplete && matches ? "Last hour" : "Last hour may be incomplete"}. Reconstructed from the journal; missing records may change the history.</p>
+      <p className="hrq-history-note">{readFailed && "Latest record unavailable or incomplete; showing the last available history. "}Reconstructed from the journal; missing records may change the history.</p>
       </>}
     </>)}
   </section>;

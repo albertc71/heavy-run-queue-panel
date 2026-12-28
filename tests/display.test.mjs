@@ -74,8 +74,8 @@ function lateStore() {
   };
 }
 
-// Showing finished runs and the reserved room is optional and off by default; every other toggle stays on.
-test("defaults use meters, whole-computer total, and every visibility toggle on except finished runs and reserved room", async () => {
+// HERQ-315 adds waiting history to the existing default-off options.
+test("defaults use meters, whole-computer total, and default-off optional sections", async () => {
   assert.deepEqual(DEFAULT_SURFACE_DISPLAY, {
     runDisplay: "meters",
     zenUsage: "text",
@@ -89,6 +89,7 @@ test("defaults use meters, whole-computer total, and every visibility toggle on 
     showNames: true,
     showGuide: true,
     showReserved: false,
+    showHistory: false,
   });
   assert.deepEqual(await loadDisplaySettings(lateStore()), { rail: DEFAULT_SURFACE_DISPLAY, list: DEFAULT_SURFACE_DISPLAY });
   assert.equal(isDefaultSurfaceDisplay(DEFAULT_SURFACE_DISPLAY), true);
@@ -97,6 +98,7 @@ test("defaults use meters, whole-computer total, and every visibility toggle on 
   assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, showFinished: true }), false);
   assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, finishedWindow: "6h" }), false);
   assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, showReserved: true }), false);
+  assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, showHistory: true }), false);
   assert.deepEqual(FINISHED_WINDOW_OPTIONS.map((option) => option.label), ["1 h", "6 h", "12 h", "24 h", "All kept"]);
 });
 
@@ -117,7 +119,7 @@ test("bounded check: saving one surface never changes the other, whatever both h
         saveSurfaceDisplay(store, "rail", rail),
         otherFrame.saveSurfaceDisplay(store, "list", list),
       ]);
-      assert.deepEqual(await loadDisplaySettings(store), { rail, list });
+      assert.deepEqual(await loadDisplaySettings(store), { rail: { ...rail, showHistory: false }, list: { ...list, showHistory: false } });
       checked++;
     }
   }
@@ -167,6 +169,17 @@ test("quick presses on one surface all land, even before the first save's notifi
   assert.equal((await loadDisplaySettings(store)).list.showReserved, true);
 });
 
+test("HERQ-315 keeps waiting history list-only when applying shared settings", async () => {
+  const store = lateStore();
+  await saveSurfaceDisplay(store, "list", { showHistory: true });
+  await copySurfaceDisplay(store, "list", "rail");
+  assert.equal((await loadDisplaySettings(store)).rail.showHistory, false);
+  await copySurfaceDisplay(store, "rail", "list");
+  assert.equal((await loadDisplaySettings(store)).list.showHistory, true);
+  await saveSurfaceDisplay(store, "list", { ...DEFAULT_SURFACE_DISPLAY });
+  assert.equal((await loadDisplaySettings(store)).list.showHistory, false);
+});
+
 test("invalid or partial display settings fall back per field to defaults", async () => {
   for (const corrupt of [undefined, null, "", 42, [], "meters"]) {
     const store = lateStore();
@@ -201,6 +214,7 @@ test("invalid or partial display settings fall back per field to defaults", asyn
       showNames: false,
       showGuide: true,
       showReserved: false,
+      showHistory: false,
     },
   );
   assert.equal(parseSurfaceDisplay({ zenUsage: "meters" }).zenUsage, "meters");

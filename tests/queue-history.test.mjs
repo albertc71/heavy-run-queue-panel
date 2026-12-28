@@ -33,6 +33,21 @@ test("HERQ-315 counts a place taken back after restart at its new hold's wait li
   assert.deepEqual(history.points.map((point) => point.waiting), [1, 0, null, 1, 1]);
 });
 
+test("HERQ-315 bounded invariant: a restarted hold enters at its new wait line", () => {
+  for (const oldAt of [120, 180, 300]) {
+    for (const newAt of [1, 20, 59]) {
+      const history = queueHistory(text([
+        event(oldAt, "blocked", "old"),
+        event(60, "release", "old", { why: "it left the line: its caller ended" }),
+        event(newAt, "wait", "new"),
+      ]), [waiting("new", oldAt + 60)], now);
+      assert.equal(history.reconciled, true);
+      assert.deepEqual(history.points.map((point) => point.waiting), [1, 0, null, 1, 1]);
+      assert.equal(history.joined, 1);
+    }
+  }
+});
+
 test("HERQ-315 marks stopped intervals and withholds history when the current queue cannot be reconciled", () => {
   const journal = text([
     event(100, "wait", "one"),
