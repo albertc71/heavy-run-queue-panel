@@ -48,7 +48,8 @@ test("bounded check: every record up to the buffer's size reads as fs/promises r
       if (now !== before) assert.fail(`${length} bytes read differently`);
     }
   }
-  assert.deepEqual(openUnder(file), []);
+  // A count: a reader that never closes leaves one per length, too many for assert to set out side by side.
+  assert.equal(openUnder(file).length, 0, "files left open");
 });
 
 test("a record that is gone or cannot be read fails with the system's own code and leaves no file open", { skip: LINUX_ONLY }, async (t) => {
