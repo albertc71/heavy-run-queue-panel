@@ -702,12 +702,14 @@ try {
       const lanes = [...card.querySelectorAll(".hrq-lane")].map((el) => {
         const bar = el.querySelector(".hrq-bar").getBoundingClientRect();
         const lab = el.querySelector(".hrq-lane-l").getBoundingClientRect();
+        const cap = el.querySelector(".hrq-lane-cap");
         const sum = el.querySelector(".hrq-lane-s");
         const sumR = sum.getBoundingClientRect();
         return {
           barW: bar.width,
           stacked: bar.top >= Math.max(lab.bottom, sumR.bottom) - 1,
           sumCut: sum.scrollWidth > sum.clientWidth + 0.5 || sumR.right > secR.right + 0.5,
+          capSplit: cap ? new Set([...cap.getClientRects()].filter((r) => r.width > 0 && r.height > 0).map((r) => Math.round(r.top))).size !== 1 : false,
           overlap: !(lab.right <= sumR.left + 0.5 || lab.bottom <= sumR.top + 0.5),
         };
       });
@@ -748,13 +750,13 @@ try {
     for (const [index, item] of read.lanes.entries()) {
       assert.equal(item.stacked, stacked, `${at}: lane ${index} stacked=${item.stacked}, expected ${stacked}`);
       assert.equal(item.sumCut, false, `${at}: lane ${index} heading is cut`);
+      assert.equal(item.capSplit, false, `${at}: lane ${index} capacity split across lines`);
       assert.equal(item.overlap, false, `${at}: lane ${index} label and heading overlap`);
       assert.ok(item.barW >= minBar, `${at}: lane ${index} bar is ${item.barW.toFixed(1)}px, under ${minBar}px`);
     }
   };
   const settleFrame = (page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
 
-  // 300 px dark and light, 320 px, 500 px and 800 px full-list Room map.
   for (const theme of ["dark", "light"]) {
     const narrow = await open();
     if (theme === "light") await narrow.addStyleTag({ content: LIGHT });
@@ -781,13 +783,13 @@ try {
       }
     }
     if (theme === "dark") {
-      // Customize open ("Done customizing") and Reserved room on at 300 px.
       await list.evaluate((el) => { el.style.width = "300px"; });
       await settleFrame(narrow);
       await list.getByRole("button", { name: "Customize" }).click();
       await list.locator(".hrq-customize").waitFor();
       await settleFrame(narrow);
       await checkRoomCard(list, "full list 300px customize open", { minBar: 250, stacked: true });
+      await keep(narrow, list, "list-room-300-customize");
       await list.getByRole("tab", { name: "Full list" }).click();
       await list.getByRole("checkbox", { name: /Reserved room/ }).check();
       await list.locator(".hrq-seg.reserved").first().waitFor();
@@ -812,7 +814,6 @@ try {
   await keep(narrowCap, narrowCap.locator("#list"), "list-room-300-running-only");
   await narrowCap.close();
 
-  // Over-capacity CPU and memory bars at 300 px keep over-end geometry, proportional blocks and wrapped uncut keys.
   const narrowOver = await open({ logicalCpus: 5, memoryUsedGb: 15.75 });
   await narrowOver.locator("#list").evaluate((el) => { el.style.width = "300px"; });
   await settleFrame(narrowOver);
@@ -825,11 +826,21 @@ try {
   await keep(narrowOver, narrowOverList, "list-room-300-overflow");
   await narrowOver.close();
 
-  // Paired computer picker beside Customize wraps cleanly inside a 300 px full-list card.
   const narrowPaired = await open({ memoryOwnersFleet: true });
-  await narrowPaired.locator("#list").evaluate((el) => { el.style.width = "300px"; });
+  const narrowPairedList = narrowPaired.locator("#list");
+  await narrowPairedList.locator(".hrq-comp-pick").waitFor();
+  await narrowPairedList.evaluate((el) => { el.style.width = "300px"; });
   await settleFrame(narrowPaired);
-  await checkRoomCard(narrowPaired.locator("#list"), "full list 300px paired computer picker", { minBar: 250, stacked: true });
+  await checkRoomCard(narrowPairedList, "full list 300px paired computer picker", { minBar: 250, stacked: true });
+  const pairedTop = await narrowPairedList.evaluate((root) => {
+    const sec = root.querySelector("section").getBoundingClientRect();
+    const picker = root.querySelector(".hrq-comp-pick").getBoundingClientRect();
+    const customize = root.querySelector(".hrq-card-top > button").getBoundingClientRect();
+    return { secW: sec.width, pickerW: picker.width, pickerBottom: picker.bottom, customizeTop: customize.top };
+  });
+  assert.ok(Math.abs(pairedTop.pickerW - pairedTop.secW) <= 1, `paired picker spans card width (${pairedTop.pickerW}px of ${pairedTop.secW}px)`);
+  assert.ok(pairedTop.customizeTop >= pairedTop.pickerBottom - 0.5, `Customize wraps below paired picker (${pairedTop.customizeTop} < ${pairedTop.pickerBottom})`);
+  await keep(narrowPaired, narrowPairedList, "list-room-300-paired");
   await narrowPaired.close();
 
   assert.deepEqual(errors, []);

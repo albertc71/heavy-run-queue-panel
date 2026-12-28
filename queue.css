@@ -225,19 +225,19 @@
 .hrq-sec-head { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; }
 .hrq-sec-order { font-size: var(--text-xs); color: var(--fg-3); }
 
-/* The third column holds the longest memory heading a computer prints (e.g. "100.52 GB free for runs" or fallback
-   "100.52 GB of 125.75 GB"). has-cap widens the label column only when the header hides computer capacity. */
-.hrq-lane { display: grid; grid-template-columns: 78px minmax(0, 1fr) 180px; align-items: center; gap: 8px; margin: 2px 0; }
-.hrq-lane.has-cap { grid-template-columns: 112px minmax(0, 1fr) 180px; }
+/* Lanes stack their bar under the label and heading on the rail and narrow cards; wide cards switch to three columns
+   whose third track holds the longest memory heading (e.g. "100.52 GB free for runs" or "100.52 GB of 125.75 GB"),
+   with has-cap widening the label column when the header hides computer capacity. */
+.hrq-lane { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 6px; margin: 2px 0; }
+.hrq-lane .hrq-bar { grid-column: 1 / -1; grid-row: 2; }
 .hrq-lane-l, .hrq-lane-s { font-size: var(--text-xs); color: var(--fg-3); }
+/* Keep a lane's capacity unit together when a long label wraps on a narrow card. */
+.hrq-lane-cap { white-space: nowrap; }
 .hrq-lane-s { font-family: var(--font-mono); text-align: end; white-space: nowrap; }
-.is-rail .hrq-lane, .is-rail .hrq-lane.has-cap { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 6px; }
-.is-rail .hrq-lane .hrq-bar { grid-column: 1 / -1; grid-row: 2; }
-/* Narrow full-list cards stack each bar under its label and heading, matching the rail, so neither bar shrinks to a
-   sliver nor pushes the lane past the card. */
-@container (width < 560px) {
-  .hrq-card .hrq-lane, .hrq-card .hrq-lane.has-cap { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 6px; }
-  .hrq-card .hrq-lane .hrq-bar { grid-column: 1 / -1; grid-row: 2; }
+@container (width >= 560px) {
+  .hrq-card .hrq-lane { grid-template-columns: 78px minmax(0, 1fr) 180px; gap: 8px; }
+  .hrq-card .hrq-lane.has-cap { grid-template-columns: 112px minmax(0, 1fr) 180px; }
+  .hrq-card .hrq-lane .hrq-bar { grid-column: auto; grid-row: auto; }
 }
 
 .hrq-bar {
