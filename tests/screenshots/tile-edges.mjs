@@ -97,7 +97,8 @@ async function check(surface, name, runs, scrolling) {
 
 try {
   for (const [name, runs, settings] of [["scrolling", long, { longKeys: keys, pairedComputers }], ["short", short, { appCpu: 12.4, totalGb: 256 }]]) {
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: scale, offline: true });
+    // The rail scrolls in its own box below; the page is tall so that no waiting tile is left off a short rail.
+    const page = await browser.newPage({ viewport: { width: 1440, height: 4000 }, deviceScaleFactor: scale, offline: true });
     page.on("pageerror", (error) => failures.push(error.message));
     await page.clock.setFixedTime(new Date(start));
     await page.setContent('<main id="root"></main>');

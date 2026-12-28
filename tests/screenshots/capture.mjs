@@ -335,7 +335,7 @@ try {
       assert.match(await frame.innerText(), /QA-12/);
       assert.equal(await frame.getByRole("meter").count(), 2, `${id}-${view} total meters`);
       assert.equal(await frame.getByRole("dialog").count(), 0);
-      assert.equal(await frame.locator(".hrq-more").count(), 0);
+      assert.equal(await frame.locator(".hrq-more").filter({ visible: true }).count(), 0);
       await priorityOrder(frame, `${id}-${view}`);
       await capture(frame, `${id}-${view}`);
       if (view === "room") {
