@@ -66,7 +66,7 @@ A Windows computer shows real use only as a [paired computer](#see-another-compu
 
 #### Placeholder runs
 
-Some heavy runs do their work outside the run and only keep a place in the queue while they do, through Infinitary's `scripts/heavy-run-hold.sh`. To measure the work itself, open the chart button's menu, tick **Measure placeholder runs** and press **Turn on**. It works on a Linux home computer and is off until you turn it on. Such a run then also counts the program the helper names, and all that program started.
+Some heavy runs do their work outside the run and only keep a place in the queue while they do, through Infinitary's `scripts/heavy-run-hold.sh`. To measure the work itself, open the chart button's menu or the full list's **Customize**, tick **Measure placeholder runs** and press **Turn on**. It works on a Linux home computer and is off until you turn it on. Such a run then also counts the program the helper names, and all that program started.
 
 What turning it on costs:
 

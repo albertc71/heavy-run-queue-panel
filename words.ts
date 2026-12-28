@@ -49,7 +49,7 @@ export const VIEW_MENU = "How runs are shown";
 export const HELPER_RUNS_KEY = "helperRuns";
 export const HELPER_RUNS = {
   label: "Measure placeholder runs",
-  hint: "Runs that only hold a place. Linux only, off by default",
+  hint: "Runs on this computer that only hold a place",
   costTitle: "Before you turn this on",
   costs: [
     "The panel starts reading a command line: that of a run’s first program, when it is sh. It keeps only one program number from it.",

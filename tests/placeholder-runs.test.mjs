@@ -60,10 +60,12 @@ test("an idle placeholder run reads no CPU with the option on", { skip: LINUX_ON
   const linux = smallLinux();
   const runner = linux.start();
   placed(linux, runner);
+  const bystander = linux.start();
   const read = linux.sampler({ helperRuns: true });
 
   await read();
   linux.advance(1_000);
+  linux.use(bystander, 400);
   assert.deepEqual(await read(), { a: { usedMs: 0, pages: 3 } });
 });
 
@@ -108,19 +110,21 @@ test("a first program whose number went to another program has no command line r
   assert.deepEqual(commandLines(linux), []);
 });
 
-test("a number the named program left to another program counts nothing", { skip: LINUX_ONLY }, async () => {
-  const linux = smallLinux();
+test("a number the named program left to another program during a scan counts nothing", { skip: LINUX_ONLY }, async () => {
+  // Newest first, so the line's program is read with the runner as its parent before the runner's number changes hands.
+  const linux = smallLinux({ newestFirst: true });
   const runner = linux.start();
   placed(linux, runner);
   const read = linux.sampler({ helperRuns: true });
   assert.deepEqual(await read(), { a: { usedMs: null, pages: 3 } });
 
-  linux.end(runner);
   linux.advance(1_000);
-  const next = linux.start(undefined, { pid: runner.pid });
-  linux.start(next);
-
-  assert.equal((await read()).a.pages, 2);
+  const reuse = () => {
+    linux.end(runner);
+    linux.start(undefined, { pid: runner.pid });
+  };
+  assert.equal((await read([[2, reuse]])).a.pages, 2);
+  assert.equal(linux.waiting(), 0);
 });
 
 test("once the named program ends, the run keeps what its own group started and lets the rest go", { skip: LINUX_ONLY }, async () => {
