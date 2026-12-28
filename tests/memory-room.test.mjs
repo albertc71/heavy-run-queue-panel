@@ -4,14 +4,17 @@ import { barSegments, footprintBytes, holdsOffAsk, homeComputerResources, memory
 
 // HERQ-94 memory-room: the Room map's memory bar splits what no run asked for into other apps and free, and a waiting
 // run's details say how far its ask is from fitting. Memory only; the app also checks processors and starts runs in line order.
-// HERQ-130: with Reserved room on, the margin Infinitary keeps back is drawn and counted too.
+// HERQ-168 and HERQ-310: free for runs is always what is left after the margin Infinitary keeps back, whether or not the
+// Reserved room switch draws it, so the Room map, Memory now and the queue's reason line state one number.
 
 const GB = 2 ** 30;
 const joined = Date.parse("2026-01-15T11:48:00.000Z");
+// A tenth of 16 GB.
+const KEPT = 16 * GB * 0.1;
 
 // A computer of 16 GB unless a test says otherwise, with the memory in use each test gives (most use 11.5 GB), as the
 // app's computers.resources reply shapes it. Sizes are multiples of a quarter GB, so their sums are exact in binary;
-// only the reserve tests, whose tenth of 16 GB is 1.6 GB, compare with a tolerance of a byte.
+// a sum with the 1.6 GB kept back is not, so those compare with a tolerance of a byte.
 const resources = (usedGb, totalGb = 16) => homeComputerResources({
   computers: [{
     computerId: null,
@@ -42,13 +45,13 @@ test("other apps are memory in use less the runs' resident memory, and free is w
     totalBytes: 16 * GB,
     heldBytes: 10 * GB,
     otherBytes: 3.75 * GB,
-    reserveBytes: 0,
-    reservedBytes: 0,
-    freeBytes: 2.25 * GB,
+    reserveBytes: KEPT,
+    reservedBytes: KEPT,
+    freeBytes: 2.25 * GB - KEPT,
     ramUnusedBytes: 4.5 * GB,
     heldUnusedBytes: 2.25 * GB,
   });
-  assert.equal(roomHeading(room), "2.25 GB free for runs");
+  assert.equal(roomHeading(room), "0.65 GB free for runs");
 });
 
 test("a run that resides in more than it asked for takes that much room", () => {
@@ -58,9 +61,9 @@ test("a run that resides in more than it asked for takes that much room", () => 
     totalBytes: 16 * GB,
     heldBytes: 10.5 * GB,
     otherBytes: 3.75 * GB,
-    reserveBytes: 0,
-    reservedBytes: 0,
-    freeBytes: 1.75 * GB,
+    reserveBytes: KEPT,
+    reservedBytes: KEPT,
+    freeBytes: 1.75 * GB - KEPT,
     ramUnusedBytes: 3.5 * GB,
     heldUnusedBytes: 1.75 * GB,
   });
@@ -70,7 +73,7 @@ test("other apps and free never go below zero", () => {
   // Shared pages make the runs' resident memory add up to more than the computer reports in use.
   const shared = memoryRoom(runs, usage, resources(5));
   assert.equal(shared.otherBytes, 0);
-  assert.equal(shared.freeBytes, 6 * GB);
+  assert.equal(shared.freeBytes, 6 * GB - KEPT);
   const crowded = memoryRoom(runs, usage, resources(15.75));
   assert.equal(crowded.otherBytes, 8 * GB);
   assert.equal(crowded.freeBytes, 0);
@@ -81,9 +84,9 @@ test("with no run going, everything in use is other apps", () => {
     totalBytes: 16 * GB,
     heldBytes: 0,
     otherBytes: 5 * GB,
-    reserveBytes: 0,
-    reservedBytes: 0,
-    freeBytes: 11 * GB,
+    reserveBytes: KEPT,
+    reservedBytes: KEPT,
+    freeBytes: 11 * GB - KEPT,
     ramUnusedBytes: 11 * GB,
     heldUnusedBytes: 0,
   });
@@ -101,10 +104,11 @@ test("a missing reading gives no room instead of being read as zero", () => {
 
 test("a waiting run's ask is short by what free memory lacks, and fits at exactly what is free", () => {
   const room = memoryRoom(runs, usage, resources(11.5));
-  assert.deepEqual(memoryFit(room, 4 * GB), { fits: false, shortBytes: 1.75 * GB });
+  const free = 2.25 * GB - KEPT;
+  assert.deepEqual(memoryFit(room, 4 * GB), { fits: false, shortBytes: 4 * GB - free });
   assert.equal(shortLabel(1.75 * GB), "1.75 GB short");
-  assert.deepEqual(memoryFit(room, 2.25 * GB), { fits: true, shortBytes: 0 });
-  assert.deepEqual(memoryFit(room, 2 * GB), { fits: true, shortBytes: 0 });
+  assert.deepEqual(memoryFit(room, free), { fits: true, shortBytes: 0 });
+  assert.deepEqual(memoryFit(room, free / 2), { fits: true, shortBytes: 0 });
   assert.deepEqual(memoryFit(memoryRoom(runs, usage, resources(15.75)), GB), { fits: false, shortBytes: GB });
 });
 
@@ -119,8 +123,8 @@ test("the memory bar's blocks, other apps and free add up to the whole computer"
   const bar = barSegments(runs, "memoryBytes", computer.memoryBytes, (run) => footprintBytes(run, over[run.id]));
   // 6, 3.5 and 1 GB of 16, as the run that resides in 3.5 GB takes that much.
   assert.deepEqual(bar.segments.map((segment) => segment.fraction), [6 / 16, 3.5 / 16, 1 / 16]);
-  const drawn = bar.totalAsked + room.otherBytes + room.freeBytes;
-  assert.equal(drawn, computer.memoryBytes);
+  const drawn = bar.totalAsked + room.otherBytes + room.reservedBytes + room.freeBytes;
+  assert.ok(Math.abs(drawn - computer.memoryBytes) < 1);
   assert.equal(bar.overflows, false);
 });
 
@@ -133,9 +137,9 @@ test("an ended run holds what it still uses, so free is the same whether the sur
     totalBytes: 16 * GB,
     heldBytes: 9.5 * GB,
     otherBytes: 3.75 * GB,
-    reserveBytes: 0,
-    reservedBytes: 0,
-    freeBytes: 2.75 * GB,
+    reserveBytes: KEPT,
+    reservedBytes: KEPT,
+    freeBytes: 2.75 * GB - KEPT,
     ramUnusedBytes: 4.5 * GB,
     heldUnusedBytes: 1.75 * GB,
   });
@@ -143,9 +147,9 @@ test("an ended run holds what it still uses, so free is the same whether the sur
     totalBytes: 16 * GB,
     heldBytes: 9 * GB,
     otherBytes: 4.25 * GB,
-    reserveBytes: 0,
-    reservedBytes: 0,
-    freeBytes: 2.75 * GB,
+    reserveBytes: KEPT,
+    reservedBytes: KEPT,
+    freeBytes: 2.75 * GB - KEPT,
     ramUnusedBytes: 4.5 * GB,
     heldUnusedBytes: 1.75 * GB,
   });
@@ -153,13 +157,12 @@ test("an ended run holds what it still uses, so free is the same whether the sur
 });
 
 // HERQ-130 reserved: Infinitary keeps back the greater of 512 MiB or a tenth of memory from heavy runs.
-test("Reserved room is off unless asked for", () => {
-  assert.equal(memoryRoom(runs, usage, resources(11.5)).reserveBytes, 0);
-  assert.deepEqual(memoryRoom(runs, usage, resources(11.5)), memoryRoom(runs, usage, resources(11.5), false));
+test("the reserve comes out with no switch asked: with 4.25 GB left, 2.65 GB are free for runs", () => {
+  assert.equal(roomHeading(memoryRoom(runs, usage, resources(9.5))), "2.65 GB free for runs");
 });
 
-test("with Reserved room on, a tenth of 16 GB, 1.6 GB, is kept back and 2.25 GB left reads 0.65 GB free", () => {
-  const room = memoryRoom(runs, usage, resources(11.5), true);
+test("a tenth of 16 GB, 1.6 GB, is kept back with no switch asked, and 2.25 GB left reads 0.65 GB free", () => {
+  const room = memoryRoom(runs, usage, resources(11.5));
   assert.equal(room.reserveBytes, 1.6 * GB);
   assert.equal(room.reservedBytes, 1.6 * GB);
   assert.ok(Math.abs(room.freeBytes - 0.65 * GB) < 1, "2.25 GB less 1.6 GB");
@@ -169,25 +172,22 @@ test("with Reserved room on, a tenth of 16 GB, 1.6 GB, is kept back and 2.25 GB 
 
 test("the reserve is at least 512 MiB, so a small computer keeps 0.5 GB back, not a tenth", () => {
   // 4 GB would keep 0.4 GB by a tenth; the 512 MiB floor takes over.
-  const room = memoryRoom([], {}, resources(1, 4), true);
+  const room = memoryRoom([], {}, resources(1, 4));
   assert.equal(room.reserveBytes, 0.5 * GB);
   assert.equal(room.freeBytes, 2.5 * GB);
 });
 
 test("the reserve drawn is never more than what is left, and free never goes below zero", () => {
   // 0.25 GB is left after the runs and other apps, less than the 1.6 GB reserve.
-  const room = memoryRoom(runs, usage, resources(11.5 + 2), true);
+  const room = memoryRoom(runs, usage, resources(11.5 + 2));
   assert.equal(room.reserveBytes, 1.6 * GB);
   assert.equal(room.reservedBytes, 0.25 * GB);
   assert.equal(room.freeBytes, 0);
 });
 
-test("a waiting run's 2 GB ask fits now without the reserve and is short with it", () => {
-  // Memory now agrees with the bar once it counts what Infinitary keeps back: 0.65 GB are free of the 2.25 GB left.
-  const off = memoryRoom(runs, usage, resources(11.5));
-  const on = memoryRoom(runs, usage, resources(11.5), true);
-  assert.deepEqual(memoryFit(off, 2 * GB), { fits: true, shortBytes: 0 });
-  const fit = memoryFit(on, 2 * GB);
+test("a waiting run's 2 GB ask is within the 2.25 GB left and still short of what is free for runs", () => {
+  // Memory now agrees with the bar by counting what Infinitary keeps back: 0.65 GB are free of the 2.25 GB left.
+  const fit = memoryFit(memoryRoom(runs, usage, resources(11.5)), 2 * GB);
   assert.equal(fit.fits, false);
   assert.ok(Math.abs(fit.shortBytes - 1.35 * GB) < 1);
 });
@@ -195,7 +195,7 @@ test("a waiting run's 2 GB ask fits now without the reserve and is short with it
 test("a run past its ask holds its use, and the bar still adds up with the reserve", () => {
   const over = { ...usage, b: reading(3.5) };
   const computer = resources(12.5);
-  const room = memoryRoom(runs, over, computer, true);
+  const room = memoryRoom(runs, over, computer);
   const bar = barSegments(runs, "memoryBytes", computer.memoryBytes, (run) => footprintBytes(run, over[run.id]));
   assert.ok(Math.abs(bar.totalAsked + room.otherBytes + room.reservedBytes + room.freeBytes - computer.memoryBytes) < 1);
 });
@@ -204,7 +204,7 @@ test("a run past its ask holds its use, and the bar still adds up with the reser
 test("held unused memory and unused OS RAM expose the gap between 7.1 GB unused and 0 GB free for runs", () => {
   const five = [run("a", 1), run("b", 10.5), run("c", 1.2), run("d", 1), run("e", 2.3)];
   const fiveUse = { a: reading(0.2), b: reading(7.3), c: reading(0.4), d: reading(0.4), e: reading(1.1) };
-  const room = memoryRoom(five, fiveUse, resources(23.9, 31), true);
+  const room = memoryRoom(five, fiveUse, resources(23.9, 31));
   assert.equal(Math.round(room.ramUnusedBytes / GB * 10) / 10, 7.1);
   assert.equal(Math.round(room.heldUnusedBytes / GB * 10) / 10, 6.6);
   assert.equal(room.freeBytes, 0);

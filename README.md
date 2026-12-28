@@ -32,8 +32,6 @@ The waiting list reads from the top down, and the top run is next. This is the s
 
 In **Zen** and **Room map**, each waiting task has one row, in the place of its first run and with that run's ask and wait. The **Waiting** heading counts the runs and the tasks. A task with more than one waiting run also has an **N runs** button, which opens each run's place in line, CPU, memory and wait. Turn **One row per task** off to see a row for every run. The rail and the full list each keep their own choice. **Tiles** and **Timeline** always draw every run.
 
-In **Room map**, when Infinitary recorded why the first run could not start, one line under the **Waiting** heading says so.
-
 The order can change. A new run can join ahead of the others, and when the top run does not fit, another one may start before it.
 
 The panel says so beside the **Waiting** heading when it is not sure of the order:
@@ -42,6 +40,12 @@ The panel says so beside the **Waiting** heading when it is not sure of the orde
 - The queue is old, or may be missing runs.
 
 One thing it cannot tell you. If a run uses more memory than it asked for, Infinitary counts what it used, and the panel cannot read that number. So two tasks of the same priority that both have runs going may be listed the wrong way round.
+
+### What the next run lacks
+
+Under the **Waiting** heading, one line says what the run Infinitary last recorded as unable to start is short of, such as `Next run needs 3.56 GB, 0.2 GB is free for runs`. It names memory, processors or both. Free for runs is what is left after the running runs, other apps and what Infinitary keeps back: the greater of 512 MiB or a tenth of memory, and a fifth of the idle processors. The **Room map** headings and a run's **Memory now** state the same numbers, with **Reserved room** on or off.
+
+No line shows when that run is short of neither, or when the panel cannot tell: before Infinitary records a block, while no running run's program is still open, while a reading is missing, and for a queue that is old or may be missing runs. A paired computer's line uses that computer's own numbers. The line never says when a run will start: Infinitary also starts runs in line order and may count memory the panel cannot read. **What the queue waits for** turns it off, on the rail and the full list separately.
 
 ### Run details
 
@@ -53,7 +57,7 @@ When you turn on **Ask for several waiting tasks** under the full list's **Custo
 
 When a project is focused in Infinitary, runs from other projects dim and the task on screen is highlighted.
 
-Four more things are off until you turn them on. **Finished runs** lists runs that ended recently, going back **1 h** by default and up to **All kept**. **Reserved room** shows the headroom Infinitary keeps back. **Memory owners** lets you press the RAM bar to see a breakdown and draft a request for a read-only cleanup look. Its displayed amounts round together to the RAM bar's one-decimal total. In the full list's **Customize**, **Waiting history** adds a button that opens a chart of the past queue and recorded arrivals, starts and departures in the last hour. The chart labels the range it can show, which may be shorter than a day or the retained journal. It reconstructs counts from a diagnostic record that can miss events, and leaves gaps when the line stops or all waiting runs leave before it refills. The current count comes from the queue itself. History is read only while open and is not saved.
+Four more things are off until you turn them on. **Finished runs** lists runs that ended recently, going back **1 h** by default and up to **All kept**. **Reserved room** draws what Infinitary keeps back as a block at the end of each **Room map** bar. **Memory owners** lets you press the RAM bar to see a breakdown and draft a request for a read-only cleanup look. Its displayed amounts round together to the RAM bar's one-decimal total. In the full list's **Customize**, **Waiting history** adds a button that opens a chart of the past queue and recorded arrivals, starts and departures in the last hour. The chart labels the range it can show, which may be shorter than a day or the retained journal. It reconstructs counts from a diagnostic record that can miss events, and leaves gaps when the line stops or all waiting runs leave before it refills. The current count comes from the queue itself. History is read only while open and is not saved.
 
 ### Live CPU and memory
 

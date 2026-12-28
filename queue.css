@@ -348,7 +348,11 @@
 .hrq-wait-task .hrq-title { flex: 1; font: var(--text-xs)/1.4 var(--font-ui); color: var(--fg-2); }
 .hrq-wait-task .hrq-key { white-space: normal; }
 .hrq-wait-age { color: var(--fg-3); white-space: nowrap; }
-.hrq-wait-first, .hrq-card .hrq-wait-first { margin: 0 0 3px; padding-inline: 5px; color: var(--fg-2); font-size: var(--text-xs); text-wrap: balance; }
+.hrq-queue-wait, .hrq-card .hrq-queue-wait { margin: 0 0 3px; padding-inline: 5px; color: var(--fg-2); font-size: var(--text-xs); text-wrap: balance; }
+.hrq-queue-wait.is-layered { will-change: transform; }
+.hrq-queue-wait :is(b, em) { font-style: normal; font-weight: 600; white-space: nowrap; }
+.hrq-queue-wait b { color: var(--fg-1); }
+.hrq-queue-wait em { color: var(--warn); }
 .hrq-wait-total { border-top: 1px solid var(--line-2); color: var(--fg-1); }
 .hrq-wait-total > span:first-child { grid-column: 1 / -4; font-family: var(--font-ui); font-weight: 500; }
 
@@ -703,6 +707,7 @@
   background: repeating-linear-gradient(45deg, transparent 0 5px, var(--line-2) 5px 6px);
 }
 .hrq-seg.reserved .hrq-seg-txt { --hrq-seg-pad: 2px; }
+.hrq-seg.kept { cursor: default; }
 .hrq-seg.run .hrq-seg-txt { position: relative; z-index: 1; }
 /* The idle part of a processors ask: hollow, in the bar's own colour, so it reads as free inside the block's outline. */
 .hrq-seg-idle { position: absolute; top: 0; bottom: 0; right: 0; background: var(--bg-2); border-left: 1px dashed color-mix(in srgb, var(--accent) 55%, transparent); pointer-events: none; }

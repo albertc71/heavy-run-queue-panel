@@ -11,7 +11,8 @@ import { gbValue, homeComputerResources, memoryOverBy, memoryRoom, outlineShare,
 //      the idle processors are the computer less the runs' use less other apps, with other apps the computer's CPU in
 //      use less the runs' use. It is also the gap plus the part of the hollow ends that is free.
 //   4. The hollow ends are what the running runs asked for and do not use, whether or not any of it is free.
-//   5. Reserved room off draws and takes out nothing.
+//   5. (HERQ-168, HERQ-310) What Infinitary keeps back is taken out of free whether or not the Reserved room switch draws
+//      it, so the sums take no switch.
 //   6. (HERQ-149) Unused computer memory and memory held unused by running runs are never negative; unused computer
 //      memory is what the computer leaves unused, and held unused memory is what active runs hold above what they use.
 //   7. (HERQ-149) Trimming idle asks on an overflowing processors bar never shrinks any run below its live use or grows
@@ -95,16 +96,15 @@ function generate(random) {
   return { runs, usage, computer, hollow, runsUse, cpuUsed: cpu * (1 - idleFraction), cpu };
 }
 
-function check(room, expected, reserveOn, label) {
+function check(room, expected, label) {
   const parts = ["runsUsed", "runsHeld", "other", "hollow", "hollowFree", "reserve", "reserved", "gap", "free"];
   for (const part of parts) assert.ok(room[part] >= 0 && Number.isFinite(room[part]), `${label}: ${part} is ${room[part]}`);
   assert.ok(room.reserved <= room.reserve + 1e-9, `${label}: the reserve drawn is within the reserve`);
   assert.ok(room.hollowFree <= room.hollow + CPU_TOLERANCE, `${label}: more of the hollow ends are free than there are`);
-  if (!reserveOn) assert.deepEqual([room.reserve, room.reserved], [0, 0], `${label}: off draws nothing`);
   // Rule 3 and 4, worked out from the readings alone, on crowded bars as on fitting ones.
   const other = Math.max(0, expected.cpuUsed - expected.runsUse);
   const idle = Math.max(0, expected.cpu - expected.runsUse - other);
-  const reserve = reserveOn ? 0.2 * Math.max(0, expected.cpu - expected.cpuUsed) : 0;
+  const reserve = 0.2 * Math.max(0, expected.cpu - expected.cpuUsed);
   assert.ok(Math.abs(room.free - Math.max(0, idle - reserve)) <= CPU_TOLERANCE, `${label}: free is ${room.free}, idle ${idle} less reserve ${reserve}`);
   assert.ok(Math.abs(room.hollow - expected.hollowTotal) <= CPU_TOLERANCE, `${label}: hollow ends are ${room.hollow}, runs leave ${expected.hollowTotal} unused`);
   assert.ok(Math.abs(room.free - (room.gap + room.hollowFree)) <= CPU_TOLERANCE, `${label}: free ${room.free} is not gap ${room.gap} plus free hollow ${room.hollowFree}`);
@@ -128,19 +128,17 @@ test("the processors bar's parts never go below zero, add to the computer when t
   for (let index = 0; index < CASES; index++) {
     const { runs, usage, computer, hollow, runsUse, cpuUsed, cpu } = generate(random);
     const hollowTotal = hollow.reduce((sum, value) => sum + value, 0);
-    for (const reserveOn of [false, true]) {
-      const room = processorRoom(runs, usage, computer, reserveOn);
-      assert.ok(room, `case ${index}: every reading is here`);
-      check(room, { hollowTotal, runsUse, cpuUsed, cpu }, reserveOn, `case ${index} reserve ${reserveOn ? "on" : "off"}`);
-      if (room.runsHeld + room.other <= room.total) fitted++;
-      if (room.hollow > 0) hollowCases++;
-      if (room.runsHeld + room.other > room.total) crowdedBars++;
-      if (room.hollowFree < room.hollow - CPU_TOLERANCE) hollowNotFree++;
-      if (room.reserve > room.reserved) cappedReserve++;
-    }
+    const room = processorRoom(runs, usage, computer);
+    assert.ok(room, `case ${index}: every reading is here`);
+    check(room, { hollowTotal, runsUse, cpuUsed, cpu }, `case ${index}`);
+    if (room.runsHeld + room.other <= room.total) fitted++;
+    if (room.hollow > 0) hollowCases++;
+    if (room.runsHeld + room.other > room.total) crowdedBars++;
+    if (room.hollowFree < room.hollow - CPU_TOLERANCE) hollowNotFree++;
+    if (room.reserve > room.reserved) cappedReserve++;
   }
   // The generator reaches what the rules are about, so a pass is not an empty one.
-  assert.ok(fitted > CASES / 2, `${fitted} fitting readings`);
+  assert.ok(fitted > CASES / 4, `${fitted} fitting readings`);
   assert.ok(hollowCases > CASES / 4, `${hollowCases} readings with a hollow end`);
   assert.ok(crowdedBars > 20 && hollowNotFree > 20, `${crowdedBars} crowded bars and ${hollowNotFree} readings with hollow ends that are not all free`);
   assert.ok(cappedReserve > 20, `${cappedReserve} readings with a reserve too big for the gap`);
@@ -154,7 +152,7 @@ test("trimmed processor blocks stay between live use and raw block, fit capacity
   let untouched = 0;
   for (let index = 0; index < CASES; index++) {
     const { runs, usage, computer } = generate(random);
-    const room = processorRoom(runs, usage, computer, true);
+    const room = processorRoom(runs, usage, computer);
     assert.ok(room, `case ${index}: every reading is here`);
     const result = trimProcessorBlocks(runs, usage, room);
     const label = `case ${index}`;
@@ -225,47 +223,44 @@ test("the memory bar's parts never go below zero, add to the computer when the b
       0,
     );
     const expectedHeldUnused = Math.max(0, expectedHeld - resident);
-    for (const reserveOn of [false, true]) {
-      const room = memoryRoom(runs, usage, computer, reserveOn);
-      assert.ok(room, `case ${index}: every reading is here`);
-      const label = `case ${index} reserve ${reserveOn ? "on" : "off"}`;
-      for (const part of ["heldBytes", "otherBytes", "reserveBytes", "reservedBytes", "freeBytes", "ramUnusedBytes", "heldUnusedBytes"]) {
-        assert.ok(room[part] >= 0 && Number.isFinite(room[part]), `${label}: ${part} is ${room[part]}`);
+    const room = memoryRoom(runs, usage, computer);
+    assert.ok(room, `case ${index}: every reading is here`);
+    const label = `case ${index}`;
+    for (const part of ["heldBytes", "otherBytes", "reserveBytes", "reservedBytes", "freeBytes", "ramUnusedBytes", "heldUnusedBytes"]) {
+      assert.ok(room[part] >= 0 && Number.isFinite(room[part]), `${label}: ${part} is ${room[part]}`);
+    }
+    assert.ok(Math.abs(room.ramUnusedBytes - Math.max(0, computer.memoryBytes - computer.memoryUsedBytes)) < 1, `${label}: ramUnusedBytes`);
+    assert.ok(Math.abs(room.heldUnusedBytes - expectedHeldUnused) < 1, `${label}: heldUnusedBytes`);
+    if (room.heldUnusedBytes > 0) heldUnusedCases++;
+    assert.ok(room.reservedBytes <= room.reserveBytes, label);
+    // Rule 8, from the readings the generator wrote: held is each run's larger of ask and resident memory, other apps are
+    // what the computer uses beyond the runs' resident memory.
+    const otherApps = Math.max(0, computer.memoryUsedBytes - resident);
+    const promised = expectedHeld + otherApps;
+    const outline = outlineShare(promised, computer.memoryBytes);
+    if (promised > computer.memoryBytes) {
+      overCases++;
+      assert.ok(Math.abs(outline - computer.memoryBytes / promised) < 1e-12, `${label}: outline share ${outline}`);
+      assert.ok(outline > 0 && outline < 1, `${label}: outline share ${outline} is not a share of the bar`);
+      // The panel draws the end, and prints how far past, only once the printed amounts differ; then every surface says
+      // at least 0.01 GB, within a printed step of held plus other less total.
+      if (gbValue(promised) > gbValue(computer.memoryBytes)) {
+        const printed = parseFloat(memoryOverBy(promised, computer.memoryBytes));
+        assert.ok(printed >= 0.01 && Math.abs(printed - (promised - computer.memoryBytes) / GB) <= 0.0101, `${label}: prints ${printed} GB over, held plus other less total is ${(promised - computer.memoryBytes) / GB}`);
       }
-      assert.ok(Math.abs(room.ramUnusedBytes - Math.max(0, computer.memoryBytes - computer.memoryUsedBytes)) < 1, `${label}: ramUnusedBytes`);
-      assert.ok(Math.abs(room.heldUnusedBytes - expectedHeldUnused) < 1, `${label}: heldUnusedBytes`);
-      if (room.heldUnusedBytes > 0) heldUnusedCases++;
-      assert.ok(room.reservedBytes <= room.reserveBytes, label);
-      if (!reserveOn) assert.deepEqual([room.reserveBytes, room.reservedBytes], [0, 0], `${label}: off draws nothing`);
-      // Rule 8, from the readings the generator wrote: held is each run's larger of ask and resident memory, other apps are
-      // what the computer uses beyond the runs' resident memory.
-      const otherApps = Math.max(0, computer.memoryUsedBytes - resident);
-      const promised = expectedHeld + otherApps;
-      const outline = outlineShare(promised, computer.memoryBytes);
-      if (promised > computer.memoryBytes) {
-        overCases++;
-        assert.ok(Math.abs(outline - computer.memoryBytes / promised) < 1e-12, `${label}: outline share ${outline}`);
-        assert.ok(outline > 0 && outline < 1, `${label}: outline share ${outline} is not a share of the bar`);
-        // The panel draws the end, and prints how far past, only once the printed amounts differ; then every surface says
-        // at least 0.01 GB, within a printed step of held plus other less total.
-        if (gbValue(promised) > gbValue(computer.memoryBytes)) {
-          const printed = parseFloat(memoryOverBy(promised, computer.memoryBytes));
-          assert.ok(printed >= 0.01 && Math.abs(printed - (promised - computer.memoryBytes) / GB) <= 0.0101, `${label}: prints ${printed} GB over, held plus other less total is ${(promised - computer.memoryBytes) / GB}`);
-        }
-      } else {
-        assert.equal(outline, 1, `${label}: a fitting bar draws its whole outline`);
-        assert.equal(memoryOverBy(promised, computer.memoryBytes), "0 GB", `${label}: a fitting bar is ${memoryOverBy(promised, computer.memoryBytes)} over`);
-      }
-      if (room.heldBytes + room.otherBytes <= room.totalBytes) {
-        fitted++;
-        const added = room.heldBytes + room.otherBytes + room.reservedBytes + room.freeBytes;
-        assert.ok(Math.abs(added - room.totalBytes) < 1, `${label}: parts add to ${added}, not ${room.totalBytes}`);
-        // Free is what is left less the reserve, and is zero only when the reserve takes all that is left.
-        assert.ok(room.freeBytes === 0 || room.reservedBytes === room.reserveBytes, `${label}: free while the reserve is short`);
-      } else {
-        crowded++;
-        assert.equal(room.freeBytes + room.reservedBytes, 0, `${label}: a full bar has nothing free or reserved`);
-      }
+    } else {
+      assert.equal(outline, 1, `${label}: a fitting bar draws its whole outline`);
+      assert.equal(memoryOverBy(promised, computer.memoryBytes), "0 GB", `${label}: a fitting bar is ${memoryOverBy(promised, computer.memoryBytes)} over`);
+    }
+    if (room.heldBytes + room.otherBytes <= room.totalBytes) {
+      fitted++;
+      const added = room.heldBytes + room.otherBytes + room.reservedBytes + room.freeBytes;
+      assert.ok(Math.abs(added - room.totalBytes) < 1, `${label}: parts add to ${added}, not ${room.totalBytes}`);
+      // Free is what is left less the reserve, and is zero only when the reserve takes all that is left.
+      assert.ok(room.freeBytes === 0 || room.reservedBytes === room.reserveBytes, `${label}: free while the reserve is short`);
+    } else {
+      crowded++;
+      assert.equal(room.freeBytes + room.reservedBytes, 0, `${label}: a full bar has nothing free or reserved`);
     }
   }
   assert.ok(fitted > CASES / 2 && crowded > 20 && heldUnusedCases > CASES / 4, `${fitted} fitting, ${crowded} crowded, ${heldUnusedCases} held unused readings`);

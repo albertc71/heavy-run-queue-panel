@@ -233,7 +233,8 @@ try {
   const panelLayers = async (tree = layers) => (await Promise.all(tree.map(layerName))).filter((name) => name !== "page").sort();
 
   const shown = () => page.evaluate(() => [...document.querySelectorAll(".hrq-total-value")].map((b) => b.textContent));
-  // 5.4 and 7.8 of 12 processors in use leave 6.6 and 4.2 free, so each number changes and keeps its width.
+  // 5.4 and 7.8 of 12 processors in use leave 6.6 and 4.2 idle, 5.28 and 3.36 of them free for runs, so each number
+  // changes and keeps its width.
   const readings = [{ idle: 0.55, used: 10.2 * 2 ** 30 }, { idle: 0.35, used: 11.4 * 2 ** 30 }];
   let sent = 0;
   /** What Chromium paints or adds for one computer reading that changes every CPU and RAM number on screen. */
@@ -303,7 +304,7 @@ try {
   }
 
   // 9.6 processors and 9.9 GB against 10.2 and 10.0: every total gains a digit one way and loses it the other. The bars'
-  // headings keep their width, 2.4 and 1.8 free processors and 4.4 and 4.3 GB free.
+  // headings keep their width: with the reserve taken out, 1.92 and 1.44 processors and 2.8 and 2.7 GB are free.
   const narrow = { idle: 0.2, used: 9.9 * 2 ** 30 };
   const wide = { idle: 0.15, used: 10 * 2 ** 30 };
   async function expectWidthChange(names, state) {

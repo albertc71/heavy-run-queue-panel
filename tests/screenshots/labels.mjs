@@ -24,8 +24,10 @@ const bundle = await build({
 });
 
 const reading = { singleRun: { key: "SYNC-312", ask: [4, 8.5], use: [0.07, 8] }, logicalCpus: 20, idleFraction: 1 - 2.2 / 20, totalGb: 31, memoryUsedGb: 23.7 };
-// Processors in use, and the processors heading each draws.
-const cpuInUse = [[2.2, "17.8 free for runs"], [1.2, "18.8 free for runs"]];
+// Processors in use, and the processors heading each draws: a fifth of the idle processors, 17.8 or 18.8, is kept back.
+const cpuInUse = [[2.2, "14.24 free for runs"], [1.2, "15.04 free for runs"]];
+// Of the 7.3 GB not in use, 0.5 GB is the rest of the run's ask and 3.1 GB, a tenth of 31 GB, is kept back.
+const memoryHeading = "3.7 GB free for runs";
 const widths = Array.from({ length: 71 }, (_, index) => 300 + index * 2);
 // Words and boxes have fractional edges; words within this of their block's room are left out of the fit check.
 const EDGE = 0.25;
@@ -78,7 +80,7 @@ try {
   await page.evaluate(() => window.queueStore.set("pace", { seconds: 0.02 }));
   const rail = page.locator("#rail");
   await rail.locator(".hrq-seg.other").first().waitFor();
-  assert.deepEqual(await rail.locator(".hrq-lane-s").allInnerTexts(), [cpuInUse[0][1], "6.8 GB free for runs"], "the reading's headings");
+  assert.deepEqual(await rail.locator(".hrq-lane-s").allInnerTexts(), [cpuInUse[0][1], memoryHeading], "the reading's headings");
   // A label's padding, from the stylesheet, as the memory bar's wide blocks draw it.
   const padding = await rail.evaluate((root) => Object.fromEntries(["run", "other", "rest"].map((kind) => {
     const style = getComputedStyle(root.querySelectorAll(".hrq-lane")[1].querySelector(`.hrq-seg.${kind} .hrq-seg-txt`));

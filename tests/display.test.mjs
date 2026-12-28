@@ -39,7 +39,8 @@ function allSurfaceConfigs() {
                   const groupAsk = configs.length % 2 === 0;
                   const showMemoryOwners = configs.length % 7 === 0;
                   const oneRowPerTask = configs.length % 11 === 0;
-                  configs.push({ runDisplay, zenUsage: configs.length % 2 ? "meters" : "text", totalScope, showTotalBars, showMemoryOwners, showNowAsk, showWaiting, showEnded, showFinished, finishedWindow, showNames, showGuide, showReserved, showHistory, groupAsk, oneRowPerTask });
+                  const showQueueWait = configs.length % 13 === 0;
+                  configs.push({ runDisplay, zenUsage: configs.length % 2 ? "meters" : "text", totalScope, showTotalBars, showMemoryOwners, showNowAsk, showWaiting, showEnded, showFinished, finishedWindow, showNames, showGuide, showReserved, showHistory, groupAsk, showQueueWait, oneRowPerTask });
                 }
               }
             }
@@ -95,6 +96,8 @@ test("defaults use meters, whole-computer total, and default-off optional sectio
     showReserved: false,
     showHistory: false,
     groupAsk: false,
+    // HERQ-310: the card's "start" answer is on.
+    showQueueWait: true,
     oneRowPerTask: true,
   });
   assert.deepEqual(await loadDisplaySettings(lateStore()), { rail: DEFAULT_SURFACE_DISPLAY, list: DEFAULT_SURFACE_DISPLAY });
@@ -107,6 +110,7 @@ test("defaults use meters, whole-computer total, and default-off optional sectio
   assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, showHistory: true }), false);
   assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, groupAsk: true }), false);
   assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, oneRowPerTask: false }), false);
+  assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, showQueueWait: false }), false);
   assert.deepEqual(FINISHED_WINDOW_OPTIONS.map((option) => option.label), ["1 h", "6 h", "12 h", "24 h", "All kept"]);
 });
 
@@ -242,10 +246,12 @@ test("invalid or partial display settings fall back per field to defaults", asyn
       showReserved: false,
       showHistory: false,
       groupAsk: false,
+      showQueueWait: true,
       oneRowPerTask: true,
     },
   );
   assert.equal(parseSurfaceDisplay({ oneRowPerTask: false }).oneRowPerTask, false);
+  assert.equal(parseSurfaceDisplay({ showQueueWait: false }).showQueueWait, false);
   assert.equal(parseSurfaceDisplay({ zenUsage: "meters" }).zenUsage, "meters");
   assert.equal(parseSurfaceDisplay({ zenUsage: "bars" }).zenUsage, "text");
   assert.equal(parseSurfaceDisplay({ showFinished: true }).showFinished, true);

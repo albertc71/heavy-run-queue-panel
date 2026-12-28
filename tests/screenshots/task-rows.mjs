@@ -5,25 +5,30 @@ import { build } from "esbuild-wasm";
 import { chromium } from "playwright";
 import { LINE_KEY, startOrder } from "../../line.ts";
 import { age, ask1, gbValue, round2 } from "../../words.ts";
+import { LIGHT } from "./light-theme.mjs";
 import { longQueue } from "./long-queue.mjs";
 
 // Asked for: a long line reads as tasks. In Zen and the Room map, on the rail and in the full list, a task has one
 // waiting row, at its first run's place and with that run's ask and wait; a button of its own, "N runs", opens each run's
 // place in line, CPU, memory and wait, by keyboard too. Pressing a row still pins its details. The heading counts the
 // tasks. "One row per task" starts on, per surface. The full list's Zen rows line up in columns, and the Room map drops
-// its reason column, keeping the first run's recorded reason as one line under the heading. Tiles and the Timeline keep a
-// shape per run. Proved dark and light, at 320 and 800 px wide.
+// its reason column; under the heading stands what the next run lacks (HERQ-310, whose cases queue-wait.mjs owns).
+// Tiles and the Timeline keep a shape per run. Proved dark and light, at 320 and 800 px wide.
 // node task-rows.mjs [pictures] also saves what it draws.
 const outputDir = process.argv[2];
 if (outputDir) await mkdir(outputDir, { recursive: true });
 
 const start = Date.parse("2025-01-01T17:15:00Z");
-const { runs, board } = longQueue(start);
+const { runs: queued, board } = longQueue(start);
+// The sample panel has live readings for runs "a" and "b", so the two running runs take those names.
+const runs = queued.map((run) => ({ ...run, id: { r0: "a", r1: "b" }[run.id] ?? run.id }));
 const priorities = new Map(board.map((task) => [task.key, task.priority]));
 // start-order.test.mjs owns the order itself; here it is the input the rows are read against.
 const inLine = startOrder(runs, (id) => priorities.get(id)).waiting;
 inLine[0].block = { at: start - 3 * 60_000, free: { cpu: 9, memoryBytes: 2 ** 31 } };
-const REASON = "First in line at 5:12 PM, but only 9 processors and 2 GB were free.";
+// The first run asks 3 processors and 3.71 GB, and 3.36 processors are free for runs. The running runs hold 10 GB and
+// other apps 4.2 GB of 16 GB, and of the 1.8 GB left 1.6 GB is kept back, so memory alone is short.
+const LACKS = "Next run needs 3.71 GB, 0.2 GB is free for runs";
 const ofTask = new Map();
 inLine.forEach((run, ahead) => ofTask.set(run.taskId, [...ofTask.get(run.taskId) ?? [], { run, ahead }]));
 const TASKS = [...ofTask.keys()];
@@ -36,11 +41,6 @@ const place = (ahead) => ahead === 0 ? "Next in line" : `${ahead + 1}${[11, 12, 
 
 // A long wait is the widest thing a row ends in. Every wait shifts alike, so the line keeps its order.
 const LONG = runs.map((run) => run.state === "waiting" ? { ...run, joined: run.joined - 130 * 3_600_000 } : run);
-// The host's light theme, over the dark tokens of frame.css.
-const LIGHT = `html:root { color-scheme: light; --bg-1: #f7f9fc; --bg-2: #ffffff; --bg-3: #e7ecf5; --line-1: rgba(30, 50, 90, 0.18); --line-2: rgba(30, 50, 90, 0.26);
-  --fg-1: #151b2b; --fg-2: #4d5a75; --fg-3: #6c7891; --accent: #0e8fd0; --accent-dim: rgba(14, 143, 208, 0.1); --warn: #d97a1f; --warn-dim: rgba(217, 122, 31, 0.12);
-  --danger: #cf4a2e; --danger-dim: rgba(207, 74, 46, 0.1) } html body { background: #eef1f7 }`;
-
 const bundle = await build({
   absWorkingDir: import.meta.dirname,
   entryPoints: ["example.jsx"],
@@ -214,12 +214,8 @@ try {
       assert.match(await frame.getByRole("dialog").innerText(), new RegExp(`${own[0].ahead} runs are ahead\\.`), `${at}: the row's details`);
       await page.keyboard.press("Escape");
 
-      if (view === "room") {
-        assert.deepEqual(await frame.locator(".hrq-wait-first").allInnerTexts(), [REASON], `${at}: the first run's reason`);
-        assert.doesNotMatch(await frame.getByRole("region", { name: "Waiting requests" }).innerText(), /ahead|Why it waits/, `${at}: no reason column`);
-      } else {
-        assert.equal(await frame.locator(".hrq-wait-first").count(), 0, at);
-      }
+      assert.deepEqual(await frame.locator(".hrq-queue-wait").allInnerTexts(), [LACKS], `${at}: what the next run lacks`);
+      if (view === "room") assert.doesNotMatch(await frame.getByRole("region", { name: "Waiting requests" }).innerText(), /ahead|Why it waits/, `${at}: no reason column`);
     }
 
     // Following the app's focus: the task on screen is edged on its row and on each of its opened runs, rows of other
@@ -347,7 +343,7 @@ try {
 
   // A line whose first run has no record says nothing under its heading.
   const bare = await draw("room", { queue: runs.map(({ block, ...run }) => run) });
-  for (const surface of ["rail", "list"]) assert.equal(await bare.locator(`#${surface} .hrq-wait-first`).count(), 0, surface);
+  for (const surface of ["rail", "list"]) assert.equal(await bare.locator(`#${surface} .hrq-queue-wait`).count(), 0, surface);
   await bare.close();
 
   assert.deepEqual(errors, []);
