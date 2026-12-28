@@ -232,6 +232,7 @@ if (missingCpu) liveUsage.runs.a = { ...liveUsage.runs.a, cpu: null, windowMs: n
 
 // focus.mjs counts the writes two surfaces on one store make.
 window.storeWrites = [];
+window.ownerWriteValues = [];
 const saved = new Map([
   [LINE_KEY, window.emptyQueue ? { ...line, runs: [] } : line],
   ...(recorded ? [[FINISHED_KEY, packFinished(recorded).value]] : []),
@@ -249,6 +250,7 @@ const store = {
   },
   async set(key, value) {
     window.storeWrites.push(["set", key]);
+    if (window.memoryOwnersFixture) window.ownerWriteValues.push(value);
     saved.set(key, value);
     for (const notify of listeners) notify(key);
   },
@@ -360,7 +362,6 @@ async function invoke(name) {
     };
   }
   if (name === "supported") return liveUsage.supported;
-  if (name === "memoryOwnersOpen" && window.memoryOwnersFixture) return "sample-session";
   if (name === "memoryOwnersClose" && window.memoryOwnersFixture) return null;
   if (name === "memoryOwners" && window.memoryOwnersFixture) return window.memoryOwnersFixture;
   throw new Error(`Unexpected command: ${name}`);

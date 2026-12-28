@@ -49,27 +49,17 @@ async function walk(path: string, files: Files, visit: (path: string, name: stri
 
 /** Read aggregate memory only. Program arguments, environments and individual app names never leave this module. */
 export async function readOwnerScopes(userRoot: string, signal?: AbortSignal, files: Files = systemFiles): Promise<OwnerScopes> {
-  let crewRoot: string | undefined;
-  await walk(userRoot, files, async (path, name) => {
-    if (name === "infinitary-crew.slice") {
-      if (crewRoot) throw new Error("More than one crew slice");
-      crewRoot = path;
-      return false;
-    }
-    return true;
-  }, signal);
-  if (!crewRoot) throw new Error("Crew slice unavailable");
+  const crewRoot = join(userRoot, "infinitary.slice", "infinitary-crew.slice");
   const appRoot = join(userRoot, "app.slice");
   const sessionRoot = join(userRoot, "session.slice");
-  if (crewRoot.startsWith(`${appRoot}/`) || crewRoot.startsWith(`${sessionRoot}/`)) {
-    throw new Error("Crew memory overlaps desktop memory");
-  }
   const crew: Record<string, number> = {};
+  const crewCounts: Record<string, number> = {};
   let infinitary = 0;
   await walk(crewRoot, files, async (path, name) => {
     const match = /^infinitary-task-([0-9a-f]{8})-.+\.scope$/.exec(name);
     if (!match) return true;
     crew[match[1]] = (crew[match[1]] ?? 0) + await memory(path, files, signal);
+    crewCounts[match[1]] = (crewCounts[match[1]] ?? 0) + 1;
     return false;
   }, signal);
   await walk(appRoot, files, async (path, name) => {
@@ -79,5 +69,5 @@ export async function readOwnerScopes(userRoot: string, signal?: AbortSignal, fi
   }, signal);
   const appsTotal = await memory(appRoot, files, signal) + await memory(sessionRoot, files, signal);
   if (infinitary > appsTotal) throw new Error("Memory counters changed during the read");
-  return { crew, infinitary, apps: appsTotal - infinitary };
+  return { crew, crewCounts, infinitary, apps: appsTotal - infinitary };
 }

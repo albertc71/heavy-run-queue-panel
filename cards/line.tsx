@@ -161,7 +161,7 @@ export default function LineCard({ store, invoke, reads, point, view, card, card
       memoryOwners={{ ...host, surface: "list", paceMs, enabled: display.showMemoryOwners, available: pageShown && near }}
     />
   ) : null;
-  const shownTotals = paired ? <PairedTotals paired={paired} memoryOwners={{ ...host, surface: "list", paceMs, enabled: display.showMemoryOwners, available: true, paired: true }} /> : homeTotals;
+  const shownTotals = paired ? <PairedTotals paired={paired} memoryOwners={{ ...host, surface: "list", paceMs, enabled: display.showMemoryOwners, available: true, paired: true, homeLabel: computers.homeLabel }} /> : homeTotals;
   const queueCounts = lines.configured ? (id: string | null) => id !== null
     ? queueCountLabel(lines.countOf(id))
     : stopped ? "stopped" : unreadable ? "queue unreadable" : !line ? "reading queue" : queueCountLabel({ status: incomplete ? "incomplete" : "live", running: home.live.length, waiting: home.waiting.length }) : null;

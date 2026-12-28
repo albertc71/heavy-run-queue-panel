@@ -211,7 +211,7 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
         queueNote={paired && lines.configured ? queueNoteLabel(lines.countOf(paired.id)) : undefined}
       />
       {paired ? (
-        <PairedQueueView paired={paired} homeLabel={computers.homeLabel} lines={lines} stoppedAt={stoppedAt} now={now} onShowHome={() => selectComputer(null)} totals memoryOwners={{ ...host, surface: "rail", paceMs, enabled: display.showMemoryOwners, available: true, paired: true }}>
+        <PairedQueueView paired={paired} homeLabel={computers.homeLabel} lines={lines} stoppedAt={stoppedAt} now={now} onShowHome={() => selectComputer(null)} totals memoryOwners={{ ...host, surface: "rail", paceMs, enabled: display.showMemoryOwners, available: true, paired: true, homeLabel: computers.homeLabel }}>
           {(runs.length > 0 || finished) && (
             <BlockView
               key={paired.id}

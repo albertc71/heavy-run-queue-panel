@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { displayedOwnerTotals, ownerTotals } from "../owner-totals.ts";
 import { parseOwnerMemory, readOwnerScopes } from "../memory-owners.ts";
+import { qty1 } from "../words.ts";
 
 const MiB = 1024 * 1024;
 
@@ -43,11 +44,27 @@ test("property: owner totals reconcile for varied Linux-shaped readings", () => 
     assert.equal(result.system, system);
     assert.equal(result.free, free);
     const shown = displayedOwnerTotals(result);
-    const barUsed = Math.round(Number((used / 2 ** 30).toFixed(1)) * 10);
-    const barTotal = Math.round(Number(((used + free) / 2 ** 30).toFixed(1)) * 10);
+    const barUsed = Math.round(Number(qty1(used / 2 ** 30)) * 10);
+    const barTotal = Math.round(Number(qty1((used + free) / 2 ** 30)) * 10);
     assert.equal(shown.runs + shown.crew + shown.infinitary + shown.apps + shown.system, barUsed);
     assert.equal(shown.idle + shown.working, shown.crew);
     assert.equal(barUsed + shown.free, barTotal);
+  }
+});
+
+// An unread run stays in its session, and a measured run cannot take more than that session.
+test("property: run use is capped at its session and unknown activity is idle", () => {
+  let seed = 0x71a202;
+  const next = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed; };
+  for (let i = 0; i < 1000; i++) {
+    const bytes = next() % 10000 * MiB;
+    const measured = next() % 20000 * MiB;
+    const reported = i % 2 === 0;
+    const result = ownerTotals({ crew: { "10a12b34": bytes }, infinitary: 0, apps: 0 }, {}, reported ? { "10a12b34": measured } : {}, bytes, bytes);
+    assert.ok(result);
+    const taken = reported ? Math.min(measured, bytes) : 0;
+    assert.equal(result.runs, taken);
+    assert.deepEqual(result.idle, { count: 1, bytes: bytes - taken });
   }
 });
 
@@ -77,13 +94,13 @@ test("property: cgroup counters use the full three named values", () => {
 test("prefixed Infinitary scopes are excluded from apps and desktop", async () => {
   const entry = (name) => ({ name, isDirectory: () => true });
   const directories = {
-    "/user": ["infinitary-crew.slice", "app.slice", "session.slice"],
-    "/user/infinitary-crew.slice": ["infinitary-task-10a12b34-a.scope"],
+    "/user/infinitary.slice/infinitary-crew.slice": ["infinitary-task-10a12b34-a.scope", "infinitary-task-10a12b34-b.scope"],
     "/user/app.slice": ["app-infinitary-desktop.scope", "app-sample.scope"],
   };
   const stat = (anon, shmem, kernel) => `anon ${anon * MiB}\nshmem ${shmem * MiB}\nkernel ${kernel * MiB}\n`;
   const counters = {
-    "/user/infinitary-crew.slice/infinitary-task-10a12b34-a.scope/memory.stat": stat(100, 20, 30),
+    "/user/infinitary.slice/infinitary-crew.slice/infinitary-task-10a12b34-a.scope/memory.stat": stat(100, 20, 30),
+    "/user/infinitary.slice/infinitary-crew.slice/infinitary-task-10a12b34-b.scope/memory.stat": stat(20, 5, 5),
     "/user/app.slice/app-infinitary-desktop.scope/memory.stat": stat(40, 10, 10),
     "/user/app.slice/memory.stat": stat(500, 100, 100),
     "/user/session.slice/memory.stat": stat(300, 20, 10),
@@ -92,7 +109,7 @@ test("prefixed Infinitary scopes are excluded from apps and desktop", async () =
     async directories(path) { return (directories[path] ?? []).map(entry); },
     async read(path) { assert.ok(Object.hasOwn(counters, path)); return counters[path]; },
   };
-  assert.deepEqual(await readOwnerScopes("/user", undefined, files), { crew: { "10a12b34": 150 * MiB }, infinitary: 60 * MiB, apps: 970 * MiB });
+  assert.deepEqual(await readOwnerScopes("/user", undefined, files), { crew: { "10a12b34": 180 * MiB }, crewCounts: { "10a12b34": 2 }, infinitary: 60 * MiB, apps: 970 * MiB });
 });
 
 // Closing the split aborts a cgroup traversal before it can open the next scope.
@@ -116,11 +133,13 @@ test("an aborted scope read does not continue to the next scope", async () => {
   assert.equal(reads, 1);
 });
 
-test("memory owners reject missing or contradictory readings", () => {
+test("missing activity and excess run use retain the split, but impossible system readings do not", () => {
   const scopes = { crew: { "10a12b34": 300 }, infinitary: 100, apps: 200 };
-  assert.equal(ownerTotals(scopes, {}, { "10a12b34": 100 }, 900, 1200), null);
-  assert.equal(ownerTotals(scopes, { "10a12b34": "idle" }, { "10a12b34": 301 }, 900, 1200), null);
-  assert.equal(ownerTotals(scopes, { "10a12b34": "idle" }, { "30c45d67": 100 }, 900, 1200), null);
+  assert.deepEqual(ownerTotals(scopes, {}, {}, 900, 1200)?.idle, { count: 1, bytes: 300 });
+  assert.deepEqual(ownerTotals(scopes, {}, { "10a12b34": 100 }, 900, 1200)?.idle, { count: 1, bytes: 200 });
+  assert.equal(ownerTotals({ ...scopes, crewCounts: { "10a12b34": 2 } }, {}, {}, 900, 1200)?.idle.count, 2);
+  assert.equal(ownerTotals(scopes, { "10a12b34": "idle" }, { "10a12b34": 301 }, 900, 1200)?.runs, 300);
+  assert.equal(ownerTotals(scopes, { "10a12b34": "idle" }, { "30c45d67": 100 }, 900, 1200)?.runs, 0);
   assert.equal(ownerTotals(scopes, { "10a12b34": "idle" }, {}, 500, 1200), null);
   assert.equal(ownerTotals(scopes, { "10a12b34": "idle" }, {}, 900, 800), null);
 });

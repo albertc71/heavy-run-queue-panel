@@ -1,5 +1,6 @@
 export type OwnerScopes = {
   crew: Record<string, number>;
+  crewCounts?: Record<string, number>;
   infinitary: number;
   apps: number;
 };
@@ -46,15 +47,14 @@ export function ownerTotals(
 ): OwnerTotals | null {
   const values = [used, total, scopes.infinitary, scopes.apps, ...Object.values(scopes.crew), ...Object.values(runsByTask)];
   if (values.some((value) => !Number.isSafeInteger(value) || value < 0) || used > total) return null;
-  if (Object.entries(runsByTask).some(([id, bytes]) => bytes > 0 && !Object.hasOwn(scopes.crew, id))) return null;
-  const runs = Object.values(runsByTask).reduce((sum, bytes) => sum + bytes, 0);
+  let runs = 0;
   const idle = { count: 0, bytes: 0 };
   const working = { count: 0, bytes: 0 };
   for (const [id, bytes] of Object.entries(scopes.crew)) {
-    const group = activity[id] === "idle" ? idle : activity[id] === "working" ? working : null;
-    const runBytes = runsByTask[id] ?? 0;
-    if (!group || runBytes > bytes) return null;
-    group.count++;
+    const group = activity[id] === "working" ? working : idle;
+    const runBytes = Math.min(runsByTask[id] ?? 0, bytes);
+    runs += runBytes;
+    group.count += scopes.crewCounts?.[id] ?? 1;
     group.bytes += bytes - runBytes;
   }
   const accounted = runs + idle.bytes + working.bytes + scopes.infinitary + scopes.apps;

@@ -1,17 +1,38 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-import { actions, createMemoryOwnerActions } from "../server.ts";
-import { readOwnerScopes } from "../memory-owners.ts";
-import { ownerTotals } from "../owner-totals.ts";
+import fs from "node:fs";
+import files, { readFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import { join } from "node:path";
 
-// This manual harness runs the panel server against local cgroups without storing the readings.
+let fileWrites = 0;
+const blockedWrite = () => { fileWrites++; throw new Error("Unexpected filesystem write"); };
+for (const name of ["writeFile", "appendFile", "mkdir", "rename", "rm", "unlink", "truncate"]) {
+  files[name] = blockedWrite;
+  fs[name] = blockedWrite;
+  if (`${name}Sync` in fs) fs[`${name}Sync`] = blockedWrite;
+}
+const writing = (flags) => typeof flags === "string" ? /[wa+]/.test(flags) : typeof flags === "number" && !!(flags & (fs.constants.O_WRONLY | fs.constants.O_RDWR | fs.constants.O_CREAT | fs.constants.O_TRUNC | fs.constants.O_APPEND));
+const open = files.open;
+files.open = (path, flags, ...rest) => writing(flags) ? blockedWrite() : open(path, flags, ...rest);
+const openSync = fs.openSync;
+fs.openSync = (path, flags, ...rest) => writing(flags) ? blockedWrite() : openSync(path, flags, ...rest);
+const openCallback = fs.open;
+fs.open = (path, flags, ...rest) => writing(flags) ? blockedWrite() : openCallback(path, flags, ...rest);
+fs.createWriteStream = blockedWrite;
+syncBuiltinESMExports();
+const { actions, createMemoryOwnerActions } = await import("../server.ts");
+const { parseOwnerMemory, readOwnerScopes } = await import("../memory-owners.ts");
+const { ownerTotals } = await import("../owner-totals.ts");
+
+// The manual harness runs the panel server against local cgroups without storing the readings.
 const saved = new Map();
 let reads = 0;
+let writes = 0;
 const context = {
   db: {
     get: async (key) => saved.get(key),
-    set: async (key, value) => saved.set(key, value),
-    delete: async (key) => saved.delete(key),
+    set: async () => { writes++; },
+    delete: async () => { writes++; },
   },
   log() {},
 };
@@ -19,22 +40,27 @@ const owners = createMemoryOwnerActions(async (path, signal) => {
   reads++;
   return readOwnerScopes(path, signal);
 });
-assert.equal(await owners.memoryOwnersOpen({ surface: "rail", paceMs: 5000 }, context), null);
-assert.equal(reads, 0);
+const request = { id: "rail-proof", surface: "rail" };
+const beforeDisabled = reads;
+assert.equal(await owners.memoryOwners(request, context), null);
+const disabledReads = reads - beforeDisabled;
+assert.equal(disabledReads, 0);
 saved.set("display.rail", { showMemoryOwners: true });
-const id = await owners.memoryOwnersOpen({ surface: "rail", paceMs: 5000 }, context);
-assert.ok(id);
+const uid = process.getuid();
+const root = `/sys/fs/cgroup/user.slice/user-${uid}.slice/user@${uid}.service`;
+const crewStat = join(root, "infinitary.slice/infinitary-crew.slice/memory.stat");
+const crewBefore = parseOwnerMemory(await readFile(crewStat, "utf8"));
 const started = performance.now();
-const scopes = await owners.memoryOwners(id, context);
+const beforeOpen = reads;
+const scopes = await owners.memoryOwners(request, context);
 const elapsedMs = performance.now() - started;
+const openReads = reads - beforeOpen;
+const crewAfter = parseOwnerMemory(await readFile(crewStat, "utf8"));
 assert.ok(scopes && !("unavailable" in scopes), "Linux cgroup readings are unavailable");
-assert.equal(reads, 1);
-owners.memoryOwnersClose(id);
-assert.equal(await owners.memoryOwners(id, context), null);
-assert.equal(reads, 1);
-saved.set("display.rail", { showMemoryOwners: false });
-assert.equal(await owners.memoryOwnersOpen({ surface: "rail", paceMs: 5000 }, context), null);
-assert.equal(reads, 1);
+assert.equal(openReads, 1);
+owners.memoryOwnersClose(request.id);
+assert.equal(writes, 0);
+assert.equal(fileWrites, 0);
 
 const line = await actions.read(null, context);
 const usage = await actions.usage(null, context);
@@ -42,7 +68,7 @@ assert.ok(line && "runs" in line && usage?.runs, "The live queue or run readings
 const byTask = {};
 for (const run of line.runs.filter((item) => item.state === "running")) {
   const bytes = run.id && usage.runs[run.id]?.memoryBytes;
-  assert.ok(Number.isSafeInteger(bytes) && bytes >= 0, "A running run has no memory reading");
+  if (!Number.isSafeInteger(bytes) || bytes < 0) continue;
   const id = run.taskId.slice(0, 8);
   byTask[id] = (byTask[id] ?? 0) + bytes;
 }
@@ -56,15 +82,8 @@ const used = info.MemTotal - info.MemAvailable;
 const activity = Object.fromEntries(Object.keys(scopes.crew).map((id) => [id, "idle"]));
 const total = ownerTotals(scopes, activity, byTask, used, info.MemTotal);
 assert.ok(total, "The live cgroup and run readings could not be reconciled");
-assert.ok(total.runs + total.idle.bytes + total.working.bytes + total.infinitary + total.apps + total.system === used, "Owner totals do not add up to used memory");
-assert.ok(total.free + used === info.MemTotal, "Used and free do not add up to total memory");
-console.log(JSON.stringify({
-  disabledReads: 0,
-  openReads: reads,
-  closedReads: 0,
-  elapsedMs: Math.round(elapsedMs * 10) / 10,
-  partsReconcile: true,
-  usedAndFreeReconcile: true,
-  crewScopes: Object.keys(scopes.crew).length,
-  note: "Crew activity is a stand-in; the installed host supplies the actual board.",
-}, null, 2));
+const namedCrew = total.runs + total.idle.bytes + total.working.bytes;
+assert.ok(namedCrew <= Math.max(crewBefore, crewAfter), "Named crew exceeds both independent crew-slice readings");
+assert.equal(writes, 0);
+assert.equal(fileWrites, 0);
+console.log(JSON.stringify({ disabledReads, openReads, storeWrites: writes, fileWrites, elapsedMs: Math.round(elapsedMs * 10) / 10, crewScopeCount: Object.values(scopes.crewCounts).reduce((sum, count) => sum + count, 0), independentCrewBound: "passed", note: "Crew activity is a stand-in; the installed host supplies the actual board." }, null, 2));

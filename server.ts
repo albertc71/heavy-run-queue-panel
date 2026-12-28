@@ -1,6 +1,6 @@
 import type { BackgroundTask, ServerContext } from "@infinitary/contracts";
 import { type BigIntStats, type FSWatcher, constants, watch } from "node:fs";
-import { hash, randomUUID } from "node:crypto";
+import { hash } from "node:crypto";
 import { isUtf8 } from "node:buffer";
 import { open, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
@@ -488,65 +488,32 @@ async function readQueueHistory() {
   return last;
 }
 
-type OwnerSession = { surface: "rail" | "list"; controller?: AbortController; timer?: ReturnType<typeof setTimeout>; leaseMs: number };
 export function createMemoryOwnerActions(reader = readOwnerScopes, place = PLACE) {
-  const ownerSessions = new Map<string, OwnerSession>();
-  function closeOwnerSession(id: string): void {
-    const session = ownerSessions.get(id);
-    if (!session) return;
-    ownerSessions.delete(id);
-    session.controller?.abort();
-    if (session.timer) clearTimeout(session.timer);
-  }
-  function renewOwnerSession(id: string, session: OwnerSession): void {
-    if (session.timer) clearTimeout(session.timer);
-    function schedule(remaining: number) {
-      const delay = Math.min(remaining, MAX_TIMEOUT_MS);
-      session.timer = setTimeout(() => {
-        if (remaining > delay) schedule(remaining - delay);
-        else closeOwnerSession(id);
-      }, delay);
-      session.timer.unref?.();
-    }
-    schedule(session.leaseMs);
-  }
+  const active = new Map<string, AbortController>();
   return {
-    memoryOwnersOpen: async (input: unknown, context: ServerContext) => {
-      const request = input && typeof input === "object" ? input as { surface?: unknown; paceMs?: unknown } : {};
-      const surface = request.surface === "rail" || request.surface === "list" ? request.surface : null;
-      if (!surface || !parseSurfaceDisplay(await context.db.get(DISPLAY_KEYS[surface])).showMemoryOwners) return null;
-      const pace = request.paceMs === null ? Number.MAX_SAFE_INTEGER
-        : typeof request.paceMs === "number" && Number.isFinite(request.paceMs) && request.paceMs > 0 ? request.paceMs : DEFAULT_PACE_MS;
-      const id = randomUUID();
-      const session: OwnerSession = { surface, leaseMs: Math.max(60_000, Math.min(Number.MAX_SAFE_INTEGER, pace * 2 + 10_000)) };
-      ownerSessions.set(id, session);
-      renewOwnerSession(id, session);
-      return id;
-    },
     memoryOwnersClose: (input: unknown) => {
-      if (typeof input === "string") closeOwnerSession(input);
+      if (typeof input !== "string") return;
+      active.get(input)?.abort();
+      active.delete(input);
     },
     memoryOwners: async (input: unknown, context: ServerContext) => {
-      const id = typeof input === "string" ? input : "";
-      const session = ownerSessions.get(id);
-      if (!session) return null;
-      if (!parseSurfaceDisplay(await context.db.get(DISPLAY_KEYS[session.surface])).showMemoryOwners || ownerSessions.get(id) !== session) {
-        closeOwnerSession(id);
-        return null;
-      }
-      if (place.platform !== "linux") return { unavailable: "Memory owners require Linux cgroup v2." };
-      renewOwnerSession(id, session);
-      session.controller?.abort();
+      const request = input && typeof input === "object" ? input as { id?: unknown; surface?: unknown } : {};
+      const id = typeof request.id === "string" && request.id ? request.id : null;
+      const surface = request.surface === "rail" || request.surface === "list" ? request.surface : null;
+      if (!id || !surface) return null;
+      active.get(id)?.abort();
       const controller = new AbortController();
-      session.controller = controller;
-      const uid = place.uid;
+      active.set(id, controller);
       try {
-        return await reader(join(place.root, `sys/fs/cgroup/user.slice/user-${uid}.slice/user@${uid}.service`), controller.signal);
+        const setting = await context.db.get(DISPLAY_KEYS[surface]);
+        if (controller.signal.aborted || !parseSurfaceDisplay(setting).showMemoryOwners) return null;
+        if (place.platform !== "linux") return { unavailable: "The memory breakdown works only on Linux." };
+        return await reader(join(place.root, `sys/fs/cgroup/user.slice/user-${place.uid}.slice/user@${place.uid}.service`), controller.signal);
       } catch {
         if (controller.signal.aborted) return null;
-        return { unavailable: "Linux cgroup memory readings are missing or unreadable." };
+        return { unavailable: "The memory breakdown could not be read on this computer." };
       } finally {
-        if (session.controller === controller) session.controller = undefined;
+        if (active.get(id) === controller) active.delete(id);
       }
     },
   };

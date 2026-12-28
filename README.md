@@ -137,7 +137,7 @@ For now the home computer has to run Linux. The other one can run macOS, Linux o
 
 ## Privacy and permissions
 
-Personal panels run as your own code without Infinitary checking them. Review `server.ts`, `proc-usage.ts` and the files ending in `.server.ts` before installing.
+Personal panels run as your own code without Infinitary checking them. Review `server.ts`, `proc-usage.ts`, `memory-owners.ts` and the files ending in `.server.ts` before installing.
 
 - From Infinitary's data folder, the panel reads `load/holds.json`. While a run is saved, **Finished runs** is on, or waiting history is open, it also reads up to the last 1 MiB of `load/journal.jsonl`.
 - On Windows it reads only `load/journal.jsonl` there. Opening `holds.json` or watching its folder can make Infinitary's next save fail, and then no heavy run starts until Infinitary restarts.
