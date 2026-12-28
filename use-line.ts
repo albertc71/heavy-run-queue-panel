@@ -209,78 +209,97 @@ export const CLOSED_LOOKUPS = 12;
 
 /**
  * Tasks wanted by the current runs and the finished runs shown, including closed ones. The whole board, which holds the
- * week's closed rows, is read so that most of them need no lookup of their own.
+ * week's closed rows, is read so that most of them need no lookup of their own. One subscription serves every change of
+ * the wanted tasks, because the host sends a new one the whole board again.
  */
 export function useTasks(reads: PanelProps["reads"], runs: Run[], finished: Ended[] = NO_ENDED): Map<string, TaskInfo> {
   const [tasks, setTasks] = useState(NO_TASKS);
-  const wanted = useMemo(
-    () => [...new Set([...runs, ...finished].map((run) => run.taskId))].sort().join("\n"),
+  // Newest first: the tasks in the line, then by the newest finished run, which `finished` lists first. A string, so that
+  // it changes when a task joins, leaves or becomes newer than another, and not when the line is only reported again.
+  const newestFirst = useMemo(
+    () => [...new Set([...runs.map((run) => run.taskId).sort(), ...finished.map((run) => run.taskId)])].join("\n"),
     [runs, finished],
   );
+  const wanted = useMemo(() => newestFirst.split("\n").sort().join("\n"), [newestFirst]);
   const ids = useMemo(() => wanted ? wanted.split("\n") : [], [wanted]);
-  // Lower is newer: a task in the line first, then by the newest finished run, which `finished` lists first.
-  const rank = useRef(new Map<string, number>());
-  // A run of a task that just joined needs its priority at once: until the new subscription answers, the last board has it.
-  const lastBoard = useRef<PanelTaskBoard["tasks"]>([]);
-  rank.current = new Map();
-  for (const run of runs) if (!rank.current.has(run.taskId)) rank.current.set(run.taskId, -1);
-  finished.forEach((run, index) => { if (!rank.current.has(run.taskId)) rank.current.set(run.taskId, index); });
+  const wantedNow = useRef({ ids, newestFirst });
+  wantedNow.current = { ids, newestFirst };
+  // The newest board's rows by id. Undefined until a board arrives, which is not the same as a board with no rows: only
+  // a board that arrived can say that a task is off it and needs a lookup.
+  const board = useRef<Map<string, BoardTask> | undefined>(undefined);
+  const look = useRef(() => {});
+  const wanting = ids.length > 0;
   useEffect(() => {
-    if (!ids.length) {
-      lastBoard.current = [];
+    if (!wanting) {
       setTasks(NO_TASKS);
       return;
     }
     let live = true;
-    const found = new Map<string, TaskInfo>();
-    const closed = new Map<string, { stop?: () => void }>();
+    const lookups = new Map<string, { task?: TaskInfo; stop?: () => void }>();
     let shown = "";
     const show = () => {
-      const next = JSON.stringify([...found]);
+      const found: [string, TaskInfo][] = [];
+      // By id, not newest first, so that a change of which task is newer alone draws nothing.
+      for (const id of wantedNow.current.ids) {
+        const listed = board.current?.get(id);
+        const task = listed ? pick(listed) : lookups.get(id)?.task;
+        if (task) found.push([id, task]);
+      }
+      const next = JSON.stringify(found);
       if (next !== shown) {
         shown = next;
         setTasks(new Map(found));
       }
     };
-    const newestFirst = [...ids].sort((a, b) => (rank.current.get(a) ?? Infinity) - (rank.current.get(b) ?? Infinity));
-    const stop = reads.subscribe("tasks.board", (board: PanelTaskBoard) => {
-      if (!live) return;
-      lastBoard.current = board.tasks;
-      const listed = new Map(board.tasks.map((task) => [task.id, task]));
-      for (const id of newestFirst) {
-        const task = listed.get(id);
-        if (task) {
-          const detail = closed.get(id);
-          closed.delete(id);
-          detail?.stop?.();
-          found.set(id, pick(task));
-        } else if (!closed.has(id) && closed.size < CLOSED_LOOKUPS) {
-          found.delete(id);
-          const detail: { stop?: () => void } = {};
-          closed.set(id, detail);
-          detail.stop = reads.subscribe("tasks.detail", { id }, (task: PanelTaskDetail) => {
-            // Only the current subscription may supply this task's details, even if the same id was needed before.
-            if (!live || closed.get(id) !== detail) return;
-            found.set(id, pick(task));
-            show();
-          });
-        }
+    look.current = () => {
+      const listed = board.current;
+      // A board can arrive after the render that empties the line and before this subscription is cleaned up. The empty
+      // string would then split into one task with an empty ID.
+      if (!listed || !wantedNow.current.ids.length) return;
+      const off = wantedNow.current.newestFirst.split("\n").filter((id) => !listed.has(id));
+      const unlisted = new Set(off.slice(0, CLOSED_LOOKUPS));
+      // Every stop comes before the first new lookup, so a swap never holds more than the cap.
+      for (const [id, lookup] of lookups) {
+        if (unlisted.has(id)) continue;
+        lookups.delete(id);
+        lookup.stop?.();
+      }
+      for (const id of unlisted) {
+        if (lookups.has(id)) continue;
+        const lookup: { task?: TaskInfo; stop?: () => void } = {};
+        lookups.set(id, lookup);
+        lookup.stop = reads.subscribe("tasks.detail", { id }, (task: PanelTaskDetail) => {
+          // A stopped lookup writes to its own record, which nothing reads any more, even once the same task is looked up again.
+          if (!live) return;
+          lookup.task = pick(task);
+          show();
+        });
       }
       show();
+    };
+    const stop = reads.subscribe("tasks.board", (next: PanelTaskBoard) => {
+      if (!live) return;
+      board.current = new Map(next.tasks.map((task) => [task.id, task]));
+      look.current();
     });
     return () => {
       live = false;
+      board.current = undefined;
+      look.current = () => {};
       stop();
-      closed.forEach((detail) => detail.stop?.());
+      lookups.forEach((lookup) => lookup.stop?.());
     };
-  }, [reads, ids]);
+  }, [reads, wanting]);
+  // Declared after the subscription, so that on the first run there is a `look` to call.
+  useEffect(() => look.current(), [newestFirst]);
   // The board comes as new objects each time, so a task that did not change is given back as the object drawn before.
   const drawn = useRef<TaskInfo[]>([]);
   const drawnById = useRef(NO_TASKS);
   return useMemo(() => {
     const current: TaskInfo[] = [];
     for (const id of ids) {
-      const listed = tasks.has(id) ? undefined : lastBoard.current.find((task) => task.id === id);
+      // A run of a task that just joined needs its priority in this render, before the effect above has looked.
+      const listed = tasks.has(id) ? undefined : board.current?.get(id);
       const task = tasks.get(id) ?? (listed && pick(listed));
       if (task) current.push(task);
     }
