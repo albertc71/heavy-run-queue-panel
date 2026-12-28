@@ -98,8 +98,9 @@ for it with `eased.mjs`.
 Run `node subscriptions.mjs` from this directory to check subscription cleanup across empty,
 replaced and overlapping queues, and tasks leaving and rejoining the board. It uses the same
 offline Chromium, with a task-read bridge that can deliver an obsolete reply after unsubscribe.
-It then runs 300 generated orders of queue changes, board changes, lookup answers and late
-replies. After each step it checks that one board subscription is held while any run is listed
+It replays a few orders that matter, among them a board that has not arrived and a closed task
+becoming newer than another, then runs 300 generated orders of queue changes, board changes,
+lookup answers and late replies. After each step it checks that one board subscription is held while any run is listed
 and none otherwise, that no more than 12 closed tasks are looked up, the newest runs' first, and
 that each listed run shows its task's newest name. Pass a number, as in `node subscriptions.mjs 7`,
 for other orders.

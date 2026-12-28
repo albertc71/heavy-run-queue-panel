@@ -20,6 +20,7 @@ const bundle = await build({
     // While true, a new board subscription gets nothing until the board arrives, as one does before its first answer.
     let held = false;
     let boards = 0;
+    let details = 0;
     let renders = [];
     const reads = {
       subscribe(name, args, receive) {
@@ -30,12 +31,19 @@ const bundle = await build({
         if (name === "tasks.board") {
           boards++;
           if (!held) receive({ tasks: board });
+        } else {
+          details++;
         }
         return () => { active.delete(read); stopped.push(read); };
       },
     };
+    const entry = (id, task) => id + " " + task.title + " (" + task.priority + ")";
+    // Each name is read by task ID, as the panel reads it, so that a name kept under another task's ID shows as wrong.
     function Queue({ runs, finished }) {
-      const names = [...useTasks(reads, runs, finished).values()].map(task => task.title);
+      const tasks = useTasks(reads, runs, finished);
+      const ids = [...new Set([...runs, ...(finished ?? [])].map(run => run.taskId))].sort();
+      const names = ids.filter(id => tasks.has(id)).map(id => entry(id, tasks.get(id)));
+      if (names.length !== tasks.size) names.push("and " + (tasks.size - names.length) + " under no listed run");
       renders.push(names.join(" | "));
       return <output>{names.join(" | ")}</output>;
     }
@@ -57,15 +65,14 @@ const bundle = await build({
         held = false;
         push();
       }),
+      entry,
       opened: () => boards,
+      details: () => details,
       firstRender: () => renders[0],
       text: () => document.querySelector("output")?.textContent ?? "",
-      lookups: () => [...active].filter(read => read.id !== undefined).map(read => ({ id: read.id, answer: read.answer })),
-      answer: (id, title) => flushSync(() => {
-        for (const read of active) if (read.id === id) {
-          read.answer = title;
-          read.receive({ id, title });
-        }
+      lookups: () => [...active].filter(read => read.id !== undefined).map(read => read.id),
+      answer: (id, task) => flushSync(() => {
+        for (const read of active) if (read.id === id) read.receive({ id, ...task });
       }),
       stopped: () => stopped.filter(read => read.id !== undefined).length,
       lateAt: (index, title) => flushSync(() => {
@@ -142,6 +149,55 @@ try {
     queue.late({ ...qa, status: "done", title: "Obsolete detail reply" });
   }, { qa, runs: queues[1] });
   await page.waitForFunction(() => document.querySelector("output")?.textContent === "");
+  // Orders a model of these rules found, each breaking a copy of the model that left out one step, and one that keeps
+  // them all. The model looked up one task off the board where the hook looks up 12, so its two tasks are 13 here.
+  const closed = Array.from({ length: 13 }, (_, index) => `WEB-${index + 1}`);
+  const ended = ids => ids.map(taskId => ({ taskId }));
+  const looked = () => page.evaluate(() => queue.lookups().sort());
+  const shown = () => page.evaluate(() => queue.text());
+  const sorted = ids => [...ids].sort();
+  await page.evaluate(({ finished }) => {
+    queue.reopen();
+    queue.hold();
+    queue.draw([], finished);
+  }, { finished: ended(closed) });
+  assert.deepEqual(await looked(), [], "a task is looked up before the board has arrived");
+  await page.evaluate(() => {
+    queue.board([]);
+    queue.arrive();
+  });
+  assert.deepEqual(await looked(), sorted(closed.slice(0, 12)));
+  // The oldest of the 13 becomes the newest: the same tasks are wanted, and only which is newer changes.
+  const opened = await page.evaluate(() => queue.opened());
+  await page.evaluate(({ finished }) => queue.draw([], finished), { finished: ended([closed[12], ...closed.slice(0, 12)]) });
+  assert.deepEqual(await looked(), sorted([closed[12], ...closed.slice(0, 11)]), "the newest closed task is not looked up");
+  // The stopped lookup of the task that dropped out replies late.
+  await page.evaluate(() => queue.lateAt(queue.stopped() - 1, "A reply after its lookup stopped"));
+  assert.equal(await shown(), "");
+  assert.equal(await page.evaluate(() => queue.opened()), opened, "a change of order asked for the board again");
+
+  // A queue that changes its task before the board arrives keeps its one subscription.
+  await page.evaluate(({ first, second }) => {
+    queue.draw([]);
+    queue.hold();
+    queue.draw(first);
+    queue.draw(second);
+  }, { first: queues[1], second: queues[2] });
+  assert.equal(await page.evaluate(() => queue.opened()), opened + 1);
+  await page.evaluate(() => queue.arrive());
+  await page.evaluate(() => queue.draw([]));
+
+  // The keeping order: the board arrives listing one task, and the other one's lookup answers.
+  await page.evaluate(({ qa, runs }) => {
+    queue.hold();
+    queue.draw(runs);
+    queue.board([qa]);
+    queue.arrive();
+    queue.answer("WEB-3", { title: "Check the new checkout page", priority: 0 });
+  }, { qa, runs: queues[3] });
+  assert.equal(await shown(), "QA-12 Run the browser tests (1) | WEB-3 Check the new checkout page (0)");
+  await page.evaluate(() => queue.draw([]));
+
   // Seeded orders of queue changes, board changes, lookup answers and late replies, checked after every step.
   const orders = 300, steps = 60;
   const reached = await page.evaluate(async ({ seed, orders, steps }) => {
@@ -163,28 +219,31 @@ try {
     // More tasks than the 12 the panel looks up one by one, so that the cap is met and crossed.
     const pool = Array.from({ length: 24 }, (_, index) => `WEB-${index + 1}`);
     const some = share => pool.filter(() => random() < share);
-    const reached = { joins: 0, reopened: 0, unarrived: 0, empty: 0, capped: 0, late: 0, answers: 0, renames: 0 };
+    const reached = { joins: 0, promoted: 0, reopened: 0, unarrived: 0, empty: 0, capped: 0, late: 0, answers: 0, renames: 0 };
     let named = 0;
+    const task = title => ({ title, priority: below(4) });
     for (let order = 0; order < orders; order++) {
-      let running = [], finished = [], board = new Map(some(0.5).map(id => [id, `${id} as listed`])), arrived = true;
+      let running = [], finished = [], board = new Map(some(0.5).map(id => [id, task(`${id} as listed`)])), arrived = true;
+      // What the current lookups have answered, and the tasks they look up, kept apart from the hook's own.
+      const answered = new Map();
+      let wantedLookups = [];
+      const rows = () => [...board].map(([id, row]) => ({ id, ...row }));
       queue.draw([], []);
       queue.arrive();
-      queue.board([...board].map(([id, title]) => ({ id, title })));
+      queue.board(rows());
       await settle();
-      const rows = () => [...board].map(([id, title]) => ({ id, title }));
       const wanted = () => [...new Set([...running, ...finished])].sort();
       for (let step = 0; step < steps; step++) {
         const before = wanted().join();
         const opened = queue.opened();
-        let delivered = false, drew = false, reopened = false, event;
+        const details = queue.details();
+        const answeredBefore = new Map(answered);
+        let drew = false, reopened = false, event;
         const draw = async () => {
           drew = true;
           queue.draw(running.map((taskId, index) => ({ id: `${taskId}-${index}`, taskId })), finished.map(taskId => ({ taskId })));
         };
-        const send = () => {
-          delivered = arrived;
-          queue.board(rows());
-        };
+        const send = () => queue.board(rows());
         const choice = below(15);
         if (choice === 0) { event = "a run joins"; running = [...running, pick(pool.slice(0, 6))]; await draw(); }
         else if (choice === 1) { event = "a run finishes"; const done = running.shift() ?? pick(pool); finished = [done, ...finished.filter(id => id !== done)]; await draw(); }
@@ -192,14 +251,19 @@ try {
         else if (choice === 3) { event = "finished runs drop off"; finished = finished.slice(0, below(finished.length + 1)); await draw(); }
         else if (choice === 4) { event = "the queue empties"; running = []; finished = []; await draw(); }
         else if (choice === 5) { event = "a task closes"; board.delete(pick([...board.keys(), pool[0]])); send(); }
-        else if (choice === 6) { event = "a task reopens"; const id = pick(pool); board.set(id, `${id} reopened ${named++}`); send(); }
-        else if (choice === 7) { event = "a task is renamed"; const id = pick([...board.keys(), pool[0]]); if (board.has(id)) reached.renames++; board.set(id, `${id} renamed ${named++}`); send(); }
+        else if (choice === 6) { event = "a task reopens"; const id = pick(pool); board.set(id, task(`${id} reopened ${named++}`)); send(); }
+        else if (choice === 7) { event = "a task is renamed"; const id = pick([...board.keys(), pool[0]]); if (board.has(id)) reached.renames++; board.set(id, task(`${id} renamed ${named++}`)); send(); }
         else if (choice === 8) { event = "the board has no rows"; board = new Map(); if (arrived) reached.empty++; send(); }
-        else if (choice === 9) { event = "the board lists many tasks"; board = new Map(some(0.6).map(id => [id, `${id} listed ${named++}`])); send(); }
+        else if (choice === 9) { event = "the board lists many tasks"; board = new Map(some(0.6).map(id => [id, task(`${id} listed ${named++}`)])); send(); }
         else if (choice === 10) {
           event = "a lookup answers";
           const lookups = queue.lookups();
-          if (lookups.length) { queue.answer(pick(lookups).id, `Looked up ${named++}`); reached.answers++; }
+          if (lookups.length) {
+            const id = pick(lookups), answer = task(`Looked up ${named++}`);
+            answered.set(id, answer);
+            queue.answer(id, answer);
+            reached.answers++;
+          }
         } else if (choice === 11) {
           event = "a stopped lookup replies";
           const count = queue.stopped();
@@ -210,7 +274,7 @@ try {
           running = []; finished = []; await draw(); await settle();
           arrived = false;
           queue.hold();
-        } else if (choice === 13 || random() < 0.7) { event = "the board arrives"; arrived = true; delivered = true; queue.arrive(); }
+        } else if (choice === 13 || random() < 0.7) { event = "the board arrives"; arrived = true; queue.arrive(); }
         else {
           // A panel that has just opened has never had a board, which is not the same as one that emptied its own.
           event = "the panel opens anew before the board arrives";
@@ -229,25 +293,27 @@ try {
         const newSubscription = (!before || reopened) && ids.length > 0;
         check(queue.opened() - opened === (newSubscription ? 1 : 0), `${queue.opened() - opened} board subscriptions opened from [${before}] to [${ids}]`);
         check(queue.reads().filter(read => read === "tasks.board").length === (ids.length ? 1 : 0), `board subscriptions held: ${queue.reads()}`);
-        const lookups = queue.lookups();
-        const looked = lookups.map(lookup => lookup.id);
-        const unlisted = arrived ? ids.filter(id => !board.has(id)) : [];
-        check(new Set(looked).size === looked.length, `one task looked up twice: ${looked}`);
-        check(looked.length === Math.min(12, unlisted.length), `${looked.length} lookups for ${unlisted.length} tasks off the board`);
-        check(looked.every(id => unlisted.includes(id)), `lookups ${looked} for tasks off the board ${unlisted}`);
+        // The newest runs' tasks are looked up first: the line, then the latest finished. At most 6 tasks run here, so
+        // every one of the line off the board is among the 12.
+        const unlisted = arrived ? [...new Set([...running, ...finished])].filter(id => !board.has(id)) : [];
+        const expected = unlisted.slice(0, 12).sort();
+        const looked = queue.lookups().sort();
+        check(looked.join() === expected.join(), `looks up [${looked}], not [${expected}]`);
+        // A lookup that stays wanted is not started again, which would drop its answer.
+        const added = expected.filter(id => !wantedLookups.includes(id));
+        check(queue.details() - details === added.length, `${queue.details() - details} lookups started for ${added.length} new ones`);
         if (unlisted.length > 12) reached.capped++;
-        // The newest runs' tasks are looked up first, as of the last change of tasks or board.
-        if (before !== ids.join() || delivered) {
-          const rank = id => running.includes(id) ? -1 : finished.indexOf(id);
-          const left = unlisted.filter(id => !looked.includes(id));
-          check(!left.length || Math.max(...looked.map(rank)) <= Math.min(...left.map(rank)), `an older task is looked up before a newer one: ${looked} over ${left}`);
-        }
-        const names = ids.map(id => arrived && board.has(id) ? board.get(id) : lookups.find(lookup => lookup.id === id)?.answer).filter(Boolean);
-        check(queue.text() === names.join(" | "), `shows "${queue.text()}", not "${names.join(" | ")}"`);
-        // A run that just joined is named, and so has its priority, in the render that first draws it.
+        if (drew && ids.join() === before && added.length) reached.promoted++;
+        wantedLookups = expected;
+        for (const id of [...answered.keys()]) if (!expected.includes(id)) answered.delete(id);
+        const entries = known => ids.filter(id => known(id)).map(id => queue.entry(id, known(id))).join(" | ");
+        const names = entries(id => arrived && board.has(id) ? board.get(id) : answered.get(id));
+        check(queue.text() === names, `shows "${queue.text()}", not "${names}"`);
+        // The first render after a change of runs already names every listed task, with its priority, as a run that has
+        // just joined needs, and keeps what the lookups had answered.
         if (drew && !reopened && arrived && before && ids.length) {
-          const first = queue.firstRender().split(" | ");
-          check(ids.filter(id => board.has(id)).every(id => first.includes(board.get(id))), `first render "${queue.firstRender()}" lacks a listed task`);
+          const first = entries(id => board.get(id) ?? answeredBefore.get(id));
+          check(queue.firstRender() === first, `first render "${queue.firstRender()}", not "${first}"`);
           if (event === "a run joins") reached.joins++;
         }
         if (!arrived && ids.length) reached.unarrived++;
