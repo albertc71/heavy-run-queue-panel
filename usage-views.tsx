@@ -1,4 +1,5 @@
-import { type CSSProperties, Fragment } from "react";
+import { type CSSProperties, Fragment, useEffect, useState } from "react";
+import { MemoryOwners, type MemoryOwnerHost } from "./memory-owners-view.tsx";
 import { DEFAULT_PACE_MS, FINISHED_WINDOW_OPTIONS, type Run, type RunUsage, type UsagePoint } from "./line.ts";
 import type { TaskInfo } from "./use-line.ts";
 import {
@@ -23,7 +24,7 @@ import {
   runNumbers,
 } from "./words.ts";
 
-export function TotalBars({ scope, visible, computer, runs, usageByRunId, layered, computerLabel }: {
+export function TotalBars({ scope, visible, computer, runs, usageByRunId, layered, computerLabel, memoryOwners }: {
   scope: TotalScope;
   visible: boolean;
   computer: ComputerResources | null;
@@ -31,7 +32,12 @@ export function TotalBars({ scope, visible, computer, runs, usageByRunId, layere
   usageByRunId: Record<string, RunUsage | undefined>;
   layered?: boolean;
   computerLabel?: string;
+  memoryOwners?: MemoryOwnerHost & { enabled: boolean };
 }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!memoryOwners?.enabled || !visible) setOpen(false);
+  }, [memoryOwners?.enabled, visible]);
   if (!visible) return null;
   const totals = scope === "running" ? computeRunningTotals(runs, usageByRunId) : null;
   const rows = [
@@ -53,8 +59,10 @@ export function TotalBars({ scope, visible, computer, runs, usageByRunId, layere
           {meter.percent !== null && <span style={{ width: `${meter.percent}%` }} />}
         </div>
         <span className="hrq-total-value">{text}</span>
+        {label === "RAM" && memoryOwners?.enabled && <button type="button" className="hrq-total-button" aria-label="Memory owners" aria-expanded={open} onClick={() => setOpen((value) => !value)} />}
       </div>;
     })}
+    {open && memoryOwners?.enabled && <MemoryOwners host={{ ...memoryOwners, available: memoryOwners.available && scope === "computer" }} computer={computer} runs={runs} usage={usageByRunId} />}
   </div>;
 }
 

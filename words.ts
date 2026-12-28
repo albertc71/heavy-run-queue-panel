@@ -58,6 +58,7 @@ export type SurfaceDisplaySetting = {
   zenUsage: "text" | "meters";
   totalScope: TotalScope;
   showTotalBars: boolean;
+  showMemoryOwners: boolean;
   showNowAsk: boolean;
   showWaiting: boolean;
   showEnded: boolean;
@@ -88,6 +89,7 @@ export const DEFAULT_SURFACE_DISPLAY: SurfaceDisplaySetting = {
   zenUsage: "text",
   totalScope: DEFAULT_TOTAL_SCOPE,
   showTotalBars: true,
+  showMemoryOwners: false,
   showNowAsk: true,
   showWaiting: true,
   showEnded: true,
@@ -129,7 +131,7 @@ export const TOTAL_SCOPE_OPTIONS: { id: TotalScope; label: string; note?: string
   { id: "running", label: "Running only" },
 ];
 
-export type SurfaceToggleKey = "showNowAsk" | "showWaiting" | "showEnded" | "showFinished" | "showNames" | "showGuide" | "showReserved" | "showHistory";
+export type SurfaceToggleKey = "showNowAsk" | "showWaiting" | "showEnded" | "showFinished" | "showNames" | "showGuide" | "showReserved" | "showHistory" | "showMemoryOwners";
 
 export const SURFACE_TOGGLES: { key: SurfaceToggleKey; label: string; hint: string }[] = [
   { key: "showNowAsk", label: "Now / ask table", hint: "Per-run use under Room map" },
@@ -140,6 +142,7 @@ export const SURFACE_TOGGLES: { key: SurfaceToggleKey; label: string; hint: stri
   { key: "showGuide", label: "Labels and legend", hint: "Descriptions, capacities and key" },
   { key: "showReserved", label: "Reserved room", hint: "What Infinitary keeps back from heavy runs" },
   { key: "showHistory", label: "Waiting history", hint: "Runs waiting over the last day, with last-hour counts" },
+  { key: "showMemoryOwners", label: "Memory owners", hint: "Press the RAM bar to see what uses memory" },
 ];
 
 const VIEW_MODES = new Set<string>(VIEW_OPTIONS.map((option) => option.id));
@@ -172,6 +175,7 @@ export function parseSurfaceDisplay(value: unknown): SurfaceDisplaySetting {
       ? record.totalScope as TotalScope
       : DEFAULT_TOTAL_SCOPE,
     showTotalBars: record.totalScope === "off" ? false : typeof record.showTotalBars === "boolean" ? record.showTotalBars : true,
+    showMemoryOwners: record.showMemoryOwners === true,
     showNowAsk: typeof record.showNowAsk === "boolean" ? record.showNowAsk : DEFAULT_SURFACE_DISPLAY.showNowAsk,
     showWaiting: typeof record.showWaiting === "boolean" ? record.showWaiting : DEFAULT_SURFACE_DISPLAY.showWaiting,
     showEnded: typeof record.showEnded === "boolean" ? record.showEnded : DEFAULT_SURFACE_DISPLAY.showEnded,
@@ -229,6 +233,7 @@ export function isDefaultSurfaceDisplay(setting: SurfaceDisplaySetting): boolean
     && setting.runDisplay === DEFAULT_SURFACE_DISPLAY.runDisplay
     && setting.totalScope === DEFAULT_SURFACE_DISPLAY.totalScope
     && setting.showTotalBars === DEFAULT_SURFACE_DISPLAY.showTotalBars
+    && setting.showMemoryOwners === DEFAULT_SURFACE_DISPLAY.showMemoryOwners
     && setting.showNowAsk === DEFAULT_SURFACE_DISPLAY.showNowAsk
     && setting.showWaiting === DEFAULT_SURFACE_DISPLAY.showWaiting
     && setting.showEnded === DEFAULT_SURFACE_DISPLAY.showEnded

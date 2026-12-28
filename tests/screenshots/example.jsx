@@ -33,6 +33,14 @@ if (longKeys) {
   tasks.push(task(longKeys.normal, "Ordinary task", "Ordinary", 2));
   tasks.push(task(longKeys.running, "Running long key", "Running long", 0));
 }
+const ownerTaskIds = { "APP-7": "10a12b34-0000-4000-8000-000000000001", "DOC-2": "30c45d67-0000-4000-8000-000000000002" };
+if (window.memoryOwnersFixture) {
+  for (const [key, id] of Object.entries(ownerTaskIds)) {
+    const item = tasks.find((entry) => entry.id === key);
+    item.id = id;
+    item.activity = key === "APP-7" ? "running" : "idle";
+  }
+}
 // labels.mjs sets this to draw one running run alone, { key, ask: [cpu, gb], use: [cpu, gb] }, beside the computer that
 // logicalCpus, idleFraction, totalGb and memoryUsedGb describe.
 const singleRun = window.singleRun;
@@ -147,6 +155,7 @@ if (longKeys) {
   ];
 }
 if (singleRun) line.runs = [{ id: "s", taskId: singleRun.key, state: "running", joined: ago(20), admitted: ago(19), demand: demand(...singleRun.ask) }];
+if (window.memoryOwnersFixture) for (const run of line.runs) run.taskId = ownerTaskIds[run.taskId] ?? run.taskId;
 const observation = uneven
   ? { cpu: { logicalCpus: 20, idleFraction: 0.9 }, memory: { totalBytes: 31 * GB } }
   : { cpu: { logicalCpus: window.logicalCpus ?? 12, idleFraction: 0.35 }, memory: { totalBytes: (window.totalGb ?? 16) * GB } };
@@ -158,7 +167,12 @@ const resourceReading = (memoryUsedGb, idleFraction, status = "fresh") => ({
       ...(memoryUsedGb === null ? {} : { memoryUsedBytes: Math.round(memoryUsedGb * GB) }),
       observation: { ...observation, cpu: { ...observation.cpu, idleFraction } },
     },
-  }],
+  }, ...(window.memoryOwnersFleet ? [{
+    computerId: "paired", label: "Paired computer", reading: {
+      status: "fresh", ageMs: 400, memoryUsedBytes: 9 * GB,
+      observation: { cpu: { logicalCpus: 8, idleFraction: 0.75 }, memory: { totalBytes: 16 * GB } },
+    },
+  }] : [])],
 });
 let resources = resourceReading(memoryUsedGb, window.idleFraction === undefined ? observation.cpu.idleFraction : window.idleFraction);
 // skip-cost.mjs moves what the computer is doing and counts who is still reading it.
@@ -218,6 +232,7 @@ if (missingCpu) liveUsage.runs.a = { ...liveUsage.runs.a, cpu: null, windowMs: n
 
 // focus.mjs counts the writes two surfaces on one store make.
 window.storeWrites = [];
+window.ownerWriteValues = [];
 const saved = new Map([
   [LINE_KEY, window.emptyQueue ? { ...line, runs: [] } : line],
   ...(recorded ? [[FINISHED_KEY, packFinished(recorded).value]] : []),
@@ -235,6 +250,7 @@ const store = {
   },
   async set(key, value) {
     window.storeWrites.push(["set", key]);
+    if (window.memoryOwnersFixture) window.ownerWriteValues.push(value);
     saved.set(key, value);
     for (const notify of listeners) notify(key);
   },
@@ -346,6 +362,8 @@ async function invoke(name) {
     };
   }
   if (name === "supported") return liveUsage.supported;
+  if (name === "memoryOwnersClose" && window.memoryOwnersFixture) return null;
+  if (name === "memoryOwners" && window.memoryOwnersFixture) return window.memoryOwnersFixture;
   throw new Error(`Unexpected command: ${name}`);
 }
 
@@ -377,6 +395,8 @@ function Icon({ name }) {
 
 function Example() {
   const [card, show] = useState(null);
+  const [railVersion, setRailVersion] = useState(0);
+  window.remountRail = () => setRailVersion((version) => version + 1);
   // focus.mjs sets what the app says is focused and on screen. Phones send the project and no task.
   const [view, setView] = useState({ openTaskIds: [], shownTaskId: window.shownTask ?? null, litTaskId: null, focusedProjectId: window.focusedProject ?? null });
   window.setView = (patch) => setView((current) => ({ ...current, ...patch }));
@@ -395,7 +415,7 @@ function Example() {
         ))}
         <Icon name="down" />
       </header>
-      <section><Panel {...props} invoke={railInvoke} /></section>
+      <section><Panel key={railVersion} {...props} invoke={railInvoke} /></section>
     </aside>
     {window.twoRails && <aside id="rail2" style={{ width: 320 }}><section><Panel {...props} view={otherView} /></section></aside>}
     {card && <article id="list">

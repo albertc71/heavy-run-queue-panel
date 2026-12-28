@@ -10,6 +10,7 @@ import { type LogReader, createLogDetails, createLogReader } from "./log-queue.s
 import { createPairedServer } from "./paired.server.ts";
 import { queueHistory } from "./queue-history.ts";
 import { dataFolder, thisPlace } from "./place.server.ts";
+import { readOwnerScopes } from "./memory-owners.ts";
 import { type HeldIdentity, asHeldIdentities, createUsageSampler, readingsSupported } from "./proc-usage.ts";
 import { DEFAULT_SECONDS, DISPLAY_KEYS, PACE_KEY, paceSeconds, parseSurfaceDisplay } from "./words.ts";
 
@@ -487,11 +488,43 @@ async function readQueueHistory() {
   return last;
 }
 
+export function createMemoryOwnerActions(reader = readOwnerScopes, place = PLACE) {
+  const active = new Map<string, AbortController>();
+  return {
+    memoryOwnersClose: (input: unknown) => {
+      if (typeof input !== "string") return;
+      active.get(input)?.abort();
+      active.delete(input);
+    },
+    memoryOwners: async (input: unknown, context: ServerContext) => {
+      const request = input && typeof input === "object" ? input as { id?: unknown; surface?: unknown } : {};
+      const id = typeof request.id === "string" && request.id ? request.id : null;
+      const surface = request.surface === "rail" || request.surface === "list" ? request.surface : null;
+      if (!id || !surface) return null;
+      active.get(id)?.abort();
+      const controller = new AbortController();
+      active.set(id, controller);
+      try {
+        const setting = await context.db.get(DISPLAY_KEYS[surface]);
+        if (controller.signal.aborted || !parseSurfaceDisplay(setting).showMemoryOwners) return null;
+        if (place.platform !== "linux") return { unavailable: "The memory breakdown works only on Linux." };
+        return await reader(join(place.root, `sys/fs/cgroup/user.slice/user-${place.uid}.slice/user@${place.uid}.service`), controller.signal);
+      } catch {
+        if (controller.signal.aborted) return null;
+        return { unavailable: "The memory breakdown could not be read on this computer." };
+      } finally {
+        if (active.get(id) === controller) active.delete(id);
+      }
+    },
+  };
+}
+
 export const actions = {
   read: (_input: unknown, context: ServerContext) => readExplicit(context),
   queueHistory: () => readQueueHistory(),
   usage: async (_input?: unknown, context?: ServerContext) => usageSampler.sample(await resolvePaceMs(context)),
   supported: () => readingsSupported(),
+  ...createMemoryOwnerActions(),
   readPaired: (input: unknown, context: ServerContext) => paired.read(input, context),
   pace: async (input: unknown, context: ServerContext) => {
     const seconds = paceSeconds(input);

@@ -49,7 +49,7 @@ When you turn on **Ask for several waiting tasks** under the full list's **Custo
 
 When a project is focused in Infinitary, runs from other projects dim and the task on screen is highlighted.
 
-Three more things are off until you turn them on. **Finished runs** lists runs that ended recently, going back **1 h** by default and up to **All kept**. **Reserved room** shows the headroom Infinitary keeps back. In the full list's **Customize**, **Waiting history** adds a button that opens a chart of the past queue and recorded arrivals, starts and departures in the last hour. The chart labels the range it can show, which may be shorter than a day or the retained journal. It reconstructs counts from a diagnostic record that can miss events, and leaves gaps when the line stops or all waiting runs leave before it refills. The current count comes from the queue itself. History is read only while open and is not saved.
+Four more things are off until you turn them on. **Finished runs** lists runs that ended recently, going back **1 h** by default and up to **All kept**. **Reserved room** shows the headroom Infinitary keeps back. **Memory owners** lets you press the RAM bar to see a breakdown and draft a request for a read-only cleanup look. Its displayed amounts round together to the RAM bar's one-decimal total. In the full list's **Customize**, **Waiting history** adds a button that opens a chart of the past queue and recorded arrivals, starts and departures in the last hour. The chart labels the range it can show, which may be shorter than a day or the retained journal. It reconstructs counts from a diagnostic record that can miss events, and leaves gaps when the line stops or all waiting runs leave before it refills. The current count comes from the queue itself. History is read only while open and is not saved.
 
 ### Live CPU and memory
 
@@ -137,13 +137,14 @@ For now the home computer has to run Linux. The other one can run macOS, Linux o
 
 ## Privacy and permissions
 
-Personal panels run as your own code without Infinitary checking them. Review `server.ts`, `proc-usage.ts` and the files ending in `.server.ts` before installing.
+Personal panels run as your own code without Infinitary checking them. Review `server.ts`, `proc-usage.ts`, `memory-owners.ts` and the files ending in `.server.ts` before installing.
 
 - From Infinitary's data folder, the panel reads `load/holds.json`. While a run is saved, **Finished runs** is on, or waiting history is open, it also reads up to the last 1 MiB of `load/journal.jsonl`.
 - On Windows it reads only `load/journal.jsonl` there. Opening `holds.json` or watching its folder can make Infinitary's next save fail, and then no heavy run starts until Infinitary restarts.
 - On Linux, while a surface has active runs, it reads every program's `/proc/<pid>/stat` line: its number, name, state, parent, group, start time, and CPU and memory counters. This is how it finds the programs each run started. Between checks it keeps the numbers and counters of those programs, and of any that had just started, in memory only and without names. It never reads command arguments or environments, and never writes any of this to disk.
 - On macOS it does the same with the system's `ps`, asking only for every program's number, parent, group, CPU time, memory, state and start time.
-- From Infinitary it reads computer resources (for this computer and any paired work computers), task details, the board’s project keys when a project is focused, and project names while the group picker is open.
+- With Memory owners enabled and its split open on Linux, it reads cgroup v2 `memory.stat` counters (`anon`, `shmem` and `kernel`) for crew sessions, Infinitary, apps and the desktop. It keeps only aggregate memory counters in memory, never reads app arguments or environments, and does not save these readings. It stops these reads when the split closes. Other platforms and paired computers keep the single total.
+- From Infinitary it reads computer resources (for this computer and any paired work computers), task details, the board’s project keys when a project is focused, and project names while the group picker is open. While the memory split is open, it also uses task IDs and activity from the board to group crew sessions.
 - Once a paired computer is chosen or a receiver is installed, it reads the receiver's settings and the queues it received. While a queue is not arriving, it also reads ufw's saved rules, the route table and the list of network interfaces so it can name the next step. It opens no network connection and changes none of these.
 - It does not send messages by itself.
 
@@ -167,6 +168,8 @@ node --test tests/*.test.mjs
 ```
 
 To regenerate the documentation pictures from fictional data, see the [screenshot renderer](tests/screenshots/README.md).
+
+On Linux, `node tests/live-memory-owners.mjs` runs a separate manual check against the current computer's cgroups and queue. It prints reconciliation results and timing, not memory readings, and keeps no readings on disk. Its crew activity is a stand-in; it does not test the installed host.
 
 ## License
 
