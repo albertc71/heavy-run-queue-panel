@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
-import { readdir, readFile } from "node:fs/promises";
+import { closeSync, openSync, readSync, readdirSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { platform } from "node:os";
 import { promisify } from "node:util";
 import {
@@ -184,9 +185,26 @@ export type ProcSource = {
   clock: () => number;
 };
 
-const liveProc: ProcSource = {
-  list: () => readdir("/proc"),
-  read: (path) => readFile(path, "utf8"),
+// One buffer serves every read: nothing may await between filling it and decoding it.
+const procBytes = Buffer.alloc(64 * 1024);
+
+/**
+ * Reads on the calling thread: an fs/promises read per process costs several times the processor time in Electron. A
+ * read that never answers therefore holds the panel's process, past what SCAN_DEADLINE_MS can end.
+ */
+export const liveProc: ProcSource = {
+  list: async () => readdirSync("/proc"),
+  read: async (path) => {
+    const file = openSync(path, "r");
+    try {
+      // One read returns a /proc record whole. One that fills the buffer may go on, so none of it is used.
+      const length = readSync(file, procBytes);
+      if (length === procBytes.length) throw new Error(`${path} is too long to read`);
+      return procBytes.toString("utf8", 0, length);
+    } finally {
+      closeSync(file);
+    }
+  },
   clock: () => performance.now(),
 };
 
@@ -938,7 +956,8 @@ export function createUsageSampler(deps: SamplerDeps) {
   const boundedHolds = bounded<HeldIdentity[] | null, []>(deps.readHolds, null);
   const boundedPass = bounded<ProcPass, [RunPrograms]>(readPass, { rows: null });
   const boundedNamed = bounded<void, [HeldIdentity[], NamedPrograms]>(
-    (holds, named) => lookUpNamed(holds, named, deps.readProc ?? liveProc.read),
+    // Not liveProc.read: a command line can wait on its program's memory, and only a read off this thread can be given up.
+    (holds, named) => lookUpNamed(holds, named, deps.readProc ?? ((path) => readFile(path, "utf8"))),
     undefined,
   );
 
