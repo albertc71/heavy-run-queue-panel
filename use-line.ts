@@ -214,18 +214,16 @@ export const CLOSED_LOOKUPS = 12;
  */
 export function useTasks(reads: PanelProps["reads"], runs: Run[], finished: Ended[] = NO_ENDED): Map<string, TaskInfo> {
   const [tasks, setTasks] = useState(NO_TASKS);
-  const wanted = useMemo(
-    () => [...new Set([...runs, ...finished].map((run) => run.taskId))].sort().join("\n"),
+  // Newest first: the tasks in the line, then by the newest finished run, which `finished` lists first. A string, so that
+  // it changes when a task joins, leaves or becomes newer than another, and not when the line is only reported again.
+  const newestFirst = useMemo(
+    () => [...new Set([...runs.map((run) => run.taskId).sort(), ...finished.map((run) => run.taskId)])].join("\n"),
     [runs, finished],
   );
+  const wanted = useMemo(() => newestFirst.split("\n").sort().join("\n"), [newestFirst]);
   const ids = useMemo(() => wanted ? wanted.split("\n") : [], [wanted]);
-  const wantedNow = useRef(ids);
-  wantedNow.current = ids;
-  // Lower is newer: a task in the line first, then by the newest finished run, which `finished` lists first.
-  const rank = useRef(new Map<string, number>());
-  rank.current = new Map();
-  for (const run of runs) if (!rank.current.has(run.taskId)) rank.current.set(run.taskId, -1);
-  finished.forEach((run, index) => { if (!rank.current.has(run.taskId)) rank.current.set(run.taskId, index); });
+  const wantedNow = useRef({ ids, newestFirst });
+  wantedNow.current = { ids, newestFirst };
   // The newest board's rows by id. Undefined until a board arrives, which is not the same as a board with no rows: only
   // a board that arrived can say that a task is off it and needs a lookup.
   const board = useRef<Map<string, BoardTask> | undefined>(undefined);
@@ -237,14 +235,14 @@ export function useTasks(reads: PanelProps["reads"], runs: Run[], finished: Ende
       return;
     }
     let live = true;
-    const details = new Map<string, TaskInfo>();
-    const lookups = new Map<string, { stop?: () => void }>();
+    const lookups = new Map<string, { task?: TaskInfo; stop?: () => void }>();
     let shown = "";
     const show = () => {
       const found: [string, TaskInfo][] = [];
-      for (const id of wantedNow.current) {
+      // By id, not newest first, so that a change of which task is newer alone draws nothing.
+      for (const id of wantedNow.current.ids) {
         const listed = board.current?.get(id);
-        const task = listed ? pick(listed) : details.get(id);
+        const task = listed ? pick(listed) : lookups.get(id)?.task;
         if (task) found.push([id, task]);
       }
       const next = JSON.stringify(found);
@@ -256,25 +254,22 @@ export function useTasks(reads: PanelProps["reads"], runs: Run[], finished: Ende
     look.current = () => {
       const listed = board.current;
       if (!listed) return;
-      const newest = wantedNow.current
-        .filter((id) => !listed.has(id))
-        .sort((a, b) => (rank.current.get(a) ?? Infinity) - (rank.current.get(b) ?? Infinity));
-      const unlisted = new Set(newest.slice(0, CLOSED_LOOKUPS));
+      const off = wantedNow.current.newestFirst.split("\n").filter((id) => !listed.has(id));
+      const unlisted = new Set(off.slice(0, CLOSED_LOOKUPS));
       // Every stop comes before the first new lookup, so a swap never holds more than the cap.
       for (const [id, lookup] of lookups) {
         if (unlisted.has(id)) continue;
         lookups.delete(id);
-        details.delete(id);
         lookup.stop?.();
       }
       for (const id of unlisted) {
         if (lookups.has(id)) continue;
-        const lookup: { stop?: () => void } = {};
+        const lookup: { task?: TaskInfo; stop?: () => void } = {};
         lookups.set(id, lookup);
         lookup.stop = reads.subscribe("tasks.detail", { id }, (task: PanelTaskDetail) => {
-          // Only the current subscription may supply this task's details, even if the same id was needed before.
-          if (!live || lookups.get(id) !== lookup) return;
-          details.set(id, pick(task));
+          // A stopped lookup writes to its own record, which nothing reads any more, even once the same task is looked up again.
+          if (!live) return;
+          lookup.task = pick(task);
           show();
         });
       }
@@ -294,7 +289,7 @@ export function useTasks(reads: PanelProps["reads"], runs: Run[], finished: Ende
     };
   }, [reads, wanting]);
   // Declared after the subscription, so that on the first run there is a `look` to call.
-  useEffect(() => look.current(), [ids]);
+  useEffect(() => look.current(), [newestFirst]);
   // The board comes as new objects each time, so a task that did not change is given back as the object drawn before.
   const drawn = useRef<TaskInfo[]>([]);
   const drawnById = useRef(NO_TASKS);
