@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { createCollector, lineOf } from "../helper/queue-sender.mjs";
 import { save } from "../helper/receive-queue.mjs";
-import { MESSAGE_LIMIT_BYTES, nextAskMs, parseMessage, useOf } from "../paired.ts";
+import { MESSAGE_LIMIT_BYTES, SEND_EVERY_MS, nextAskMs, parseMessage, useOf } from "../paired.ts";
 import { createPairedServer } from "../paired.server.ts";
 import { cleanUp } from "./clean-up.mjs";
 import { GB, RECEIVED_AT, homeFolder, message, serverContext } from "./paired-fixtures.mjs";
@@ -15,7 +15,6 @@ import { GB, RECEIVED_AT, homeFolder, message, serverContext } from "./paired-fi
 // consumed cpu and ram". Both are drawn from what each run uses, which the sender has to read and the home has to keep.
 
 const MAC = "mac-b3f1";
-const MB = 2 ** 20;
 const nap = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const ps = (pid, columns) => execFileSync("/bin/ps", ["-o", columns, "-p", String(pid)], { encoding: "utf8", env: { LC_ALL: "C" } }).trim();
@@ -28,16 +27,14 @@ async function processorSeconds(pid) {
 }
 
 test("a message says how much CPU and memory a real run uses", { skip: !["darwin", "linux"].includes(process.platform) && "no readings here", timeout: 30_000 }, async (t) => {
-  // The run asks for 6 processors and 2 GB. Its own program only waits, as the reported run's did, for one it started in
-  // a process group of its own, which never rests and holds 300 MB. A crowded computer can give it any share of a
-  // processor, so only the computer's own counters say what a right reading is.
-  const work = "const b=Buffer.alloc(300*2**20,1),e=Date.now()+25000;while(Date.now()<e);b[0]";
-  const leader = spawn(process.execPath, ["-e", `const{spawn}=require("node:child_process");console.log(spawn(process.execPath,["-e",${JSON.stringify(work)}],{detached:true,stdio:"ignore"}).pid)`],
+  // As in the reported run, the leader waits for a busy worker in a separate group. Let the worker announce itself
+  // once Node is running so both samples include it, even on a crowded computer.
+  const work = "console.log(process.pid); const end = Date.now() + 25_000; while (Date.now() < end) {}";
+  const leader = spawn(process.execPath, ["-e", `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(work)}], { detached: true, stdio: "inherit" })`],
     { detached: true, stdio: ["ignore", "pipe", "ignore"] });
   cleanUp(t, () => leader.kill("SIGKILL"));
   const worker = Number(await new Promise((resolve) => leader.stdout.once("data", resolve)));
   cleanUp(t, () => process.kill(worker, "SIGKILL"));
-  await nap(1_500);
   assert.equal(Number(ps(worker, "pgid=")), worker);
   const folder = await mkdtemp(join(tmpdir(), "run-use-"));
   cleanUp(t, () => rm(folder, { recursive: true, force: true }));
@@ -52,17 +49,22 @@ test("a message says how much CPU and memory a real run uses", { skip: !["darwin
   const collect = createCollector(folder);
   const spent = async () => await processorSeconds(leader.pid) + await processorSeconds(worker);
   const began = [performance.now(), await spent()];
-  // CPU needs two readings, and the sender sends every 5 seconds.
+  // CPU needs two readings a sender interval apart.
   await collect();
-  await nap(5_000);
+  await nap(SEND_EVERY_MS);
   const at = Date.now();
   const line = lineOf(await collect(at), at, at);
   const cpu = (await spent() - began[1]) / ((performance.now() - began[0]) / 1000);
-  const memoryBytes = (Number(ps(leader.pid, "rss=")) + Number(ps(worker, "rss="))) * 1024;
-  assert.ok(cpu > 0 && memoryBytes > 300 * MB, `the computer itself reads ${cpu.toFixed(2)} CPU and ${Math.round(memoryBytes / MB)} MB`);
+  // A Mac can reclaim idle pages even while a buffer is still allocated. Compare the two programs' resident bytes,
+  // not an allocation size, just as the CPU comparison uses the share the worker actually got.
+  const leaderBytes = Number(ps(leader.pid, "rss=")) * 1024;
+  const workerBytes = Number(ps(worker, "rss=")) * 1024;
+  const memoryBytes = leaderBytes + workerBytes;
   const { runs, use } = parseMessage(JSON.parse(line));
   assert.deepEqual(runs.map((run) => [run.id, run.demand]), [["run", demand]]);
   const found = use?.runs.run;
+  t.diagnostic(`System: ${cpu.toFixed(2)} CPU, ${leaderBytes} + ${workerBytes} resident bytes; message: ${found?.cpu} CPU, ${found?.memoryBytes} bytes`);
+  assert.ok(cpu > 0 && leaderBytes > 0 && workerBytes > 0, "both programs must be resident and the run must use CPU");
   assert.ok(found && Math.abs(found.cpu - cpu) < cpu * 0.35, `the run uses ${cpu.toFixed(2)} CPU; the message says ${found?.cpu}`);
   assert.ok(Math.abs(found.memoryBytes - memoryBytes) < memoryBytes * 0.1, `the run uses ${memoryBytes} bytes; the message says ${found.memoryBytes}`);
   // The helper's guide promises that no command, file name or process number is sent.
