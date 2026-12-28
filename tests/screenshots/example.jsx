@@ -328,6 +328,7 @@ async function invoke(name) {
   window.invoked.push(name);
   if (name === "read") return line;
   if (name === "queueHistory" && window.queueHistoryFixture) return window.queueHistoryFixture;
+  if (name === "queueHistory" && window.readQueueHistory) return window.readQueueHistory();
   if (name === "usage") {
     const ms = paceToMs(paceSeconds(saved.get(PACE_KEY)) ?? DEFAULT_SECONDS);
     return {

@@ -1,19 +1,23 @@
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "esbuild-wasm";
 import { chromium } from "playwright";
-import { queueHistory } from "../../queue-history.ts";
-
 const output = process.argv[2];
-const now = Date.parse("2025-01-01T17:15:00Z");
+const now = Date.now();
 const minute = 60_000;
 const sample = (ago, event, hold, extra = {}) => ({ at: new Date(now - ago * minute).toISOString(), event, hold, taskId: "APP-7", ...extra });
 const entries = [sample(120, "wait", "old"), sample(100, "admit", "old"), sample(55, "wait", "early"), sample(50, "admit", "early"),
   sample(13, "wait", "d"), sample(9, "wait", "e"), sample(6, "wait", "f"), sample(5, "wait", "left"),
   sample(4, "wait", "g"), sample(3, "release", "left", { why: "it left the line: its caller ended" }), sample(2, "wait", "h")];
 const runs = ["d", "e", "f", "g", "h"].map((id) => ({ id, taskId: "APP-7", state: "waiting", joined: now - 13 * minute, demand: { cpu: 2, memoryBytes: 2 ** 30 } }));
-const history = { ...queueHistory(entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n", runs, now), waitingIds: runs.map((run) => run.id) };
+const folder = await mkdtemp(join(tmpdir(), "queue-history-journey-"));
+await mkdir(join(folder, "load"));
+await writeFile(join(folder, "load", "holds.json"), JSON.stringify(runs));
+await writeFile(join(folder, "load", "journal.jsonl"), entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n");
+process.env.INFINITARY_DATA = folder;
+const { actions } = await import("../../server.ts");
 const bundle = await build({ absWorkingDir: import.meta.dirname, entryPoints: ["example.jsx"], bundle: true, write: false, jsx: "automatic",
   loader: { ".css": "text", ".woff2": "dataurl" }, alias: { "@infinitary/ui": "./ui.jsx", react: "./node_modules/react" }, define: { "process.env.NODE_ENV": '"production"' } });
 const browser = await chromium.launch();
@@ -23,7 +27,7 @@ page.on("pageerror", (error) => errors.push(error.message));
 try {
   await page.clock.setFixedTime(new Date(now));
   await page.setContent('<main id="root"></main>');
-  await page.evaluate((value) => { window.queueHistoryFixture = value; }, history);
+  await page.exposeFunction("readQueueHistory", () => actions.queueHistory());
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
   const rail = page.locator("#rail");
   await rail.getByRole("button", { name: "Show details" }).click();
@@ -41,7 +45,8 @@ try {
   await list.getByRole("button", { name: "Show waiting history" }).click();
   await list.getByRole("img", { name: /current queue has 5 waiting runs/ }).waitFor();
   assert.match(await list.locator(".hrq-history").innerText(), /7 joined\s+1 started\s+1 left unstarted/);
-  assert.match(await list.locator(".hrq-history").innerText(), /Journal records:.*3:15.*5:13/);
+  const stamp = (time) => new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }).format(time);
+  assert.ok((await list.locator(".hrq-history").innerText()).includes(`Journal records: ${stamp(now - 120 * minute)} to ${stamp(now - 2 * minute)}`));
   assert.match(await list.locator(".hrq-history").innerText(), /5 waiting now/);
   assert.match(await list.locator(".hrq-history").innerText(), /missing records may change the history/);
   if (output) await writeFile(join(output, "history.png"), await list.screenshot({ animations: "disabled" }));
@@ -71,7 +76,7 @@ try {
   assert.equal(await setting.isChecked(), false);
   await setting.check();
   await list.getByRole("button", { name: "Done customizing" }).click();
-  await page.evaluate(() => { window.queueHistoryFixture = { ...window.queueHistoryFixture, reconciled: false, uncertain: true, hourComplete: false, points: [{ at: Date.now(), waiting: null }, { at: Date.now(), waiting: 5 }] }; });
+  await page.evaluate((value) => { window.queueHistoryFixture = { ...value, reconciled: false, uncertain: true, hourComplete: false, points: [{ at: Date.now(), waiting: null }, { at: Date.now(), waiting: 5 }] }; }, await actions.queueHistory());
   await list.getByRole("button", { name: "Show waiting history" }).click();
   await list.getByText("The record is incomplete or does not match the queue, so history and last-hour counts are unavailable.").waitFor();
   assert.equal(await list.locator(".hrq-history svg").count(), 0);
@@ -80,7 +85,8 @@ try {
   try {
     await savedOn.clock.setFixedTime(new Date(now));
     await savedOn.setContent('<main id="root"></main>');
-    await savedOn.evaluate((value) => { window.initialStore = { "queue-history.enabled": true }; window.queueHistoryFixture = value; }, history);
+    await savedOn.evaluate(() => { window.initialStore = { "queue-history.enabled": true }; });
+    await savedOn.exposeFunction("readQueueHistory", () => actions.queueHistory());
     await savedOn.addScriptTag({ content: bundle.outputFiles[0].text });
     await savedOn.locator("#rail").getByRole("button", { name: "Show details" }).click();
     await savedOn.locator("#list").getByRole("button", { name: "Show waiting history" }).waitFor();
@@ -93,4 +99,5 @@ try {
 } finally {
   await page.close();
   await browser.close();
+  await rm(folder, { recursive: true, force: true });
 }
