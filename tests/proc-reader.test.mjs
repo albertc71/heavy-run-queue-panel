@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
-import { readFile, readdir } from "node:fs/promises";
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -56,6 +56,13 @@ test("a record that is gone or cannot be read fails with the system's own code a
   await assert.rejects(liveProc.read(join(made, "gone")), { code: "ENOENT" });
   // Linux numbers no process this high.
   await assert.rejects(liveProc.read("/proc/999999999/stat"), { code: "ENOENT" });
+  // Root opens a file whatever its mode says.
+  if (process.getuid() !== 0) {
+    const locked = join(made, "locked");
+    writeFileSync(locked, "1 (locked) S\n");
+    chmodSync(locked, 0o000);
+    await assert.rejects(liveProc.read(locked), { code: "EACCES" });
+  }
   // A folder opens and then fails to read, as a process can end between the two.
   await assert.rejects(liveProc.read(made), { code: "EISDIR" });
   assert.deepEqual(openUnder(made), []);
@@ -112,13 +119,15 @@ test("real programs with unusual names give the scan the same records and rows a
     assert.equal(await liveProc.read(path), await readBefore(path));
   }
 
-  // The kernel may page a stopped program out between two scans; the records above compare its memory.
-  const rowsOf = ({ rows }) => pids.map((pid) => {
-    const { seenAt: _seenAt, residentBytes: _residentBytes, ...row } = rows.find((each) => each.pid === pid);
-    return row;
-  });
-  const now = rowsOf(await readLinuxProcPass());
-  const before = rowsOf(await readLinuxProcPass({ list: () => readdir("/proc"), read: readBefore, clock: () => performance.now() }));
-  assert.deepEqual(now, before);
-  assert.equal(now.at(-1).exited, true);
+  // Each scan lists these programs alone and its clock stands still, so how crowded the computer is cannot run it past
+  // the scan's deadline. The kernel may page a stopped program out between two scans; the records above compare memory.
+  const rowsOf = async (read) => {
+    const { rows } = await readLinuxProcPass({ list: async () => pids.map(String), read, clock: () => 0 });
+    // A scan's rows come in the order its reads finish.
+    return rows.map(({ residentBytes: _residentBytes, ...row }) => row).sort((a, b) => a.pid - b.pid);
+  };
+  const now = await rowsOf(liveProc.read);
+  assert.deepEqual(now, await rowsOf(readBefore));
+  assert.deepEqual(now.map((row) => row.pid), pids.toSorted((a, b) => a - b));
+  assert.equal(now.find((row) => row.pid === ended).exited, true);
 });
