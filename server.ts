@@ -8,6 +8,7 @@ import { withJournal, withinWindow } from "./journal.ts";
 import { DEFAULT_PACE_MS, FINISHED_KEY, type Finished, LINE_KEY, MAX_TIMEOUT_MS, type Reading, type Run, asRuns, finishedWindowMs, keptReading, paceToMs, packFinished } from "./line.ts";
 import { type LogReader, createLogDetails, createLogReader } from "./log-queue.server.ts";
 import { createPairedServer } from "./paired.server.ts";
+import { queueHistory } from "./queue-history.ts";
 import { dataFolder, thisPlace } from "./place.server.ts";
 import { type HeldIdentity, asHeldIdentities, createUsageSampler, readingsSupported } from "./proc-usage.ts";
 import { DEFAULT_SECONDS, DISPLAY_KEYS, PACE_KEY, paceSeconds, parseSurfaceDisplay } from "./words.ts";
@@ -17,6 +18,7 @@ const FOLDER = join(dataFolder(PLACE), "load");
 const HOLDS = join(FOLDER, "holds.json");
 const JOURNAL = join(FOLDER, "journal.jsonl");
 const JOURNAL_LIMIT = 1024 * 1024;
+const HISTORY_LIMIT = 8 * JOURNAL_LIMIT;
 const WATCH_DELAY = 25;
 /** ms. A thrown-away background read is repeated at once only after this long without a publication. */
 const REREAD_QUIET = 100;
@@ -96,12 +98,12 @@ function continuous(before: Clock, after: Clock): boolean {
   return elapsed >= 0 && Math.abs(elapsed - (after.monotonic - before.monotonic)) <= 5;
 }
 
-async function tail(): Promise<{ journal: BigIntStats; bytes: Buffer; uncut: boolean } | undefined> {
+async function tail(limit = JOURNAL_LIMIT): Promise<{ journal: BigIntStats; bytes: Buffer; uncut: boolean } | undefined> {
   const file = await open(JOURNAL, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
     const journal = await file.stat({ bigint: true });
     if (!journal.isFile()) throw new Error("not a regular file");
-    const length = Number(journal.size > BigInt(JOURNAL_LIMIT) ? BigInt(JOURNAL_LIMIT) : journal.size);
+    const length = Number(journal.size > BigInt(limit) ? BigInt(limit) : journal.size);
     const start = journal.size - BigInt(length);
     const bytes = Buffer.allocUnsafe(length);
     let filled = 0;
@@ -443,8 +445,34 @@ async function resolvePaceMs(context?: ServerContext): Promise<number> {
   return currentPaceMs ?? DEFAULT_PACE_MS;
 }
 
+async function readQueueHistory() {
+  if (readLog) return;
+  try {
+    const file = await open(HOLDS, "r");
+    let holds: BigIntStats;
+    let runs: Run[] | null;
+    try {
+      holds = await file.stat({ bigint: true });
+      runs = asRuns(JSON.parse(await file.readFile("utf8")));
+    } finally {
+      await file.close();
+    }
+    if (!runs) return;
+    const sample = await tail(HISTORY_LIMIT);
+    if (!sample || !sameStamp(holds, await holdsNow()) || !sameStamp(sample.journal, await stamp(JOURNAL))) return;
+    const start = sample.uncut ? 0 : sample.bytes.indexOf(10) + 1;
+    if (!sample.uncut && start === 0) return;
+    const history = queueHistory(sample.bytes.subarray(start).toString("utf8"), runs, Date.now());
+    if (!history) return;
+    return { ...history, waitingIds: runs.filter((run) => run.state === "waiting").map((run) => run.id ?? null) };
+  } catch {
+    return;
+  }
+}
+
 export const actions = {
   read: (_input: unknown, context: ServerContext) => readExplicit(context),
+  queueHistory: () => readQueueHistory(),
   usage: async (_input?: unknown, context?: ServerContext) => usageSampler.sample(await resolvePaceMs(context)),
   supported: () => readingsSupported(),
   readPaired: (input: unknown, context: ServerContext) => paired.read(input, context),
