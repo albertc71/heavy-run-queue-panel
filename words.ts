@@ -86,6 +86,8 @@ export type SurfaceDisplaySetting = {
   showReserved: boolean;
   showHistory: boolean;
   groupAsk: boolean;
+  /** Zen and Room map give a task one waiting row, however many of its runs wait. */
+  oneRowPerTask: boolean;
 };
 
 export type DisplaySettings = {
@@ -114,6 +116,7 @@ export const DEFAULT_SURFACE_DISPLAY: SurfaceDisplaySetting = {
   showReserved: false,
   showHistory: false,
   groupAsk: false,
+  oneRowPerTask: true,
 };
 
 export const DEFAULT_DISPLAY_SETTINGS: DisplaySettings = {
@@ -145,11 +148,12 @@ export const TOTAL_SCOPE_OPTIONS: { id: TotalScope; label: string; note?: string
   { id: "running", label: "Running only" },
 ];
 
-export type SurfaceToggleKey = "showNowAsk" | "showWaiting" | "showEnded" | "showFinished" | "showNames" | "showGuide" | "showReserved" | "showHistory" | "showMemoryOwners";
+export type SurfaceToggleKey = "showNowAsk" | "showWaiting" | "showEnded" | "showFinished" | "showNames" | "showGuide" | "showReserved" | "showHistory" | "showMemoryOwners" | "oneRowPerTask";
 
 export const SURFACE_TOGGLES: { key: SurfaceToggleKey; label: string; hint: string }[] = [
   { key: "showNowAsk", label: "Now / ask table", hint: "Per-run use under Room map" },
   { key: "showWaiting", label: "Waiting runs", hint: "Tasks waiting in line" },
+  { key: "oneRowPerTask", label: "One row per task", hint: "Waiting runs in Zen and Room map" },
   { key: "showEnded", label: "Ended runs", hint: "Exited programs holding a place" },
   { key: "showFinished", label: "Finished runs", hint: "Runs that ended recently, with peak memory" },
   { key: "showNames", label: "Task names", hint: "Titles beside task keys" },
@@ -201,6 +205,7 @@ export function parseSurfaceDisplay(value: unknown): SurfaceDisplaySetting {
     showGuide: typeof record.showGuide === "boolean" ? record.showGuide : DEFAULT_SURFACE_DISPLAY.showGuide,
     showReserved: typeof record.showReserved === "boolean" ? record.showReserved : DEFAULT_SURFACE_DISPLAY.showReserved,
     showHistory: typeof record.showHistory === "boolean" ? record.showHistory : DEFAULT_SURFACE_DISPLAY.showHistory,
+    oneRowPerTask: typeof record.oneRowPerTask === "boolean" ? record.oneRowPerTask : DEFAULT_SURFACE_DISPLAY.oneRowPerTask,
     groupAsk: record.groupAsk === true,
   };
 }
@@ -258,6 +263,7 @@ export function isDefaultSurfaceDisplay(setting: SurfaceDisplaySetting): boolean
     && setting.showReserved === DEFAULT_SURFACE_DISPLAY.showReserved
     && setting.showHistory === DEFAULT_SURFACE_DISPLAY.showHistory
     && setting.groupAsk === DEFAULT_SURFACE_DISPLAY.groupAsk
+    && setting.oneRowPerTask === DEFAULT_SURFACE_DISPLAY.oneRowPerTask
   );
 }
 
@@ -921,6 +927,25 @@ export function waitingOrder({ count, unknown, old, incomplete }: {
   if (unknown === count) return { words: "priorities unknown, oldest first", known };
   if (unknown > 0) return { words: `priority unknown for ${unknown}, listed last`, known };
   return { words: "next on top, can change", known };
+}
+
+/** Where a waiting run stands, for a row that lists its task's runs. */
+export function placeInLine(ahead: number | undefined): string {
+  if (ahead === undefined) return "Place unknown";
+  if (ahead === 0) return "Next in line";
+  const place = ahead + 1;
+  const teen = place % 100 >= 11 && place % 100 <= 13;
+  const suffix = teen ? "th" : ({ 1: "st", 2: "nd", 3: "rd" }[place % 10] ?? "th");
+  return `${place}${suffix} in line`;
+}
+
+/**
+ * What the Waiting heading says after its count. `tasks` is how many rows hold the runs, given where a task has one row;
+ * it is left out while every row is one run, since the count beside it says that already.
+ */
+export function waitingSummary(words: string | undefined, runs: number, tasks?: number): string | undefined {
+  const rows = tasks === undefined || tasks === runs ? undefined : `${tasks} ${tasks === 1 ? "task" : "tasks"}`;
+  return [rows, words].filter(Boolean).join(", ") || undefined;
 }
 
 /** The mark's hover title and the full list's words for a run that started by skipping the wait. */

@@ -37,9 +37,12 @@ const bundle = await build({
     const run = (id, taskId, state, cpu, gb) => ({ id, taskId, state, joined: start - 600_000, demand: { cpu, memoryBytes: gb * GB },
       ...(state === "running" ? { admitted: start - 300_000 } : {}) });
     const running = [run("a", "APP-7", "running", 4, 6), run("b", "DOC-2", "running", 2, 3)];
+    // Each waiting run has a task of its own, so that Zen and the Room map draw a row for each.
+    const queued = Array.from({ length: 500 }, (_, i) =>
+      ({ id: "q" + i, key: "QA-" + (i + 100), title: "Check the sample project " + i, shortTitle: "Check " + i, priority: i % 4, status: "active" }));
     const asks = [[3, 4], [2, 2], [3, 4], [1, 2], [2, 3]];
     const lineWith = (waits) => ({ at: start, runs: [...running, ...Array.from({ length: waits }, (_, i) =>
-      run("w" + i, tasks[2 + i % 4].id, "waiting", ...asks[i % 5]))] });
+      run("w" + i, queued[i].id, "waiting", ...asks[i % 5]))] });
 
     // Five runs that left within the hour, from a list the server kept for it.
     const minutes = (n) => start - n * 60_000;
@@ -61,7 +64,7 @@ const bundle = await build({
       subscribe(name, args, receive) {
         if (name === "computers.resources") { resources.add(args); args(current()); return () => resources.delete(args); }
         // The whole board is asked for with the listener second.
-        if (name === "tasks.board") (receive ?? args)({ tasks });
+        if (name === "tasks.board") (receive ?? args)({ tasks: [...tasks, ...queued] });
         return () => {};
       },
     };
@@ -285,8 +288,9 @@ try {
   ];
   const rail = ["rail CPU", "rail RAM", ...room("rail")];
   const both = ["list CPU", "list RAM", ...room("list"), ...rail];
-  const LISTS = { zen: "hrq-zen-waits", room: "hrq-waits", tiles: "hrq-tiles", timeline: "hrq-tl-waits" };
-  const listLayer = (id, view = "room") => `${id} div.${LISTS[view]}.is-layered`;
+  const LISTS = { zen: "hrq-zen-waits", room: "hrq-waits.is-grouped", tiles: "hrq-tiles", timeline: "hrq-tl-waits" };
+  // The full list draws Zen's waiting rows as columns, so it is the Room map's table too.
+  const listLayer = (id, view = "room") => `${id} div.${id === "list" && view === "zen" ? `${LISTS.room}.` : ""}${LISTS[view]}.is-layered`;
   /** What a surface holds: the layers its readings repaint and its waiting list. */
   const railHeld = [...rail, listLayer("rail")];
   const bothHeld = [...both, listLayer("rail"), listLayer("list")];

@@ -83,7 +83,8 @@ hidden and shown again holds them in the first layer tree Chromium reports.
 Run `node redraw.mjs` from this directory after changing a waiting row, or what the panel keeps from one queue to the
 next. With 130 waiting runs, in every view on the rail and in the full list, it checks that the pointer changing row builds
 at most three rows, that a run leaving or joining builds only rows that show something else, and that a new computer reading builds
-no waiting row and lays the page out at most three times while the bars ease. As in the app, each reading of the queue comes some
+no waiting row and lays the page out at most three times while the bars ease. In Zen and the Room map a row stands for a
+task, so it opens one task's runs too, and the generated queues open every task. As in the app, each reading of the queue comes some
 seconds after the clock's last minute, so the Timeline's lanes of the last 15 minutes move with it and are built again. The check
 then makes 60 changes to a generated queue in each of those eight places, and again with a paired computer's queue: runs leaving,
 starting or losing their id, tasks taking another name or priority, a project focused, another task on screen, a minute passing.
@@ -116,7 +117,8 @@ Run `node tile-edges.mjs` from this directory to check the right edge of **Tiles
 440 px. The frame clips one device pixel at 4/3 scale to reproduce the missing border beside the scrollbar. With 59
 waiting runs and again with a short queue, the check measures tile borders, waiting requests, CPU and RAM totals and
 per-run meter values against the visible frame and their tiles. The tile borders and the computer picker in all four
-rail views need another device pixel inside the cut for paint rounding, allowing 0.05 CSS px for measurement. The check
+rail views need another device pixel inside the cut for paint rounding, allowing 0.05 CSS px for measurement. In Zen
+and the Room map it first opens each task's runs, so the rail still scrolls. The check
 also opens the short queue in **Tiles** in the full list at 500 and 800 px. Pass a new folder name to keep pictures.
 
 Run `node labels.mjs` from this directory to check the Room map's bar labels in the same offline Chromium. It draws one
@@ -183,11 +185,21 @@ the focus changes any total, bar length, count or row place. Pass a new director
 
 Run `node order.mjs` from this directory to check that the waiting runs read in the order they start, next on top. It
 draws six waiting runs whose start order differs from the order they joined, in all four views on the rail and in the full
-list, and reads the rows by where they are drawn. It fails when a run is out of place, when a run's words give another
-place than its row, or when the details do not say when the run joined. It also checks the heading's words when the order
+list, and reads the rows by where they are drawn. It fails when a run is out of place, when a run's details give another
+place than its row, or when they do not say when the run joined. It also checks the heading's words when the order
 is known, when one or all priorities are unknown, when the queue is old or may be missing runs, with **Labels and legend**
 off, that each heading stays on one line on a 300 px rail, and that no run says how many are ahead while the order is not
 known. Pass a new directory name to keep pictures.
+
+Run `node task-rows.mjs` from this directory to check the waiting rows that stand for tasks, with 152 generated waiting
+runs of 60 tasks. It opens Zen and the Room map on the rail and in the full list and fails when a task does not have one
+row at its first run's place with that run's ask and wait, when the heading counts the tasks wrongly, or when a button
+opens or closes a task's runs wrongly from the keyboard, or a row does not pin its details. It also checks that the Room
+map keeps the first run's recorded reason under the heading, and, dark and light, that the full list's columns line up
+with their headings at 320 and 800 px, that no **N runs** button covers words on either surface, and that the heading
+splits no count or phrase. It checks that the task on screen, the other projects' rows and the priority marks show as
+before, that Tiles and Timeline draw every run, and that **One row per task** starts on and is kept per surface. Pass a
+new directory name to keep pictures.
 
 Run `node pace.mjs` from this directory to check that every reading and redraw path on the rail and the full list
 (processors bar, memory bar, other apps, free, reserved, totals, run rows across all four views, Recent trends,

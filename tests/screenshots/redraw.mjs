@@ -8,6 +8,7 @@ import { eased } from "./eased.mjs";
 // again and each reading laid the whole panel out some twenty times. The approved plan's bounds, with 130 waiting runs:
 // at most three rows built when the pointer changes row, only the rows that show something else when a run leaves or joins,
 // none on a reading, and at most three layouts a reading while the bars ease.
+// Zen and the Room map draw a row for each task, with its runs behind a button; the bounds hold with those rows too.
 // Rows kept from an earlier drawing bring two rules that no example settles, so generated queues check them in every view
 // on both surfaces, for this computer's queue and a paired one's: a reused row always shows the newest data, and no waiting
 // run is missing.
@@ -19,8 +20,10 @@ const SURFACES = ["rail", "list"];
 const STEPS = 60;
 /** Changes that leave the runs as they are, so no new word of what they use may be needed to draw them. */
 const QUIET = new Set(["takes another priority", "takes another name", "takes another key", "a project is focused, or none", "another task is on screen, or none",
-  "names are shown or hidden", "runs are drawn compact or not"]);
+  "names are shown or hidden", "runs are drawn compact or not", "rows are tasks or runs"]);
 const WAITING = 'button[data-block-key][aria-label*=". Waiting for "]';
+const TASK = "task ";
+const runKey = (key) => key.replace(TASK, "");
 
 const modules = join(import.meta.dirname, "node_modules");
 const bundle = await build({
@@ -183,6 +186,7 @@ function world(seed) {
     "another task is on screen, or none": () => { app.shownTaskId = pick([null, pick(tasks).id, pick(waiting()).taskId, pick(waiting()).taskId]); },
     "names are shown or hidden": () => { display = { ...display, showNames: !display.showNames }; },
     "runs are drawn compact or not": () => { display = { ...display, runDisplay: display.runDisplay === "compact" ? "meters" : "compact" }; },
+    "rows are tasks or runs": () => { display = { ...display, oneRowPerTask: display.oneRowPerTask === false }; },
     "queue is read again": () => {},
   };
   return {
@@ -222,10 +226,15 @@ try {
     await send();
     await page.evaluate((surface) => lab.draw(surface), surface);
     await page.locator(WAITING).first().waitFor();
+    await page.evaluate((mark) => { window.TASK = mark; }, TASK);
     await settle();
-    /** Each waiting run's row as the page holds it, by the run's key. */
+    /** Each waiting row as the page holds it, by its run's key; a row that stands for a task of several runs says so. */
     const rows = (name = surface) => page.evaluate((rows) => Object.fromEntries([...document.querySelectorAll(rows)]
-      .map((button) => [button.dataset.blockKey, (button.closest(".hrq-tl-row") ?? button).outerHTML])), `[data-name=${name}] ${WAITING}`);
+      .map((button) => [(button.matches(".hrq-task-head:has(.hrq-runs-toggle) > button") ? TASK : "") + button.dataset.blockKey, (button.closest(".hrq-tl-row") ?? button).outerHTML])), `[data-name=${name}] ${WAITING}`);
+    const openTasks = async (name = surface) => {
+      await page.evaluate((name) => { for (const button of document.querySelectorAll(`[data-name=${name}] .hrq-runs-toggle[aria-expanded=false]`)) button.click(); }, name);
+      await settle();
+    };
     /** Everything a surface shows, bars and running rows too, without the ids React numbers by drawing. */
     const whole = (name) => page.evaluate((name) => {
       const copy = document.querySelector(`[data-name=${name}] > section`).cloneNode(true);
@@ -240,20 +249,21 @@ try {
     }, name);
     /** The runs whose rows the panel built while `act` ran. */
     const built = async (act) => { await page.evaluate(() => { window.built.length = 0; }); await act(); await settle(); return page.evaluate(() => [...window.built]); };
-    return { page, its, settle, send, rows, whole, built };
+    return { page, its, settle, send, rows, openTasks, whole, built };
   }
 
   const counted = async (view, surface, seed) => {
     const name = `${view} on the ${surface}`;
     const { page, its, settle, send, rows, built } = await open(view, surface, seed);
-    const keys = Object.keys(await rows());
+    const keys = Object.keys(await rows()).map(runKey);
     const at = async (key) => {
       await page.evaluate(([surface, key]) => [...document.querySelectorAll(`#${surface} [data-block-key]`)].find((row) => row.dataset.blockKey === key).dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" })), [surface, key]);
     };
     let most = 0;
     await at(keys[4]);
     await settle();
-    for (const key of [keys[5], keys[60], keys[61]]) {
+    const middle = Math.floor(keys.length / 2);
+    for (const key of [keys[5], keys[middle], keys[middle + 1]]) {
       const made = await built(() => at(key));
       assert.ok(made.includes(key), `${name}: the row under the pointer is built again to light it`);
       most = Math.max(most, made.length);
@@ -263,13 +273,30 @@ try {
     let changedRows = 0;
     for (const step of ["one leaves and one joins", "leaves", "joins"]) {
       const before = await rows();
+      const counts = () => page.locator(`[data-name=${surface}] .hrq-runs-toggle`).allInnerTexts();
+      const counted = await counts();
       its.steps[step]();
       const made = new Set(await built(() => send()));
       const after = await rows();
       const changed = Object.keys(after).filter((key) => after[key] !== before[key]);
-      assert.ok(changed.length > 0 || step === "leaves", `${name}: a run that ${step} changes a row`);
-      assert.deepEqual([...made].filter((key) => !changed.includes(key)), [], `${name}: ${step} builds only rows that show something else`);
+      assert.ok(changed.length > 0 || String(await counts()) !== String(counted) || step === "leaves", `${name}: a run that ${step} changes a row or a task's count`);
+      assert.deepEqual([...made].filter((key) => !changed.map(runKey).includes(key)), [], `${name}: ${step} builds only rows that show something else`);
       changedRows += changed.length;
+    }
+
+    // An opened task's runs are rows too, under the same bounds.
+    const runs = page.locator(`[data-name=${surface}] .hrq-runs-toggle`);
+    if (await runs.count()) {
+      const sizes = (await runs.allInnerTexts()).map((text) => parseInt(text, 10));
+      // Clicked without the mouse: a pointer left resting on the list would hover another row when a reading moves the page.
+      await runs.nth(sizes.indexOf(Math.max(...sizes))).dispatchEvent("click");
+      await settle();
+      const queued = await page.evaluate((surface) => [...document.querySelectorAll(`#${surface} .hrq-wait-sub, #${surface} .hrq-zen-sub`)].map((row) => row.dataset.blockKey), surface);
+      assert.ok(queued.length > 3, `${name}: a task opens to its ${queued.length} runs, too few to tell one row from all`);
+      await at(queued[0]);
+      await settle();
+      const made = await built(() => at(queued[1]));
+      assert.ok(made.includes(queued[1]) && made.length <= 3, `${name}: the pointer changing between a task's runs builds ${made.length} rows`);
     }
 
     // One reading moves the computer's numbers and, on the next read of them, the running runs' own.
@@ -294,7 +321,7 @@ try {
   };
 
   const generated = async (view, surface, seed, paired) => {
-    const { page, its, settle, send, rows, whole } = await open(view, surface, seed, paired);
+    const { page, its, settle, send, rows, openTasks, whole } = await open(view, surface, seed, paired);
     const place = `${view} on the ${surface}${paired ? ", paired computer" : ""}`;
     const names = Object.keys(its.steps);
     let reused = 0;
@@ -304,7 +331,7 @@ try {
       const label = `${place}, seed ${seed}, step ${step}: ${doing.join(", ")}`;
       const lit = its.below(3) === 0 ? its.pick(Object.keys(await rows())) : undefined;
       const point = (type) => page.evaluate(([surface, key, type]) => [...document.querySelectorAll(`#${surface} [data-block-key]`)].find((row) => row.dataset.blockKey === key)
-        ?.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: "mouse", relatedTarget: document.body })), [surface, lit, type]);
+        ?.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: "mouse", relatedTarget: document.body })), [surface, lit && runKey(lit), type]);
       if (lit) await point("pointerover");
       const old = await rows();
       const quiet = !paired && doing.every((each) => QUIET.has(each));
@@ -315,6 +342,8 @@ try {
       await send(quiet);
       await settle();
       if (lit) { await point("pointerout"); await settle(); }
+      // Every task is opened, on both panels, so that each waiting run is on the page to be compared.
+      await openTasks();
 
       const all = await whole(surface);
       if (quiet) await page.evaluate(() => lab.release());
@@ -323,6 +352,7 @@ try {
       await page.evaluate((surface) => lab.draw(surface, "fresh"), surface);
       await page.locator(`[data-name=fresh] ${WAITING}`).first().waitFor();
       await settle();
+      await openTasks("fresh");
       const [live, fresh] = [await rows(), await rows("fresh")];
       const allFresh = await whole("fresh");
       await page.evaluate(() => lab.close("fresh"));
@@ -333,7 +363,7 @@ try {
       assert.equal(all[other], allFresh[other], `${label}: the bars, the running rows and the rest show the newest data`);
       assert.equal(all.length, allFresh.length, `${label}: nothing more or less is drawn`);
       const wanted = its.waiting();
-      assert.equal(Object.keys(live).length, wanted.length, `${label}: one row for each waiting run`);
+      assert.equal(Object.keys(live).filter((key) => !key.startsWith(TASK)).length, wanted.length, `${label}: one row for each waiting run`);
       assert.deepEqual(Object.keys(live).filter((key) => key.startsWith("run:")).sort(), wanted.filter((run) => run.id).map((run) => `run:${run.id}`).sort(), `${label}: no waiting run is missing`);
       reused += Object.keys(live).filter((key) => live[key] === old[key]).length;
 
@@ -343,9 +373,9 @@ try {
         const edges = (selector, cells) => [...root.querySelectorAll(selector)].map((row) => cells(row).map((cell) => Math.round(cell.getBoundingClientRect().right * 10) / 10).join(" "));
         return {
           // The heading, the rows and the total all end with the CPU and RAM columns, the total without the wait's.
-          room: [...new Set([...edges(".hrq-wait-head, .hrq-wait-row", (row) => [...row.children].slice(2, 4)), ...edges(".hrq-wait-total", (row) => [...row.children].slice(1))])],
+          room: [...new Set([...edges(".hrq-wait-head, .hrq-wait-row", (row) => [...row.children].filter((cell) => !cell.matches(".hrq-wait-runs")).slice(1, 3)), ...edges(".hrq-wait-total", (row) => [...row.children].slice(1))])],
           lanes: [...new Set(edges(".hrq-tl-row", (row) => [row.children[0]]))],
-          cut: [...root.querySelectorAll(".hrq-wait-row > span:not(.hrq-wait-why, .hrq-wait-task), .hrq-tl-lab .hrq-key")].filter((cell) => cell.scrollWidth > cell.clientWidth + 1 && getComputedStyle(cell).display !== "inline").map((cell) => cell.textContent),
+          cut: [...root.querySelectorAll(".hrq-wait-row > span:not(.hrq-wait-task), .hrq-tl-lab .hrq-key")].filter((cell) => cell.scrollWidth > cell.clientWidth + 1 && getComputedStyle(cell).display !== "inline").map((cell) => cell.textContent),
         };
       }, surface);
       assert.ok(columns.room.length <= 1, `${label}: the waiting rows' columns line up: ${columns.room}`);

@@ -7,9 +7,9 @@ import type { Target } from "./cards/requests.ts";
 import { type FinishedView, peakShare, ranLabel } from "./finished.ts";
 import { type Focus, NO_FOCUS, focusClass } from "./focus.ts";
 import { FinishedSection, finishedKey, shownFinished } from "./finished-view.tsx";
-import { DEFAULT_PACE_MS, type Ended, type LiveUsage, type Run, type RunUsage, type UsagePoint, openSince, sections, skippedWait, startOrder, totalDemand } from "./line.ts";
+import { DEFAULT_PACE_MS, type Ended, type LiveUsage, type Run, type RunUsage, type UsagePoint, byTask, openSince, sections, skippedWait, startOrder, totalDemand } from "./line.ts";
 import { PriorityMark } from "./priority-mark.tsx";
-import { type LanePart, LaneRow, TileBlock, WaitRow, ZenRow, runAriaLabel, runStatusWord, runTone } from "./run-rows.tsx";
+import { type LanePart, LaneRow, QueuedRow, RunsToggle, TileBlock, WaitRow, ZenRow, runAriaLabel, runStatusWord, runTone } from "./run-rows.tsx";
 import { SkipMark } from "./skip-mark.tsx";
 import { RunPair, TotalBars, laneColumns, numberColumns, waitColumns } from "./usage-views.tsx";
 import { type ComputerResources, type ResourceSync, type TaskInfo, priorityOf, useComputerResources } from "./use-line.ts";
@@ -56,7 +56,9 @@ import {
   THIS_COMPUTER,
   HELPER_RUNS,
   trimProcessorBlocks,
+  waitReason,
   waitingOrder,
+  waitingSummary,
   wholePercent,
 } from "./words.ts";
 
@@ -979,6 +981,16 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   const ended = useSameItems(parts.ended);
   const { waiting, unknown } = useMemo(() => startOrder(runs, (taskId) => tasks.get(taskId)?.priority), [runs, tasks]);
   const order = waitingOrder({ count: waiting.length, unknown, old, incomplete });
+  // Tiles and the Timeline draw each run's own shape, so only Zen and the Room map give a task one row.
+  const grouped = display.oneRowPerTask && (mode === "zen" || mode === "room");
+  const taskRows = useMemo(() => grouped ? byTask(waiting) : [], [grouped, waiting]);
+  const placeOf = useMemo(() => new Map(waiting.map((run, place) => [run, place])), [waiting]);
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
+  const toggleRuns = useCallback((taskId: string) => setOpened((prior) => {
+    const next = new Set(prior);
+    if (!next.delete(taskId)) next.add(taskId);
+    return next;
+  }), []);
   const [picking, setPicking] = useState(false);
   const pickButton = useRef<HTMLButtonElement>(null);
   const returnToPick = useRef(false);
@@ -993,7 +1005,9 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   }, [pickingNow]);
   const stopPicking = () => { returnToPick.current = true; setPicking(false); };
   // The legend setting hides the everyday words, never the ones that say the order may be wrong.
-  const waitingHeading = <SectionHeading name="Waiting" count={waiting.length} order={display.showGuide || !order.known ? order.words : undefined}
+  const waitingHeading = <SectionHeading name="Waiting" count={waiting.length} order={waitingSummary(
+    display.showGuide || !order.known ? order.words : undefined, waiting.length, grouped ? taskRows.length : undefined,
+  )}
     action={canPick && !pickingNow ? <Button ref={pickButton} size="sm" variant="secondary" className="hrq-pick-button" onClick={() => setPicking(true)}>Pick</Button> : null} />;
   const pickingView = pickingNow ? <GroupAsk runs={runs} tasks={tasks} host={askHost} incomplete={incomplete} onClose={stopPicking} /> : null;
   const finishedByKey = useMemo(
@@ -1260,44 +1274,99 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   }, [mode, running, runningKeys, runningTasks, now, readAt, liveUsage, supported, barKey, display.showNowAsk,
     display.showNames, display.runDisplay, blockHandlers, focus, trendPaceMs, trendGapMs]);
 
-  const roomWaiting = useMemo(() => {
-    if (mode !== "room" || !display.showWaiting) return null;
-    if (!waiting.length) return !incomplete && <Empty>{NOTHING_WAITING}</Empty>;
-    const total = totalDemand(waiting);
-    return (
-      <div className={`hrq-waits${layeredWaits ? " is-layered" : ""}`} role="region" aria-label="Waiting requests" style={waitColumns(waiting, total, waiting.map(elapsed))}>
-        <div className="hrq-wait-head" aria-hidden="true">
-          <span>Asked for</span>
-          <span className="hrq-wait-why">Why it waits</span>
-          <span>CPU</span>
-          <span>RAM · GB</span>
-          <span>Wait</span>
+  // The waiting rows of Zen and the Room map: a run each, or a task each with its runs under it while opened.
+  const waitingRows = (row: (run: Run, key: string, runs: number) => ReactNode, table: boolean, oneDecimal: boolean) => {
+    if (!grouped) return waiting.map((run) => row(run, keysByRun.get(run)!, 1));
+    return taskRows.map(({ taskId, runs }) => (
+      <div className="hrq-task" key={taskId}>
+        <div className="hrq-task-head">
+          {/* Keyed by its place, so the row keeps keyboard focus when another of the task's runs becomes its first. */}
+          {row(runs[0], "first", runs.length)}
+          {runs.length > 1 && (
+            <RunsToggle taskId={taskId} name={tasks.get(taskId)?.key || CLOSED_TASK} count={runs.length} open={opened.has(taskId)} mark={focusClass(focus, taskId)} onToggle={toggleRuns} />
+          )}
         </div>
-        {waiting.map((run, ahead) => {
+        {runs.length > 1 && opened.has(taskId) && runs.map((run) => {
           const blockKey = keysByRun.get(run)!;
           return (
-            <WaitRow
+            <QueuedRow
               key={blockKey}
               run={run}
-              task={tasks.get(run.taskId)}
+              task={tasks.get(taskId)}
               blockKey={blockKey}
               lit={waitingKey === blockKey}
-              mark={focusClass(focus, run.taskId)}
+              mark={focusClass(focus, taskId)}
               elapsed={elapsed(run)}
-              ahead={order.known ? ahead : undefined}
-              showNames={display.showNames}
+              ahead={order.known ? placeOf.get(run) : undefined}
               blockHandlers={blockHandlers}
+              table={table}
+              oneDecimal={oneDecimal}
             />
           );
         })}
+      </div>
+    ));
+  };
+  const waitWidths = (asks: { cpu: number; memoryBytes: number }[], oneDecimal: boolean) => waitColumns({
+    asks,
+    ages: waiting.map(elapsed),
+    counts: taskRows.map((row) => row.runs.length).filter((count) => count > 1),
+    oneDecimal,
+  });
+  const waitingTable = (oneDecimal: boolean, total?: { cpu: number; memoryBytes: number }, className = "") => (
+    <div
+      className={`hrq-waits${grouped ? " is-grouped" : ""}${className}${layeredWaits ? " is-layered" : ""}`}
+      role="region"
+      aria-label="Waiting requests"
+      style={waitWidths(total ? [total, ...waiting.map((run) => run.demand)] : waiting.map((run) => run.demand), oneDecimal)}
+    >
+      <div className="hrq-wait-head" aria-hidden="true">
+        <span>Asked for</span>
+        {grouped && <span className="hrq-wait-runs">Runs</span>}
+        <span>CPU</span>
+        <span>RAM · GB</span>
+        <span>Wait</span>
+      </div>
+      {waitingRows((run, key, runs) => {
+        const blockKey = keysByRun.get(run)!;
+        return (
+          <WaitRow
+            key={key}
+            run={run}
+            task={tasks.get(run.taskId)}
+            blockKey={blockKey}
+            lit={waitingKey === blockKey}
+            mark={focusClass(focus, run.taskId)}
+            elapsed={elapsed(run)}
+            showNames={display.showNames}
+            blockHandlers={blockHandlers}
+            grouped={grouped}
+            many={runs > 1}
+            oneDecimal={oneDecimal}
+          />
+        );
+      }, true, oneDecimal)}
+      {total && (
         <div className="hrq-wait-total" role="group" aria-label={`Total requested: ${size(total)}`}>
           <span>Total requested</span>
           <span>{round2(total.cpu)}</span>
           <span>{gbValue(total.memoryBytes)}</span>
         </div>
-      </div>
-    );
-  }, [mode, waiting, order.known, keysByRun, tasks, now, waitingKey, display.showNames, display.showWaiting, blockHandlers, focus, incomplete, layeredWaits]);
+      )}
+    </div>
+  );
+
+  const roomWaiting = useMemo(() => {
+    if (mode !== "room" || !display.showWaiting) return null;
+    if (!waiting.length) return !incomplete && <Empty>{NOTHING_WAITING}</Empty>;
+    return waitingTable(false, totalDemand(waiting));
+  }, [mode, waiting, grouped, taskRows, opened, order.known, keysByRun, tasks, now, waitingKey, display.showNames, display.showWaiting, blockHandlers, focus, incomplete, layeredWaits]);
+
+  // What holds the first run back, when Infinitary recorded it: the one reason the line cannot show by its order.
+  const firstReason = useMemo(
+    () => waiting[0]?.block ? waitReason(waiting[0], order.known ? 0 : undefined) : undefined,
+    [waiting, order.known],
+  );
 
   const roomLanes = useMemo(() => {
     if (mode !== "room" || !running.length) return null;
@@ -1641,7 +1710,10 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
         {display.showWaiting ? (
           <>
             {waitingHeading}
-            {pickingNow ? pickingView : roomWaiting}
+            {pickingNow ? pickingView : <>
+              {firstReason && <p className="hrq-wait-first">{firstReason}</p>}
+              {roomWaiting}
+            </>}
           </>
         ) : running.length === 0 && waiting.length > 0 ? (
           <Empty>Waiting runs hidden ({waiting.length})</Empty>
@@ -1812,14 +1884,21 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   };
 
   const zenAgeChars = Math.max(0, ...running.map((run) => (run.exitedAt !== undefined ? ENDED : elapsed(run)).length));
-  const waitingZen = useMemo(() => mode === "zen" && display.showWaiting
-    ? waiting.map((run) => <ZenRow key={keysByRun.get(run)} {...rowProps(run, waitingKey)} />) : null,
-  [mode, waiting, keysByRun, tasks, now, waitingKey, focus, display.showWaiting, display.showNames, blockHandlers]);
+  // The rail's Zen rows keep their two lines; the full list's line up in columns.
+  const waitingZen = useMemo(() => {
+    if (mode !== "zen" || !display.showWaiting || !waiting.length) return null;
+    if (!rail) return waitingTable(true, undefined, " hrq-zen-waits");
+    return (
+      <div className={`hrq-zen-waits${layeredWaits ? " is-layered" : ""}`} style={waitWidths([], true)}>
+        {waitingRows((run, key) => <ZenRow key={key} {...rowProps(run, waitingKey)} />, false, true)}
+      </div>
+    );
+  }, [mode, rail, waiting, grouped, taskRows, opened, order.known, keysByRun, tasks, now, waitingKey, focus, display.showWaiting, display.showNames, blockHandlers, layeredWaits]);
   const renderZen = () => <>
     {focusBox}
     <SectionHeading name="Running" count={live.length} />
     {running.length ? running.map((run) => <ZenRow key={keysByRun.get(run)} {...rowProps(run, activeKey)} {...useProps(run)} meters={display.zenUsage === "meters"} />) : !incomplete && <Empty>{NOTHING_RUNNING}</Empty>}
-    {display.showWaiting ? <>{waitingHeading}{pickingNow ? pickingView : waiting.length ? <div className={`hrq-zen-waits${layeredWaits ? " is-layered" : ""}`}>{waitingZen}</div> : !incomplete && <Empty>{NOTHING_WAITING}</Empty>}</> : !running.length && waiting.length > 0 ? <Empty>Waiting runs hidden ({waiting.length})</Empty> : null}
+    {display.showWaiting ? <>{waitingHeading}{pickingNow ? pickingView : waiting.length ? waitingZen : !incomplete && <Empty>{NOTHING_WAITING}</Empty>}</> : !running.length && waiting.length > 0 ? <Empty>Waiting runs hidden ({waiting.length})</Empty> : null}
     {pinnedTips}
     {finishedSection}
   </>;

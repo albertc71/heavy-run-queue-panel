@@ -221,7 +221,8 @@
    at the track's right edge, which is the panel's. */
 .hrq-blocks .hrq-bar .hrq-seg:is(.lit, :focus-visible),
 .hrq-blocks .hrq-sg:not([data-now]):is(.lit, :focus-visible) { outline-offset: -1px; }
-.hrq-sec-head { display: flex; align-items: baseline; gap: 6px; }
+/* A summary too long to sit beside its label moves under it whole, so that no count or phrase is split. */
+.hrq-sec-head { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; }
 .hrq-sec-order { font-size: var(--text-xs); color: var(--fg-3); }
 
 /* The third column holds the longest memory heading a computer prints (e.g. "100.52 GB free for runs" or fallback
@@ -334,7 +335,7 @@
 .hrq-wait-head { color: var(--fg-3); padding-block: 1px 3px; }
 .hrq-wait-row {
   width: 100%;
-  min-height: 44px;
+  min-height: 28px;
   border: 0;
   border-radius: var(--radius-s);
   background: none;
@@ -342,26 +343,62 @@
   cursor: pointer;
 }
 .hrq-wait-row:hover { background: var(--bg-3); }
-.hrq-waits > * > span:first-child { text-align: start; overflow-wrap: anywhere; }
+.hrq-wait-head > span:first-child, .hrq-wait-total > span:first-child, .hrq-wait-task, .hrq-queued-place { text-align: start; overflow-wrap: anywhere; }
 .hrq-wait-task { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .hrq-wait-task .hrq-title { flex: 1; font: var(--text-xs)/1.4 var(--font-ui); color: var(--fg-2); }
 .hrq-wait-task .hrq-key { white-space: normal; }
 .hrq-wait-age { color: var(--fg-3); white-space: nowrap; }
-.hrq-wait-why { font-family: var(--font-ui); text-align: start; text-wrap: balance; }
-.hrq-wait-head .hrq-wait-why { display: none; }
-.hrq-wait-row .hrq-wait-why { grid-row: 2; grid-column: 1 / -1; padding-inline-start: 10px; color: var(--fg-2); }
+.hrq-wait-first, .hrq-card .hrq-wait-first { margin: 0 0 3px; padding-inline: 5px; color: var(--fg-2); font-size: var(--text-xs); text-wrap: balance; }
 .hrq-wait-total { border-top: 1px solid var(--line-2); color: var(--fg-1); }
 .hrq-wait-total > span:first-child { grid-column: 1 / -4; font-family: var(--font-ui); font-weight: 500; }
+
+/* One row per task. The button that opens a task's runs sits beside its row, never inside it: on a line of its own
+   under the row where the table has no Runs column, which only the wide full list has. */
+.hrq-task { display: grid; min-width: 0; }
+.hrq-task-head { position: relative; display: grid; min-width: 0; }
+.hrq-wait-runs { display: none; }
+.hrq-wait-row.has-runs { padding-bottom: 26px; }
+/* The rail's Zen row keeps the end of its second line for the button: "N runs" in characters, and the pill around them. */
+.hrq-zen-waits:not(.hrq-waits) .hrq-runs-toggle { inset: auto 5px 3px auto; }
+.hrq-zen-waits:not(.hrq-waits) .hrq-zen-row:has(+ .hrq-runs-toggle) .hrq-zen-use { padding-right: calc(var(--hrq-wait-count) * 1ch + 36px); }
+.hrq-runs-toggle {
+  position: absolute;
+  inset: auto auto 3px 19px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--bg-3);
+  color: var(--fg-2);
+  font: var(--text-xs)/1.4 var(--font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.hrq-runs-toggle:hover { color: var(--fg-1); }
+.hrq-runs-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.hrq-runs-toggle.open .hrq-fin-caret { transform: rotate(90deg); }
+.hrq-wait-sub { color: var(--fg-2); }
+.hrq-wait-sub .hrq-queued-place { padding-inline-start: 19px; font-family: var(--font-ui); }
+/* Two classes, so that the Zen row rules further down do not undo these. */
+.hrq-zen-row.hrq-zen-sub { grid-template-columns: minmax(0, 1fr) auto auto; color: var(--fg-2); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+.hrq-zen-sub .hrq-queued-place { padding-inline-start: 19px; }
+/* As wide as the longest wait, so that each row's ask ends where the others' do. */
+.hrq-zen-sub .hrq-zen-age { min-width: calc(var(--hrq-wait-age) * 1ch); font-family: var(--font-mono); text-align: end; }
+
 @container (width >= 560px) {
-  .hrq-card .hrq-waits { --hrq-wait-cols: minmax(0, 1.6fr) max(var(--hrq-wait-cpu) * 1ch, 48px) max(var(--hrq-wait-ram) * 1ch, 68px) max(var(--hrq-wait-age) * 1ch, 31px); }
-  /* The first cell holds the row's start padding, so the reason's column starts at its share of the whole row. */
-  .hrq-card .hrq-waits > * { column-gap: 12px; padding-inline-start: 0; }
-  .hrq-card .hrq-waits > * > span:first-child { padding-inline-start: 5px; }
-  .hrq-card .hrq-wait-row { min-height: 28px; }
+  .hrq-card .hrq-waits { --hrq-wait-cols: max(var(--hrq-wait-cpu) * 1ch, 48px) max(var(--hrq-wait-ram) * 1ch, 68px) max(var(--hrq-wait-age) * 1ch, 48px); }
+  .hrq-card .hrq-waits.is-grouped { --hrq-wait-cols: max(var(--hrq-wait-count) * 1ch + 30px, 48px) max(var(--hrq-wait-cpu) * 1ch, 48px) max(var(--hrq-wait-ram) * 1ch, 68px) max(var(--hrq-wait-age) * 1ch, 48px); }
+  .hrq-card .hrq-wait-head, .hrq-card .hrq-wait-row, .hrq-card .hrq-wait-total { column-gap: 12px; }
   .hrq-card .hrq-wait-task { gap: 6px; }
   .hrq-card .hrq-wait-task .hrq-title { font-size: var(--text-sm); }
-  .hrq-card .hrq-wait-head .hrq-wait-why { display: block; }
-  .hrq-card .hrq-wait-row .hrq-wait-why { grid-area: auto; padding-inline-start: 0; }
+  .hrq-card .hrq-wait-runs { display: block; }
+  .hrq-card .hrq-wait-row.has-runs { padding-bottom: 5px; }
+  /* The button lies over its row's Runs cell, so the head takes the row's columns, gap, end padding and font. */
+  .hrq-card .hrq-waits .hrq-task-head { grid-template-columns: minmax(0, 1fr) var(--hrq-wait-cols); column-gap: 12px; padding-inline-end: 5px; font: var(--text-xs)/1.4 var(--font-mono); }
+  .hrq-card .hrq-waits .hrq-task-head > .hrq-wait-row { grid-area: 1 / 1 / 2 / -1; margin-inline-end: -5px; width: auto; }
+  .hrq-card .hrq-waits .hrq-runs-toggle { position: relative; inset: auto; grid-area: 1 / 2; align-self: center; justify-self: end; margin-top: 1px; }
 }
 
 .hrq-tiles { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
@@ -769,6 +806,7 @@
 .hrq-fin-reach .hrq-menu-label { padding: 0 2px; text-transform: none; letter-spacing: 0; }
 
 .hrq-zen-waits { display: grid; gap: 2px; min-width: 0; }
+.hrq-zen-waits.hrq-waits { gap: 0; }
 .hrq-zen-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; width: 100%; gap: 2px 8px; text-align: left; font: inherit; padding: 5px; color: inherit; background: none; border: 0; border-radius: var(--radius-s); cursor: pointer; }
 .hrq-zen-row:hover { background: var(--bg-3); }
 
@@ -777,7 +815,7 @@
    of equal weight, so it takes their background and opacity. A running tile and a running Timeline segment keep their
    own accent fill, which already tints them, so on those the edge is the bar alone. */
 .hrq-other { opacity: 0.38; filter: grayscale(1); }
-.hrq-other:hover, .hrq-other.lit, .hrq-other:focus-visible { opacity: 0.75; }
+.hrq-other:hover, .hrq-other.lit, .hrq-other:focus-visible, .hrq-task-head:hover > .hrq-other { opacity: 0.75; }
 .hrq-edge, .hrq-zen-row.hrq-edge:hover { background-color: color-mix(in srgb, var(--accent) 9%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
 /* The Timeline's cells beside the label carry the fill only, so the bar is drawn once per lane. */
 .hrq-edge.hrq-edge-cont { box-shadow: none; }

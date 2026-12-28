@@ -120,6 +120,8 @@ try {
       for (const [view, rows] of [["zen", ".hrq-zen-waits"], ["room", ".hrq-waits"], ["timeline", ".hrq-tl-waits"]]) {
         await page.evaluate((view) => window.queueStore.set("view", { view, where: "both" }), view);
         await rail.locator(rows).waitFor();
+        // Zen and the Room map give a task one row, too few to scroll this queue until its runs are opened.
+        await rail.evaluate((rail) => { for (const button of rail.querySelectorAll(".hrq-runs-toggle[aria-expanded=false]")) button.click(); });
         await check(rail, view, [], true);
       }
     } else {

@@ -84,6 +84,12 @@ async function orangeEnds(page, frame, id) {
   assert.notDeepEqual((await rgba(page, calm.fill)).slice(0, 3), WARN, `${id} a block within its ask is not the warning colour`);
   assert.equal(calm.edge, null, `${id} and has no end past its ask`);
 }
+// A task's second waiting run is behind its runs button.
+async function secondRun(frame) {
+  const runs = frame.getByRole("button", { name: "2 runs of QA-12" });
+  if (await runs.getAttribute("aria-expanded") === "false") await runs.click();
+  return frame.locator(".hrq-wait-sub, .hrq-zen-sub").and(frame.getByRole("button", { name: /^QA-12\./ })).nth(1);
+}
 const keyLines = async (frame) => (await frame.locator(".hrq-room-keys span").allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim());
 
 try {
@@ -179,7 +185,7 @@ try {
   await page.mouse.move(0, 0);
 
   // Memory now counts the reserve: QA-12's 2 GB ask fit before and is 0.8 GB short now, and the note drops the margin.
-  await rail.getByRole("button", { name: /^QA-12\..*Waiting for/ }).nth(1).click();
+  await (await secondRun(rail)).click();
   const tip = rail.getByRole("dialog");
   const mem = tip.locator(".hrq-mem");
   await mem.waitFor();
@@ -193,7 +199,7 @@ try {
   await keep(page, rail, "rail-reserved-memory-now");
   await page.keyboard.press("Escape");
   // The list's Memory now still reads as before: the switch is per surface.
-  await list.getByRole("button", { name: /^QA-12\..*Waiting for/ }).nth(1).click();
+  await (await secondRun(list)).click();
   assert.match(await list.getByRole("dialog").locator(".hrq-mem-h").innerText(), /^Memory now\s+fits now$/);
   await page.keyboard.press("Escape");
 
@@ -277,7 +283,7 @@ try {
           ? `Reserved: 0.84 CPU, 1.6 GB (${drawableGb} fits)`
           : `Reserved by Infinitary: 0.84 processors, 1.6 GB (${drawableGb} GB drawn)`,
       ], label);
-      await frame.getByRole("button", { name: /^QA-12\..*Waiting for/ }).nth(1).click();
+      await (await secondRun(frame)).click();
       const details = frame.getByRole("dialog");
       await details.locator(".hrq-mem").waitFor();
       assert.match(await details.locator(".hrq-mem-key").innerText(), /reserved 1\.6 GB/, `${label}: Memory now names the whole reserve`);
