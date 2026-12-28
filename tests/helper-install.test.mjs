@@ -8,9 +8,10 @@ import { createPairedServer } from "../paired.server.ts";
 import { readReceiverState } from "../receiver.server.ts";
 import { cleanUp } from "./clean-up.mjs";
 import {
-  ID, RECEIVER, assertRealUse, command, computer, connected, freePort, gone, infinitary, lineWith, missing, nearby, readText, setUp, until,
+  ID, RECEIVER, SENDER, assertRealUse, command, computer, connected, freePort, gone, infinitary, lineWith, missing, nearby, readText, setUp, until,
 } from "./helper-fixtures.mjs";
 import { serverContext } from "./paired-fixtures.mjs";
+import { RUNNER_BYTES, placedByHelper } from "./placed-run.mjs";
 
 // The helper's installers, run as the panel and the guide show them, between two temporary homes over real SSH.
 // The sources are the accepted plan and the request that came with it: tell people "what command they need to run",
@@ -50,6 +51,31 @@ test("an installed sender says what a running program uses, and the home's panel
     pid: busy.pid, started: `linux:${stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]}`,
   }]);
   await assertRealUse(busy.pid, read);
+});
+
+// Asked for: measuring a run that only keeps a place for work done elsewhere is an option, "disabled by default", whose
+// cost is said when it is turned on. A paired Linux computer's sender has its own.
+test("a sender measures a placed run's work only once asked to, says what that costs, and keeps the choice", { skip }, async (t) => {
+  const { files, read, work, follow } = await setUp(t);
+  const { hold } = await placedByHelper(t);
+  await files.holds([hold]);
+  const sent = (fits) => until(async () => {
+    const memoryBytes = (await read()).queue.use?.runs.a?.memoryBytes;
+    return memoryBytes != null && fits(memoryBytes) && memoryBytes;
+  });
+  const places = (bytes) => bytes < RUNNER_BYTES;
+  const works = (bytes) => bytes > RUNNER_BYTES;
+  assert.ok(await sent(places), "as installed, the run reads as the programs keeping its place");
+
+  assert.match(await follow(work, `${SENDER} --placeholder-runs on`), /reads a command line[\s\S]*--placeholder-runs off/);
+  assert.ok(await sent(works), "once on, the run reads as the work");
+
+  assert.doesNotMatch(await follow(work, SENDER), /command line/);
+  assert.equal(JSON.parse(await readText(join(work.home, ".local/share/herq-queue-helper/sender.json"))).placeholderRuns, true);
+
+  assert.notEqual((await work.sh(`${SENDER} --placeholder-runs yes`)).code, 0);
+  await follow(work, `${SENDER} --placeholder-runs off`);
+  assert.ok(await sent(places), "off again, the run reads as before");
 });
 
 test("the sender's command refuses to run on a computer the panel did not name", { skip }, async (t) => {

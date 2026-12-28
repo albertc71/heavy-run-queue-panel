@@ -1,8 +1,9 @@
 import type { PanelProps } from "@infinitary/contracts";
 import { type KeyboardEvent, type RefObject, useLayoutEffect, useRef, useState } from "react";
+import { HelperRunsToggle } from "./helper-runs.tsx";
 import { Check, MENU_EDGE, MENU_RIGHT, MENU_TOP, focusPanel, useMenuPresence } from "./menu-popover.tsx";
 import { SurfaceDisplayEditor } from "./usage-views.tsx";
-import { useDisplaySettings, useViewSetting } from "./use-line.ts";
+import { useDisplaySettings, useHelperRuns, useViewSetting } from "./use-line.ts";
 import {
   type SurfaceDisplaySetting,
   type SurfaceName,
@@ -17,7 +18,7 @@ import {
 type MenuTab = "views" | "rail" | "list";
 
 /** The header's chart button lives outside the panel. Its ask opens view, placement and per-surface display choices. */
-export function ViewMenu({ store, root, open, askedSeq, onClose, registerHeight }: Pick<PanelProps, "store"> & {
+export function ViewMenu({ store, invoke, root, open, askedSeq, onClose, registerHeight }: Pick<PanelProps, "store" | "invoke"> & {
   root: RefObject<HTMLDivElement | null>;
   open: boolean;
   askedSeq: number;
@@ -26,6 +27,7 @@ export function ViewMenu({ store, root, open, askedSeq, onClose, registerHeight 
 }) {
   const setting = useViewSetting(store);
   const displaySettings = useDisplaySettings(store);
+  const helperRuns = useHelperRuns(store, invoke);
   const [tab, setTab] = useState<MenuTab>("views");
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -171,6 +173,9 @@ export function ViewMenu({ store, root, open, askedSeq, onClose, registerHeight 
               );
             })}
           </div>
+          {helperRuns.supported && (
+            <HelperRunsToggle store={store} on={helperRuns.on} askedSeq={askedSeq} className="hrq-menu-group hrq-menu-sep" />
+          )}
         </>
       ) : (
         <SurfaceDisplayEditor

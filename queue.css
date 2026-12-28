@@ -100,6 +100,17 @@
 .hrq-menu-label { padding: 2px 8px 4px; font-size: var(--text-xs); letter-spacing: var(--tracking-label); text-transform: uppercase; color: var(--fg-3); }
 .hrq-menu-group > button[aria-checked="true"] { background: var(--bg-3); }
 .hrq-menu-error { padding: 4px 8px 2px; color: var(--warn); }
+/* The interval menu's own label rules reach into this menu, which shares its class, so this row's rules outrank them. */
+.hrq-helper label.hrq-toggle-row { grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 8px; margin: 0; padding: 3px 4px; border: 0; }
+.hrq-view-menu .hrq-helper label.hrq-toggle-row { padding-inline: 8px; }
+.hrq-helper small { text-wrap: balance; }
+/* In line with the checkboxes of the settings below it, which sit this far in. */
+.hrq-customize > .hrq-helper { padding-inline: 2px; }
+.hrq-helper label.hrq-toggle-row span { display: grid; gap: 1px; }
+.hrq-cost-ask { display: grid; gap: 6px; margin: 4px 0 2px; padding: 8px 10px; border: 1px solid var(--warn); border-radius: var(--radius-s); font-size: var(--text-xs); color: var(--fg-1); line-height: 1.4; }
+.hrq-cost-ask strong { font-weight: 600; color: var(--warn); }
+.hrq-cost-ask ul { display: grid; gap: 4px; margin: 0; padding-left: 14px; }
+.hrq-cost-ask div { display: flex; justify-content: flex-end; gap: 6px; }
 .hrq-menu-tabs { display: flex; gap: 2px; padding: 2px; margin-bottom: 6px; border: 1px solid var(--line-1); border-radius: var(--radius-s); background: var(--bg-1); }
 .hrq-menu-tabs button {
   flex: 1;

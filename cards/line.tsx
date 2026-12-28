@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { BlockView } from "../blocks.tsx";
 import { ComputerPicker } from "../computer-picker.tsx";
 import { FocusBoxView } from "../focus-box.tsx";
+import { HelperRunsToggle } from "../helper-runs.tsx";
 import { type Ended } from "../line.ts";
 import { useOverlayHeight } from "../menu-popover.tsx";
 import { PairedQueueView, PairedTotals } from "../paired-view.tsx";
@@ -16,6 +17,7 @@ import {
   useFinishedList,
   useFinishedView,
   useFocus,
+  useHelperRuns,
   useLine,
   usePickedCardComputer,
   useReadOnEnable,
@@ -63,6 +65,7 @@ export default function LineCard({ store, invoke, reads, point, view, card, card
   // While stopped, the saved runs are old and most have ended, so nothing below may count or draw them.
   const home = useRunSections(stopped ? null : line);
   const viewSetting = useViewSetting(store);
+  const helperRuns = useHelperRuns(store, invoke);
   const displaySettings = useDisplaySettings(store);
   const display = displaySettings.list;
   const finishedList = useFinishedList(store, display.showFinished);
@@ -269,6 +272,8 @@ export default function LineCard({ store, invoke, reads, point, view, card, card
               </div>
             </div>
           </div>
+
+          {helperRuns.supported && <HelperRunsToggle store={store} on={helperRuns.on} className="hrq-disp-sec" />}
 
           <SurfaceDisplayEditor
             surface={editSurface}

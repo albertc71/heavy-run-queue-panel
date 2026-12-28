@@ -28,8 +28,20 @@ export function readingsSupported(name: string = platform()): boolean {
   return name === "linux" || name === "darwin";
 }
 
-/** A running hold and its process group: the group leader's number and birth stamp, as the app saved them. */
-export type HeldIdentity = { id: string; pid: number; started: string };
+/**
+ * A running hold and its process group: the group leader's number and birth stamp, as the app saved them. launch is the
+ * same for the run's first program, which the app saves once it has seen it.
+ */
+export type HeldIdentity = { id: string; pid: number; started: string; launch?: { pid: number; started: string } };
+
+/**
+ * A program that Infinitary's helper script names as doing a run's work, with its birth stamp, and the programs that
+ * have been counted through it: those are the run's only while the name counts.
+ */
+type Named = { pid: number; started: string; counted: Set<string> };
+
+/** Each run's named program, keyed as trust is; null once its first program turned out to name none. */
+export type NamedPrograms = Map<string, Named | null>;
 
 export type ProcRow = {
   pid: number;
@@ -67,6 +79,11 @@ function isPositiveInt(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
 
+function asLaunch(value: unknown): HeldIdentity["launch"] {
+  if (!isObject(value) || !isPositiveInt(value.pid) || typeof value.started !== "string" || !value.started.trim()) return undefined;
+  return { pid: value.pid, started: value.started };
+}
+
 /** Extract running holds with their process-group identity. Never exposes PIDs or stamps to panels. */
 export function asHeldIdentities(value: unknown): HeldIdentity[] | null {
   if (!Array.isArray(value)) return null;
@@ -80,7 +97,8 @@ export function asHeldIdentities(value: unknown): HeldIdentity[] | null {
     if (typeof entry.started !== "string" || !entry.started.trim()) continue;
     if (ids.has(entry.id)) continue;
     ids.add(entry.id);
-    holds.push({ id: entry.id, pid: entry.pid, started: entry.started });
+    const launch = asLaunch(entry.launch);
+    holds.push({ id: entry.id, pid: entry.pid, started: entry.started, ...(launch ? { launch } : {}) });
   }
   return holds;
 }
@@ -171,6 +189,48 @@ const liveProc: ProcSource = {
   read: (path) => readFile(path, "utf8"),
   clock: () => performance.now(),
 };
+
+/**
+ * The program a command line names as doing a run's work: only `/bin/sh <path>/heavy-run-hold.sh <number>`, which is
+ * how Infinitary's helper keeps a place for work done outside it. Init is never that program.
+ */
+export function namedByHelper(cmdline: string): number | undefined {
+  const [shell, script, number, end, ...rest] = cmdline.split("\0");
+  if (shell !== "/bin/sh" || !/(^|\/)heavy-run-hold\.sh$/.test(script ?? "") || !/^[1-9]\d*$/.test(number ?? "")) return undefined;
+  // Every argument ends in a NUL, so one empty string follows the last.
+  if (end !== "" || rest.length > 0) return undefined;
+  const pid = Number(number);
+  return Number.isSafeInteger(pid) && pid > 1 ? pid : undefined;
+}
+
+/**
+ * Looks once at each run's first program, and reads its command line only when that program is `sh`. Only the number
+ * the helper's line holds is kept, with the birth stamp of the program that had it then.
+ */
+async function lookUpNamed(holds: HeldIdentity[], named: NamedPrograms, read: ProcSource["read"]): Promise<void> {
+  const identity = async (pid: number) => {
+    const stat = await read(`/proc/${pid}/stat`);
+    const row = parseLinuxProc(pid, stat, 0, undefined, undefined);
+    return row && { name: stat.slice(stat.indexOf("(") + 1, stat.lastIndexOf(")")), started: row.started };
+  };
+  await Promise.all(holds.map(async (held) => {
+    const key = holdKey(held);
+    if (!held.launch || named.has(key)) return;
+    try {
+      const first = await identity(held.launch.pid);
+      // Another program may have the number now, whose command line is none of this run's.
+      if (first?.started !== held.launch.started) return;
+      // Set before the line is read, so a read that fails is not repeated.
+      named.set(key, null);
+      if (first.name !== "sh") return;
+      const pid = namedByHelper(await read(`/proc/${held.launch.pid}/cmdline`));
+      const program = pid === undefined ? undefined : await identity(pid);
+      if (pid !== undefined && program) named.set(key, { pid, started: program.started, counted: new Set() });
+    } catch {
+      // A program that ended or cannot be read names none, and the run reads as its group alone.
+    }
+  }));
+}
 
 /** A scan's programs that belong to runs, in lists that are each read as at one moment. */
 export type RunPrograms = (rows: ProcRow[]) => Iterable<ProcRow[]>;
@@ -363,11 +423,55 @@ function parentOf(row: ProcRow, byPid: Map<number, ProcRow>): ProcRow | undefine
 
 const leads = (row: ProcRow, held: HeldIdentity) => row.pid === held.pid && row.group === held.pid && row.started === held.started;
 
+/** Whether a program was counted only through a name that no longer counts, so its run does not keep it. */
+function droppedWithName(key: string, held: HeldIdentity, named: NamedPrograms, lapsed: Set<HeldIdentity>): boolean {
+  return lapsed.has(held) && !!named.get(holdKey(held))?.counted.has(key);
+}
+
 /** The run the last pass counted each program for. */
-function lastRuns(holds: HeldIdentity[], trust: GroupTrust): Map<string, HeldIdentity> {
+function lastRuns(holds: HeldIdentity[], trust: GroupTrust, named: NamedPrograms, lapsed: Set<HeldIdentity>): Map<string, HeldIdentity> {
   const last = new Map<string, HeldIdentity>();
-  for (const held of holds) for (const key of trust.get(holdKey(held)) || []) last.set(key, held);
+  for (const held of holds) {
+    for (const key of trust.get(holdKey(held)) || []) if (!droppedWithName(key, held, named, lapsed)) last.set(key, held);
+  }
   return last;
+}
+
+/** Whether `above` started `below`, or started a program that did, as these rows show. */
+function isAbove(above: ProcRow, below: ProcRow, byPid: Map<number, ProcRow>): boolean {
+  const passed = new Set<ProcRow>();
+  for (let at = parentOf(below, byPid); at && !passed.has(at); at = parentOf(at, byPid)) {
+    if (at === above) return true;
+    passed.add(at);
+  }
+  return false;
+}
+
+/**
+ * The named programs that count for their run now, each while it is still the one that had the number and is above the
+ * run's first program. One that two runs name counts for neither, as nothing says which of them its work is. A run whose
+ * named program does not count is lapsed.
+ */
+function namedRoots(holds: HeldIdentity[], byPid: Map<number, ProcRow>, groups: Map<number, HeldIdentity>, named: NamedPrograms) {
+  const claimed = new Map<ProcRow, HeldIdentity | null>();
+  const lapsed = new Set<HeldIdentity>();
+  for (const held of holds) {
+    const program = named.get(holdKey(held));
+    if (!program) continue;
+    lapsed.add(held);
+    const row = byPid.get(program.pid);
+    const first = held.launch && byPid.get(held.launch.pid);
+    if (groups.get(held.pid) !== held || row?.started !== program.started) continue;
+    if (first?.started !== held.launch?.started || first?.group !== held.pid || !isAbove(row, first, byPid)) continue;
+    claimed.set(row, claimed.has(row) ? null : held);
+  }
+  const roots = new Map<ProcRow, HeldIdentity>();
+  for (const [row, held] of claimed) {
+    if (!held) continue;
+    roots.set(row, held);
+    lapsed.delete(held);
+  }
+  return { roots, lapsed };
 }
 
 /** Each run by its process group's number, but for a run whose leader's number belongs to another program now. */
@@ -382,19 +486,21 @@ function heldGroups(holds: HeldIdentity[], byPid: Map<number, ProcRow>, trust: G
 }
 
 /**
- * The one run each program counts for: the run whose process group it is in, else its parent's, so nothing below
- * another run's program is counted twice. A sandbox, `timeout` or `setsid` works in a group of its own, and only its
+ * The one run each program counts for: the run whose process group it is in, else the run that names it, else its
+ * parent's, so nothing below another run's program is counted twice. A sandbox, `timeout` or `setsid` works in a group of its own, and only its
  * parent says whose it is. One whose parent ended has a new parent outside the run, and stays with the run it was last
  * seen in. One whose parent ended before a scan read them both belongs to no run: the parent's number alone does not
  * say which program had it, as Linux gives numbers out again.
  */
-function programsByRun(holds: HeldIdentity[], rows: ProcRow[], trust: GroupTrust, found: Map<ProcRow, HeldIdentity> = new Map()): Map<ProcRow, HeldIdentity> {
+function programsByRun(holds: HeldIdentity[], rows: ProcRow[], trust: GroupTrust, named: NamedPrograms, found: Map<ProcRow, HeldIdentity> = new Map()): Map<ProcRow, HeldIdentity> {
   const byPid = byNumber(rows);
   const groups = heldGroups(holds, byPid, trust);
-  const last = lastRuns(holds, trust);
-  for (const [row, held] of found) last.set(memberKey(row), held);
+  const { roots, lapsed } = namedRoots(holds, byPid, groups, named);
+  const last = lastRuns(holds, trust, named, lapsed);
+  for (const [row, held] of found) if (!droppedWithName(memberKey(row), held, named, lapsed)) last.set(memberKey(row), held);
 
   const runs = new Map<ProcRow, HeldIdentity | undefined>();
+  const byName = new Set<ProcRow>();
   for (const row of rows) {
     const below: ProcRow[] = [];
     let at: ProcRow | undefined = row;
@@ -405,8 +511,19 @@ function programsByRun(holds: HeldIdentity[], rows: ProcRow[], trust: GroupTrust
       at = groups.has(at.group) ? undefined : parentOf(at, byPid);
     }
     let held = at && runs.get(at);
+    let throughName = !!at && byName.has(at);
     for (const program of below.reverse()) {
-      held = groups.get(program.group) ?? held ?? last.get(memberKey(program));
+      const group = groups.get(program.group);
+      const root = roots.get(program);
+      const starter = held;
+      held = group ?? root ?? starter ?? last.get(memberKey(program));
+      const counted = held && named.get(holdKey(held))?.counted;
+      // A group says whose a program is by itself, and a starter of the same run passes on the way it was counted.
+      throughName = !group && (starter && starter === held ? throughName : !!root || !!counted?.has(memberKey(program)));
+      if (throughName) {
+        byName.add(program);
+        counted?.add(memberKey(program));
+      } else counted?.delete(memberKey(program));
       runs.set(program, held);
     }
   }
@@ -482,6 +599,7 @@ function endedSince(
   { rows, moved = [], endedLeftOut }: CompletePass,
   runs: Map<ProcRow, HeldIdentity>,
   trust: GroupTrust,
+  named: NamedPrograms,
   found: Map<ProcRow, HeldIdentity>,
 ): Ended {
   const ended: Ended = { collected: new Map(), mixed: new Set(), lost: new Set() };
@@ -491,7 +609,7 @@ function endedSince(
     return same?.started === row.started ? same : undefined;
   };
   const groups = heldGroups(holds, byPid, trust);
-  const last = lastRuns(holds, trust);
+  const last = lastRuns(holds, trust, named, namedRoots(holds, byPid, groups, named).lapsed);
   const prev = new Map(prevPass.rows.map((row) => [memberKey(row), row]));
   const read = [...prevPass.rows, ...found.keys()];
   const readByPid = byNumber(read);
@@ -588,12 +706,14 @@ export type ComputeUsageInput = {
   prevPass: CompletePass | null;
   at: number;
   trust: GroupTrust;
+  /** The programs Infinitary's helper names for runs; none are counted through a name when absent. */
+  named?: NamedPrograms;
   /** The run of each program in the scan's first reading; its later readings can find that program's parent gone. */
   found?: Map<ProcRow, HeldIdentity>;
   maxGapMs?: number;
 };
 
-export function computeGroupUsage({ holds, pass, prevPass, at, trust, found = new Map(), maxGapMs = sampleGapMs(DEFAULT_PACE_MS) }: ComputeUsageInput): Record<string, RunUsage> {
+export function computeGroupUsage({ holds, pass, prevPass, at, trust, named = new Map(), found = new Map(), maxGapMs = sampleGapMs(DEFAULT_PACE_MS) }: ComputeUsageInput): Record<string, RunUsage> {
   const out: Record<string, RunUsage> = {};
   const none = (): RunUsage => ({ cpu: null, windowMs: null, memoryBytes: null, at });
   if (!pass.rows) {
@@ -602,10 +722,10 @@ export function computeGroupUsage({ holds, pass, prevPass, at, trust, found = ne
   }
 
   const byPid = byNumber(pass.rows);
-  const runs = programsByRun(holds, pass.rows, trust, found);
+  const runs = programsByRun(holds, pass.rows, trust, named, found);
   const programs = groupRows(runs);
   const prevByPid = byNumber(prevPass?.rows ?? []);
-  const ended = prevPass && endedSince(holds, prevPass, pass, runs, trust, found);
+  const ended = prevPass && endedSince(holds, prevPass, pass, runs, trust, named, found);
   const born = bornInRun(found, runs);
 
   for (const held of holds) {
@@ -728,6 +848,8 @@ export type SamplerDeps = {
   now?: () => number;
   readHolds: () => Promise<HeldIdentity[]>;
   readProcPass?: (runPrograms: RunPrograms) => Promise<ProcPass>;
+  /** How one record of /proc is read to find the program a run's helper names. */
+  readProc?: ProcSource["read"];
   intervalMs?: number;
   /** The longest time one CPU figure may cover, for a caller that does not ask on a steady beat; else sampleGapMs of the interval. */
   maxGapMs?: number;
@@ -770,6 +892,9 @@ export function createUsageSampler(deps: SamplerDeps) {
 
   // Forgetting replaces the whole state, so a scan that finishes afterwards writes only to the state it began with.
   let state = freshState();
+  let helperRuns = false;
+  // Outlives the forgetting of readings, so a run's command line is read once however long no surface asks.
+  let named: NamedPrograms = new Map();
   let intervalMs = deps.intervalMs ?? DEFAULT_PACE_MS;
   let stopForget: (() => void) | undefined;
 
@@ -812,6 +937,10 @@ export function createUsageSampler(deps: SamplerDeps) {
   }
   const boundedHolds = bounded<HeldIdentity[] | null, []>(deps.readHolds, null);
   const boundedPass = bounded<ProcPass, [RunPrograms]>(readPass, { rows: null });
+  const boundedNamed = bounded<void, [HeldIdentity[], NamedPrograms]>(
+    (holds, named) => lookUpNamed(holds, named, deps.readProc ?? liveProc.read),
+    undefined,
+  );
 
   async function runSample(s: SamplerState, sampleIntervalMs: number): Promise<LiveUsage> {
     const startedAt = now();
@@ -838,12 +967,16 @@ export function createUsageSampler(deps: SamplerDeps) {
     }
     if (holds.length === 0) {
       clearReadings(s);
+      named.clear();
       return finish({ at: startedAt, supported: true, runs: {}, history: {} });
     }
 
+    // A change of the option replaces this map, so a scan already running finishes with the one it began with.
+    const names = named;
+    if (helperRuns && getPlatform() === "linux") await boundedNamed(holds, names);
     let found = new Map<ProcRow, HeldIdentity>();
     const pass = await boundedPass((rows) => {
-      found = programsByRun(holds, rows, s.trust);
+      found = programsByRun(holds, rows, s.trust, names);
       return programsToSettle(found);
     });
     const sampledAt = now();
@@ -852,12 +985,12 @@ export function createUsageSampler(deps: SamplerDeps) {
       if (!activeIds.has(id)) s.history.delete(id);
     }
     const activeKeys = new Set(holds.map(holdKey));
-    for (const key of [...s.trust.keys()]) {
-      if (!activeKeys.has(key)) s.trust.delete(key);
+    for (const kept of [s.trust, names]) {
+      for (const key of [...kept.keys()]) if (!activeKeys.has(key)) kept.delete(key);
     }
 
     const runs = computeGroupUsage({
-      holds, pass, prevPass: s.prevPass, at: sampledAt, trust: s.trust, found, maxGapMs: deps.maxGapMs ?? sampleGapMs(sampleIntervalMs),
+      holds, pass, prevPass: s.prevPass, at: sampledAt, trust: s.trust, named: names, found, maxGapMs: deps.maxGapMs ?? sampleGapMs(sampleIntervalMs),
     });
     // Keep the runs' processes for the next CPU delta, not the whole process table. Processes born during this pass
     // stay too: without their row here, a later pass would count one that moved into a run as a newborn.
@@ -877,6 +1010,17 @@ export function createUsageSampler(deps: SamplerDeps) {
   }
 
   return {
+    /**
+     * Whether a run whose place Infinitary's helper keeps is measured through the program the helper names. Off until
+     * the person turns it on. A change forgets every reading, so none made one way is carried into the other.
+     */
+    setHelperRuns(on: boolean) {
+      if (on === helperRuns) return;
+      helperRuns = on;
+      named = new Map();
+      clearReadings(state);
+      state = freshState();
+    },
     setInterval(nextMs: number) {
       intervalMs = nextMs;
       // Lengthening the check interval must keep prevPass and trust alive until the next poll arrives.

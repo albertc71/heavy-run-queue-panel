@@ -364,6 +364,8 @@ async function invoke(name) {
   if (name === "supported") return liveUsage.supported;
   if (name === "memoryOwnersClose" && window.memoryOwnersFixture) return null;
   if (name === "memoryOwners" && window.memoryOwnersFixture) return window.memoryOwnersFixture;
+  // The pictures show a Linux home computer, which can measure placeholder runs.
+  if (name === "helperRunsSupported") return true;
   throw new Error(`Unexpected command: ${name}`);
 }
 

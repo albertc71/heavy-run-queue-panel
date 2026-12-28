@@ -192,6 +192,7 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
       />
       <ViewMenu
         store={store}
+        invoke={invoke}
         root={root}
         open={menus.active === VIEW_ASK}
         askedSeq={menus.active === VIEW_ASK ? menus.seq : 0}

@@ -31,6 +31,8 @@ export function ownStat() {
  * scan did. `unclear` counts the times a scan cannot tell what the run used: CPU left it without one of its programs
  * collecting it, a program joined it or left it for another run, or another run's CPU came into it, or may have for all
  * that shows, as when that run's program ended after its parent did.
+ * A program has this process's name and no command line unless it is started with its own; `asked` lists every path
+ * read, and what the sampler reads to find a run's named program is not a scan's read.
  */
 export function smallLinux({ newestFirst = false } = {}) {
   const hz = getconf("CLK_TCK");
@@ -44,6 +46,7 @@ export function smallLinux({ newestFirst = false } = {}) {
   const unread = {};
   const unclear = {};
   const holds = [];
+  const asked = [];
   let time = 10_000;
   let nextPid = 100;
   let reads = 0;
@@ -64,7 +67,20 @@ export function smallLinux({ newestFirst = false } = {}) {
     if (p.leftBy !== p.run) blur(p.leftBy);
     if (!p.known) detach(p);
   };
+  const find = (path) => {
+    const p = programs.get(Number(path.split("/")[2]));
+    if (!p) throw Object.assign(new Error(`${path} is gone`), { code: "ENOENT" });
+    return p;
+  };
+  const record = (p) => `${p.pid} ${p.name ? `(${p.name})` : name} ${p.ended ? "Z" : "S"} ${p.parent} ${p.group} ${ownTerminal} `
+    + `${p.faults} ${p.collectedFaults} ${ownMajor} ${ticks(p.ownMs)} 0 ${ticks(p.collectedMs)} 0 ${ownThreads} ${ticks(p.bornMs)} `
+    + `${ownSize} ${p.ended ? 0 : 1} ${ownRest}\n`;
   const linux = {
+    asked,
+    /** Saves a run's first program, as the app does once it has seen it. */
+    launch(run, p) {
+      holds.find((held) => held.id === run).launch = { pid: p.pid, started: `linux:${ticks(p.bornMs)}` };
+    },
     /** Each run's account so far. */
     account: () => ({ used: { ...used }, unread: { ...unread }, unclear: { ...unclear } }),
     advance: (ms) => (time += ms),
@@ -76,8 +92,8 @@ export function smallLinux({ newestFirst = false } = {}) {
     },
     /** How much of it has not happened, as the scan made fewer reads. */
     waiting: () => during.length,
-    start(parent, { group, oldMs = 0, hold, pid = nextPid++ } = {}) {
-      const p = { pid, parent: parent?.pid ?? 1, group: group ?? parent?.group ?? pid, bornMs: time, ownMs: oldMs, collectedMs: 0, faults: 100, collectedFaults: 0, run: parent?.run };
+    start(parent, { group, oldMs = 0, hold, pid = nextPid++, name, argv } = {}) {
+      const p = { pid, parent: parent?.pid ?? 1, group: group ?? parent?.group ?? pid, bornMs: time, ownMs: oldMs, collectedMs: 0, faults: 100, collectedFaults: 0, run: parent?.run, name, argv };
       if (group === "own") p.group = pid;
       programs.set(pid, p);
       if (hold) {
@@ -140,24 +156,26 @@ export function smallLinux({ newestFirst = false } = {}) {
     source: {
       list: async () => [...programs.keys()].sort((a, b) => (newestFirst ? b - a : a - b)).map(String),
       read: async (path) => {
+        asked.push(path);
         if (path === "/proc/uptime") return `${(time / 1000).toFixed(2)} 0.00`;
         for (; during.length && during[0][0] <= reads; during.shift()) during[0][1]();
         reads++;
-        const p = programs.get(Number(path.split("/")[2]));
-        if (!p) throw Object.assign(new Error(`${path} is gone`), { code: "ENOENT" });
+        const p = find(path);
         if (openHolds().some((held) => held.id === p.joins)) p.run = p.joins;
         p.joins = undefined;
         // A program is known by itself once a scan has read it in the group of a run, or together with its parent.
         p.readIn = scans;
         if (inHeldGroup(p) || programs.get(p.parent)?.readIn === scans) p.known = true;
         for (const child of programs.values()) if (child.parent === p.pid && child.readIn === scans) child.known = true;
-        return `${p.pid} ${name} ${p.ended ? "Z" : "S"} ${p.parent} ${p.group} ${ownTerminal} ${p.faults} ${p.collectedFaults} ${ownMajor} ${ticks(p.ownMs)} 0 `
-          + `${ticks(p.collectedMs)} 0 ${ownThreads} ${ticks(p.bornMs)} ${ownSize} ${p.ended ? 0 : 1} ${ownRest}\n`;
+        return record(p);
       },
       clock: () => time,
     },
-    /** The panel's own sampler over this Linux, answering each run's CPU in ms and its memory in pages. */
-    sampler() {
+    /**
+     * The panel's own sampler over this Linux, answering each run's CPU in ms and its memory in pages. Its option to
+     * follow the helper's line is off, as it is in the panel, until `helperRuns` or `setHelperRuns` turns it on.
+     */
+    sampler({ helperRuns = false } = {}) {
       const page = getconf("PAGESIZE");
       const sampler = createUsageSampler({
         platform: () => "linux",
@@ -165,13 +183,21 @@ export function smallLinux({ newestFirst = false } = {}) {
         intervalMs: 1_000,
         readHolds: async () => openHolds(),
         readProcPass: (runPrograms) => readLinuxProcPass(linux.source, runPrograms),
+        readProc: async (path) => {
+          asked.push(path);
+          const p = find(path);
+          return path.endsWith("/cmdline") ? (p.argv ?? []).map((word) => `${word}\0`).join("") : record(p);
+        },
       });
-      return async (happens) => {
+      sampler.setHelperRuns(helperRuns);
+      const read = async (happens) => {
         linux.scan(happens);
         const { runs } = await sampler.sample();
         return Object.fromEntries(Object.entries(runs).map(([id, { cpu, windowMs, memoryBytes }]) =>
           [id, { usedMs: cpu === null ? null : Math.round(cpu * windowMs), pages: memoryBytes === null ? null : memoryBytes / page }]));
       };
+      read.setHelperRuns = sampler.setHelperRuns;
+      return read;
     },
   };
   return linux;

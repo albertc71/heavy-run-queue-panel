@@ -54,6 +54,7 @@ import {
   size,
   skipNoteParts,
   THIS_COMPUTER,
+  HELPER_RUNS,
   trimProcessorBlocks,
   waitingOrder,
   wholePercent,
@@ -325,8 +326,9 @@ export function RunDetails({ run, ahead, task, now, computer, computerActive = f
       ))}
       {running && supported && (
         // A hold does not say whether its program does the work or only keeps the place while the program that asked does
-        // it, and both can read 0.0. Said for every run, since a low reading alone cannot tell them apart.
-        <p className="hrq-tip-nt">Counts the programs this run started. If it only holds a place for work done elsewhere, that work cannot be read.{endedLeftOut && " A Mac does not say what a program used just before it ended, so CPU reads low while a run starts many short programs."}</p>
+        // it, and unless the helper's line is followed both can read 0.0. Said for every run, since a low reading alone
+        // cannot tell them apart.
+        <p className="hrq-tip-nt">Counts the programs this run started. Work it only holds a place for is counted only on Linux, with {place === THIS_COMPUTER ? `${HELPER_RUNS.label} on` : `placeholder runs turned on in the sender on ${place}`} and Infinitary’s helper naming it.{endedLeftOut && " A Mac does not say what a program used just before it ended, so CPU reads low while a run starts many short programs."}</p>
       )}
       {roomMode && running && supported && run.exitedAt === undefined && (
         // The place is held whatever the readings are, even while one is missing: both sentences sit in one cell and at

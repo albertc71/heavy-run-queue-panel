@@ -3,6 +3,9 @@
 // whole command, with the home's address in it. It needs no administrator.
 //   install-sender.mjs --to <user>@<address> --port <port> --host-key '<key>' [--computer <id>] [--data <folder>]
 //   install-sender.mjs              update, with the settings from before
+//   install-sender.mjs --placeholder-runs on|off
+//                                   on Linux, measure a run that only holds a place for work done outside it, or not (off
+//                                   until asked for)
 //   install-sender.mjs check        say what is missing
 //   install-sender.mjs uninstall    remove everything
 // An older Node cannot load the rest of the helper, so this file checks first and stays in words every Node knows.

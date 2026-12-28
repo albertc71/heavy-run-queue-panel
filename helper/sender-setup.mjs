@@ -139,7 +139,7 @@ function asConfig(value) {
   if (!value.hosts.every((host) => /^[A-Za-z0-9][A-Za-z0-9.:-]*$/.test(host)) || !Number.isInteger(value.port) || value.port < 1 || value.port > 65_535) return null;
   if (typeof value.data !== "string" || typeof value.computer !== "string") return null;
   const { user, hosts, port, data, computer } = value;
-  return { user, hosts, port, data, computer };
+  return { user, hosts, port, data, computer, placeholderRuns: value.placeholderRuns === true };
 }
 
 const saved = async () => asConfig(await readJson(own.config));
@@ -147,20 +147,25 @@ const HOW = "Copy the whole command from the queue panel on the home computer an
 
 async function settings(args) {
   const { values } = parseArgs({
-    args, options: Object.fromEntries(["to", "port", "host-key", "computer", "data"].map((name) => [name, { type: "string" }])),
+    args, options: Object.fromEntries(["to", "port", "host-key", "computer", "data", "placeholder-runs"].map((name) => [name, { type: "string" }])),
   });
+  const asked = values["placeholder-runs"];
+  if (asked !== undefined && asked !== "on" && asked !== "off") throw new Stop("--placeholder-runs takes on or off.");
   const before = await saved();
+  // Off until asked for, and kept through every later update.
+  const placeholderRuns = asked === undefined ? before?.placeholderRuns === true : asked === "on";
+  if (placeholderRuns && place.platform !== "linux") throw new Stop("--placeholder-runs works on Linux only.");
   const data = values.data ?? before?.data ?? dataFolder(place);
   const computer = await ownId(data);
   if (values.computer && values.computer !== computer) throw new Stop("This command is for another computer. Run it on the one the queue panel names.");
   if (!values.to && !values.port && !values["host-key"]) {
     if (!before || !await exists(own.hosts)) throw new Stop(HOW);
-    return { config: { ...before, data, computer } };
+    return { config: { ...before, data, computer, placeholderRuns }, turnedOn: asked === "on" };
   }
   const [, user, hosts] = /^([^@]+)@(.+)$/.exec(values.to ?? "") ?? [];
-  const config = asConfig({ user, hosts: hosts?.split(","), port: Number(values.port), data, computer });
+  const config = asConfig({ user, hosts: hosts?.split(","), port: Number(values.port), data, computer, placeholderRuns });
   if (!config || !values["host-key"]) throw new Stop(HOW);
-  return { config, hostKey: publicKey(values["host-key"]) };
+  return { config, hostKey: publicKey(values["host-key"]), turnedOn: asked === "on" };
 }
 
 /** What the running service last said. Another try from this terminal could fare differently on a Mac. */
@@ -202,9 +207,15 @@ async function nextStep(config, status, mayBeBlocked = true) {
   return `Can't reach the home computer: ${said}\nBoth computers have to be on the same network. If they are, run this on the home computer:\n  ${HOME_INSTALLER} check ${config.computer}`;
 }
 
+/** What turning it on costs, said when it is asked for. */
+const PLACEHOLDER_COST = () => `Placeholder runs are now measured here. What that costs:
+  - The sender reads a command line: that of a run's first program, when it is sh. It keeps only one program number from it.
+  - It depends on Infinitary's helper script. If an update renames it, these runs read near 0.0 again.
+To turn it off again: ${installer()} --placeholder-runs off`;
+
 async function install(args) {
   if (await lacksSsh()) throw new Stop(NO_SSH);
-  const { config, hostKey } = await settings(args);
+  const { config, hostKey, turnedOn } = await settings(args);
   for (const path of [folder, config.data]) plainPath(path);
   if (await installScripts(own.app, FILES).catch(inUse)) {
     throw new Stop(`Another program is using ${own.app}. Close any window that is open in that folder, then run this again.`);
@@ -217,6 +228,7 @@ async function install(args) {
   if (windows) await task.stop();
   await rm(own.status, { force: true });
   await startService(config);
+  if (turnedOn) say(PLACEHOLDER_COST());
   say("Connecting to the home computer. This can take a minute.");
   const status = await outcome(connectWithinMs(config));
   const step = await nextStep(config, status);
