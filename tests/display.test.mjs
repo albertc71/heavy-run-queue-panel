@@ -154,6 +154,13 @@ test("quick presses on one surface all land, even before the first save's notifi
   assert.deepEqual(both.rail, both.list);
   assert.equal(both.rail.showGuide, false);
 
+  // The approved full-list group-ask setting must not silently change when Apply to both is pressed.
+  await saveSurfaceDisplay(store, "list", { groupAsk: true });
+  await copySurfaceDisplay(store, "rail", "list");
+  assert.equal((await loadDisplaySettings(store)).list.groupAsk, true);
+  await copySurfaceDisplay(store, "list", "rail");
+  assert.equal((await loadDisplaySettings(store)).rail.groupAsk, false);
+
   // How far back is one of those options: it stays on its surface until Apply to both, and Reset puts it back to 1 h.
   await saveSurfaceDisplay(store, "list", { showFinished: true, finishedWindow: "24h" });
   assert.equal((await loadDisplaySettings(store)).rail.finishedWindow, "1h");

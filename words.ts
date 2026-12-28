@@ -214,12 +214,12 @@ export function saveSurfaceDisplay(store: DisplayStore, surface: SurfaceName, pa
   });
 }
 
-/** Apply to both copies shared options without changing the list-only history choice. */
+/** Apply to both copies shared options without changing either list-only choice. */
 export function copySurfaceDisplay(store: DisplayStore, from: SurfaceName, to: SurfaceName): Promise<void> {
   return queueDisplayWrite(async () => {
     const chosen = parseSurfaceDisplay(await store.get(DISPLAY_KEYS[from]));
     const destination = parseSurfaceDisplay(await store.get(DISPLAY_KEYS[to]));
-    await store.set(DISPLAY_KEYS[to], { ...chosen, showHistory: destination.showHistory });
+    await store.set(DISPLAY_KEYS[to], { ...chosen, showHistory: destination.showHistory, groupAsk: destination.groupAsk });
   });
 }
 

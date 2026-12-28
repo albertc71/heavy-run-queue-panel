@@ -45,7 +45,7 @@ Hover or click a run to see its timing and wait notes. For a waiting run, the de
 
 If you pin a waiting run on the home computer, **Ask to start sooner** drafts a message asking to make the task urgent or let it skip the wait. Nothing is sent until you send it.
 
-When you turn on **Ask for several waiting tasks** under the full list's **Customize**, a **Pick** button appears beside Waiting. Pick individual tasks or a project, then choose **Go first** or **Let others go first** to draft one message. Priority applies to the whole task; already running heavy runs keep going. Nothing is sent until you send it. The option is off until you turn it on and is remembered. A message that would exceed 500 characters is not drafted; select fewer tasks. Skipping the wait remains a one-task ask.
+When you turn on **Ask for several waiting tasks** under the full list's **Customize**, a **Pick** button appears beside Waiting for this computer's queue. Pick individual tasks or a project, then choose **Go first** or **Let others go first** to draft one message. Priority applies to the whole task; already running heavy runs keep going. Nothing is sent until you send it. The option is off until you turn it on and is remembered. A message that would exceed 500 characters is not drafted; select fewer tasks. Skipping the wait remains a one-task ask.
 
 When a project is focused in Infinitary, runs from other projects dim and the task on screen is highlighted.
 
@@ -143,7 +143,7 @@ Personal panels run as your own code without Infinitary checking them. Review `s
 - On Windows it reads only `load/journal.jsonl` there. Opening `holds.json` or watching its folder can make Infinitary's next save fail, and then no heavy run starts until Infinitary restarts.
 - On Linux, while a surface has active runs, it reads every program's `/proc/<pid>/stat` line: its number, name, state, parent, group, start time, and CPU and memory counters. This is how it finds the programs each run started. Between checks it keeps the numbers and counters of those programs, and of any that had just started, in memory only and without names. It never reads command arguments or environments, and never writes any of this to disk.
 - On macOS it does the same with the system's `ps`, asking only for every program's number, parent, group, CPU time, memory, state and start time.
-- From Infinitary it reads computer resources (for this computer and any paired work computers), task details and, when a project is focused, the board's project keys.
+- From Infinitary it reads computer resources (for this computer and any paired work computers), task details, the board’s project keys when a project is focused, and project names while the group picker is open.
 - Once a paired computer is chosen or a receiver is installed, it reads the receiver's settings and the queues it received. While a queue is not arriving, it also reads ufw's saved rules, the route table and the list of network interfaces so it can name the next step. It opens no network connection and changes none of these.
 - It does not send messages by itself.
 

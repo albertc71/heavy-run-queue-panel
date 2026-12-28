@@ -993,7 +993,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   // The legend setting hides the everyday words, never the ones that say the order may be wrong.
   const waitingHeading = <SectionHeading name="Waiting" count={waiting.length} order={display.showGuide || !order.known ? order.words : undefined}
     action={canPick && !pickingNow ? <Button ref={pickButton} size="sm" variant="secondary" className="hrq-pick-button" onClick={() => setPicking(true)}>Pick</Button> : null} />;
-  const pickingView = pickingNow ? <GroupAsk runs={runs} tasks={tasks} host={askHost} onClose={stopPicking} /> : null;
+  const pickingView = pickingNow ? <GroupAsk runs={runs} tasks={tasks} host={askHost} incomplete={incomplete} onClose={stopPicking} /> : null;
   const finishedByKey = useMemo(
     () => new Map(shownFinished(finished, !rail).map((run) => [finishedKey(run), run])),
     [finished, rail],

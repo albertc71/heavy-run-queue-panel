@@ -5,7 +5,7 @@ import { targets, type Target } from "./requests.ts";
 export type Project = { id: string; name: string };
 export type Group = { id: string; name: string; targets: Target[]; complete: boolean; waitingTasks: number; waitingRuns: number };
 
-export function waitingGroups(tasks: TaskInfo[], runs: Run[], projects: Project[]): Group[] {
+export function waitingGroups(tasks: TaskInfo[], runs: Run[], projects: Project[], incomplete = false): Group[] {
   const eligible = new Map(targets(tasks, runs).map((target) => [target.task.id, target]));
   const board = new Map(tasks.map((task) => [task.id, task]));
   const ordered = startOrder(runs, (id) => board.get(id)?.priority).waiting;
@@ -26,7 +26,7 @@ export function waitingGroups(tasks: TaskInfo[], runs: Run[], projects: Project[
       const safeName = typeof name === "string" && /^[\p{L}\p{N} ._'-]{1,100}$/u.test(name);
       const allKnown = ordered.every((item) => board.get(item.taskId)?.projectId !== projectId || eligible.has(item.taskId));
       const projectRuns = ordered.filter((item) => (board.get(item.taskId)?.projectId ?? "") === projectId);
-      group = { id: projectId, name, targets: [], complete: !!project && unique && safeName && !unknownProject && allKnown,
+      group = { id: projectId, name, targets: [], complete: !!project && unique && safeName && !incomplete && !unknownProject && allKnown,
         waitingTasks: new Set(projectRuns.map((item) => item.taskId)).size, waitingRuns: projectRuns.length };
       groups.set(projectId, group);
     }
@@ -35,13 +35,18 @@ export function waitingGroups(tasks: TaskInfo[], runs: Run[], projects: Project[
   return [...groups.values()];
 }
 
-const suffix = " Running heavy runs keep going.";
+export function stillWaiting(groups: Group[], selected: ReadonlySet<string>): Set<string> {
+  const eligible = new Set(groups.flatMap((group) => group.targets.map((target) => target.task.id)));
+  return new Set([...selected].filter((id) => eligible.has(id)));
+}
+
+const suffix = " Running heavy runs keep going. ";
 export function groupText(groups: Group[], selected: ReadonlySet<string>, priority: "urgent" | "low"): string | null {
   const items: string[] = [];
   for (const group of groups) {
     const chosen = group.targets.filter((target) => selected.has(target.task.id));
     if (!chosen.length) continue;
-    if (group.complete && chosen.length === group.targets.length) items.push(`all ${group.name} tasks with a waiting heavy run`);
+    if (group.complete && chosen.length === group.targets.length) items.push(`all ${group.name} tasks on this computer with a waiting heavy run`);
     else items.push(...chosen.map((target) => target.task.key));
   }
   return items.length ? `Give ${items.join(", ")} ${priority} priority.${suffix}` : null;
