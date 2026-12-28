@@ -66,7 +66,7 @@ read "3.36 free for runs" and "1.2 GB free for runs" and Memory now counts the r
 list alone until set there; Labels and
 legend off removes the key lines; **Customize**, **Reset** and **Apply to both** carry it; a crowded computer keeps
 the reserve inside the bar; live CPU overflow labels drawn CPU use on both surfaces while keeping the memory overflow
-key and missing-CPU asks fallback intact, and the orange end past the outline on each over-committed bar sits where the bar's scale puts the computer's size and opens a box naming how far past the computer it is when hovered (`over-end.mjs` holds that check).
+key and missing-CPU asks fallback intact, the orange end past the outline on each over-committed bar sits where the bar's scale puts the computer's size and opens a box naming how far past the computer it is when hovered (`over-end.mjs` holds that check), and the full list's Room map fits a 300 px card (dark and light, Running only, Reserved room, over-capacity bars, Customize open, paired picker and pinned details) with stacked full-width bars and no cut text while keeping its inline wide layout at 800 px.
 
 Run `node memory-owners.mjs` from this directory after changing the optional memory breakdown. It checks the default-off setting, opening and closing, the draft, and unsupported and paired fallbacks with an offline host.
 
@@ -211,7 +211,7 @@ before, that Tiles and Timeline draw every run, and that **One row per task** st
 new directory name to keep pictures.
 
 Run `node queue-wait.mjs` from this directory to check the line under the Waiting heading that says what the next run
-lacks, on a fictional queue in all four views, on the rail and in the full list, dark and light, at 320 and 800 px and on a 300 px rail. It
+lacks, on a fictional queue in all four views, on the rail and in the full list, dark and light, at 300, 320 and 800 px. It
 fails when the line does not name memory, processors or both as they are short, or is cut or covers other words; when
 it shows although nothing is short, nothing waits, no block is recorded, the readings it needs are missing, no program is
 open, or the queue is old or may miss runs; when the Room map's headings, its free block, the line and Memory now give different free

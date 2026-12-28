@@ -1404,7 +1404,9 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       const hidden = { tabIndex: -1, "aria-hidden": true as const };
       return (
         <div className={`hrq-lane${anyHasCap ? " has-cap" : ""}`} key={`${label}-${field}`}>
-          <span className="hrq-lane-l">{laneHasCap ? `${label} · ${roomShown!.capLabel}` : label}</span>
+          <span className="hrq-lane-l">
+            {laneHasCap ? <>{label} <span className="hrq-lane-cap">{`· ${roomShown!.capLabel}`}</span></> : label}
+          </span>
           <div
             className="hrq-bar"
             data-one-line="true"
