@@ -148,8 +148,7 @@ export const TOTAL_SCOPE_OPTIONS: { id: TotalScope; label: string; note?: string
   { id: "running", label: "Running only" },
 ];
 
-export type SurfaceToggleKey = "showNowAsk" | "showWaiting" | "showEnded" | "showFinished" | "showNames" | "showGuide" | "showReserved" | "showHistory" | "showMemoryOwners";
-export type SurfaceToggleKey = "showNowAsk" | "showWaiting" | "showEnded" | "showFinished" | "showNames" | "showGuide" | "showReserved" | "oneRowPerTask";
+export type SurfaceToggleKey = "showNowAsk" | "showWaiting" | "showEnded" | "showFinished" | "showNames" | "showGuide" | "showReserved" | "showHistory" | "showMemoryOwners" | "oneRowPerTask";
 
 export const SURFACE_TOGGLES: { key: SurfaceToggleKey; label: string; hint: string }[] = [
   { key: "showNowAsk", label: "Now / ask table", hint: "Per-run use under Room map" },
@@ -206,6 +205,7 @@ export function parseSurfaceDisplay(value: unknown): SurfaceDisplaySetting {
     showGuide: typeof record.showGuide === "boolean" ? record.showGuide : DEFAULT_SURFACE_DISPLAY.showGuide,
     showReserved: typeof record.showReserved === "boolean" ? record.showReserved : DEFAULT_SURFACE_DISPLAY.showReserved,
     showHistory: typeof record.showHistory === "boolean" ? record.showHistory : DEFAULT_SURFACE_DISPLAY.showHistory,
+    oneRowPerTask: typeof record.oneRowPerTask === "boolean" ? record.oneRowPerTask : DEFAULT_SURFACE_DISPLAY.oneRowPerTask,
     groupAsk: record.groupAsk === true,
   };
 }
