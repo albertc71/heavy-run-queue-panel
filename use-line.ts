@@ -53,6 +53,7 @@ import {
   DEFAULT_VIEW,
   DEFAULT_WHERE,
   DISPLAY_KEYS,
+  HELPER_RUNS_KEY,
   type DisplaySettings,
   PACE_KEY,
   VIEW_KEY,
@@ -722,6 +723,38 @@ export function useViewSetting(store: PanelStore, onReady?: (ready: boolean) => 
     };
   }, [store]);
   return setting;
+}
+
+/** Whether this computer can measure placeholder runs at all, and whether the person turned that on. */
+export function useHelperRuns(store: PanelStore, invoke: PanelProps["invoke"]): { supported: boolean; on: boolean } {
+  const [supported, setSupported] = useState(false);
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    let live = true;
+    invoke<unknown>("helperRunsSupported", null).then((reply) => {
+      if (live) setSupported(reply === true);
+    }, () => undefined);
+    return () => {
+      live = false;
+    };
+  }, [invoke]);
+  useEffect(() => {
+    let live = true;
+    let latest = 0;
+    const load = () => {
+      const mine = ++latest;
+      void store.get(HELPER_RUNS_KEY).then((value) => {
+        if (live && mine === latest) setOn(value === true);
+      }).catch(() => undefined);
+    };
+    load();
+    const stop = store.subscribe((key) => key === HELPER_RUNS_KEY && load());
+    return () => {
+      live = false;
+      stop();
+    };
+  }, [store]);
+  return { supported, on };
 }
 
 export function useDisplaySettings(store: PanelStore, onReady?: (ready: boolean) => void): DisplaySettings {

@@ -2,7 +2,8 @@
 // Sends this computer's heavy-run queue to the home computer over SSH, on every change and every few seconds.
 // It reads what Infinitary saves: its queue on a Mac and on Linux, and on Windows its log alone (log-queue.server.ts). For
 // the CPU and memory each running run uses it also reads the process table (proc-usage.ts), or on Windows the jobs
-// Infinitary puts its runs in (windows-use.mjs).
+// Infinitary puts its runs in (windows-use.mjs). Set up with --placeholder-runs on, it also reads on Linux the command
+// line of a run's first program when that is sh, to measure the program Infinitary's helper names (proc-usage.ts).
 import { spawn } from "node:child_process";
 import { realpathSync, watch } from "node:fs";
 import { open, readFile, stat, writeFile } from "node:fs/promises";
@@ -89,12 +90,13 @@ const finishedPart = (finished, now) =>
 const stampOf = (path) => stat(path, { bigint: true }).then(({ ino, size, mtimeNs }) => `${ino}.${size}.${mtimeNs}`, (error) => error.code);
 
 /** Reads Infinitary's saved queue, and what its running runs use, into what a message carries; unchanged files are not parsed again. */
-export function createCollector(data) {
+export function createCollector(data, { placeholderRuns = false } = {}) {
   const load = join(data, "work", "load");
   const holds = join(load, "holds.json");
   const journal = logOf(data);
   let last;
   const usage = createUsageSampler({ readHolds: async () => last.held, intervalMs: SEND_EVERY_MS, maxGapMs: USE_WINDOW_MS });
+  usage.setHelperRuns(placeholderRuns);
   return async function collect(now = Date.now()) {
     const stamp = `${await stampOf(holds)} ${await stampOf(journal)}`;
     const verified = await infinitaryRuns(lockOf(data));
@@ -331,9 +333,9 @@ export async function readQueue(data) {
 }
 
 /** Infinitary's queue on this computer: `collect` reads it, and `next` waits for a change. */
-function followQueue(data) {
+function followQueue({ data, placeholderRuns }) {
   if (platform() === "win32") return followLog(data);
-  return { collect: createCollector(data), ...followChanges(join(data, "work", "load")) };
+  return { collect: createCollector(data, { placeholderRuns }), ...followChanges(join(data, "work", "load")) };
 }
 
 /**
@@ -342,7 +344,7 @@ function followQueue(data) {
  * that works. `tell` hears only when what happens changes.
  */
 export async function sendQueue({ config, folder, stopped, tell, send = sendOver }) {
-  const queue = followQueue(config.data);
+  const queue = followQueue(config);
   stopped.addEventListener("abort", queue.close, { once: true });
   let hosts = config.hosts;
   let pause = RETRY_MIN_MS;

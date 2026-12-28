@@ -12,7 +12,7 @@ import { queueHistory } from "./queue-history.ts";
 import { dataFolder, thisPlace } from "./place.server.ts";
 import { readOwnerScopes } from "./memory-owners.ts";
 import { type HeldIdentity, asHeldIdentities, createUsageSampler, readingsSupported } from "./proc-usage.ts";
-import { DEFAULT_SECONDS, DISPLAY_KEYS, PACE_KEY, paceSeconds, parseSurfaceDisplay } from "./words.ts";
+import { DEFAULT_SECONDS, DISPLAY_KEYS, HELPER_RUNS_KEY, PACE_KEY, paceSeconds, parseSurfaceDisplay } from "./words.ts";
 
 const PLACE = thisPlace();
 const FOLDER = join(dataFolder(PLACE), "load");
@@ -519,12 +519,25 @@ export function createMemoryOwnerActions(reader = readOwnerScopes, place = PLACE
   };
 }
 
+/** Asked before every check, so turning the option off stops the reading with the next one. Off when unsure. */
+async function helperRunsOn(context?: ServerContext): Promise<boolean> {
+  try {
+    return (await context?.db.get(HELPER_RUNS_KEY)) === true;
+  } catch {
+    return false;
+  }
+}
+
 export const actions = {
   read: (_input: unknown, context: ServerContext) => readExplicit(context),
   queueHistory: () => readQueueHistory(),
-  usage: async (_input?: unknown, context?: ServerContext) => usageSampler.sample(await resolvePaceMs(context)),
+  usage: async (_input?: unknown, context?: ServerContext) => {
+    usageSampler.setHelperRuns(await helperRunsOn(context));
+    return usageSampler.sample(await resolvePaceMs(context));
+  },
   supported: () => readingsSupported(),
   ...createMemoryOwnerActions(),
+  helperRunsSupported: () => PLACE.platform === "linux",
   readPaired: (input: unknown, context: ServerContext) => paired.read(input, context),
   pace: async (input: unknown, context: ServerContext) => {
     const seconds = paceSeconds(input);

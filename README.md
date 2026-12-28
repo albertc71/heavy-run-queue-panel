@@ -59,10 +59,21 @@ It counts the programs the run started, in any process group. It shows a dash wh
 
 - It misses a program that detaches from the run before a check first sees it.
 - It cannot read the last CPU of a program that outlives its parent, such as a closing browser's pages.
-- A run that only holds a place while another program does the work reads near 0, because Infinitary does not say which program that is.
+- A run that only holds a place while another program does the work reads near 0. [Measure placeholder runs](#placeholder-runs), off by default, reads some of these on Linux.
 - macOS does not say what a program used just before it ended, so CPU reads low there while a run starts many short programs.
 
 A Windows computer shows real use only as a [paired computer](#see-another-computers-queue). As the home computer it shows requests and computer totals.
+
+#### Placeholder runs
+
+Some heavy runs do their work outside the run and only keep a place in the queue while they do, through Infinitary's `scripts/heavy-run-hold.sh`. To measure the work itself, open the chart button's menu, tick **Measure placeholder runs** and press **Turn on**. It works on a Linux home computer and is off until you turn it on. Such a run then also counts the program the helper names, and all that program started.
+
+What turning it on costs:
+
+- The panel then reads a command line: that of each running run's first program, when that program is `sh`. It reads it once per run and keeps only the program number from it, in memory.
+- It depends on the helper's name and the way it is started. If an Infinitary update changes either, these runs read near 0 again.
+
+The named program is counted only if it started the run, directly or through other programs. To turn it off, untick the box. A paired Linux computer has [its own setting](helper/README.md#placeholder-runs).
 
 ### More than one computer
 
@@ -141,14 +152,14 @@ Personal panels run as your own code without Infinitary checking them. Review `s
 
 - From Infinitary's data folder, the panel reads `load/holds.json`. While a run is saved, **Finished runs** is on, or waiting history is open, it also reads up to the last 1 MiB of `load/journal.jsonl`.
 - On Windows it reads only `load/journal.jsonl` there. Opening `holds.json` or watching its folder can make Infinitary's next save fail, and then no heavy run starts until Infinitary restarts.
-- On Linux, while a surface has active runs, it reads every program's `/proc/<pid>/stat` line: its number, name, state, parent, group, start time, and CPU and memory counters. This is how it finds the programs each run started. Between checks it keeps the numbers and counters of those programs, and of any that had just started, in memory only and without names. It never reads command arguments or environments, and never writes any of this to disk.
+- On Linux, while a surface has active runs, it reads every program's `/proc/<pid>/stat` line: its number, name, state, parent, group, start time, and CPU and memory counters. This is how it finds the programs each run started. Between checks it keeps the numbers and counters of those programs, and of any that had just started, in memory only and without names. It never reads environments, and never writes any of this to disk. It reads no command arguments unless you turn on [Measure placeholder runs](#placeholder-runs). It then reads the command line of each running run's first program, only when that program is `sh`, once per run, and keeps only the program number the helper's line holds.
 - On macOS it does the same with the system's `ps`, asking only for every program's number, parent, group, CPU time, memory, state and start time.
 - With Memory owners enabled and its split open on Linux, it reads cgroup v2 `memory.stat` counters (`anon`, `shmem` and `kernel`) for crew sessions, Infinitary, apps and the desktop. It keeps only aggregate memory counters in memory, never reads app arguments or environments, and does not save these readings. It stops these reads when the split closes. Other platforms and paired computers keep the single total.
 - From Infinitary it reads computer resources (for this computer and any paired work computers), task details, the board’s project keys when a project is focused, and project names while the group picker is open. While the memory split is open, it also uses task IDs and activity from the board to group crew sessions.
 - Once a paired computer is chosen or a receiver is installed, it reads the receiver's settings and the queues it received. While a queue is not arriving, it also reads ufw's saved rules, the route table and the list of network interfaces so it can name the next step. It opens no network connection and changes none of these.
 - It does not send messages by itself.
 
-The [helper](helper/README.md) is separate and optional. It sends task keys, times, wait reasons, and the CPU and memory runs asked for, use or reached. It never sends commands or file names. On Windows it reads each run's use from the Windows job that Infinitary puts the run in, and never reads a command line.
+The [helper](helper/README.md) is separate and optional. It sends task keys, times, wait reasons, and the CPU and memory runs asked for, use or reached. It never sends commands or file names. It reads command lines only on a Linux computer where you turn on [its placeholder runs setting](helper/README.md#placeholder-runs). On Windows it reads each run's use from the Windows job that Infinitary puts the run in, and never reads a command line.
 
 ## Shortcuts and commands
 

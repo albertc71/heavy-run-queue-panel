@@ -797,8 +797,10 @@ test("asHeldIdentities extracts only valid running holds and drops waiting or ma
       { id: "w1", taskId: "T-2", state: "waiting", pid: 45, started: "linux:120" },
       { id: "bad", taskId: "T-3", state: "running", pid: -1, started: "linux:130" },
       { id: "bad2", taskId: "T-4", state: "running", pid: 46, started: "" },
+      // A first program the app has not saved, or saved badly, leaves the run without one.
+      { id: "r2", taskId: "T-5", state: "running", pid: 47, started: "linux:140", launch: { pid: 0, started: "linux:145" } },
     ]),
-    [{ id: "r1", pid: 42, started: "linux:100" }],
+    [{ id: "r1", pid: 42, started: "linux:100", launch: { pid: 43, started: "linux:105" } }, { id: "r2", pid: 47, started: "linux:140" }],
   );
 });
 

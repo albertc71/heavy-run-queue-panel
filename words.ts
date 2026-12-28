@@ -45,6 +45,20 @@ export const VIEW_KEY = "view";
 export const VIEW_ASK = "view";
 export const VIEW_MENU = "How runs are shown";
 
+/** Saved as true once the person turns it on; anything else is off, and then no program's command line is read. */
+export const HELPER_RUNS_KEY = "helperRuns";
+export const HELPER_RUNS = {
+  label: "Measure placeholder runs",
+  hint: "Runs that only hold a place. Linux only, off by default",
+  costTitle: "Before you turn this on",
+  costs: [
+    "The panel starts reading a command line: that of a run’s first program, when it is sh. It keeps only one program number from it.",
+    "It depends on Infinitary’s helper script. If an update renames it, these runs read near 0.0 again.",
+  ],
+  confirm: "Turn on",
+  cancel: "Keep off",
+};
+
 export type ViewMode = "zen" | "room" | "tiles" | "timeline";
 export type ViewWhere = "both" | "list" | "rail";
 export type ViewSetting = { view: ViewMode; where: ViewWhere };

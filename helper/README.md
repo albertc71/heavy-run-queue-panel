@@ -39,6 +39,16 @@ Run step 1 again to update the receiver. To update the sender, run step 2 again.
 
 After an OpenSSH update on the home computer, run `systemctl --user restart herq-queue-receiver.service` there. The update restarts only the system's own SSH service, and until then the receiver may refuse new connections.
 
+## Placeholder runs
+
+A heavy run that only keeps a place for work done outside it reads near 0. A sender on Linux can measure the work instead, as [the panel does at home](../README.md#placeholder-runs). It is off until you turn it on:
+
+```sh
+~/.local/share/herq-queue-helper/app/helper/install-sender.mjs --placeholder-runs on
+```
+
+It costs the same as at home. The sender then reads the command line of each running run's first program, when that program is `sh`, keeps only the program number from it, and depends on the name of Infinitary's `heavy-run-hold.sh`. To turn it off, run the same command with `off`. Updating the sender keeps your choice.
+
 ## Check
 
 On the home computer:
@@ -96,5 +106,5 @@ The numbers cannot show every difference. A run that was already waiting before 
 - The suggested ufw command lets in each network that the home computer's own network cards are on, and the VPN's when its traffic goes through one. To keep one out, such as a network for guests, leave out its `sudo ufw allow` part.
 - A wrong or missing key is refused and never locks a computer out.
 - The sender trusts only the home computer's own host key, and its private key never leaves it.
-- A message holds task keys, times, wait reasons, and the CPU and memory runs asked for or reached. It also says what each running run uses now: its CPU and memory, when they were read and over how long. To read that on a Mac or Linux, the sender looks at every program's number, parent, group, start time, state and counters, as the panel does at home. On Windows it keeps one PowerShell open while Infinitary runs, which looks for new jobs of Infinitary's ten times a second and reads their counters, and every program's number, start time and memory. None of those are sent, and no command line is read. Received queues stay in memory-backed storage until you sign out.
+- A message holds task keys, times, wait reasons, and the CPU and memory runs asked for or reached. It also says what each running run uses now: its CPU and memory, when they were read and over how long. To read that on a Mac or Linux, the sender looks at every program's number, parent, group, start time, state and counters, as the panel does at home. On Windows it keeps one PowerShell open while Infinitary runs, which looks for new jobs of Infinitary's ten times a second and reads their counters, and every program's number, start time and memory. None of those are sent, and no command line is read unless you turn on [placeholder runs](#placeholder-runs). Received queues stay in memory-backed storage until you sign out.
 - Another port: run `install-receiver.sh --port <number>`, then step 2 again.
