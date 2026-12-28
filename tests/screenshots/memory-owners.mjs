@@ -45,7 +45,9 @@ try {
   assert.equal(await page.evaluate(async () => (await window.queueStore.get("display.rail")).showMemoryOwners), true);
   assert.equal(await page.evaluate(() => window.invoked.filter((item) => item === "memoryOwners").length), 0);
   await page.keyboard.press("Escape");
+  const previousMeter = await rail.getByRole("meter", { name: "RAM total" }).elementHandle();
   await page.evaluate(() => window.remountRail());
+  await previousMeter.waitForElementState("hidden");
   await rail.getByRole("button", { name: "Memory owners", exact: true }).waitFor();
   assert.equal(await page.evaluate(() => window.invoked.filter((item) => item === "memoryOwners").length), 0);
   const after = await rowBounds();
