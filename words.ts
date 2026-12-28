@@ -818,7 +818,7 @@ export function memoryFit(room: MemoryRoom, askBytes: number): MemoryFit {
 }
 
 /** What the next run asks of what it lacks, and the free room for runs it is short against, as each is printed. */
-export type QueueWait = { needs: string; free: string; verb: "is" | "are" };
+export type QueueWait = { needs: string[]; free: string[]; verb: "is" | "are" };
 
 /**
  * Speaks for the waiting run Infinitary last recorded as unable to start, and names processors, memory or both, whichever
@@ -835,9 +835,9 @@ export function queueWait(waiting: Run[], live: number, memory: MemoryRoom | nul
   if (!cpu && !ram) return null;
   const freeCpu = cpu ? round(cpu.free) : 0;
   return {
-    needs: [cpu && processorsLabel(demand.cpu), ram && memoryLabel(demand.memoryBytes)].filter(Boolean).join(" and "),
+    needs: [cpu && processorsLabel(demand.cpu), ram && memoryLabel(demand.memoryBytes)].filter((quantity) => quantity !== null),
     // Beside the ask's "processors", processors alone need no unit a second time.
-    free: [cpu && (ram ? processorsLabel(freeCpu) : `${freeCpu}`), ram && memoryLabel(ram.freeBytes)].filter(Boolean).join(" and "),
+    free: [cpu && (ram ? processorsLabel(freeCpu) : `${freeCpu}`), ram && memoryLabel(ram.freeBytes)].filter((quantity) => quantity !== null),
     verb: cpu && (ram || freeCpu !== 1) ? "are" : "is",
   };
 }

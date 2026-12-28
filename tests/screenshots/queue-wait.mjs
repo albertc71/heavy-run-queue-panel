@@ -89,9 +89,9 @@ try {
       }
       if (box.left < section.left - 0.5 || box.right > section.right + 0.5) found.push("past its section");
       if (line.scrollWidth > line.clientWidth + 1) found.push("cut");
-      for (const value of line.querySelectorAll("b, em")) {
-        for (const part of value.textContent.split(" and ")) if (!part) found.push("an empty value");
-      }
+      const quantities = [...line.querySelectorAll("b > span, em > span")];
+      if (!quantities.length) found.push("no quantity of its own");
+      for (const quantity of quantities) if (quantity.getClientRects().length !== 1) found.push(`split: ${quantity.textContent}`);
       const head = line.previousElementSibling;
       if (!head?.matches(".hrq-sec-head") || !head.textContent.startsWith("Waiting")) found.push("not right under the Waiting heading");
       else if (box.top < head.getBoundingClientRect().bottom - 0.5) found.push("over the heading");
@@ -111,8 +111,9 @@ try {
   // Each kind of shortage, in each view, dark and light, on both surfaces at both widths.
   for (const view of ["zen", "room", "tiles", "timeline"]) {
     for (const theme of ["dark", "light"]) {
-      for (const width of [320, 800]) {
-        const page = await draw({ view, theme, width: { rail: width, list: width } });
+      for (const width of [300, 320, 800]) {
+        // 300 px is a narrow rail. The full list's Room map already runs past a 300 px card without the line, so it stays at 320.
+        const page = await draw({ view, theme, width: { rail: width, list: Math.max(width, 320) } });
         await both(page, BOTH, `${view}, ${theme}, ${width}px`);
         for (const surface of ["rail", "list"]) {
           await whole(page.locator(`#${surface}`), `${view}, ${theme}, ${width}px, ${surface}`);
@@ -165,7 +166,7 @@ try {
       assert.match(await frame.locator(".hrq-lane").nth(1).locator(".hrq-seg.rest").getAttribute("aria-label"), /1\.2 GB/, `${at}, ${surface} free block`);
       assert.deepEqual(await said(frame), [BOTH], `${at}, ${surface}`);
       assert.doesNotMatch(await frame.getByRole("region", { name: "Waiting requests" }).innerText(), /First in line at/, `${at}, ${surface}: the Room map's own sentence is gone`);
-      // Off, the reserve keeps its room at each bar's end without a block of its own, so free is drawn at its true size.
+      // Off, the reserve keeps its room at each bar's end with no block drawn, so free is drawn at its true size.
       assert.equal(await frame.locator(".hrq-seg.reserved").count(), showReserved ? 2 : 0, `${at}, ${surface}`);
       assert.equal(await frame.locator(".hrq-seg.kept").count(), showReserved ? 0 : 2, `${at}, ${surface}`);
       for (const [index, share] of [[0, 0.84 / 12], [1, 1.6 / 16]]) {
@@ -216,7 +217,7 @@ try {
   await page.close();
 
   assert.deepEqual(errors, []);
-  console.log("queue wait line: what is short is named in four views, dark and light, at 320 and 800 px, and nothing otherwise.");
+  console.log("queue wait line: what is short is named in four views, dark and light, at 300, 320 and 800 px, and nothing otherwise.");
 } finally {
   await browser.close();
 }

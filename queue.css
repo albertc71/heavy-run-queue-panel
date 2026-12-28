@@ -350,7 +350,8 @@
 .hrq-wait-age { color: var(--fg-3); white-space: nowrap; }
 .hrq-queue-wait, .hrq-card .hrq-queue-wait { margin: 0 0 3px; padding-inline: 5px; color: var(--fg-2); font-size: var(--text-xs); text-wrap: balance; }
 .hrq-queue-wait.is-layered { will-change: transform; }
-.hrq-queue-wait :is(b, em) { font-style: normal; font-weight: 600; white-space: nowrap; }
+.hrq-queue-wait :is(b, em) { font-style: normal; font-weight: 600; }
+.hrq-queue-wait span { white-space: nowrap; }
 .hrq-queue-wait b { color: var(--fg-1); }
 .hrq-queue-wait em { color: var(--warn); }
 .hrq-wait-total { border-top: 1px solid var(--line-2); color: var(--fg-1); }
@@ -707,7 +708,10 @@
   background: repeating-linear-gradient(45deg, transparent 0 5px, var(--line-2) 5px 6px);
 }
 .hrq-seg.reserved .hrq-seg-txt { --hrq-seg-pad: 2px; }
-.hrq-seg.kept { cursor: default; }
+/* With Reserved room off, a divider marks where free stops and the empty reserve begins. The free block carries it: that
+   block repaints with a reading already, so the empty end needs no layer of its own. Its corners on that side are square,
+   or they bend the divider into a bracket. */
+.hrq-seg.rest:has(+ .hrq-seg.kept) { border-start-end-radius: 0; border-end-end-radius: 0; box-shadow: inset -1px 0 0 var(--fg-3); }
 .hrq-seg.run .hrq-seg-txt { position: relative; z-index: 1; }
 /* The idle part of a processors ask: hollow, in the bar's own colour, so it reads as free inside the block's outline. */
 .hrq-seg-idle { position: absolute; top: 0; bottom: 0; right: 0; background: var(--bg-2); border-left: 1px dashed color-mix(in srgb, var(--accent) 55%, transparent); pointer-events: none; }

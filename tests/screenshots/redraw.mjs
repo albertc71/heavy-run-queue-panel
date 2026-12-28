@@ -191,6 +191,8 @@ function world(seed) {
   };
   return {
     steps, pick, below, waiting,
+    /** Records that the first waiting run could not start, asking more of both than any reading below leaves free. */
+    stuck: () => change(waiting()[0], { demand: { cpu: 18, memoryBytes: 20 * GB }, block: { at: now, free: null } }),
     /** Everything the page takes for the next reading of the queue, some seconds after the last one, or at its time when `still`. */
     next(still = false) {
       if (!still) now += 1000 * (1 + below(8));
@@ -299,6 +301,12 @@ try {
       assert.ok(made.includes(queued[1]) && made.length <= 3, `${name}: the pointer changing between a task's runs builds ${made.length} rows`);
     }
 
+    // The readings below move the free room the line under Waiting states, so it is drawn for them.
+    its.stuck();
+    await send();
+    const lacking = page.locator(`[data-name=${surface}] .hrq-queue-wait`);
+    await lacking.waitFor();
+
     // One reading moves the computer's numbers and, on the next read of them, the running runs' own.
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Performance.enable");
@@ -307,6 +315,7 @@ try {
     await eased(page.locator(`#${surface}`));
     const READS = 5;
     let laid = 0;
+    const said = new Set([await lacking.innerText()]);
     for (let i = 0; i < READS; i++) {
       const [before, count] = [await totals(), await layouts()];
       const made = await built(() => page.evaluate(() => lab.read()));
@@ -314,7 +323,9 @@ try {
       laid += await layouts() - count;
       if (before !== undefined) assert.notEqual(await totals(), before, `${name}: the reading is drawn`);
       assert.deepEqual(made, [], `${name}: a reading builds no waiting row`);
+      said.add(await lacking.innerText());
     }
+    assert.ok(said.size > 1, `${name}: the readings change the line under Waiting: ${[...said]}`);
     assert.ok(laid / READS <= 3, `${name}: a reading lays the page out ${laid / READS} times, not at most 3`);
     await page.close();
     return `${name}: ${most} rows for the pointer, ${changedRows} changed rows for three queue changes, ${laid / READS} layouts a reading`;

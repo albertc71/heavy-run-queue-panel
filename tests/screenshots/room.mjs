@@ -131,6 +131,25 @@ try {
     assert.equal(await frame.locator(".hrq-seg.reserved").count(), 0, "no reserved block by default");
     assert.deepEqual((await keyLines(frame)).filter((line) => /^Reserved/.test(line)), [], "no reserved key line by default");
   }
+  // Off, chosen over a blank end: a divider on free's edge marks where each bar's reserve begins, with nothing drawn in
+  // it, and hovering that end says what is kept back.
+  const RESERVES = [
+    [0, "0.84 of this computer’s 12 processors", /What Infinitary keeps back from heavy runs: a fifth of the idle processors/],
+    [1, "1.6 GB of this computer’s 16 GB", /What Infinitary keeps back from heavy runs: the greater of 512 MB or a tenth of memory/],
+  ];
+  for (const [index, amount, words] of RESERVES) {
+    const end = lane(rail, index).locator(".hrq-seg.kept");
+    assert.deepEqual(await end.evaluate((el) => [getComputedStyle(el).borderTopStyle, getComputedStyle(el).backgroundImage, el.textContent]), ["none", "none", ""]);
+    assert.match(await lane(rail, index).locator(".hrq-seg.rest").evaluate((el) => getComputedStyle(el).boxShadow), /-1px 0px 0px 0px inset/);
+    await end.hover();
+    const tip = rail.getByRole("status");
+    await tip.waitFor();
+    assert.match(await tip.innerText(), new RegExp(`^Reserved\\s+${amount}`));
+    assert.match(await tip.innerText(), words);
+    await page.mouse.move(0, 0);
+  }
+  await keep(page, rail, "rail-reserve-off");
+
   assert.equal(await saved(page, "rail"), undefined);
   await rail.getByRole("button", { name: "Choose how runs are shown" }).click();
   await rail.getByRole("tab", { name: "Rail" }).click();
@@ -165,13 +184,11 @@ try {
   ]);
   // The processors bar's gap is 3.3 less the reserve, and free keeps the hollow end: 2.46 and 0.9 make 3.36.
   assert.equal(await lane(rail, 0).locator(".hrq-seg.rest").getAttribute("aria-label"), "Free processors: 3.36, 0.9 of them asked for by running runs but idle");
+  assert.equal(await lane(rail, 0).locator(".hrq-seg.rest").evaluate((el) => getComputedStyle(el).boxShadow), "none", "the drawn block needs no divider");
   await keep(page, rail, "rail-reserved");
 
   // What each reserved block says on hover, and that the free block says the reserve is already out.
-  for (const [index, amount, words] of [
-    [0, "0.84 of this computer’s 12 processors", /What Infinitary keeps back from heavy runs: a fifth of the idle processors/],
-    [1, "1.6 GB of this computer’s 16 GB", /What Infinitary keeps back from heavy runs: the greater of 512 MB or a tenth of memory/],
-  ]) {
+  for (const [index, amount, words] of RESERVES) {
     await lane(rail, index).locator(".hrq-seg.reserved").hover();
     const tip = rail.getByRole("status");
     await tip.waitFor();

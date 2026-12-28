@@ -59,7 +59,8 @@ heading, even at "100.52 GB free for runs", must stay inside the lane's last col
 It also fails if a priority slot is not 14 px wide or follows its task key in a captured view or run details, except the Room map rail where that slot is hidden. It checks Zen text by default, switching to meters on each surface and following the Run use setting.
 
 Run `node room.mjs` from this directory for the Reserved room and memory-past-ask journeys: a memory block past its
-ask is orange from the ask on and counts the run's use; Reserved room is off by default; turning it on in the rail
+ask is orange from the ask on and counts the run's use; Reserved room is off by default, with a divider before the
+empty end of each bar and hover words on it; turning it on in the rail
 menu draws the dashed reserved blocks and adds the held-unused and reserved key lines and the hover words; the headings
 read "3.36 free for runs" and "1.2 GB free for runs" and Memory now counts the reserve with it off or on; it leaves the
 list alone until set there; Labels and
@@ -72,8 +73,8 @@ Run `node memory-owners.mjs` from this directory after changing the optional mem
 Run `node paint.mjs` from this directory after changing what redraws with a new computer reading. It
 opens the rail and the full list in the same offline Chromium and checks which graphics layers exist
 and which each reading paints again. With long waiting lists, computer totals use two isolated smooth bar rows in every view.
-On Room map, a reading that keeps each number's width paints those rows, each lane's heading, other-apps block and free block, and the Held unused
-key line, nine on the rail and eighteen while the full list is open.
+On Room map, a reading that keeps each number's width paints those rows, each lane's heading, other-apps block and free block, the Held unused
+key line and the line under Waiting that says what the next run lacks, ten on the rail and twenty while the full list is open.
 A waiting list of 50 runs or more is one more layer on its surface in every view, whatever the totals show; no reading
 paints it, and no row has a layer of its own.
 It also covers every view, total, waiting-list and visibility choice, that closing, hiding or
@@ -210,10 +211,10 @@ before, that Tiles and Timeline draw every run, and that **One row per task** st
 new directory name to keep pictures.
 
 Run `node queue-wait.mjs` from this directory to check the line under the Waiting heading that says what the next run
-lacks, on a fictional queue in all four views, on the rail and in the full list, dark and light, at 320 and 800 px. It
+lacks, on a fictional queue in all four views, on the rail and in the full list, dark and light, at 320 and 800 px and on a 300 px rail. It
 fails when the line does not name memory, processors or both as they are short, or is cut or covers other words; when
-it shows although nothing is short, nothing waits, no block is recorded, a reading is missing, no program is open, or the
-queue is old or may miss runs; when the Room map's headings, its free block, the line and Memory now give different free
+it shows although nothing is short, nothing waits, no block is recorded, the readings it needs are missing, no program is
+open, or the queue is old or may miss runs; when the Room map's headings, its free block, the line and Memory now give different free
 room with **Reserved room** off or on; or when **What the queue waits for** does not start on and stay per surface. Pass
 a new directory name to keep pictures.
 

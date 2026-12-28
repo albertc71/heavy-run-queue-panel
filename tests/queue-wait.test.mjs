@@ -20,10 +20,10 @@ const front = waits("front", { cpu: 4, memoryBytes: 3_827_302_400 }, joined + 20
 const earlier = waits("earlier", { cpu: 8, memoryBytes: 16 * GB }, joined + 1000);
 
 test("the line states the newest blocked run's ask and the free room it is short against", () => {
-  assert.deepEqual(queueWait([earlier, front], 2, room(210_430_771), processors(6.56)), { needs: "3.56 GB", free: "0.2 GB", verb: "is" });
-  assert.deepEqual(queueWait([front], 2, room(8 * GB), processors(2.5)), { needs: "4 processors", free: "2.5", verb: "are" });
-  assert.deepEqual(queueWait([front], 2, room(8 * GB), processors(1)), { needs: "4 processors", free: "1", verb: "is" });
-  assert.deepEqual(queueWait([front], 2, room(0), processors(1)), { needs: "4 processors and 3.56 GB", free: "1 processor and 0 GB", verb: "are" });
+  assert.deepEqual(queueWait([earlier, front], 2, room(210_430_771), processors(6.56)), { needs: ["3.56 GB"], free: ["0.2 GB"], verb: "is" });
+  assert.deepEqual(queueWait([front], 2, room(8 * GB), processors(2.5)), { needs: ["4 processors"], free: ["2.5"], verb: "are" });
+  assert.deepEqual(queueWait([front], 2, room(8 * GB), processors(1)), { needs: ["4 processors"], free: ["1"], verb: "is" });
+  assert.deepEqual(queueWait([front], 2, room(0), processors(1)), { needs: ["4 processors", "3.56 GB"], free: ["1 processor", "0 GB"], verb: "are" });
 });
 
 /** A fixed sequence of numbers from 0 up to 1, so a failing case comes back on every run. */
@@ -81,9 +81,8 @@ function generated(random) {
 
 /** The line's two printed lists read back as numbers, each under what it counts. */
 function read(said) {
-  const needs = said.needs.split(" and ");
-  const free = said.free.split(" and ");
-  assert.equal(free.length, needs.length, `${said.needs}, ${said.free}`);
+  const { needs, free } = said;
+  assert.equal(free.length, needs.length, `${needs}, ${free}`);
   return Object.fromEntries(needs.map((need, index) => {
     const kind = need.endsWith(" GB") ? "memory" : "processors";
     return [kind, [parseFloat(need), parseFloat(free[index])]];

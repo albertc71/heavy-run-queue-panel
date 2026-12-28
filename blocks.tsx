@@ -1178,8 +1178,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     area.querySelectorAll(".hrq-bar .hrq-seg-txt").forEach((label) => observer.observe(label));
     return () => observer.disconnect();
   // cpuRoom and room are dependencies because a new reading moves the line between other apps and free, and with it
-  // which label of the other-apps block fits.
-  }, [mode, rail, running, runningTasks, cpuRunning, memRunning, cpuRoom, room, display.showGuide]);
+  // which label of the other-apps block fits. showReserved mounts and unmounts the reserved blocks and their labels.
+  }, [mode, rail, running, runningTasks, cpuRunning, memRunning, cpuRoom, room, display.showGuide, display.showReserved]);
 
   // Only runs that skipped the wait can be blamed for asks past the computer, so an idle start of a large run says nothing.
   const skipNote = useMemo(() => {
@@ -1198,6 +1198,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
 
   // A queue that may have changed or may miss runs gives no numbers to state.
   const lacks = display.showQueueWait && !old && !incomplete ? queueWait(waiting, live.length, room, cpuRoom) : null;
+  // Each quantity is a span of its own, so a narrow rail breaks between two of them and never inside one.
+  const quantities = (list: string[]) => list.map((quantity, index) => <Fragment key={index}>{index > 0 && " and "}<span>{quantity}</span></Fragment>);
   // The legend setting hides the everyday words, never the ones that say the order may be wrong.
   const waitingHeading = <>
     <SectionHeading name="Waiting" count={waiting.length} order={waitingSummary(
@@ -1205,8 +1207,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     )}
       action={canPick && !pickingNow ? <Button ref={pickButton} size="sm" variant="secondary" className="hrq-pick-button" onClick={() => setPicking(true)}>Pick</Button> : null} />
     {lacks && (
-      <p className={`hrq-queue-wait${layeredTotals ? " is-layered" : ""}`}>
-        Next run needs <b>{lacks.needs}</b>, <em>{lacks.free}</em> {lacks.verb} free for runs
+      <p className={`hrq-queue-wait${layeredWaits ? " is-layered" : ""}`}>
+        Next run needs <b>{quantities(lacks.needs)}</b>, <em>{quantities(lacks.free)}</em> {lacks.verb} free for runs
       </p>
     )}
   </>;
@@ -1502,20 +1504,18 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
                     {display.showGuide && <span className="hrq-seg-txt">free</span>}
                   </button>
                 )}
-                {/* Free has the reserve taken out whether or not the switch draws it, so its room stays empty then. */}
-                {roomShown.reserved > 0 && !display.showReserved && (
-                  <i className="hrq-seg kept" style={{ flex: `${roomShown.reserved / roomSum} 1 0` }} aria-hidden="true" />
-                )}
-                {roomShown.reserved > 0 && display.showReserved && (
+                {/* Free has the reserve taken out whether or not the switch draws it. Off, its room is an empty end that
+                    still says on hover what is kept back. */}
+                {roomShown.reserved > 0 && (
                   <button
                     type="button"
-                    className={`hrq-seg reserved${layered ? " is-layered" : ""}${barKey === roomShown.reservedKey ? " lit" : ""}`}
+                    className={`hrq-seg ${display.showReserved ? `reserved${layered ? " is-layered" : ""}` : "kept"}${barKey === roomShown.reservedKey ? " lit" : ""}`}
                     style={{ flex: `${roomShown.reserved / roomSum} 1 0` }}
                     aria-label={roomShown.reservedAria}
                     {...(coveredKeys.has(roomShown.reservedKey) ? hidden : {})}
                     {...blockHandlers(roomShown.reservedKey)}
                   >
-                    {display.showGuide && <span className="hrq-seg-txt">reserved</span>}
+                    {display.showReserved && display.showGuide && <span className="hrq-seg-txt">reserved</span>}
                   </button>
                 )}
               </div>
