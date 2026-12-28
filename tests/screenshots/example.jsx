@@ -172,7 +172,7 @@ const resourceReading = (memoryUsedGb, idleFraction, status = "fresh") => ({
       status: "fresh", ageMs: 400, memoryUsedBytes: 9 * GB,
       observation: { cpu: { logicalCpus: 8, idleFraction: 0.75 }, memory: { totalBytes: 16 * GB } },
     },
-  }] : [])],
+  }] : []), ...(window.pairedComputers ?? [])],
 });
 let resources = resourceReading(memoryUsedGb, window.idleFraction === undefined ? observation.cpu.idleFraction : window.idleFraction);
 // skip-cost.mjs moves what the computer is doing and counts who is still reading it.
