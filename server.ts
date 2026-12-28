@@ -18,8 +18,6 @@ const FOLDER = join(dataFolder(PLACE), "load");
 const HOLDS = join(FOLDER, "holds.json");
 const JOURNAL = join(FOLDER, "journal.jsonl");
 const JOURNAL_LIMIT = 1024 * 1024;
-const HISTORY_LIMIT = 8 * JOURNAL_LIMIT;
-const HISTORY_POINTS = 4_000;
 const WATCH_DELAY = 25;
 /** ms. A thrown-away background read is repeated at once only after this long without a publication. */
 const REREAD_QUIET = 100;
@@ -99,12 +97,12 @@ function continuous(before: Clock, after: Clock): boolean {
   return elapsed >= 0 && Math.abs(elapsed - (after.monotonic - before.monotonic)) <= 5;
 }
 
-async function tail(limit = JOURNAL_LIMIT): Promise<{ journal: BigIntStats; bytes: Buffer; uncut: boolean } | undefined> {
+async function tail(): Promise<{ journal: BigIntStats; bytes: Buffer; uncut: boolean } | undefined> {
   const file = await open(JOURNAL, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
     const journal = await file.stat({ bigint: true });
     if (!journal.isFile()) throw new Error("not a regular file");
-    const length = Number(journal.size > BigInt(limit) ? BigInt(limit) : journal.size);
+    const length = Number(journal.size > BigInt(JOURNAL_LIMIT) ? BigInt(JOURNAL_LIMIT) : journal.size);
     const start = journal.size - BigInt(length);
     const bytes = Buffer.allocUnsafe(length);
     let filled = 0;
@@ -447,32 +445,46 @@ async function resolvePaceMs(context?: ServerContext): Promise<number> {
 }
 
 async function readQueueHistory() {
-  if (readLog) return;
-  try {
-    const file = await open(HOLDS, "r");
-    let holds: BigIntStats;
-    let runs: Run[] | null;
+  async function once() {
     try {
-      holds = await file.stat({ bigint: true });
-      runs = asRuns(JSON.parse(await file.readFile("utf8")));
-    } finally {
-      await file.close();
+      let text: string;
+      let runs: Run[] | null;
+      let at: number;
+      if (readLog) {
+        const log = await readLog(true);
+        if (log.state !== "ok") return;
+        ({ text, runs, at } = log);
+      } else {
+        const file = await open(HOLDS, "r");
+        let holds: BigIntStats;
+        try {
+          holds = await file.stat({ bigint: true });
+          runs = asRuns(JSON.parse(await file.readFile("utf8")));
+        } finally {
+          await file.close();
+        }
+        if (!runs) return;
+        const sample = await tail();
+        if (!sample || !sameStamp(holds, await holdsNow()) || !sameStamp(sample.journal, await stamp(JOURNAL))) return;
+        const start = sample.uncut ? 0 : sample.bytes.indexOf(10) + 1;
+        if (!sample.uncut && start === 0) return;
+        const bytes = sample.bytes.subarray(start);
+        if (!isUtf8(bytes)) return;
+        text = bytes.toString("utf8");
+        at = Date.now();
+      }
+      const history = queueHistory(text, runs, at);
+      return history && { ...history, waitingIds: runs.filter((run) => run.state === "waiting").map((run) => run.id ?? null) };
+    } catch {
+      return;
     }
-    if (!runs) return;
-    const sample = await tail(HISTORY_LIMIT);
-    if (!sample || !sameStamp(holds, await holdsNow()) || !sameStamp(sample.journal, await stamp(JOURNAL))) return;
-    const start = sample.uncut ? 0 : sample.bytes.indexOf(10) + 1;
-    if (!sample.uncut && start === 0) return;
-    const bytes = sample.bytes.subarray(start);
-    if (!isUtf8(bytes)) return;
-    const history = queueHistory(bytes.toString("utf8"), runs, Date.now());
-    if (!history) return;
-    const points = history.points.slice(-HISTORY_POINTS);
-    return { ...history, from: history.points.length > HISTORY_POINTS ? Math.max(history.from, points[0].at) : history.from, points,
-      waitingIds: runs.filter((run) => run.state === "waiting").map((run) => run.id ?? null) };
-  } catch {
-    return;
   }
+  let last: Awaited<ReturnType<typeof once>> = undefined;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    last = await once();
+    if (last?.reconciled) return last;
+  }
+  return last;
 }
 
 export const actions = {
