@@ -115,8 +115,9 @@ run's own button does not name its priority.
 Run `node tile-edges.mjs` from this directory to check the right edge of **Tiles** at every whole rail width from 300 to
 440 px. The frame clips one device pixel at 4/3 scale to reproduce the missing border beside the scrollbar. With 59
 waiting runs and again with a short queue, the check measures tile borders, waiting requests, CPU and RAM totals and
-per-run meter values against the visible frame and their tiles. It also checks the computer picker in all four rail
-views and the same short queue in **Tiles** in the full list at 500 and 800 px. Pass a new folder name to keep pictures.
+per-run meter values against the visible frame and their tiles. The tile borders and the computer picker in all four
+rail views need another device pixel inside the cut for paint rounding, allowing 0.05 CSS px for measurement. The check
+also opens the short queue in **Tiles** in the full list at 500 and 800 px. Pass a new folder name to keep pictures.
 
 Run `node labels.mjs` from this directory to check the Room map's bar labels in the same offline Chromium. It draws one
 running run that asked for 4 processors and 8.5 GB and uses 0.07 and 8 GB, on a computer with 20 processors (2.2 in use)

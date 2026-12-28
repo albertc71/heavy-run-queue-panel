@@ -1,7 +1,7 @@
-/* A whole pixel clears the clipped rail edge and keeps single and paired tiles aligned on the right.
-   At 2px Chromium can repaint an extra layer when Room map memory exceeds capacity with the list open.
-   A tall header menu must not stretch the rows. */
-.hrq { position: relative; display: grid; gap: 2px; align-content: start; margin-inline-end: 1px; }
+/* At 4/3 scale, 1.5px leaves two device pixels: one for the frame's cut and one for a border
+   rounded past its box. At 2px Chromium can repaint an extra layer in Room map with the list open
+   and memory over capacity. A tall header menu must not stretch the rows. */
+.hrq { position: relative; display: grid; gap: 2px; align-content: start; margin-inline-end: 1.5px; }
 /* The rail cuts off rings beyond its edge, so keep this focus ring inside it. */
 .hrq-more:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .hrq-key { font-family: var(--font-mono); font-size: var(--text-xs); white-space: nowrap; }

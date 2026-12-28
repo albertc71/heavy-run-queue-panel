@@ -41,6 +41,9 @@ function sweep(surface, { count, running, cut, scrolling, widths }) {
   const tiles = [...section.querySelectorAll(".hrq-tile")];
   const values = [...section.querySelectorAll(".hrq-total-value, .hrq-tile-bot, .hrq-tile-use .hrq-math-num")];
   if (tiles.length !== count || values.length !== 2 + count + running) throw Error("Missing tiles or readings");
+  // Chromium can paint a rounded border past its box. Leave another device pixel (0.75 CSS px at
+  // this scale) inside the rail cut, allowing 0.05 CSS px for fractional layout measurements.
+  const borderRoom = Math.max(0, cut - 0.05);
   const range = document.createRange();
   const problems = new Map();
   const report = (width, problem) => { if (!problems.has(problem)) problems.set(problem, width); };
@@ -53,12 +56,12 @@ function sweep(surface, { count, running, cut, scrolling, widths }) {
     if (picker) {
       const space = edge - picker.getBoundingClientRect().right;
       clearance = Math.min(clearance, space);
-      if (space < 0) report(width, "Computer picker crosses the frame");
+      if (space < borderRoom) report(width, "Computer picker border lacks clearance");
     }
     for (const tile of tiles) {
       const space = edge - tile.getBoundingClientRect().right;
       clearance = Math.min(clearance, space);
-      if (space < 0) report(width, `${tile.classList.contains("wait") ? "Waiting" : "Running"} border crosses the frame`);
+      if (space < borderRoom) report(width, `${tile.classList.contains("wait") ? "Waiting" : "Running"} border lacks clearance`);
     }
     for (const value of values) {
       range.selectNodeContents(value);
