@@ -1,6 +1,5 @@
 export type OwnerScopes = {
   crew: Record<string, number>;
-  crewCounts?: Record<string, number>;
   infinitary: number;
   apps: number;
 };
@@ -54,7 +53,7 @@ export function ownerTotals(
     const group = activity[id] === "working" ? working : idle;
     const runBytes = Math.min(runsByTask[id] ?? 0, bytes);
     runs += runBytes;
-    group.count += scopes.crewCounts?.[id] ?? 1;
+    group.count++;
     group.bytes += bytes - runBytes;
   }
   const accounted = runs + idle.bytes + working.bytes + scopes.infinitary + scopes.apps;

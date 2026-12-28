@@ -91,7 +91,7 @@ test("property: cgroup counters use the full three named values", () => {
 });
 
 // Service managers may prefix Infinitary scope names.
-test("prefixed Infinitary scopes are excluded from apps and desktop", async () => {
+test("scope readings exclude Infinitary from apps and count each task once", async () => {
   const entry = (name) => ({ name, isDirectory: () => true });
   const directories = {
     "/user/infinitary.slice/infinitary-crew.slice": ["infinitary-task-10a12b34-a.scope", "infinitary-task-10a12b34-b.scope"],
@@ -109,7 +109,9 @@ test("prefixed Infinitary scopes are excluded from apps and desktop", async () =
     async directories(path) { return (directories[path] ?? []).map(entry); },
     async read(path) { assert.ok(Object.hasOwn(counters, path)); return counters[path]; },
   };
-  assert.deepEqual(await readOwnerScopes("/user", undefined, files), { crew: { "10a12b34": 180 * MiB }, crewCounts: { "10a12b34": 2 }, infinitary: 60 * MiB, apps: 970 * MiB });
+  const scopes = await readOwnerScopes("/user", undefined, files);
+  assert.deepEqual(scopes, { crew: { "10a12b34": 180 * MiB }, infinitary: 60 * MiB, apps: 970 * MiB });
+  assert.equal(ownerTotals(scopes, {}, {}, 2000 * MiB, 4000 * MiB)?.idle.count, 1);
 });
 
 // Closing the split aborts a cgroup traversal before it can open the next scope.
@@ -137,7 +139,6 @@ test("missing activity and excess run use retain the split, but impossible syste
   const scopes = { crew: { "10a12b34": 300 }, infinitary: 100, apps: 200 };
   assert.deepEqual(ownerTotals(scopes, {}, {}, 900, 1200)?.idle, { count: 1, bytes: 300 });
   assert.deepEqual(ownerTotals(scopes, {}, { "10a12b34": 100 }, 900, 1200)?.idle, { count: 1, bytes: 200 });
-  assert.equal(ownerTotals({ ...scopes, crewCounts: { "10a12b34": 2 } }, {}, {}, 900, 1200)?.idle.count, 2);
   assert.equal(ownerTotals(scopes, { "10a12b34": "idle" }, { "10a12b34": 301 }, 900, 1200)?.runs, 300);
   assert.equal(ownerTotals(scopes, { "10a12b34": "idle" }, { "30c45d67": 100 }, 900, 1200)?.runs, 0);
   assert.equal(ownerTotals(scopes, { "10a12b34": "idle" }, {}, 500, 1200), null);

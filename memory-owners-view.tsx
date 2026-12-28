@@ -69,7 +69,7 @@ export function MemoryOwners({ host, computer, runs, usage }: {
   }, [scopes, board, computer, runs, usage]);
 
   if (host.paired) return <p className="hrq-memory-note">Choose {host.homeLabel ?? "the home computer"} to see memory owners.</p>;
-  if (!host.available) return <p className="hrq-memory-note">Choose This computer under CPU and RAM bars in Customize.</p>;
+  if (!host.available) return <p className="hrq-memory-note">To see memory owners, set CPU and RAM bars to This computer.</p>;
   if (scopes && "unavailable" in scopes) return <p className="hrq-memory-note">{scopes.unavailable}</p>;
   if (scopes === null) return <p className="hrq-memory-note">The memory breakdown could not be read on this computer.</p>;
   if (scopes === undefined || !board) return <p className="hrq-memory-note" role="status">Reading memory owners…</p>;

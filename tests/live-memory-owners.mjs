@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import files, { readFile } from "node:fs/promises";
+import files, { readFile, readdir } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 
@@ -48,7 +48,18 @@ assert.equal(disabledReads, 0);
 saved.set("display.rail", { showMemoryOwners: true });
 const uid = process.getuid();
 const root = `/sys/fs/cgroup/user.slice/user-${uid}.slice/user@${uid}.service`;
-const crewStat = join(root, "infinitary.slice/infinitary-crew.slice/memory.stat");
+const crewRoot = join(root, "infinitary.slice/infinitary-crew.slice");
+const crewStat = join(crewRoot, "memory.stat");
+async function taskIds(path, ids = new Set()) {
+  for (const entry of await readdir(path, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const match = /^infinitary-task-([0-9a-f]{8})-.+\.scope$/.exec(entry.name);
+    if (match) ids.add(match[1]);
+    else await taskIds(join(path, entry.name), ids);
+  }
+  return ids;
+}
+const tasksBefore = await taskIds(crewRoot);
 const crewBefore = parseOwnerMemory(await readFile(crewStat, "utf8"));
 const started = performance.now();
 const beforeOpen = reads;
@@ -56,7 +67,11 @@ const scopes = await owners.memoryOwners(request, context);
 const elapsedMs = performance.now() - started;
 const openReads = reads - beforeOpen;
 const crewAfter = parseOwnerMemory(await readFile(crewStat, "utf8"));
+const tasksAfter = await taskIds(crewRoot);
 assert.ok(scopes && !("unavailable" in scopes), "Linux cgroup readings are unavailable");
+const stableTasks = [...tasksBefore].filter((id) => tasksAfter.has(id));
+assert.ok(stableTasks.length > 0, "No stable crew sessions were available to check");
+assert.ok(stableTasks.every((id) => Object.hasOwn(scopes.crew, id)), "The reading missed a stable crew session");
 assert.equal(openReads, 1);
 owners.memoryOwnersClose(request.id);
 assert.equal(writes, 0);
@@ -86,4 +101,4 @@ const namedCrew = total.runs + total.idle.bytes + total.working.bytes;
 assert.ok(namedCrew <= Math.max(crewBefore, crewAfter), "Named crew exceeds both independent crew-slice readings");
 assert.equal(writes, 0);
 assert.equal(fileWrites, 0);
-console.log(JSON.stringify({ disabledReads, openReads, storeWrites: writes, fileWrites, elapsedMs: Math.round(elapsedMs * 10) / 10, crewScopeCount: Object.values(scopes.crewCounts).reduce((sum, count) => sum + count, 0), independentCrewBound: "passed", note: "Crew activity is a stand-in; the installed host supplies the actual board." }, null, 2));
+console.log(JSON.stringify({ disabledReads, openReads, storeWrites: writes, fileWrites, elapsedMs: Math.round(elapsedMs * 10) / 10, crewTasks: Object.keys(scopes.crew).length, stableTasksChecked: stableTasks.length, independentCrewBound: "passed", note: "Crew activity is a stand-in; the installed host supplies the actual board." }, null, 2));

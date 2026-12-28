@@ -810,7 +810,7 @@
 .hrq-memory-owners dl { display: grid; gap: 6px; margin: 0 0 10px; }
 .hrq-memory-owners dl > div { display: flex; justify-content: space-between; gap: 12px; }
 .hrq-memory-owners dd { margin: 0; white-space: nowrap; }
-.hrq-memory-owners .hrq-memory-sub { padding-left: 12px; color: var(--fg-3); }
+.hrq-memory-owners .hrq-memory-sub { padding-left: 14px; color: var(--fg-3); }
 .hrq-owner-strip { display: flex; gap: 2px; height: 12px; margin: 4px 0 12px; }
 .hrq-owner-strip > span { flex-basis: 0; min-width: 0; border-radius: 3px; }
 .hrq-memory-owners dt i { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 2px; }

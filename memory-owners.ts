@@ -53,13 +53,11 @@ export async function readOwnerScopes(userRoot: string, signal?: AbortSignal, fi
   const appRoot = join(userRoot, "app.slice");
   const sessionRoot = join(userRoot, "session.slice");
   const crew: Record<string, number> = {};
-  const crewCounts: Record<string, number> = {};
   let infinitary = 0;
   await walk(crewRoot, files, async (path, name) => {
     const match = /^infinitary-task-([0-9a-f]{8})-.+\.scope$/.exec(name);
     if (!match) return true;
     crew[match[1]] = (crew[match[1]] ?? 0) + await memory(path, files, signal);
-    crewCounts[match[1]] = (crewCounts[match[1]] ?? 0) + 1;
     return false;
   }, signal);
   await walk(appRoot, files, async (path, name) => {
@@ -69,5 +67,5 @@ export async function readOwnerScopes(userRoot: string, signal?: AbortSignal, fi
   }, signal);
   const appsTotal = await memory(appRoot, files, signal) + await memory(sessionRoot, files, signal);
   if (infinitary > appsTotal) throw new Error("Memory counters changed during the read");
-  return { crew, crewCounts, infinitary, apps: appsTotal - infinitary };
+  return { crew, infinitary, apps: appsTotal - infinitary };
 }
