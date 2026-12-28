@@ -45,6 +45,8 @@ Hover or click a run to see its timing and wait notes. For a waiting run, the de
 
 If you pin a waiting run on the home computer, **Ask to start sooner** drafts a message asking to make the task urgent or let it skip the wait. Nothing is sent until you send it.
 
+When you turn on **Ask for several waiting tasks** under the full list's **Customize**, a **Pick** button appears beside Waiting. Pick individual tasks or a project, then choose **Go first** or **Let others go first** to draft one message. Priority applies to the whole task; already running heavy runs keep going. Nothing is sent until you send it. The option is off until you turn it on and is remembered. A message that would exceed 500 characters is not drafted; select fewer tasks. Skipping the wait remains a one-task ask.
+
 When a project is focused in Infinitary, runs from other projects dim and the task on screen is highlighted.
 
 Three more things are off until you turn them on. **Finished runs** lists runs that ended recently, going back **1 h** by default and up to **All kept**. **Reserved room** shows the headroom Infinitary keeps back. In the full list's **Customize**, **Waiting history** adds a button that opens a chart of the past queue and recorded arrivals, starts and departures in the last hour. The chart labels the range it can show, which may be shorter than a day or the retained journal. It reconstructs counts from a diagnostic record that can miss events, and leaves gaps when the line stops or all waiting runs leave before it refills. The current count comes from the queue itself. History is read only while open and is not saved.

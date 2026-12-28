@@ -96,6 +96,8 @@ Run `node subscriptions.mjs` from this directory to check subscription cleanup a
 replaced and overlapping queues, and tasks leaving and rejoining the board. It uses the same
 offline Chromium, with a task-read bridge that can deliver an obsolete reply after unsubscribe.
 
+Run `node group-ask.mjs` from this directory to check the default-off group ask and its draft in every full-list view with fictional tasks.
+
 Run `node keyboard.mjs` from this directory to check keyboard focus in the same offline Chromium. On the rail and in
 the full list, it focuses the last waiting row of the Room map, presses Enter, then Tab to **Open task**, and lets that
 run start with the same ID. **Open task** must stay the same focused button, press Enter must open the task, and the
