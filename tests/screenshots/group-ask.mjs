@@ -133,13 +133,27 @@ try {
   assert.equal(await page.evaluate(() => window.drafted.length), 2);
   await list.getByRole("button", { name: "Pick", exact: true }).click();
   await list.locator(".hrq-pick-project").filter({ hasText: "project-QA" }).getByRole("checkbox").check();
-  await page.evaluate(() => { window.holdNextRead = true; });
-  await list.getByRole("button", { name: "Let others go first" }).click();
-  await list.getByText("Checking the waiting tasks…").waitFor();
-  await page.clock.fastForward(60_001);
-  await list.getByText("The waiting tasks changed or could not be checked. Review your selection and try again.").waitFor();
-  assert.equal(await page.evaluate(() => window.drafted.length), 2);
-  await page.evaluate(() => window.releaseRead());
+  for (const [index, name] of ["Go first", "Let others go first"].entries()) {
+    const button = list.getByRole("button", { name, exact: true });
+    await page.evaluate(() => { window.holdNextRead = true; });
+    await button.focus();
+    await page.keyboard.press("Enter");
+    await list.getByText("Checking the waiting tasks…").waitFor();
+    const reads = await page.evaluate(() => window.invoked.filter((item) => item === "read").length);
+    assert.equal(await button.evaluate((node) => node.ownerDocument.activeElement === node), true, `${name} keeps focus while checking`);
+    await page.keyboard.press("Enter");
+    assert.equal(await page.evaluate(() => window.invoked.filter((item) => item === "read").length), reads, `${name} does not start a second check`);
+    await page.evaluate(async (index) => {
+      const line = await window.queueStore.get(window.lineKey);
+      const wait = line.runs.find((run) => run.taskId === "QA-12" && run.state === "waiting");
+      await window.queueStore.set(window.lineKey, { ...line, runs: [...line.runs, { ...wait, id: `focus-${index}` }] });
+    }, index);
+    await page.clock.fastForward(60_001);
+    await list.getByText("The waiting tasks changed or could not be checked. Review your selection and try again.").waitFor();
+    assert.equal(await button.evaluate((node) => node.ownerDocument.activeElement === node), true, `${name} keeps focus after a failed check`);
+    assert.equal(await page.evaluate(() => window.drafted.length), 2);
+    await page.evaluate(() => window.releaseRead());
+  }
   await page.close();
   console.log("Group ask: four views, scope, settings, selection, timeout and cancellation passed");
 } finally { await browser.close(); }

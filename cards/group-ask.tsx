@@ -113,8 +113,8 @@ export function GroupAsk({ runs, tasks, host, incomplete, onClose }: { runs: Run
     })}
     {overflow && <p role="alert">The first {fits} ticked tasks by project fit in one message. Select fewer.</p>}
     <div className="hrq-buttons">
-      <Button size="sm" disabled={!valid.size || overflow || checking || !canUrgent} onClick={() => void write("urgent")}>Go first</Button>
-      <Button size="sm" variant="secondary" disabled={!valid.size || overflow || checking || !canLow} onClick={() => void write("low")}>Let others go first</Button>
+      <Button size="sm" disabled={!valid.size || overflow || !canUrgent} onClick={() => void write("urgent")}>Go first</Button>
+      <Button size="sm" variant="secondary" disabled={!valid.size || overflow || !canLow} onClick={() => void write("low")}>Let others go first</Button>
       <Button size="sm" variant="secondary" onClick={onClose}>Cancel</Button>
     </div>
     <div role="status" className="hrq-said">{notice}</div>
