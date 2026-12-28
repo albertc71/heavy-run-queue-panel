@@ -69,6 +69,7 @@ export type SurfaceDisplaySetting = {
   showGuide: boolean;
   /** Off by default: what Infinitary keeps back from heavy runs, drawn as a dashed block at the end of the Room map's bars. */
   showReserved: boolean;
+  showHistory: boolean;
 };
 
 export type DisplaySettings = {
@@ -94,6 +95,7 @@ export const DEFAULT_SURFACE_DISPLAY: SurfaceDisplaySetting = {
   showNames: true,
   showGuide: true,
   showReserved: false,
+  showHistory: false,
 };
 
 export const DEFAULT_DISPLAY_SETTINGS: DisplaySettings = {
@@ -125,7 +127,7 @@ export const TOTAL_SCOPE_OPTIONS: { id: TotalScope; label: string; note?: string
   { id: "running", label: "Running only" },
 ];
 
-export type SurfaceToggleKey = "showNowAsk" | "showWaiting" | "showEnded" | "showFinished" | "showNames" | "showGuide" | "showReserved";
+export type SurfaceToggleKey = "showNowAsk" | "showWaiting" | "showEnded" | "showFinished" | "showNames" | "showGuide" | "showReserved" | "showHistory";
 
 export const SURFACE_TOGGLES: { key: SurfaceToggleKey; label: string; hint: string }[] = [
   { key: "showNowAsk", label: "Now / ask table", hint: "Per-run use under Room map" },
@@ -135,6 +137,7 @@ export const SURFACE_TOGGLES: { key: SurfaceToggleKey; label: string; hint: stri
   { key: "showNames", label: "Task names", hint: "Titles beside task keys" },
   { key: "showGuide", label: "Labels and legend", hint: "Descriptions, capacities and key" },
   { key: "showReserved", label: "Reserved room", hint: "What Infinitary keeps back from heavy runs" },
+  { key: "showHistory", label: "Waiting history", hint: "Runs waiting over the last day, with last-hour counts" },
 ];
 
 const VIEW_MODES = new Set<string>(VIEW_OPTIONS.map((option) => option.id));
@@ -177,6 +180,7 @@ export function parseSurfaceDisplay(value: unknown): SurfaceDisplaySetting {
     showNames: typeof record.showNames === "boolean" ? record.showNames : DEFAULT_SURFACE_DISPLAY.showNames,
     showGuide: typeof record.showGuide === "boolean" ? record.showGuide : DEFAULT_SURFACE_DISPLAY.showGuide,
     showReserved: typeof record.showReserved === "boolean" ? record.showReserved : DEFAULT_SURFACE_DISPLAY.showReserved,
+    showHistory: typeof record.showHistory === "boolean" ? record.showHistory : DEFAULT_SURFACE_DISPLAY.showHistory,
   };
 }
 
@@ -207,11 +211,12 @@ export function saveSurfaceDisplay(store: DisplayStore, surface: SurfaceName, pa
   });
 }
 
-/** Apply to both: the other surface takes every option the chosen one has stored. */
+/** Apply to both copies shared options without changing the list-only history choice. */
 export function copySurfaceDisplay(store: DisplayStore, from: SurfaceName, to: SurfaceName): Promise<void> {
   return queueDisplayWrite(async () => {
     const chosen = parseSurfaceDisplay(await store.get(DISPLAY_KEYS[from]));
-    await store.set(DISPLAY_KEYS[to], chosen);
+    const destination = parseSurfaceDisplay(await store.get(DISPLAY_KEYS[to]));
+    await store.set(DISPLAY_KEYS[to], { ...chosen, showHistory: destination.showHistory });
   });
 }
 
@@ -229,6 +234,7 @@ export function isDefaultSurfaceDisplay(setting: SurfaceDisplaySetting): boolean
     && setting.showNames === DEFAULT_SURFACE_DISPLAY.showNames
     && setting.showGuide === DEFAULT_SURFACE_DISPLAY.showGuide
     && setting.showReserved === DEFAULT_SURFACE_DISPLAY.showReserved
+    && setting.showHistory === DEFAULT_SURFACE_DISPLAY.showHistory
   );
 }
 

@@ -242,7 +242,7 @@ export function SurfaceDisplayEditor({ surface, setting, saving, onChange }: {
       <div className="hrq-disp-sec">
         <div className="hrq-menu-label">Show</div>
         <div className="hrq-toggles">
-          {SURFACE_TOGGLES.map((item) => (
+          {SURFACE_TOGGLES.filter((item) => item.key !== "showHistory" || surface === "list").map((item) => (
             <Fragment key={item.key}>
               <label className="hrq-toggle-row">
                 <input

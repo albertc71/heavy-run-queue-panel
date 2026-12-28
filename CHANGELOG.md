@@ -5,6 +5,8 @@ Notable changes to the Heavy-run queue panel. Released versions are also on the
 
 ## Unreleased
 
+- Adds an optional, default-off waiting history to the full list. A press shows the retained queue record, with the last hour's joins, starts and departures; missing records can make it incomplete.
+
 - Makes the panel quicker with a long queue. Moving the pointer, or a run leaving or joining, builds again only the rows that change, not every waiting row, and the usage bars slide to a new reading without laying the whole panel out at each step. The list looks the same and still shows every run.
 - Lists waiting runs in the order they start, next on top, in every view and for a paired computer's queue. They used to be listed by when they joined. More urgent tasks come first, then the task whose running runs hold less memory, then the run that joined first. The heading says that this can change, and says so when a priority is unknown, the queue is old or runs may be missing. A waiting run now says how many runs are ahead of it, not how many were ahead when it joined. Two tasks of one priority that both have runs going can be listed the wrong way round, because Infinitary does not show the panel the memory a run used past its ask.
 - Adds a per-window computer picker for the CPU and RAM totals when work computers are paired: a single-row bar with a dropdown showing each computer's status, CPU and RAM, and alerts for other offline or memory-pressured computers, with a filter at 6 or more. A single-computer setup is unchanged (#58, #59).

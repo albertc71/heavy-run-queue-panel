@@ -11,6 +11,23 @@
 .hrq-comp-notice .hrq-stopped { padding: 0; }
 .hrq-comp-notice .hrq-stopped p { font-size: inherit; text-wrap: balance; }
 .hrq-note { margin: 2px 0 4px; color: var(--fg-3); font-size: var(--text-xs); }
+.hrq-history { margin-top: 12px; container-type: inline-size; }
+.hrq-card .hrq-history-period, .hrq-card .hrq-history-note { margin: 6px 0; color: var(--fg-3); font-size: var(--text-xs); }
+.hrq-history-plot { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; }
+.hrq-history-scale { display: flex; flex-direction: column; justify-content: space-between; padding: 4px 0; font-size: var(--text-xs); text-align: end; }
+.hrq-history-chart { display: block; width: 100%; height: 120px; border-bottom: 1px solid var(--line-2); }
+.hrq-history-axis { position: relative; height: 1.6em; margin: 4px 0; font-size: var(--text-xs); }
+.hrq-history-axis span { position: absolute; white-space: nowrap; transform: translateX(-50%); }
+.hrq-history-axis span:nth-child(1) { left: 0; transform: none; }
+.hrq-history-axis span:nth-child(2) { left: 25%; }
+.hrq-history-axis span:nth-child(3) { left: 50%; }
+.hrq-history-axis span:nth-child(4) { left: 75%; }
+.hrq-history-axis span:nth-child(5) { left: 100%; transform: translateX(-100%); }
+.hrq-card .hrq-history-current { margin: 4px 0 10px; text-align: end; font-size: var(--text-xs); }
+.hrq-card .hrq-history-hour { margin: 4px 0; font-size: var(--text-xs); }
+@container (max-width: 360px) { .hrq-history-axis span:nth-child(even) { visibility: hidden; } }
+.hrq-history-counts { display: flex; flex-wrap: wrap; gap: 8px 24px; }
+.hrq-history-counts strong { color: var(--fg-1); }
 .hrq-more {
   justify-self: start;
   padding: 4px 6px;

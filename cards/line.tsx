@@ -7,6 +7,7 @@ import { FocusBoxView } from "../focus-box.tsx";
 import { type Ended } from "../line.ts";
 import { useOverlayHeight } from "../menu-popover.tsx";
 import { PairedQueueView, PairedTotals } from "../paired-view.tsx";
+import { QueueHistoryView } from "../queue-history-view.tsx";
 import styles from "../queue.css";
 import { StoppedNotice, StoppedTotals } from "../stopped-view.tsx";
 import { SurfaceDisplayEditor, TotalBars } from "../usage-views.tsx";
@@ -310,6 +311,7 @@ export default function LineCard({ store, invoke, reads, point, view, card, card
               layeredTotals={layersTotals(mode, display, home.waiting.length, pageShown && near)}
             />
           ) : !incomplete && <Empty>No heavy runs right now</Empty>}
+          {display.showHistory && <QueueHistoryView invoke={invoke} runs={runs} readAt={line.at ?? now} />}
         </>
       )}
       {stale && <p className="hrq-note">{stale}</p>}

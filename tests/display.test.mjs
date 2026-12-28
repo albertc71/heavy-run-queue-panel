@@ -35,7 +35,8 @@ function allSurfaceConfigs() {
                   const finishedWindow = windows[configs.length % windows.length];
                   // The reserved-room switch is taken the same way, one value each, so every other option meets both values.
                   const showReserved = configs.length % 3 === 0;
-                  configs.push({ runDisplay, zenUsage: configs.length % 2 ? "meters" : "text", totalScope, showTotalBars, showNowAsk, showWaiting, showEnded, showFinished, finishedWindow, showNames, showGuide, showReserved });
+                  const showHistory = configs.length % 5 === 0;
+                  configs.push({ runDisplay, zenUsage: configs.length % 2 ? "meters" : "text", totalScope, showTotalBars, showNowAsk, showWaiting, showEnded, showFinished, finishedWindow, showNames, showGuide, showReserved, showHistory });
                 }
               }
             }
@@ -74,8 +75,8 @@ function lateStore() {
   };
 }
 
-// Showing finished runs and the reserved room is optional and off by default; every other toggle stays on.
-test("defaults use meters, whole-computer total, and every visibility toggle on except finished runs and reserved room", async () => {
+// Finished runs, reserved room and waiting history are off by default; the other visibility toggles stay on.
+test("defaults use meters, whole-computer total, and default-off optional sections", async () => {
   assert.deepEqual(DEFAULT_SURFACE_DISPLAY, {
     runDisplay: "meters",
     zenUsage: "text",
@@ -89,6 +90,7 @@ test("defaults use meters, whole-computer total, and every visibility toggle on 
     showNames: true,
     showGuide: true,
     showReserved: false,
+    showHistory: false,
   });
   assert.deepEqual(await loadDisplaySettings(lateStore()), { rail: DEFAULT_SURFACE_DISPLAY, list: DEFAULT_SURFACE_DISPLAY });
   assert.equal(isDefaultSurfaceDisplay(DEFAULT_SURFACE_DISPLAY), true);
@@ -97,6 +99,7 @@ test("defaults use meters, whole-computer total, and every visibility toggle on 
   assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, showFinished: true }), false);
   assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, finishedWindow: "6h" }), false);
   assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, showReserved: true }), false);
+  assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, showHistory: true }), false);
   assert.deepEqual(FINISHED_WINDOW_OPTIONS.map((option) => option.label), ["1 h", "6 h", "12 h", "24 h", "All kept"]);
 });
 
@@ -167,6 +170,17 @@ test("quick presses on one surface all land, even before the first save's notifi
   assert.equal((await loadDisplaySettings(store)).list.showReserved, true);
 });
 
+test("HERQ-315 keeps waiting history list-only when applying shared settings", async () => {
+  const store = lateStore();
+  await saveSurfaceDisplay(store, "list", { showHistory: true });
+  await copySurfaceDisplay(store, "list", "rail");
+  assert.equal((await loadDisplaySettings(store)).rail.showHistory, false);
+  await copySurfaceDisplay(store, "rail", "list");
+  assert.equal((await loadDisplaySettings(store)).list.showHistory, true);
+  await saveSurfaceDisplay(store, "list", { ...DEFAULT_SURFACE_DISPLAY });
+  assert.equal((await loadDisplaySettings(store)).list.showHistory, false);
+});
+
 test("invalid or partial display settings fall back per field to defaults", async () => {
   for (const corrupt of [undefined, null, "", 42, [], "meters"]) {
     const store = lateStore();
@@ -201,6 +215,7 @@ test("invalid or partial display settings fall back per field to defaults", asyn
       showNames: false,
       showGuide: true,
       showReserved: false,
+      showHistory: false,
     },
   );
   assert.equal(parseSurfaceDisplay({ zenUsage: "meters" }).zenUsage, "meters");

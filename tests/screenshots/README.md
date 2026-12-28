@@ -155,6 +155,8 @@ process runs again. It also checks that a bar whose first reading has not come r
 dot and its Retry are not drawn. Pass a new directory name to keep pictures; set `BASELINE` to a copy of an older panel to
 only take the same pictures of it.
 
+Run `node queue-history.mjs` from this directory to check **Waiting history** in the offline full list: it is off by default, remembered when enabled, opens on a press, resets to off, leaves the rail alone, and hides unreconciled history. Pass a new directory name to keep pictures.
+
 Run `node finished.mjs` from this directory to check the **Finished runs** option in the same offline Chromium: it is off until
 switched on in the rail's menu or the full list's **Customize**, then shows the section after Waiting in each view with the
 newest three runs on the rail, the full list's rows and longest wait, run details with **Open task** and no request, and a

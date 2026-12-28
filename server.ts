@@ -8,6 +8,7 @@ import { withJournal, withinWindow } from "./journal.ts";
 import { DEFAULT_PACE_MS, FINISHED_KEY, type Finished, LINE_KEY, MAX_TIMEOUT_MS, type Reading, type Run, asRuns, finishedWindowMs, keptReading, paceToMs, packFinished } from "./line.ts";
 import { type LogReader, createLogDetails, createLogReader } from "./log-queue.server.ts";
 import { createPairedServer } from "./paired.server.ts";
+import { queueHistory } from "./queue-history.ts";
 import { dataFolder, thisPlace } from "./place.server.ts";
 import { type HeldIdentity, asHeldIdentities, createUsageSampler, readingsSupported } from "./proc-usage.ts";
 import { DEFAULT_SECONDS, DISPLAY_KEYS, PACE_KEY, paceSeconds, parseSurfaceDisplay } from "./words.ts";
@@ -443,8 +444,52 @@ async function resolvePaceMs(context?: ServerContext): Promise<number> {
   return currentPaceMs ?? DEFAULT_PACE_MS;
 }
 
+async function readQueueHistory() {
+  async function once() {
+    try {
+      let text: string;
+      let runs: Run[] | null;
+      let at: number;
+      if (readLog) {
+        const log = await readLog(true);
+        if (log.state !== "ok") return;
+        ({ text, runs, at } = log);
+      } else {
+        const file = await open(HOLDS, "r");
+        let holds: BigIntStats;
+        try {
+          holds = await file.stat({ bigint: true });
+          runs = asRuns(JSON.parse(await file.readFile("utf8")));
+        } finally {
+          await file.close();
+        }
+        if (!runs) return;
+        const sample = await tail();
+        if (!sample || !sameStamp(holds, await holdsNow()) || !sameStamp(sample.journal, await stamp(JOURNAL))) return;
+        const start = sample.uncut ? 0 : sample.bytes.indexOf(10) + 1;
+        if (!sample.uncut && start === 0) return;
+        const bytes = sample.bytes.subarray(start);
+        if (!isUtf8(bytes)) return;
+        text = bytes.toString("utf8");
+        at = Date.now();
+      }
+      const history = queueHistory(text, runs, at);
+      return history && { ...history, waitingIds: runs.filter((run) => run.state === "waiting").map((run) => run.id ?? null) };
+    } catch {
+      return;
+    }
+  }
+  let last: Awaited<ReturnType<typeof once>> = undefined;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    last = await once();
+    if (last?.reconciled) return last;
+  }
+  return last;
+}
+
 export const actions = {
   read: (_input: unknown, context: ServerContext) => readExplicit(context),
+  queueHistory: () => readQueueHistory(),
   usage: async (_input?: unknown, context?: ServerContext) => usageSampler.sample(await resolvePaceMs(context)),
   supported: () => readingsSupported(),
   readPaired: (input: unknown, context: ServerContext) => paired.read(input, context),
