@@ -86,7 +86,7 @@ export function queueHistory(text: string, runs: Run[], now: number): QueueHisto
     atFrom = waiting.size;
     const value = stopped ? null : waiting.size;
     if (line.at >= from && value !== previous) {
-      if (refilledAfterLeaving) points.push({ at: line.at, waiting: null });
+      if (refilledAfterLeaving) points.push({ at: points.at(-1)?.at ?? line.at, waiting: null });
       points.push({ at: line.at, waiting: value });
     }
   }

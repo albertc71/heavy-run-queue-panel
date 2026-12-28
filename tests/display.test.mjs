@@ -35,7 +35,8 @@ function allSurfaceConfigs() {
                   const finishedWindow = windows[configs.length % windows.length];
                   // The reserved-room switch is taken the same way, one value each, so every other option meets both values.
                   const showReserved = configs.length % 3 === 0;
-                  configs.push({ runDisplay, zenUsage: configs.length % 2 ? "meters" : "text", totalScope, showTotalBars, showNowAsk, showWaiting, showEnded, showFinished, finishedWindow, showNames, showGuide, showReserved });
+                  const showHistory = configs.length % 5 === 0;
+                  configs.push({ runDisplay, zenUsage: configs.length % 2 ? "meters" : "text", totalScope, showTotalBars, showNowAsk, showWaiting, showEnded, showFinished, finishedWindow, showNames, showGuide, showReserved, showHistory });
                 }
               }
             }
@@ -74,7 +75,7 @@ function lateStore() {
   };
 }
 
-// HERQ-315 adds waiting history to the existing default-off options.
+// Finished runs, reserved room and waiting history are off by default; the other visibility toggles stay on.
 test("defaults use meters, whole-computer total, and default-off optional sections", async () => {
   assert.deepEqual(DEFAULT_SURFACE_DISPLAY, {
     runDisplay: "meters",
@@ -119,7 +120,7 @@ test("bounded check: saving one surface never changes the other, whatever both h
         saveSurfaceDisplay(store, "rail", rail),
         otherFrame.saveSurfaceDisplay(store, "list", list),
       ]);
-      assert.deepEqual(await loadDisplaySettings(store), { rail: { ...rail, showHistory: false }, list: { ...list, showHistory: false } });
+      assert.deepEqual(await loadDisplaySettings(store), { rail, list });
       checked++;
     }
   }

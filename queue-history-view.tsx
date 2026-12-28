@@ -35,14 +35,18 @@ export function QueueHistoryView({ invoke, runs, readAt }: { invoke: PanelProps[
   }, [invoke, open, signature]);
   const matches = history && JSON.stringify([...history.waitingIds].sort()) === signature;
   const to = Math.max(history?.to ?? readAt, readAt);
-  const points = history ? (matches ? history.points : [...history.points.slice(0, -1), { at: to, waiting: null }, { at: to, waiting: waiting.length }]) : [];
+  const points = history ? (matches ? history.points : [...history.points.slice(0, -1), { at: history.to, waiting: null }, { at: to, waiting: waiting.length }]) : [];
   const max = points.reduce((highest, point) => Math.max(highest, point.waiting ?? 0), 1);
   const span = Math.max(1, to - (history?.from ?? to));
   let path = "";
   let drawing = false;
   for (const point of points) {
-    if (point.waiting === null) { drawing = false; continue; }
     const x = Math.max(4, Math.min(596, 4 + (point.at - history!.from) * 592 / span));
+    if (point.waiting === null) {
+      if (drawing) path += `H${x.toFixed(1)} `;
+      drawing = false;
+      continue;
+    }
     const y = 110 - point.waiting * 100 / max;
     path += drawing ? `H${x.toFixed(1)} V${y.toFixed(1)} ` : `M${x.toFixed(1)},${y.toFixed(1)} `;
     drawing = true;
@@ -64,7 +68,7 @@ export function QueueHistoryView({ invoke, runs, readAt }: { invoke: PanelProps[
         <div className="hrq-history-axis">{[0, 0.25, 0.5, 0.75, 1].map((fraction) => <span key={fraction}>{fraction === 1 ? "Now" : new Date(history.from + span * fraction).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>)}</div>
       </div>
       <p className="hrq-history-current">{waiting.length} waiting now</p>
-      <p className="hrq-history-hour">{history.hourComplete && matches ? "In the last hour" : "In the last hour, may be incomplete"}</p>
+      <p className="hrq-history-hour">{readFailed ? `In the hour to ${new Date(history.to).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "In the last hour"}{(!history.hourComplete || !matches) && ", may be incomplete"}</p>
       <div className="hrq-history-counts">
         <span><strong>{history.joined}</strong> joined</span><span><strong>{history.started}</strong> started</span><span><strong>{history.left}</strong> left unstarted</span>
       </div>

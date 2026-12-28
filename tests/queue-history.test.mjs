@@ -31,6 +31,7 @@ test("HERQ-315 counts a place taken back after restart at its new hold's wait li
   assert.equal(history.reconciled, true);
   assert.equal(history.joined, 1);
   assert.deepEqual(history.points.map((point) => point.waiting), [1, 0, null, 1, 1]);
+  assert.equal(history.points[2].at, now - 60 * minute);
 });
 
 test("HERQ-315 bounded invariant: a restarted hold enters at its new wait line", () => {

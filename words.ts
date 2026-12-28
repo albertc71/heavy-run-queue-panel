@@ -137,7 +137,7 @@ export const SURFACE_TOGGLES: { key: SurfaceToggleKey; label: string; hint: stri
   { key: "showNames", label: "Task names", hint: "Titles beside task keys" },
   { key: "showGuide", label: "Labels and legend", hint: "Descriptions, capacities and key" },
   { key: "showReserved", label: "Reserved room", hint: "What Infinitary keeps back from heavy runs" },
-  { key: "showHistory", label: "Waiting history", hint: "Show an optional history in the full list" },
+  { key: "showHistory", label: "Waiting history", hint: "Runs waiting over the last day, with last-hour counts" },
 ];
 
 const VIEW_MODES = new Set<string>(VIEW_OPTIONS.map((option) => option.id));

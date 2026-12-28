@@ -8,7 +8,7 @@ const output = process.argv[2];
 const now = Date.now();
 const minute = 60_000;
 const sample = (ago, event, hold, extra = {}) => ({ at: new Date(now - ago * minute).toISOString(), event, hold, taskId: "APP-7", ...extra });
-const entries = [sample(1380, "wait", "old"), sample(100, "admit", "old"), sample(55, "wait", "early"), sample(50, "admit", "early"),
+const entries = [sample(1380, "wait", "old"), sample(1200, "stopped"), sample(1000, "resumed"), sample(100, "admit", "old"), sample(55, "wait", "early"), sample(50, "admit", "early"),
   sample(13, "wait", "d"), sample(9, "wait", "e"), sample(6, "wait", "f"), sample(5, "wait", "left"),
   sample(4, "wait", "g"), sample(3, "release", "left", { why: "it left the line: its caller ended" }), sample(2, "wait", "h")];
 const runs = ["d", "e", "f", "g", "h"].map((id) => ({ id, taskId: "APP-7", state: "waiting", joined: now - 13 * minute, demand: { cpu: 2, memoryBytes: 2 ** 30 } }));
@@ -24,11 +24,16 @@ const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1200, height: 1200 }, deviceScaleFactor: 2, locale: "en-US", timezoneId: "UTC", offline: true });
 const errors = [];
 let rejectReads = false;
+let latestHistory;
 page.on("pageerror", (error) => errors.push(error.message));
 try {
   await page.clock.setFixedTime(new Date(now));
   await page.setContent('<main id="root"></main>');
-  await page.exposeFunction("readQueueHistory", () => rejectReads ? undefined : actions.queueHistory());
+  await page.exposeFunction("readQueueHistory", async () => {
+    if (rejectReads) return;
+    latestHistory = await actions.queueHistory();
+    return latestHistory;
+  });
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
   const rail = page.locator("#rail");
   await rail.getByRole("button", { name: "Show details" }).click();
@@ -61,24 +66,54 @@ try {
   assert.ok((await list.locator(".hrq-history").innerText()).includes(`Journal records: ${stamp(now - 1380 * minute)} to ${stamp(now - 2 * minute)}`));
   assert.equal(await list.locator(".hrq-history-axis span").count(), 5);
   assert.match(await list.locator(".hrq-history").innerText(), /In the last hour\s+7 joined/);
+  const path = list.locator(".hrq-history-chart path");
+  const gap = (await path.getAttribute("d")).match(/H([\d.]+) M([\d.]+),90\.0/);
+  assert.ok(gap, "the drawn line reaches the stop and resumes after it");
+  assert.ok(Math.abs(Number(gap[1]) - 81.2) < 0.3);
+  assert.ok(Math.abs(Number(gap[2]) - 167.0) < 0.3);
   assert.match(await list.locator(".hrq-history").innerText(), /5 waiting now/);
   assert.match(await list.locator(".hrq-history").innerText(), /missing records may change the history/);
   if (output) await writeFile(join(output, "history.png"), await list.screenshot({ animations: "disabled" }));
+  for (const [stop, resume, endX, resumeX] of [[50, 60, "300.0", "359.2"], [20, 40, "122.4", "240.8"], [80, 90, "477.6", "536.8"]]) {
+    await list.getByRole("button", { name: "Hide waiting history" }).click();
+    await page.evaluate(({ reading, from, to, stop, resume }) => {
+      window.queueHistoryFixture = { ...reading, from, to, recordUntil: to, points: [
+        { at: from, waiting: 5 }, { at: from + stop * 60_000, waiting: null },
+        { at: from + resume * 60_000, waiting: 5 }, { at: to, waiting: 5 },
+      ] };
+    }, { reading: latestHistory, from: now - 100 * minute, to: now, stop, resume });
+    await list.getByRole("button", { name: "Show waiting history" }).click();
+    const expected = `M4.0,10.0 H${endX} M${resumeX},10.0 H596.0 V10.0 `;
+    await page.waitForFunction((value) => document.querySelector("#list .hrq-history-chart path")?.getAttribute("d") === value, expected);
+    assert.equal(await path.getAttribute("d"), expected);
+  }
+  await list.getByRole("button", { name: "Hide waiting history" }).click();
+  await page.evaluate(() => { delete window.queueHistoryFixture; });
+  await list.getByRole("button", { name: "Show waiting history" }).click();
+  await page.waitForFunction((value) => document.querySelector("#list .hrq-history-period")?.textContent.includes(value), stamp(now - 1380 * minute));
   await list.evaluate((element) => { element.style.width = "500px"; });
   assert.equal(await list.evaluate((element) => element.scrollWidth <= element.clientWidth + 1), true);
   assert.equal(await list.locator(".hrq-history").evaluate((element) => element.scrollWidth <= element.clientWidth + 1), true);
   if (output) await writeFile(join(output, "history-narrow.png"), await list.screenshot({ animations: "disabled" }));
   await list.evaluate((element) => { element.style.width = "800px"; });
   rejectReads = true;
+  await page.clock.setFixedTime(new Date(now + 120 * minute));
   await page.evaluate(async () => {
     window.originalLine = await window.queueStore.get(window.lineKey);
-    await window.queueStore.set(window.lineKey, { ...window.originalLine, runs: window.originalLine.runs.filter((run) => run.id !== "h") });
+    await window.queueStore.set(window.lineKey, { ...window.originalLine, at: window.originalLine.at + 120 * 60_000, runs: window.originalLine.runs.filter((run) => run.id !== "h") });
   });
   await list.getByRole("img", { name: /current queue has 4 waiting runs/ }).waitFor();
   assert.match(await list.locator(".hrq-history").innerText(), /4 waiting now/);
   const staleNote = list.getByText(/Latest record unavailable or incomplete; showing the last available history/);
   await staleNote.waitFor();
+  const staleGap = (await path.getAttribute("d")).match(/H([\d.]+) M596\.0,/);
+  const expectedEnd = 4 + 592 * (latestHistory.to - latestHistory.from) / (now + 120 * minute - latestHistory.from);
+  assert.ok(staleGap && Math.abs(Number(staleGap[1]) - expectedEnd) < 0.2, "the known line ends at the last good read");
+  const hourEnd = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: "UTC" }).format(latestHistory.to);
+  assert.match(await list.locator(".hrq-history-hour").innerText(), new RegExp(`^In the hour to ${hourEnd}`));
+  if (output) await writeFile(join(output, "history-stale.png"), await list.screenshot({ animations: "disabled" }));
   rejectReads = false;
+  await page.clock.setFixedTime(new Date(now));
   await page.evaluate(() => window.queueStore.set(window.lineKey, window.originalLine));
   await staleNote.waitFor({ state: "hidden" });
   await page.evaluate((value) => { window.queueHistoryFixture = { ...value, reconciled: false, points: [] }; }, await actions.queueHistory());
