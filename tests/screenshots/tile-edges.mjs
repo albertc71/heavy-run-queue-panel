@@ -114,7 +114,6 @@ try {
         await rail.screenshot({ path: join(output, "last.png"), animations: "disabled" });
         await rail.evaluate((rail) => { rail.scrollTop = 0; });
       }
-      // The picker must keep its right border even when there are no tiles to set the inset.
       for (const [view, rows] of [["zen", ".hrq-zen-waits"], ["room", ".hrq-waits"], ["timeline", ".hrq-tl-waits"]]) {
         await page.evaluate((view) => window.queueStore.set("view", { view, where: "both" }), view);
         await rail.locator(rows).waitFor();

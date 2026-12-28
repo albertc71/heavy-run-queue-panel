@@ -353,8 +353,6 @@
 }
 
 .hrq-tiles { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
-/* Keep the floors on the lower rows, not the top: the key, mark and time must still be able to
-   widen the tile beyond that minimum. */
 .hrq-tile {
   --floor: 94px;
   min-width: min-content;
