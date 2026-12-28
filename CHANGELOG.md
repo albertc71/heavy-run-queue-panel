@@ -5,6 +5,7 @@ Notable changes to the Heavy-run queue panel. Released versions are also on the
 
 ## Unreleased
 
+- On Linux, checks what runs use with much less processor time. The figures and the rules for counting them are unchanged. A queue change that arrives during a check now shows a few tens of milliseconds later.
 - Shows one waiting row for each task in **Zen** and the **Room map**, in the place of its first run in line, so a long queue reads as a list of tasks. A task with more waiting runs has an **N runs** button that opens each run's place, CPU, memory and wait, and the heading counts the tasks. The new **One row per task** setting starts on, and the rail and the full list each keep their own choice. In the full list, Zen's waiting rows are now columns under headings. The Room map no longer says on every row how many runs are ahead, so task names have the width: a run's details still say it, and one line under the **Waiting** heading says why the first run could not start.
 - Adds an optional, default-off waiting history to the full list. A press shows the retained queue record, with the last hour's joins, starts and departures; missing records can make it incomplete.
 - Adds an optional, default-off picker in the home computer’s full list for drafting one urgent or low-priority request for several waiting tasks or a whole project. Running runs continue, and nothing is sent until you send it.
