@@ -194,10 +194,11 @@ Run `node task-rows.mjs` from this directory to check the waiting rows that stan
 runs of 60 tasks. It opens Zen and the Room map on the rail and in the full list and fails when a task does not have one
 row at its first run's place with that run's ask and wait, when the heading counts the tasks wrongly, or when a button
 opens or closes a task's runs wrongly from the keyboard, or a row does not pin its details. It also checks that the Room
-map keeps the first run's recorded reason under the heading, that the full list's columns line up with their headings at
-320 and 800 px, that the task on screen, the other projects' rows and the priority marks show as before, that Tiles and
-Timeline draw every run, and that **One row per task** starts on and is kept per surface. Pass a new directory name to
-keep pictures.
+map keeps the first run's recorded reason under the heading, and, dark and light, that the full list's columns line up
+with their headings at 320 and 800 px, that no **N runs** button covers words on either surface, and that the heading
+splits no count or phrase. It checks that the task on screen, the other projects' rows and the priority marks show as
+before, that Tiles and Timeline draw every run, and that **One row per task** starts on and is kept per surface. Pass a
+new directory name to keep pictures.
 
 Run `node pace.mjs` from this directory to check that every reading and redraw path on the rail and the full list
 (processors bar, memory bar, other apps, free, reserved, totals, run rows across all four views, Recent trends,

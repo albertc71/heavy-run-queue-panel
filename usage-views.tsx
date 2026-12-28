@@ -143,8 +143,8 @@ export function numberColumns(runs: Run[], usageByRunId: Record<string, RunUsage
 }
 
 /**
- * The columns of a waiting table, as the longest text of each in characters of the mono font. Every row takes its widths
- * from here, so a row lays out alone; columns shared as one grid would lay out every row for a change to one.
+ * The column widths of a waiting list, as the longest text of each in characters. Every row takes its widths from here,
+ * so a row lays out alone; columns shared as one grid would lay out every row for a change to one.
  */
 export function waitColumns({ asks, ages, counts, oneDecimal }: {
   /** Every ask a CPU or RAM cell prints, the total among them. */

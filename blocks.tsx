@@ -1307,17 +1307,18 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       </div>
     ));
   };
+  const waitWidths = (asks: { cpu: number; memoryBytes: number }[], oneDecimal: boolean) => waitColumns({
+    asks,
+    ages: waiting.map(elapsed),
+    counts: taskRows.map((row) => row.runs.length).filter((count) => count > 1),
+    oneDecimal,
+  });
   const waitingTable = (oneDecimal: boolean, total?: { cpu: number; memoryBytes: number }, className = "") => (
     <div
       className={`hrq-waits${grouped ? " is-grouped" : ""}${className}${layeredWaits ? " is-layered" : ""}`}
       role="region"
       aria-label="Waiting requests"
-      style={waitColumns({
-        asks: total ? [total, ...waiting.map((run) => run.demand)] : waiting.map((run) => run.demand),
-        ages: waiting.map(elapsed),
-        counts: taskRows.map((row) => row.runs.length).filter((count) => count > 1),
-        oneDecimal,
-      })}
+      style={waitWidths(total ? [total, ...waiting.map((run) => run.demand)] : waiting.map((run) => run.demand), oneDecimal)}
     >
       <div className="hrq-wait-head" aria-hidden="true">
         <span>Asked for</span>
@@ -1888,7 +1889,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     if (mode !== "zen" || !display.showWaiting || !waiting.length) return null;
     if (!rail) return waitingTable(true, undefined, " hrq-zen-waits");
     return (
-      <div className={`hrq-zen-waits${layeredWaits ? " is-layered" : ""}`}>
+      <div className={`hrq-zen-waits${layeredWaits ? " is-layered" : ""}`} style={waitWidths([], true)}>
         {waitingRows((run, key) => <ZenRow key={key} {...rowProps(run, waitingKey)} />, false, true)}
       </div>
     );
