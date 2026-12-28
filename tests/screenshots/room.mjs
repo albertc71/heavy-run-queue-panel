@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { build } from "esbuild-wasm";
 import { chromium } from "playwright";
 import { eased } from "./eased.mjs";
+import { LIGHT } from "./light-theme.mjs";
 import { checkBlockScale, checkOverEnd, renderedLines } from "./over-end.mjs";
 
 // Asked for (HERQ-130 parts processor-asks): a memory block past its ask grows an orange end; a Reserved room switch for
@@ -690,6 +691,146 @@ try {
     assert.ok(Math.abs(parts[1].x + parts[1].width - (box.x + box.width)) <= 1, `${id} the reserve ends the bar's room`);
   }
   await tail.close();
+
+  // Asked for (HERQ-346): the full list's Room map fits a 300 px card (262 px inside) with no cut text and readable
+  // bars, while preserving the wide 3-column layout and two-column details box at 800 px.
+  const checkRoomCard = async (frame, at, { minBar, stacked = true }) => {
+    const read = await frame.evaluate((root) => {
+      const sec = root.querySelector("section");
+      const card = sec.querySelector(".hrq-card");
+      const secR = sec.getBoundingClientRect();
+      const lanes = [...card.querySelectorAll(".hrq-lane")].map((el) => {
+        const bar = el.querySelector(".hrq-bar").getBoundingClientRect();
+        const lab = el.querySelector(".hrq-lane-l").getBoundingClientRect();
+        const sum = el.querySelector(".hrq-lane-s");
+        const sumR = sum.getBoundingClientRect();
+        return {
+          barW: bar.width,
+          stacked: bar.top >= Math.max(lab.bottom, sumR.bottom) - 1,
+          sumCut: sum.scrollWidth > sum.clientWidth + 0.5 || sumR.right > secR.right + 0.5,
+          overlap: !(lab.right <= sumR.left + 0.5 || lab.bottom <= sumR.top + 0.5),
+        };
+      });
+      const cutLabels = [];
+      for (const seg of card.querySelectorAll(".hrq-bar .hrq-seg")) {
+        const label = [...seg.querySelectorAll(".hrq-seg-txt")].find((el) => el.getClientRects().length > 0);
+        if (!label) continue;
+        const labelStyle = getComputedStyle(label);
+        if (labelStyle.color === "rgba(0, 0, 0, 0)") continue;
+        const segStyle = getComputedStyle(seg);
+        const box = seg.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(label);
+        const words = range.getBoundingClientRect();
+        const left = box.left + parseFloat(segStyle.borderLeftWidth);
+        const right = box.right - parseFloat(segStyle.borderRightWidth);
+        if (words.left < left - 0.5 || words.right + parseFloat(labelStyle.marginRight) > right + 0.5) {
+          cutLabels.push(label.textContent);
+        }
+      }
+      const overflows = [];
+      for (const el of card.querySelectorAll("*")) {
+        const st = getComputedStyle(el);
+        if (st.display === "none" || st.visibility === "hidden" || st.color === "rgba(0, 0, 0, 0)") continue;
+        if (el.closest("[aria-hidden='true']")) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) continue;
+        if (r.right > secR.right + 0.75 || r.left < secR.left - 0.75) {
+          overflows.push(`${el.tagName}.${el.className?.toString?.() ?? ""}(+${(r.right - secR.right).toFixed(1)}px)`);
+        }
+      }
+      return { secW: sec.clientWidth, scrollW: sec.scrollWidth, lanes, cutLabels, overflows };
+    });
+    assert.ok(read.scrollW <= read.secW + 1, `${at}: section scrollWidth ${read.scrollW} > clientWidth ${read.secW}`);
+    assert.deepEqual(read.overflows, [], `${at}: elements overflow the card`);
+    assert.deepEqual(read.cutLabels, [], `${at}: bar labels cut past their blocks`);
+    assert.equal(read.lanes.length, 2, `${at}: both Room map lanes are drawn`);
+    for (const [index, item] of read.lanes.entries()) {
+      assert.equal(item.stacked, stacked, `${at}: lane ${index} stacked=${item.stacked}, expected ${stacked}`);
+      assert.equal(item.sumCut, false, `${at}: lane ${index} heading is cut`);
+      assert.equal(item.overlap, false, `${at}: lane ${index} label and heading overlap`);
+      assert.ok(item.barW >= minBar, `${at}: lane ${index} bar is ${item.barW.toFixed(1)}px, under ${minBar}px`);
+    }
+  };
+  const settleFrame = (page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+
+  // 300 px dark and light, 320 px, 500 px and 800 px full-list Room map.
+  for (const theme of ["dark", "light"]) {
+    const narrow = await open();
+    if (theme === "light") await narrow.addStyleTag({ content: LIGHT });
+    const list = narrow.locator("#list");
+    for (const [width, minBar, stacked] of theme === "dark" ? [[300, 250, true], [320, 270, true], [500, 450, true], [800, 450, false]] : [[300, 250, true]]) {
+      await list.evaluate((el, w) => { el.style.width = `${w}px`; }, width);
+      await settleFrame(narrow);
+      await checkRoomCard(list, `full list ${width}px ${theme}`, { minBar, stacked });
+      if (width === 300) {
+        const trackWidths = await list.locator(".hrq-total-track").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().width));
+        assert.ok(trackWidths.length === 2 && trackWidths.every((w) => w >= 40), `full list 300px ${theme}: total bars stay readable (${trackWidths})`);
+        await keep(narrow, list, `list-room-300-${theme}`);
+      }
+      if (theme === "dark" && (width === 300 || width === 800)) {
+        await list.getByRole("button", { name: /^QA-12\..*Waiting for/ }).first().click();
+        const dialog = list.getByRole("dialog");
+        await dialog.waitFor();
+        await settleFrame(narrow);
+        const dlCols = await dialog.locator(".hrq-tip-dl").evaluate((el) => getComputedStyle(el).gridTemplateColumns.trim().split(/\s+/).length);
+        assert.equal(dlCols, width === 300 ? 2 : 4, `full list ${width}px details columns`);
+        await checkRoomCard(list, `full list ${width}px pinned details`, { minBar, stacked });
+        if (width === 300) await keep(narrow, list, "list-room-300-pinned");
+        await narrow.keyboard.press("Escape");
+      }
+    }
+    if (theme === "dark") {
+      // Customize open ("Done customizing") and Reserved room on at 300 px.
+      await list.evaluate((el) => { el.style.width = "300px"; });
+      await settleFrame(narrow);
+      await list.getByRole("button", { name: "Customize" }).click();
+      await list.locator(".hrq-customize").waitFor();
+      await settleFrame(narrow);
+      await checkRoomCard(list, "full list 300px customize open", { minBar: 250, stacked: true });
+      await list.getByRole("tab", { name: "Full list" }).click();
+      await list.getByRole("checkbox", { name: /Reserved room/ }).check();
+      await list.locator(".hrq-seg.reserved").first().waitFor();
+      await list.getByRole("button", { name: "Done customizing" }).click();
+      await settleFrame(narrow);
+      await checkRoomCard(list, "full list 300px reserved room", { minBar: 250, stacked: true });
+      await keep(narrow, list, "list-room-300-reserved");
+    }
+    await narrow.close();
+  }
+
+  // Running only (has-cap) with a real 125.75 GB computer that prints a 23-character heading ("100.97 GB free for runs").
+  const narrowCap = await open({ totalGb: 125.75, memoryUsedGb: 10.4 });
+  await narrowCap.evaluate(async () => {
+    document.querySelector("#list").style.width = "300px";
+    await window.queueStore.set("display.list", { totalScope: "running" });
+  });
+  await narrowCap.locator("#list .hrq-lane.has-cap").first().waitFor();
+  assert.equal(await lane(narrowCap.locator("#list"), 1).locator(".hrq-lane-s").innerText(), "100.97 GB free for runs", "real non-integer total prints longest heading");
+  await settleFrame(narrowCap);
+  await checkRoomCard(narrowCap.locator("#list"), "full list 300px Running only longest heading", { minBar: 250, stacked: true });
+  await keep(narrowCap, narrowCap.locator("#list"), "list-room-300-running-only");
+  await narrowCap.close();
+
+  // Over-capacity CPU and memory bars at 300 px keep over-end geometry, proportional blocks and wrapped uncut keys.
+  const narrowOver = await open({ logicalCpus: 5, memoryUsedGb: 15.75 });
+  await narrowOver.locator("#list").evaluate((el) => { el.style.width = "300px"; });
+  await settleFrame(narrowOver);
+  const narrowOverList = narrowOver.locator("#list");
+  await checkRoomCard(narrowOverList, "full list 300px over capacity", { minBar: 250, stacked: true });
+  await checkOverEnd(lane(narrowOverList, 0).locator(".hrq-bar"), "list 300px overflowing processors bar", { capacity: 5, scale: 5.7 });
+  await checkBlockScale(lane(narrowOverList, 0).locator(".hrq-bar"), "list 300px overflowing processors bar", { sizes: [3.1, 2.5, 0.1], scale: 5.7 });
+  await checkOverEnd(lane(narrowOverList, 1).locator(".hrq-bar"), "list 300px overflowing memory bar", { capacity: 16, scale: 17.55 });
+  await checkBlockScale(lane(narrowOverList, 1).locator(".hrq-bar"), "list 300px overflowing memory bar", { sizes: [6, 3, 0.4], scale: 17.55 });
+  await keep(narrowOver, narrowOverList, "list-room-300-overflow");
+  await narrowOver.close();
+
+  // Paired computer picker beside Customize wraps cleanly inside a 300 px full-list card.
+  const narrowPaired = await open({ memoryOwnersFleet: true });
+  await narrowPaired.locator("#list").evaluate((el) => { el.style.width = "300px"; });
+  await settleFrame(narrowPaired);
+  await checkRoomCard(narrowPaired.locator("#list"), "full list 300px paired computer picker", { minBar: 250, stacked: true });
+  await narrowPaired.close();
 
   assert.deepEqual(errors, []);
   if (output) {

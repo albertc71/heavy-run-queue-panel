@@ -11,7 +11,7 @@ import { LIGHT } from "./light-theme.mjs";
 // processors or both, and shows nothing when neither is short, when nothing waits or when the numbers are unknown. Room
 // map and Memory now state the same free room, with the Reserved room switch off or on, and the Room map's own sentence
 // for the first run is gone while the run's details keep it. "What the queue waits for" starts on, per surface. Dark and
-// light, at 320 and 800 px, the line is never cut. paired.mjs covers another computer's line.
+// light, at 300, 320 and 800 px, the line is never cut. paired.mjs covers another computer's line.
 // node queue-wait.mjs [pictures] also saves what it draws.
 const outputDir = process.argv[2];
 if (outputDir) await mkdir(outputDir, { recursive: true });
@@ -112,8 +112,7 @@ try {
   for (const view of ["zen", "room", "tiles", "timeline"]) {
     for (const theme of ["dark", "light"]) {
       for (const width of [300, 320, 800]) {
-        // 300 px is a narrow rail. The full list's Room map already runs past a 300 px card without the line, so it stays at 320.
-        const page = await draw({ view, theme, width: { rail: width, list: Math.max(width, 320) } });
+        const page = await draw({ view, theme, width: { rail: width, list: width } });
         await both(page, BOTH, `${view}, ${theme}, ${width}px`);
         for (const surface of ["rail", "list"]) {
           await whole(page.locator(`#${surface}`), `${view}, ${theme}, ${width}px, ${surface}`);
