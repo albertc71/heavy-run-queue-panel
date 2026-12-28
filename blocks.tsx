@@ -1864,11 +1864,16 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
           )}
           <div className="hrq-tl-axis">
             <div className="hrq-ax">
-              {ticks.map((t) => (
-                <span key={t} style={{ left: `${xPct(t)}%` }}>
-                  {rail ? clock(t).replace(/\s*[AP]M$/i, "") : clock(t)}
-                </span>
-              ))}
+              {ticks.map((t) => {
+                const full = clock(t);
+                const short = full.replace(/\s*[AP]M$/i, "");
+                const suffix = full.slice(short.length);
+                return (
+                  <span key={t} style={{ left: `${xPct(t)}%` }}>
+                    {short}{!rail && suffix && <span className="hrq-ax-mer">{suffix}</span>}
+                  </span>
+                );
+              })}
               <span className="hrq-ax-end" style={{ left: "100%" }}>now</span>
             </div>
           </div>

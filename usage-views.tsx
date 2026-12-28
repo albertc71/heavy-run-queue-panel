@@ -163,7 +163,7 @@ export function waitColumns({ asks, ages, counts, oneDecimal }: {
   } as CSSProperties;
 }
 
-/** The rail Timeline's label column, as its longest task key in characters of the mono font; each lane lays out alone, as above. */
+/** The Timeline's label column on the rail and in narrow cards, as its longest task key in characters of the mono font; each lane lays out alone, as above. */
 export function laneColumns(runs: Run[], tasks: Map<string, TaskInfo>): CSSProperties {
   return { "--hrq-lane-key": Math.max(0, ...runs.map((run) => (tasks.get(run.taskId)?.key || CLOSED_TASK).length)) } as CSSProperties;
 }
