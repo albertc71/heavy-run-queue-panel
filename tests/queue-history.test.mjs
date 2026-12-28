@@ -36,6 +36,16 @@ test("HERQ-315 marks stopped intervals and reconciles a missing event with a gap
   assert.equal(history.points.at(-1).waiting, 1);
 });
 
+test("HERQ-315 leaves a gap when an empty queue refills", () => {
+  const history = queueHistory(text([
+    event(80, "wait", "old"), event(60, "admit", "old"), event(30, "wait", "new"),
+  ]), [waiting("new", 30)], now);
+  const refill = history.points.findIndex((point, index) => index > 0 && point.at === now - 30 * minute && point.waiting === null);
+  assert.ok(refill > 0);
+  assert.equal(history.points[refill - 1].waiting, 0);
+  assert.equal(history.points[refill + 1].waiting, 1);
+});
+
 test("HERQ-315 labels a short or damaged record as incomplete", () => {
   const history = queueHistory(`${text([event(20, "wait", "a")])}{broken\n`, [waiting("a", 20)], now);
   assert.equal(history.from, now - 20 * minute);

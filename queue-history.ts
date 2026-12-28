@@ -8,6 +8,7 @@ export type HistoryPoint = { at: number; waiting: number } | { at: number; waiti
 export type QueueHistory = {
   from: number;
   to: number;
+  recordUntil: number;
   points: HistoryPoint[];
   joined: number;
   started: number;
@@ -39,6 +40,7 @@ export function queueHistory(text: string, runs: Run[], now: number): QueueHisto
   if (lines.some((line, index) => index > 0 && line.at < lines[index - 1].at)) damaged = true;
   lines.sort((a, b) => a.at - b.at);
   const first = lines[0].at;
+  if (lines[lines.length - 1].at < now - DAY) return;
   const from = Math.max(first, now - DAY);
   const earliest = new Map<string, Event>();
   for (const line of lines) {
@@ -53,12 +55,14 @@ export function queueHistory(text: string, runs: Run[], now: number): QueueHisto
   }
   const joined = new Set<string>(), started = new Set<string>(), left = new Set<string>();
   let stopped = false;
+  let hadStop = false;
   let hourStopped = false;
   let atFrom = waiting.size;
   const points: HistoryPoint[] = [];
   for (const line of lines) {
     if (line.at >= from && !points.length) points.push({ at: from, waiting: stopped ? null : atFrom });
-    if (line.event === "stopped") stopped = true;
+    const wasEmpty = waiting.size === 0;
+    if (line.event === "stopped") { stopped = true; hadStop = true; }
     else if (line.event === "resumed") stopped = false;
     if (line.at >= now - HOUR && (stopped || line.event === "resumed")) hourStopped = true;
     else if (line.hold) {
@@ -76,7 +80,10 @@ export function queueHistory(text: string, runs: Run[], now: number): QueueHisto
       }
     }
     atFrom = waiting.size;
-    if (line.at >= from) points.push({ at: line.at, waiting: stopped || line.event === "resumed" ? null : waiting.size });
+    if (line.at >= from) {
+      if (line.at > from && wasEmpty && waiting.size > 0) points.push({ at: line.at, waiting: null });
+      points.push({ at: line.at, waiting: stopped || line.event === "resumed" ? null : waiting.size });
+    }
   }
   if (!points.length) points.push({ at: from, waiting: stopped ? null : atFrom });
   const current = runs.filter((run) => run.state === "waiting");
@@ -84,6 +91,7 @@ export function queueHistory(text: string, runs: Run[], now: number): QueueHisto
   const mismatch = currentIds.size !== current.length || currentIds.size !== waiting.size || [...currentIds].some((id) => !waiting.has(id));
   if (mismatch || damaged || stopped) points.push({ at: now, waiting: null });
   points.push({ at: now, waiting: current.length });
-  return { from, to: now, points, joined: joined.size, started: started.size, left: left.size,
-    hourComplete: first <= now - HOUR && !damaged && !hourStopped && !stopped, uncertain: mismatch || damaged || stopped };
+  return { from, to: now, recordUntil: lines[lines.length - 1].at, points, joined: joined.size, started: started.size, left: left.size,
+    hourComplete: first <= now - HOUR && !damaged && !hourStopped && !stopped && !mismatch,
+    uncertain: mismatch || damaged || stopped || hadStop };
 }
