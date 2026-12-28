@@ -6,7 +6,8 @@ import { chromium } from "playwright";
 import { LIGHT } from "./light-theme.mjs";
 
 // Asked for (HERQ-353): the full list's Timeline keeps a readable track in cards down to 300 px wide instead of
-// spending 200 px on a fixed label column, while leaving wide cards (>= 560 px inside) and the side rail unchanged.
+// spending 200 px on a fixed label column, keeps task names from 400 px inside, keeps time axis labels clear of "now"
+// on cards and the rail alike, and leaves wide cards (>= 560 px inside) unchanged.
 const output = process.argv[2];
 const pictures = new Map();
 const EDGE = 0.75;
@@ -88,10 +89,11 @@ function measureTimeline(root) {
   const axR = ax.getBoundingClientRect();
   const ticks = [...ax.querySelectorAll(":scope > span")].map((span) => {
     const r = span.getBoundingClientRect();
+    const st = getComputedStyle(span);
     return {
       text: span.innerText,
       isEnd: span.classList.contains("hrq-ax-end"),
-      visible: r.width > 0 && r.height > 0,
+      visible: r.width > 0 && r.height > 0 && st.visibility !== "hidden" && st.display !== "none",
       left: r.left,
       right: r.right,
     };
@@ -124,11 +126,13 @@ function measureTimeline(root) {
 }
 
 function assertTimeline(read, at, {
-  wide,
+  fixedLabel,
+  wideCouple,
   minTrack,
   maxLabel,
   expectMeridian,
   expectTickCount,
+  minTickCount = 1,
   requireKeyClip = [],
   minMeter = 12,
   rail = false,
@@ -146,9 +150,9 @@ function assertTimeline(read, at, {
     assert.ok(Math.abs(row.trkLeft - firstTrk.trkLeft) <= EDGE && Math.abs(row.trkRight - firstTrk.trkRight) <= EDGE,
       `${at} ${row.key}: track misaligned`);
     assert.ok(row.trkW >= minTrack, `${at} ${row.key}: track width ${row.trkW.toFixed(1)}px < ${minTrack}px`);
-    if (wide) {
-      assert.ok(Math.abs(row.labW - 200) <= EDGE, `${at} ${row.key}: wide label column ${row.labW.toFixed(1)}px != 200px`);
-      assert.equal(row.nameVisible, true, `${at} ${row.key}: wide layout should show task name`);
+    if (fixedLabel) {
+      assert.ok(Math.abs(row.labW - 200) <= EDGE, `${at} ${row.key}: label column ${row.labW.toFixed(1)}px != 200px`);
+      assert.equal(row.nameVisible, true, `${at} ${row.key}: should show task name from 400 px inside`);
     } else {
       assert.ok(row.labW <= maxLabel, `${at} ${row.key}: narrow label column ${row.labW.toFixed(1)}px > ${maxLabel}px`);
       assert.equal(row.nameVisible, false, `${at} ${row.key}: narrow layout should hide task name`);
@@ -165,7 +169,7 @@ function assertTimeline(read, at, {
       assert.equal(row.keyClipped, false, `${at} ${row.key}: key unexpectedly clipped`);
     }
     if (row.cplW !== null) {
-      if (wide) {
+      if (wideCouple) {
         assert.ok(Math.abs(row.cplLeft - row.trkLeft) <= 1 && Math.abs(row.cplRight - row.trkRight) <= 1,
           `${at} ${row.key}: wide usage row should align under track`);
       } else {
@@ -193,6 +197,7 @@ function assertTimeline(read, at, {
   const timeTicks = read.ticks.filter((tick) => !tick.isEnd);
   const endTick = read.ticks.find((tick) => tick.isEnd);
   assert.ok(endTick && endTick.text === "now", `${at}: axis ends with "now"`);
+  assert.ok(timeTicks.length >= minTickCount, `${at}: expected at least ${minTickCount} visible time tick, got ${timeTicks.length}`);
   if (expectTickCount !== undefined) {
     assert.equal(timeTicks.length, expectTickCount, `${at}: expected ${expectTickCount} visible time ticks, got ${timeTicks.map((t) => t.text).join(", ")}`);
   }
@@ -243,27 +248,32 @@ try {
   await rail.evaluate((el) => { el.style.width = "300px"; });
   await settleFrame(std);
   assertTimeline(await rail.evaluate(measureTimeline), "rail 300px default", {
-    wide: false, minTrack: 185, maxLabel: 80, expectMeridian: false, expectTickCount: 2, rail: true,
+    fixedLabel: false, wideCouple: false, minTrack: 185, maxLabel: 80, expectMeridian: false, expectTickCount: 2, rail: true,
   });
 
   const list = std.locator("#list");
-  for (const [width, wide, minTrack, maxLabel] of [
-    [300, false, 170, 80],
-    [320, false, 190, 80],
-    [400, false, 270, 80],
-    [500, false, 370, 80],
-    [598, true, 340, 200],
-    [800, true, 540, 200],
+  // Card outer widths span < 400 px inner (300, 320, 400), 400-559 px inner (438, 500) and >= 560 px inner (598, 800).
+  for (const [width, fixedLabel, wideCouple, minTrack, maxLabel] of [
+    [300, false, false, 170, 80],
+    [320, false, false, 190, 80],
+    [400, false, false, 270, 80],
+    [438, true, false, 185, 200],
+    [500, true, false, 245, 200],
+    [598, true, true, 340, 200],
+    [800, true, true, 540, 200],
   ]) {
     await list.evaluate((el, w) => { el.style.width = `${w}px`; }, width);
     await settleFrame(std);
     assertTimeline(await list.evaluate(measureTimeline), `list ${width}px dark`, {
-      wide, minTrack, maxLabel, expectMeridian: wide, expectTickCount: 2,
+      fixedLabel, wideCouple, minTrack, maxLabel, expectMeridian: wideCouple, expectTickCount: 2,
     });
-    if ([300, 320, 500, 800].includes(width)) await keep(std, list, `after-timeline-${width}-dark`);
+    if ([300, 320, 438, 500, 800].includes(width)) await keep(std, list, `after-timeline-${width}-dark`);
   }
 
-  for (const [width, cols, wide, minTrack, maxLabel] of [[300, 2, false, 170, 80], [800, 4, true, 540, 200]]) {
+  for (const [width, cols, fixedLabel, wideCouple, minTrack, maxLabel] of [
+    [300, 2, false, false, 170, 80],
+    [800, 4, true, true, 540, 200],
+  ]) {
     await list.evaluate((el, w) => { el.style.width = `${w}px`; }, width);
     await settleFrame(std);
     await list.getByRole("button", { name: /^QA-12\..*Waiting for/ }).first().click();
@@ -273,7 +283,7 @@ try {
     const dlCols = await dialog.locator(".hrq-tip-dl").evaluate((el) => getComputedStyle(el).gridTemplateColumns.trim().split(/\s+/).length);
     assert.equal(dlCols, cols, `list ${width}px pinned details columns`);
     assertTimeline(await list.evaluate(measureTimeline), `list ${width}px pinned details`, {
-      wide, minTrack, maxLabel, expectMeridian: wide, expectTickCount: 2,
+      fixedLabel, wideCouple, minTrack, maxLabel, expectMeridian: wideCouple, expectTickCount: 2,
     });
     if (width === 300) await keep(std, list, "after-timeline-300-pinned");
     await std.keyboard.press("Escape");
@@ -283,7 +293,7 @@ try {
 
   const light = await open({ width: 300, theme: "light" });
   assertTimeline(await light.locator("#list").evaluate(measureTimeline), "list 300px light", {
-    wide: false, minTrack: 170, maxLabel: 80, expectMeridian: false, expectTickCount: 2,
+    fixedLabel: false, wideCouple: false, minTrack: 170, maxLabel: 80, expectMeridian: false, expectTickCount: 2,
   });
   await keep(light, light.locator("#list"), "after-timeline-300-light");
   await light.close();
@@ -295,7 +305,7 @@ try {
   const railLong = await pLong.locator("#rail").evaluate(measureTimeline);
   assert.ok(railLong.rows.some((row) => row.key === "PLATFORM-98765"), "rail draws long key fixture");
   assertTimeline(railLong, "rail 300px long keys", {
-    wide: false, minTrack: 120, maxLabel: 145, expectMeridian: false, expectTickCount: 2, rail: true,
+    fixedLabel: false, wideCouple: false, minTrack: 120, maxLabel: 145, expectMeridian: false, expectTickCount: 2, rail: true,
   });
   for (const [width, minTrack] of [[300, 110], [320, 130]]) {
     await pLong.locator("#list").evaluate((el, w) => { el.style.width = `${w}px`; }, width);
@@ -303,7 +313,7 @@ try {
     const listLong = await pLong.locator("#list").evaluate(measureTimeline);
     assert.ok(listLong.rows.some((row) => row.key === "PLATFORM-98765"), `list ${width}px draws long key fixture`);
     assertTimeline(listLong, `list ${width}px long keys`, {
-      wide: false, minTrack, maxLabel: 145, expectMeridian: false, expectTickCount: 2,
+      fixedLabel: false, wideCouple: false, minTrack, maxLabel: 145, expectMeridian: false, expectTickCount: 2,
     });
     if (width === 300) await keep(pLong, pLong.locator("#list"), "after-timeline-300-long-keys");
   }
@@ -315,7 +325,8 @@ try {
   const extremeRead = await pExtreme.locator("#list").evaluate(measureTimeline);
   assert.ok(extremeRead.rows.some((row) => row.key === "INFRASTRUCTURE-987654"), "list 300px draws over-cap key fixture");
   assertTimeline(extremeRead, "list 300px over-cap key", {
-    wide: false,
+    fixedLabel: false,
+    wideCouple: false,
     minTrack: 105,
     maxLabel: 145,
     expectMeridian: false,
@@ -325,28 +336,36 @@ try {
   await keep(pExtreme, pExtreme.locator("#list"), "after-timeline-300-extreme-key");
   await pExtreme.close();
 
-  // Wide layout keeps the task key unclipped even beside a task name much wider than the 200 px label column.
-  const pLongTitle = await open({ width: 800, flags: { skippedWait: "urgent-long" } });
-  const longTitleRead = await pLongTitle.locator("#list").evaluate(measureTimeline);
-  assert.ok(longTitleRead.rows.some((row) => row.key === "REL-1"), "list 800px draws urgent-long fixture");
-  assertTimeline(longTitleRead, "list 800px long task title", {
-    wide: true, minTrack: 540, maxLabel: 200, expectMeridian: true, expectTickCount: 2,
-  });
+  // From 400 px inside (both mid-width and wide), flex: 1 1 0 on .hrq-tl-name keeps the key whole beside a long title.
+  const pLongTitle = await open({ width: 438, flags: { skippedWait: "urgent-long" } });
+  for (const [width, wideCouple, minTrack] of [[438, false, 185], [800, true, 540]]) {
+    await pLongTitle.locator("#list").evaluate((el, w) => { el.style.width = `${w}px`; }, width);
+    await settleFrame(pLongTitle);
+    const longTitleRead = await pLongTitle.locator("#list").evaluate(measureTimeline);
+    assert.ok(longTitleRead.rows.some((row) => row.key === "REL-1"), `list ${width}px draws urgent-long fixture`);
+    assertTimeline(longTitleRead, `list ${width}px long task title`, {
+      fixedLabel: true, wideCouple, minTrack, maxLabel: 200, expectMeridian: wideCouple, expectTickCount: 2,
+    });
+  }
   await pLongTitle.close();
 
   const pTrends = await open({ width: 300, display: { "display.list": { runDisplay: "trends" } } });
   assert.ok(await pTrends.locator("#list .hrq-tl-couple .hrq-trend").count() >= 2, "list 300px draws trends sparklines");
   assertTimeline(await pTrends.locator("#list").evaluate(measureTimeline), "list 300px trends", {
-    wide: false, minTrack: 170, maxLabel: 80, expectMeridian: false, expectTickCount: 2, minMeter: 18,
+    fixedLabel: false, wideCouple: false, minTrack: 170, maxLabel: 80, expectMeridian: false, expectTickCount: 2, minMeter: 18,
   });
   await keep(pTrends, pTrends.locator("#list"), "after-timeline-300-trends");
   await pTrends.close();
 
   for (const runDisplay of ["meters", "trends"]) {
     const pUneven = await open({ width: 300, flags: { unevenAsks: true }, display: { "display.list": { runDisplay } } });
-    assertTimeline(await pUneven.locator("#list").evaluate(measureTimeline), `list 300px uneven asks ${runDisplay}`, {
-      wide: false, minTrack: 170, maxLabel: 80, expectMeridian: false, expectTickCount: 2, minMeter: runDisplay === "trends" ? 18 : 12,
-    });
+    for (const [width, fixedLabel, minTrack, maxLabel] of [[300, false, 170, 80], [438, true, 185, 200]]) {
+      await pUneven.locator("#list").evaluate((el, w) => { el.style.width = `${w}px`; }, width);
+      await settleFrame(pUneven);
+      assertTimeline(await pUneven.locator("#list").evaluate(measureTimeline), `list ${width}px uneven asks ${runDisplay}`, {
+        fixedLabel, wideCouple: false, minTrack, maxLabel, expectMeridian: false, expectTickCount: 2, minMeter: runDisplay === "trends" ? 18 : 12,
+      });
+    }
     await pUneven.close();
   }
 
@@ -356,26 +375,53 @@ try {
   assert.ok(await focusList.locator(".hrq-edge").count() >= 2, "list 300px focus highlights QA-12 lanes");
   assert.ok(await focusList.locator(".hrq-other").count() >= 2, "list 300px focus dims non-QA lanes");
   assertTimeline(await focusList.evaluate(measureTimeline), "list 300px focus", {
-    wide: false, minTrack: 170, maxLabel: 80, expectMeridian: false, expectTickCount: 2,
+    fixedLabel: false, wideCouple: false, minTrack: 170, maxLabel: 80, expectMeridian: false, expectTickCount: 2,
   });
   await keep(pFocus, focusList, "after-timeline-300-focus");
   await pFocus.close();
 
-  // At 12:13 (and 12:17) the 15-minute window produces three 5-minute ticks whose third sits at 80–87% near "now".
-  // Below 400 px inside, the third tick hides so no tick overlaps "now"; wide cards still draw all three with PM.
-  for (const time of ["2025-01-01T12:13:00Z", "2025-01-01T12:17:00Z"]) {
-    const pThree = await open({ width: 300, time });
-    const threeList = pThree.locator("#list");
-    assertTimeline(await threeList.evaluate(measureTimeline), `list 300px ${time}`, {
-      wide: false, minTrack: 170, maxLabel: 80, expectMeridian: false, expectTickCount: 2,
-    });
-    if (time.includes("12:13")) await keep(pThree, threeList, "after-timeline-300-noon");
-    await threeList.evaluate((el) => { el.style.width = "800px"; });
-    await settleFrame(pThree);
-    assertTimeline(await threeList.evaluate(measureTimeline), `list 800px ${time}`, {
-      wide: true, minTrack: 540, maxLabel: 200, expectMeridian: true, expectTickCount: 3,
-    });
-    await pThree.close();
+  // Check timestamps whose rightmost 5-minute tick lands near "now" (86.7% at 12:12, 79.4% at 12:13:05, 73.3% at 12:14)
+  // across short, 9-character and 14-character keys on both full-list cards and the 300 px rail.
+  const midKeys = { urgent: ["WEB-3", "SHOP-364", "SHOP-1364"], normal: "SHOP-2468", running: "SHOP-9876" };
+  const axisCases = [
+    ["short", {}, 170, 80, 185],
+    ["9-char", { longKeys: midKeys }, 145, 110, 155],
+    ["14-char", { longKeys }, 110, 145, 120],
+  ];
+  for (const [label, flags, minCard300, maxLab300, minRail300] of axisCases) {
+    for (const time of ["2025-01-01T12:12:00Z", "2025-01-01T12:13:05Z", "2025-01-01T12:14:00Z"]) {
+      const pAxis = await open({ width: 300, flags, time });
+      const axisRail = pAxis.locator("#rail");
+      const axisList = pAxis.locator("#list");
+      await axisRail.evaluate((el) => { el.style.width = "300px"; });
+      await settleFrame(pAxis);
+      const expect300 = time.includes("12:12") ? 2 : time.includes("12:14") && label !== "14-char" ? 2 : 1;
+      assertTimeline(await axisRail.evaluate(measureTimeline), `rail 300px ${label} ${time}`, {
+        fixedLabel: false, wideCouple: false, minTrack: minRail300, maxLabel: maxLab300, expectMeridian: false, expectTickCount: expect300, rail: true,
+      });
+
+      assertTimeline(await axisList.evaluate(measureTimeline), `list 300px ${label} ${time}`, {
+        fixedLabel: false, wideCouple: false, minTrack: minCard300, maxLabel: maxLab300, expectMeridian: false, expectTickCount: expect300,
+      });
+      if (label === "short" && time.includes("12:12")) await keep(pAxis, axisList, "after-timeline-300-noon");
+      if (label === "14-char" && time.includes("12:14")) await keep(pAxis, axisList, "after-timeline-300-long-1214");
+
+      await axisList.evaluate((el) => { el.style.width = "438px"; });
+      await settleFrame(pAxis);
+      const card438Expect = time.includes("12:13:05") ? 1 : 2;
+      assertTimeline(await axisList.evaluate(measureTimeline), `list 438px ${label} ${time}`, {
+        fixedLabel: true, wideCouple: false, minTrack: 185, maxLabel: 200, expectMeridian: false, expectTickCount: card438Expect,
+      });
+
+      if (label === "short") {
+        await axisList.evaluate((el) => { el.style.width = "800px"; });
+        await settleFrame(pAxis);
+        assertTimeline(await axisList.evaluate(measureTimeline), `list 800px ${label} ${time}`, {
+          fixedLabel: true, wideCouple: true, minTrack: 540, maxLabel: 200, expectMeridian: true, expectTickCount: time.includes("12:12") ? 3 : 2,
+        });
+      }
+      await pAxis.close();
+    }
   }
 
   assert.deepEqual(errors, []);

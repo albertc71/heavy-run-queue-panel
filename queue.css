@@ -450,11 +450,11 @@
 .is-rail .hrq-tile-name { display: none; }
 
 .hrq-tl { display: grid; grid-template-columns: minmax(0, 1fr); row-gap: 3px; overflow-x: clip; }
-/* Each lane is its own grid, and they line up because the label column is the same on each. On the rail and in narrow
-   full-list cards it holds the widest key (laneColumns), the 37px of the dot, the mark, their gaps and padding, and a
-   tenth so that rounding never shortens a key that fits, capped at a share of the row so the track stays readable: past
-   that the key shortens and the mark stays. The mono font on the lane makes ch the key's characters; its cells take the
-   panel's font back. Wide full-list cards switch to a fixed 200px column that also holds task names. */
+/* Each lane is its own grid, and they line up because the label column is the same on each. On the rail and in full-list
+   cards under 400 px inside it holds the widest key (laneColumns), the 37px of the dot, the mark, their gaps and padding,
+   and a tenth so that rounding never shortens a key that fits, capped at a share of the row so the track stays readable:
+   past that the key shortens and the mark stays. The mono font on the lane makes ch the key's characters; its cells take
+   the panel's font back. From 400 px inside, cards switch to a fixed 200 px column that also holds task names. */
 .hrq-tl-row, .hrq-tl-axis { display: grid; grid-template-columns: clamp(64px, var(--hrq-lane-key) * 1ch + 37.1px, 55%) minmax(0, 1fr); gap: 3px 6px; align-items: center; font-family: var(--font-mono); font-size: var(--text-xs); }
 .hrq-tl .hrq-tl-row > * { font-family: var(--font-ui); }
 .hrq-tl-waits { margin-top: -3px; }
@@ -462,7 +462,7 @@
 .hrq-tl-lab { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; overflow: hidden; }
 .hrq-tl-lab > :not(.hrq-key, .hrq-tl-name) { flex: none; }
 .hrq-tl-lab .hrq-key { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.hrq-tl-name { display: none; overflow: hidden; text-overflow: ellipsis; color: var(--fg-2); font-size: var(--text-sm); }
+.hrq-tl-name { display: none; flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--fg-2); font-size: var(--text-sm); }
 .hrq-trk { position: relative; height: 20px; border-radius: var(--radius-xs); background: linear-gradient(var(--line-1), var(--line-1)) center / 100% 1px no-repeat; }
 .hrq-sg { position: absolute; top: 3px; bottom: 3px; min-width: 4px; padding: 0; border-radius: var(--radius-xs); background: none; cursor: pointer; }
 .hrq-sg::after { content: ""; position: absolute; inset: -5px -6px; }
@@ -480,16 +480,15 @@
 .hrq-ax { grid-column: 2; position: relative; height: 16px; font-family: var(--font-mono); font-size: var(--text-xs); color: var(--fg-3); }
 .hrq-ax > span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
 .hrq-ax .hrq-ax-end { transform: translateX(-100%); color: var(--accent); }
+/* Keep muted ticks in layout so fitAxis can measure when space returns without double layout. */
+.hrq-ax > span[data-mute="true"] { visibility: hidden; }
 .hrq-ax-mer { display: none; }
-@container (width >= 560px) {
+@container (width >= 400px) {
   .hrq-card :is(.hrq-tl-row, .hrq-tl-axis) { grid-template-columns: 200px minmax(0, 1fr); column-gap: 10px; }
-  /* Restore automatic minimum width so a long task name truncates before the task key does. */
-  .hrq-card .hrq-tl-lab .hrq-key { min-width: auto; overflow: visible; text-overflow: clip; }
-  .hrq-card .hrq-tl-name, .hrq-card .hrq-ax-mer { display: inline; }
+  .hrq-card .hrq-tl-name { display: inline; }
 }
-@container (width < 400px) {
-  /* A third five-minute tick sits at 80–87% of the window and collides with "now" on narrow tracks. */
-  .hrq-card .hrq-ax > span:nth-child(3):not(.hrq-ax-end) { display: none; }
+@container (width >= 560px) {
+  .hrq-card .hrq-ax-mer { display: inline; }
 }
 
 .hrq-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; font-size: var(--text-xs); color: var(--fg-3); }

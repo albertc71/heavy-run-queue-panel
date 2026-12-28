@@ -1837,6 +1837,37 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   const runningLanes = mode === "timeline"
     ? running.map((run) => <LaneRow key={keysByRun.get(run)} {...rowProps(run, activeKey)} {...laneProps(run)} {...useProps(run)} />) : null;
 
+  const axisRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (mode !== "timeline") return;
+    const ax = axisRef.current;
+    if (!ax) return;
+    const fitAxis = () => {
+      if (ax.getBoundingClientRect().width === 0) return;
+      const endLabel = ax.querySelector<HTMLElement>(".hrq-ax-end");
+      if (!endLabel) return;
+      const tickSpans = [...ax.querySelectorAll<HTMLElement>(":scope > span:not(.hrq-ax-end)")];
+      const endLeft = endLabel.getBoundingClientRect().left;
+      const boxes = tickSpans.map((span) => span.getBoundingClientRect());
+      let lastRight = -Infinity;
+      const gap = 2;
+      tickSpans.forEach((span, index) => {
+        const box = boxes[index];
+        if (box.right > endLeft - gap || box.left < lastRight + gap) {
+          if (span.dataset.mute !== "true") span.dataset.mute = "true";
+        } else {
+          if ("mute" in span.dataset) delete span.dataset.mute;
+          lastRight = box.right;
+        }
+      });
+    };
+    fitAxis();
+    const observer = new ResizeObserver(fitAxis);
+    observer.observe(ax);
+    ax.querySelectorAll<HTMLElement>(":scope > span").forEach((span) => observer.observe(span));
+    return () => observer.disconnect();
+  }, [mode, rail, end]);
+
   const renderTimeline = () => {
     const firstTick = Math.ceil((from + 2 * MINUTE) / FIVE_MINUTES) * FIVE_MINUTES;
     const ticks: number[] = [];
@@ -1863,7 +1894,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
             </>
           )}
           <div className="hrq-tl-axis">
-            <div className="hrq-ax">
+            <div className="hrq-ax" ref={axisRef}>
               {ticks.map((t) => {
                 const full = clock(t);
                 const short = full.replace(/\s*[AP]M$/i, "");
