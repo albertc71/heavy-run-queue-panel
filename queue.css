@@ -351,10 +351,12 @@
   .hrq-card .hrq-wait-row .hrq-wait-why { grid-area: auto; padding-inline-start: 0; }
 }
 
+/* The rail frame can clip the last pixel at fractional scale. Inset the whole Tiles view so the
+   totals and the rightmost borders stay aligned and clear of that edge. */
+.hrq:has(.hrq-tiles) { margin-inline-end: 2px; }
 .hrq-tiles { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
-/* A tile grows before its key, mark or time is cut off, so it is at least as wide as its top row. The floors keep a tile
-   with a short key as wide as its CPU and RAM line or meters need. They sit on the rows that never carry the
-   key, because a grid item with its own minimum width no longer widens its tile to fit its content. */
+/* Keep the floors on the lower rows, not the top: the key, mark and time must still be able to
+   widen the tile beyond that minimum, including in the full list's auto-sized grid. */
 .hrq-tile {
   --floor: 94px;
   min-width: min-content;
@@ -386,6 +388,9 @@
 .hrq-tile > .hrq-tile-name { width: 0; min-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-2); align-self: center; font-size: var(--text-sm); }
 .hrq-tile-bot { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--fg-3); justify-content: space-between; white-space: nowrap; }
 .hrq-tile-use { display: grid; gap: 3px; width: 100%; }
+/* A short key can be narrower than the request or the numbers beside a meter. Both grids must
+   contribute those widths when the flex line decides whether the next tile fits. */
+.is-rail .hrq-tile, .is-rail .hrq-tile-use { grid-template-columns: minmax(min-content, 1fr); }
 .is-rail .hrq-tile-name { display: none; }
 
 .hrq-tl { display: grid; grid-template-columns: minmax(0, 1fr); row-gap: 3px; overflow-x: clip; }
