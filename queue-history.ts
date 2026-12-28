@@ -1,0 +1,89 @@
+import type { Run } from "./line.ts";
+
+const DAY = 24 * 60 * 60_000;
+const HOUR = 60 * 60_000;
+
+type Event = { at: number; event: string; hold?: string; why?: string };
+export type HistoryPoint = { at: number; waiting: number } | { at: number; waiting: null };
+export type QueueHistory = {
+  from: number;
+  to: number;
+  points: HistoryPoint[];
+  joined: number;
+  started: number;
+  left: number;
+  hourComplete: boolean;
+  uncertain: boolean;
+};
+
+/** Reconstruct only what the retained, diagnostic journal can describe; it is not a complete audit log. */
+export function queueHistory(text: string, runs: Run[], now: number): QueueHistory | undefined {
+  const lines: Event[] = [];
+  let damaged = !text.endsWith("\n");
+  for (const raw of text.split("\n")) {
+    if (!raw.trim()) continue;
+    try {
+      const value = JSON.parse(raw);
+      const at = typeof value?.at === "string" ? Date.parse(value.at) : NaN;
+      if (!Number.isFinite(at) || at > now || typeof value?.event !== "string") {
+        damaged = true;
+        continue;
+      }
+      lines.push({ at, event: value.event, ...(typeof value.hold === "string" && value.hold ? { hold: value.hold } : {}),
+        ...(typeof value.why === "string" ? { why: value.why } : {}) });
+    } catch {
+      damaged = true;
+    }
+  }
+  if (!lines.length) return;
+  if (lines.some((line, index) => index > 0 && line.at < lines[index - 1].at)) damaged = true;
+  lines.sort((a, b) => a.at - b.at);
+  const first = lines[0].at;
+  const from = Math.max(first, now - DAY);
+  const earliest = new Map<string, Event>();
+  for (const line of lines) {
+    if (line.hold && !earliest.has(line.hold) && ["wait", "blocked", "admit", "lapse", "release"].includes(line.event)) earliest.set(line.hold, line);
+  }
+  const waiting = new Set<string>();
+  for (const [id, line] of earliest) {
+    if (line.event === "blocked" || line.event === "admit" || (line.event === "release" && line.why?.startsWith("it left the line:"))) waiting.add(id);
+  }
+  for (const run of runs) {
+    if (run.state === "waiting" && run.id && !earliest.has(run.id) && run.joined <= first) waiting.add(run.id);
+  }
+  const joined = new Set<string>(), started = new Set<string>(), left = new Set<string>();
+  let stopped = false;
+  let hourStopped = false;
+  let atFrom = waiting.size;
+  const points: HistoryPoint[] = [];
+  for (const line of lines) {
+    if (line.at >= from && !points.length) points.push({ at: from, waiting: stopped ? null : atFrom });
+    if (line.event === "stopped") stopped = true;
+    else if (line.event === "resumed") stopped = false;
+    if (line.at >= now - HOUR && (stopped || line.event === "resumed")) hourStopped = true;
+    else if (line.hold) {
+      const id = line.hold;
+      if (line.event === "wait") {
+        if (!waiting.has(id) && line.at >= now - HOUR) joined.add(id);
+        waiting.add(id);
+      } else if (line.event === "lapse") waiting.add(id);
+      else if (line.event === "admit") {
+        if (waiting.has(id) && line.at >= now - HOUR) started.add(id);
+        waiting.delete(id);
+      } else if (line.event === "release") {
+        if (waiting.has(id) && line.why?.startsWith("it left the line:") && line.at >= now - HOUR) left.add(id);
+        waiting.delete(id);
+      }
+    }
+    atFrom = waiting.size;
+    if (line.at >= from) points.push({ at: line.at, waiting: stopped || line.event === "resumed" ? null : waiting.size });
+  }
+  if (!points.length) points.push({ at: from, waiting: stopped ? null : atFrom });
+  const current = runs.filter((run) => run.state === "waiting");
+  const currentIds = new Set(current.flatMap((run) => run.id ? [run.id] : []));
+  const mismatch = currentIds.size !== current.length || currentIds.size !== waiting.size || [...currentIds].some((id) => !waiting.has(id));
+  if (mismatch || damaged || stopped) points.push({ at: now, waiting: null });
+  points.push({ at: now, waiting: current.length });
+  return { from, to: now, points, joined: joined.size, started: started.size, left: left.size,
+    hourComplete: first <= now - HOUR && !damaged && !hourStopped && !stopped, uncertain: mismatch || damaged || stopped };
+}
