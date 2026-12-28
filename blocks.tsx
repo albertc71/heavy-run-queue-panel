@@ -979,10 +979,17 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   const order = waitingOrder({ count: waiting.length, unknown, old, incomplete });
   const [picking, setPicking] = useState(false);
   const pickButton = useRef<HTMLButtonElement>(null);
+  const returnToPick = useRef(false);
   const canPick = !rail && display.groupAsk && asks.size > 0;
   const pickingNow = canPick && picking;
   useEffect(() => { if (!canPick) setPicking(false); }, [canPick]);
-  const stopPicking = () => { setPicking(false); requestAnimationFrame(() => pickButton.current?.focus()); };
+  useLayoutEffect(() => {
+    if (!pickingNow && returnToPick.current) {
+      returnToPick.current = false;
+      pickButton.current?.focus();
+    }
+  }, [pickingNow]);
+  const stopPicking = () => { returnToPick.current = true; setPicking(false); };
   // The legend setting hides the everyday words, never the ones that say the order may be wrong.
   const waitingHeading = <SectionHeading name="Waiting" count={waiting.length} order={display.showGuide || !order.known ? order.words : undefined}
     action={canPick && !pickingNow ? <Button ref={pickButton} size="sm" variant="secondary" className="hrq-pick-button" onClick={() => setPicking(true)}>Pick</Button> : null} />;
