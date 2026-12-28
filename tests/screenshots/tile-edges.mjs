@@ -31,10 +31,13 @@ const long = [run("r", keys.running, 3, 5, 3500, true), ...Array.from({ length: 
   run(`w${i}`, keys.urgent[i] ?? keys.normal, [245, 220, 209][i] ?? 630 - 5 * i, ...asks[i % asks.length]))];
 // Short keys leave the request or the meter, rather than the top line, to set the width a tile needs.
 const short = [run("a", "APP-7", 17, 16, 131072, true), run("b", "DOC-2", 7, 2, 131072, true),
-  run("c1", "WEB-3", 6, 2, 1500), run("c2", "QA-12", 4, 4, 6000), run("c3", "OPS-4", 2, 2, 3000)];
+  run("c1", "WEB-3", 6, 12, 1500), run("c2", "QA-12", 4, 4, 12288), run("c3", "OPS-4", 2, 2, 3000)];
+const pairedComputers = [{ computerId: "builder", label: "Builder", reading: { status: "unknown", reason: "out-of-reach" } }];
 
-function sweep(rail, { count, running, cut, scrolling }) {
-  const section = rail.querySelector("section");
+function sweep(surface, { count, running, cut, scrolling, widths }) {
+  const section = surface.querySelector("section");
+  const picker = section.querySelector(".hrq-comp-trig");
+  if (scrolling && !picker) throw Error("Missing computer picker");
   const tiles = [...section.querySelectorAll(".hrq-tile")];
   const values = [...section.querySelectorAll(".hrq-total-value, .hrq-tile-bot, .hrq-tile-use .hrq-math-num")];
   if (tiles.length !== count || values.length !== 2 + count + running) throw Error("Missing tiles or readings");
@@ -42,11 +45,16 @@ function sweep(rail, { count, running, cut, scrolling }) {
   const problems = new Map();
   const report = (width, problem) => { if (!problems.has(problem)) problems.set(problem, width); };
   let clearance = Infinity;
-  for (let width = 300; width <= 440; width++) {
-    rail.style.width = `${width}px`;
+  for (const width of widths) {
+    surface.style.width = `${width}px`;
     const edge = section.getBoundingClientRect().right - cut;
-    if (rail.scrollWidth > rail.clientWidth) report(width, "Rail scrolls sideways");
-    if ((rail.scrollHeight > rail.clientHeight) !== scrolling) report(width, "Unexpected scroll state");
+    if (surface.scrollWidth > surface.clientWidth) report(width, "Surface scrolls sideways");
+    if ((surface.scrollHeight > surface.clientHeight) !== scrolling) report(width, "Unexpected scroll state");
+    if (picker) {
+      const space = edge - picker.getBoundingClientRect().right;
+      clearance = Math.min(clearance, space);
+      if (space < 0) report(width, "Computer picker crosses the frame");
+    }
     for (const tile of tiles) {
       const space = edge - tile.getBoundingClientRect().right;
       clearance = Math.min(clearance, space);
@@ -56,7 +64,8 @@ function sweep(rail, { count, running, cut, scrolling }) {
       range.selectNodeContents(value);
       const words = range.getBoundingClientRect();
       const tile = value.closest(".hrq-tile");
-      if (!words.width || words.right > edge || (tile && words.right > tile.getBoundingClientRect().right - parseFloat(getComputedStyle(tile).borderRightWidth))) {
+      const inside = tile ? tile.getBoundingClientRect().right - parseFloat(getComputedStyle(tile).borderRightWidth) : edge;
+      if (!words.width || words.right > Math.min(edge, inside)) {
         report(width, `Clipped ${value.textContent}`);
       }
     }
@@ -68,34 +77,54 @@ const scale = 4 / 3;
 const cut = 1 / scale;
 const browser = await chromium.launch({ ignoreDefaultArgs: ["--hide-scrollbars"], args: [`--force-device-scale-factor=${scale}`] });
 const failures = [];
+const railWidths = Array.from({ length: 141 }, (_, i) => 300 + i);
+async function check(surface, name, runs, scrolling) {
+  const list = name === "list";
+  const widths = list ? [500, 800] : railWidths;
+  const running = runs.filter((run) => run.state === "running").length;
+  const result = await surface.evaluate(sweep, { count: runs.length, running, cut: list ? 0 : cut, scrolling, widths });
+  console.log(name, widths.length, "widths", result);
+  if (Object.keys(result.problems).length) failures.push([name, result.problems]);
+  if (!output) return;
+  for (const width of list ? widths : [300, 355, 440]) {
+    await surface.evaluate((root, width) => { root.style.width = `${width}px`; }, width);
+    await surface.screenshot({ path: join(output, `${name}-${width}.png`), animations: "disabled" });
+  }
+}
+
 try {
-  for (const [name, runs, settings] of [["scrolling", long, { longKeys: keys }], ["short", short, { appCpu: 12.4, totalGb: 256 }]]) {
+  for (const [name, runs, settings] of [["scrolling", long, { longKeys: keys, pairedComputers }], ["short", short, { appCpu: 12.4, totalGb: 256 }]]) {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: scale, offline: true });
     page.on("pageerror", (error) => failures.push(error.message));
     await page.clock.setFixedTime(new Date(start));
     await page.setContent('<main id="root"></main>');
     await page.evaluate((options) => Object.assign(window, options), {
       logicalCpus: 20, idleFraction: 0.025, totalGb: 31, memoryUsedGb: 17.6, ...settings,
-      initialStore: { [LINE_KEY]: { at: start, runs }, view: { view: "tiles", where: "rail" } },
+      initialStore: { [LINE_KEY]: { at: start, runs }, view: { view: "tiles", where: "both" } },
     });
     await page.addScriptTag({ content: bundle.outputFiles[0].text });
     const rail = page.locator("#rail");
     await rail.locator(".hrq-tile-use .hrq-math-num b:not(.gap)").first().waitFor();
     await rail.locator(".hrq-total-row:not(.is-gap)").last().waitFor();
-    await page.addStyleTag({ content: `#rail { min-width: 0; max-height: 594px; overflow-y: auto; } #rail > section { clip-path: inset(0 ${cut}px 0 0); }` });
-    const running = runs.filter((run) => run.state === "running").length;
-    const result = await rail.evaluate(sweep, { count: runs.length, running, cut, scrolling: name === "scrolling" });
-    console.log(name, "300–440 px", result);
-    if (Object.keys(result.problems).length) failures.push([name, result.problems]);
-    if (output) {
-      for (const width of [300, 355, 440]) {
-        await rail.evaluate((rail, width) => { rail.style.width = `${width}px`; }, width);
-        await rail.screenshot({ path: join(output, `${name}-${width}.png`), animations: "disabled" });
-      }
-      if (name === "scrolling") {
+    await page.addStyleTag({ content: `#rail { min-width: 0; max-height: 632px; overflow-y: auto; } #rail > section { clip-path: inset(0 ${cut}px 0 0); }` });
+    await check(rail, name, runs, name === "scrolling");
+    if (name === "scrolling") {
+      if (output) {
         await rail.evaluate((rail) => { rail.scrollTop = rail.scrollHeight; });
         await rail.screenshot({ path: join(output, "last.png"), animations: "disabled" });
+        await rail.evaluate((rail) => { rail.scrollTop = 0; });
       }
+      // The picker must keep its right border even when there are no tiles to set the inset.
+      for (const [view, rows] of [["zen", ".hrq-zen-waits"], ["room", ".hrq-waits"], ["timeline", ".hrq-tl-waits"]]) {
+        await page.evaluate((view) => window.queueStore.set("view", { view, where: "both" }), view);
+        await rail.locator(rows).waitFor();
+        await check(rail, view, [], true);
+      }
+    } else {
+      await rail.getByRole("button", { name: "Show details" }).click();
+      const list = page.locator("#list");
+      await list.locator(".hrq-tile-use .hrq-math-num b:not(.gap)").first().waitFor();
+      await check(list, "list", runs, false);
     }
     await page.close();
   }

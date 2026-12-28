@@ -1,5 +1,6 @@
-/* Rows stay at the top while a header menu holds the panel taller. */
-.hrq { position: relative; display: grid; gap: 2px; align-content: start; }
+/* The rail frame can clip the last pixel at fractional scale. Keep the picker and every view
+   inside the same edge, even when no runs are drawn. A tall header menu must not stretch the rows. */
+.hrq { position: relative; display: grid; gap: 2px; align-content: start; margin-inline-end: 2px; }
 /* The rail cuts off rings beyond its edge, so keep this focus ring inside it. */
 .hrq-more:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .hrq-key { font-family: var(--font-mono); font-size: var(--text-xs); white-space: nowrap; }
@@ -351,12 +352,9 @@
   .hrq-card .hrq-wait-row .hrq-wait-why { grid-area: auto; padding-inline-start: 0; }
 }
 
-/* The rail frame can clip the last pixel at fractional scale. Inset the whole Tiles view so the
-   totals and the rightmost borders stay aligned and clear of that edge. */
-.hrq:has(.hrq-tiles) { margin-inline-end: 2px; }
 .hrq-tiles { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
 /* Keep the floors on the lower rows, not the top: the key, mark and time must still be able to
-   widen the tile beyond that minimum, including in the full list's auto-sized grid. */
+   widen the tile beyond that minimum. */
 .hrq-tile {
   --floor: 94px;
   min-width: min-content;
@@ -390,7 +388,7 @@
 .hrq-tile-use { display: grid; gap: 3px; width: 100%; }
 /* A short key can be narrower than the request or the numbers beside a meter. Both grids must
    contribute those widths when the flex line decides whether the next tile fits. */
-.is-rail .hrq-tile, .is-rail .hrq-tile-use { grid-template-columns: minmax(min-content, 1fr); }
+.hrq-tile, .hrq-tile-use { grid-template-columns: minmax(min-content, 1fr); }
 .is-rail .hrq-tile-name { display: none; }
 
 .hrq-tl { display: grid; grid-template-columns: minmax(0, 1fr); row-gap: 3px; overflow-x: clip; }
