@@ -39,19 +39,19 @@ column in the Now / ask, Zen or Timeline views, or of a tile's two rows, do not 
 every captured frame, then draws running asks of different sizes, such as 12, 2.44 and 1.95 GB,
 with meters and recent trends on the rail and in the wide and narrow full list.
 
-It also fails when the Room map's processors bar does not read "4.2 free for runs" with run blocks of 4, 2.5 and 0.1 of
+It also fails when the Room map's processors bar does not read "3.36 free for runs" with run blocks of 4, 2.5 and 0.1 of
 12 processors (each run's ask, or its use when larger, and the ended run's use), the hollow end of the first run (0.9
-idle) and the orange end of the second drawn inside them, its other-apps (2.1) and free blocks (the 3.3 gap) drawn in
+idle) and the orange end of the second drawn inside them, its other-apps (2.1) and free blocks (the 2.46 gap) drawn in
 proportion, with "other" on the rail and "other apps" in the list, or when hovering a run, other apps or free does not
-say the idle part is free because Infinitary counts processors from use, name the share Infinitary keeps back, memory and
-the line's order. It fails when the key line under the bars does not read the hollow sentence (shorter on the rail). It
+say the idle part is free because Infinitary counts processors from use, that the reserve is already taken out, and name
+memory and the line's order. It fails when the key line under the bars does not read the hollow sentence (shorter on the rail). It
 checks that the list's guide covers both bars, that a missing run CPU or computer CPU in use reads "no reading" and
 "7 of 12" while the memory bar keeps its room, that a system without run readings keeps "not asked for", that the ended run, once hidden, moves its 0.1 into other apps with free
 unchanged, and that a 0.3-processor other-apps block draws no label.
 
-It also fails when the Room map's memory bar does not read "2.8 GB free for runs" with its other-apps and free
-blocks drawn in proportion, when a waiting run's pinned details in Room map, Tiles or Timeline do not say "1.2 GB short"
-in the danger colour (4 GB asked) or "fits now" (2 GB asked) with their boxes inside the details, or when they promise a
+It also fails when the Room map's memory bar does not read "1.2 GB free for runs" with its other-apps and free
+blocks drawn in proportion, when a waiting run's pinned details in Room map, Tiles or Timeline do not say "2.8 GB short"
+(4 GB asked) or "0.8 GB short" (2 GB asked) in the danger colour, or "fits now" for the 2 GB ask once memory is freed, with their boxes inside the details, or when they promise a
 start. It then draws a nearly full computer, where nothing is free and the bar stays on one line with its outline ending at the computer and the 1.55 GB past it hanging outside as an orange striped end (drawn to scale, at least 6 px wide, with an "Over 16 GB by 1.55 GB" key line),
 and a run without a memory reading, where the bar and details leave memory room out, and a total that is not a whole number of GB, where the
 heading, even at "100.52 GB free for runs", must stay inside the lane's last column. It also hides the ended run in the Ended runs setting and fails when free memory or the shortfall change. It fails when the skipped-wait note appears because other apps alone fill memory.
@@ -59,9 +59,11 @@ heading, even at "100.52 GB free for runs", must stay inside the lane's last col
 It also fails if a priority slot is not 14 px wide or follows its task key in a captured view or run details, except the Room map rail where that slot is hidden. It checks Zen text by default, switching to meters on each surface and following the Run use setting.
 
 Run `node room.mjs` from this directory for the Reserved room and memory-past-ask journeys: a memory block past its
-ask is orange from the ask on and counts the run's use; Reserved room is off by default; turning it on in the rail
-menu draws the dashed reserved blocks, heads "3.36 free for runs" and "1.2 GB free for runs", adds the held-unused and reserved key lines
-and the hover words, and takes "safety margin" out of Memory now; it leaves the list alone until set there; Labels and
+ask is orange from the ask on and counts the run's use; Reserved room is off by default, with a divider before the
+empty end of each bar and hover words on it; turning it on in the rail
+menu draws the dashed reserved blocks and adds the held-unused and reserved key lines and the hover words; the headings
+read "3.36 free for runs" and "1.2 GB free for runs" and Memory now counts the reserve with it off or on; it leaves the
+list alone until set there; Labels and
 legend off removes the key lines; **Customize**, **Reset** and **Apply to both** carry it; a crowded computer keeps
 the reserve inside the bar; live CPU overflow labels drawn CPU use on both surfaces while keeping the memory overflow
 key and missing-CPU asks fallback intact, and the orange end past the outline on each over-committed bar sits where the bar's scale puts the computer's size and opens a box naming how far past the computer it is when hovered (`over-end.mjs` holds that check).
@@ -71,8 +73,8 @@ Run `node memory-owners.mjs` from this directory after changing the optional mem
 Run `node paint.mjs` from this directory after changing what redraws with a new computer reading. It
 opens the rail and the full list in the same offline Chromium and checks which graphics layers exist
 and which each reading paints again. With long waiting lists, computer totals use two isolated smooth bar rows in every view.
-On Room map, a reading that keeps each number's width paints those rows, each lane's heading, other-apps block and free block, and the Held unused
-key line, nine on the rail and eighteen while the full list is open.
+On Room map, a reading that keeps each number's width paints those rows, each lane's heading, other-apps block and free block, the Held unused
+key line and the line under Waiting that says what the next run lacks, ten on the rail and twenty while the full list is open.
 A waiting list of 50 runs or more is one more layer on its surface in every view, whatever the totals show; no reading
 paints it, and no row has a layer of its own.
 It also covers every view, total, waiting-list and visibility choice, that closing, hiding or
@@ -201,12 +203,20 @@ known. Pass a new directory name to keep pictures.
 Run `node task-rows.mjs` from this directory to check the waiting rows that stand for tasks, with 152 generated waiting
 runs of 60 tasks. It opens Zen and the Room map on the rail and in the full list and fails when a task does not have one
 row at its first run's place with that run's ask and wait, when the heading counts the tasks wrongly, or when a button
-opens or closes a task's runs wrongly from the keyboard, or a row does not pin its details. It also checks that the Room
-map keeps the first run's recorded reason under the heading, and, dark and light, that the full list's columns line up
+opens or closes a task's runs wrongly from the keyboard, or a row does not pin its details. It also checks that what the
+next run lacks stands under the heading and the Room map has no reason column, and, dark and light, that the full list's columns line up
 with their headings at 320 and 800 px, that no **N runs** button covers words on either surface, and that the heading
 splits no count or phrase. It checks that the task on screen, the other projects' rows and the priority marks show as
 before, that Tiles and Timeline draw every run, and that **One row per task** starts on and is kept per surface. Pass a
 new directory name to keep pictures.
+
+Run `node queue-wait.mjs` from this directory to check the line under the Waiting heading that says what the next run
+lacks, on a fictional queue in all four views, on the rail and in the full list, dark and light, at 320 and 800 px and on a 300 px rail. It
+fails when the line does not name memory, processors or both as they are short, or is cut or covers other words; when
+it shows although nothing is short, nothing waits, no block is recorded, the readings it needs are missing, no program is
+open, or the queue is old or may miss runs; when the Room map's headings, its free block, the line and Memory now give different free
+room with **Reserved room** off or on; or when **What the queue waits for** does not start on and stay per surface. Pass
+a new directory name to keep pictures.
 
 Run `node pace.mjs` from this directory to check that every reading and redraw path on the rail and the full list
 (processors bar, memory bar, other apps, free, reserved, totals, run rows across all four views, Recent trends,

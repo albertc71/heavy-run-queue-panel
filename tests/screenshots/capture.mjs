@@ -113,8 +113,8 @@ try {
 
   // HERQ-94 memory-room. The sample computer has 16 GB with 11.4 GB in use; the running runs hold 4.8, 2.4 and 0.4 GB
   // of it and asked for 6, 3 and 1 GB. The third run's program ended, so it holds only the 0.4 GB it still uses:
-  // other apps are 3.8 GB, 9.4 GB are held and 2.8 GB are free. A waiting run that asks for 4 GB is 1.2 GB short;
-  // one that asks for 2 GB fits.
+  // other apps are 3.8 GB, 9.4 GB are held and 2.8 GB are left. Infinitary keeps 1.6 GB of that back, so 1.2 GB are free
+  // for runs: a waiting run that asks for 4 GB is 2.8 GB short, and one that asks for 2 GB is 0.8 GB short.
   async function memoryBar(frame, name, { heading, other, free, over = null }) {
     const lanes = frame.locator(".hrq-lane");
     assert.equal(await lanes.nth(1).locator(".hrq-lane-s").innerText(), heading, `${name} memory heading`);
@@ -148,9 +148,10 @@ try {
   }
 
   // HERQ-114 processor-room, HERQ-130 processor-asks. The same computer has 12 processors with 7.8 in use; the runs use 3.1,
-  // 2.5 and 0.1 of them, so other apps are 2.1 and 4.2 are free. A block is its run's ask, or its use when larger, and an
-  // ended run's use: 4, 2.5 and 0.1. The 3.3 after the blocks and other apps and APP-7's idle 0.9 make up the 4.2 that
-  // are free; DOC-2's 0.5 past its ask of 2 is an orange end.
+  // 2.5 and 0.1 of them, so other apps are 2.1 and 4.2 are idle. Infinitary keeps a fifth of those, 0.84, back, so 3.36
+  // are free for runs. A block is its run's ask, or its use when larger, and an ended run's use: 4, 2.5 and 0.1. The 2.46
+  // after the blocks, other apps and before what is kept back, with APP-7's idle 0.9, make up the 3.36; DOC-2's 0.5 past
+  // its ask of 2 is an orange end.
   async function processorBar(frame, name, { heading, other, free, gap = free, hollow = null, label = "other apps", widths = true }) {
     const bar = frame.locator(".hrq-lane").nth(0).locator(".hrq-bar");
     assert.equal(await frame.locator(".hrq-lane").nth(0).locator(".hrq-lane-s").innerText(), heading, `${name} processors heading`);
@@ -212,7 +213,7 @@ try {
   async function processorDetails(frame, name, { other, free, hollow }) {
     for (const [segment, amount, words] of [
       [".hrq-seg.other", other, /Processors in use on this computer beyond what the running heavy runs use\./],
-      [".hrq-seg.rest", free, new RegExp(`Idle processors: the gap after the blocks and the hollow ends inside them, where ${hollow} asked for are idle\\. Infinitary counts processors from use, so it counts these as free\\. It starts runs from these, keeping a share back, and also checks memory and the line’s order, so a waiting run may still wait\\.`)],
+      [".hrq-seg.rest", free, new RegExp(`Idle processors: the gap after the blocks and the hollow ends inside them, where ${hollow} asked for are idle\\. Infinitary counts processors from use, so it counts these as free\\. The reserve is already taken out\\. It also checks memory and the line’s order, so a waiting run may still wait\\.`)],
     ]) {
       await frame.locator(".hrq-lane").nth(0).locator(segment).hover();
       const tip = frame.getByRole("status");
@@ -280,7 +281,7 @@ try {
     const short = !/fits now/.test(heading);
     assert.equal(await mem.locator(".hrq-mem-h b").evaluate((el) => getComputedStyle(el).color === "rgb(255, 107, 82)"), short, `${name} danger colour`);
     assert.match(await mem.locator(".hrq-mem-key").innerText(), key, name);
-    assert.match(await tip.innerText(), /safety margin, checks processors and starts runs in line order/, `${name} says memory is not the only check`);
+    assert.match(await tip.innerText(), /Memory only: Infinitary also checks processors and starts runs in line order/, `${name} says memory is not the only check`);
     assert.doesNotMatch(await tip.innerText(), /will start|starts (in|at|soon|next)|start now/i, `${name} promises no start`);
     const box = await tip.boundingBox();
     const over = mem.locator(".hrq-mem-over");
@@ -299,9 +300,9 @@ try {
   }
 
   async function memoryNowBoth(frame, name) {
-    await memoryNow(frame, `${name} short`, { index: 0, heading: "1\\.2 GB short", key: /runs hold 9.4 GB\s+other apps 3\.8 GB\s+QA-12 needs 4 GB/ });
+    await memoryNow(frame, `${name} short`, { index: 0, heading: "2\\.8 GB short", key: /runs hold 9.4 GB\s+other apps 3\.8 GB\s+QA-12 needs 4 GB\s+reserved 1\.6 GB/ });
     await page.keyboard.press("Escape");
-    await memoryNow(frame, `${name} fits`, { index: 1, heading: "fits now", key: /runs hold 9.4 GB\s+other apps 3\.8 GB\s+QA-12 needs 2 GB/ });
+    await memoryNow(frame, `${name} second`, { index: 1, heading: "0\\.8 GB short", key: /runs hold 9.4 GB\s+other apps 3\.8 GB\s+QA-12 needs 2 GB\s+reserved 1\.6 GB/ });
     await page.keyboard.press("Escape");
     assert.equal(await frame.getByRole("dialog").count(), 0);
     const opened = frame.getByRole("button", { name: "2 runs of QA-12", expanded: true });
@@ -339,10 +340,10 @@ try {
       await capture(frame, `${id}-${view}`);
       if (view === "room") {
         // The rail has no room for "other apps" in the processors bar's 2.1-processor block, and the list has.
-        await processorBar(frame, `${id}-room`, { heading: "4.2 free for runs", other: "2.1", free: "4.2", gap: "3.3", hollow: "0.9", label: id === "rail" ? "other" : "other apps" });
-        await memoryBar(frame, `${id}-room`, { heading: "2.8 GB free for runs", other: "3.8", free: "2.8" });
+        await processorBar(frame, `${id}-room`, { heading: "3.36 free for runs", other: "2.1", free: "3.36", gap: "2.46", hollow: "0.9", label: id === "rail" ? "other" : "other apps" });
+        await memoryBar(frame, `${id}-room`, { heading: "1.2 GB free for runs", other: "3.8", free: "1.2" });
         assert.deepEqual(await frame.locator(".hrq-lane-l").allInnerTexts(), ["processors", "memory"], `${id}-room plain lane labels under This computer`);
-        await processorDetails(frame, `${id}-room`, { other: "2.1", free: "4.2", hollow: "0.9" });
+        await processorDetails(frame, `${id}-room`, { other: "2.1", free: "3.36", hollow: "0.9" });
         await idleHover(frame, `${id}-room`);
         await keyLines(frame, `${id}-room`, id === "rail"
           ? [
@@ -451,7 +452,7 @@ try {
   const guideOf = (frame) => frame.locator("p", { hasText: "Each bar is this computer" }).innerText();
   assert.equal(
     await guideOf(list),
-    "Each bar is this computer: 12 processors and 16 GB. On both bars a block is its run’s ask, or its use when larger, or only its use once its program ended; the line inside shows current use, and an orange end shows use past the ask. On the processors bar a hollow end is asked for but idle, which Infinitary counts as free as far as the computer has those processors idle. Free is what is left after the runs and other apps; on the processors bar it counts the free part of the hollow ends too. Infinitary also keeps some back and starts runs in line order, so free room is not a promise to start.",
+    "Each bar is this computer: 12 processors and 16 GB. On both bars a block is its run’s ask, or its use when larger, or only its use once its program ended; the line inside shows current use, and an orange end shows use past the ask. On the processors bar a hollow end is asked for but idle, which Infinitary counts as free as far as the computer has those processors idle. Free is what is left after the runs, other apps and what Infinitary keeps back, the empty end of each bar; on the processors bar it counts the free part of the hollow ends too. Infinitary also starts runs in line order, so free room is not a promise to start.",
     "the guide covers both bars",
   );
   // Asked for: the Room map has one waiting row a task, next on top, and totals what every waiting run asks.
@@ -602,7 +603,7 @@ try {
     await frame.locator(".hrq-seg.other").first().waitFor();
     const lane = frame.locator(".hrq-lane").nth(1);
     const summary = lane.locator(".hrq-lane-s");
-    assert.equal(await summary.innerText(), "2.18 GB free for runs", `odd ${id} heading`);
+    assert.equal(await summary.innerText(), "0.64 GB free for runs", `odd ${id} heading`);
     const fits = () => summary.evaluate((el) => {
       const own = el.getBoundingClientRect();
       const box = el.parentElement.getBoundingClientRect();
@@ -622,14 +623,24 @@ try {
   for (const [id, frame] of [["rail", hiding.locator("#rail")], ["list", hiding.locator("#list")]]) {
     await frame.getByRole("button", { name: /^UI-5\./ }).first().waitFor({ state: "detached" });
     // The 0.1 processors the ended run still uses move into other apps; free is the same.
-    await processorBar(frame, `ended hidden ${id}`, { heading: "4.2 free for runs", other: "2.2", free: "4.2", gap: "3.3", hollow: "0.9", label: id === "rail" ? "other" : "other apps", widths: false });
-    await memoryBar(frame, `ended hidden ${id}`, { heading: "2.8 GB free for runs", other: "4.2", free: "2.8" });
+    await processorBar(frame, `ended hidden ${id}`, { heading: "3.36 free for runs", other: "2.2", free: "3.36", gap: "2.46", hollow: "0.9", label: id === "rail" ? "other" : "other apps", widths: false });
+    await memoryBar(frame, `ended hidden ${id}`, { heading: "1.2 GB free for runs", other: "4.2", free: "1.2" });
     assert.equal(await frame.getByRole("button", { name: /^UI-5\./ }).count(), 0, `${id} hides the ended run`);
     await frame.getByRole("button", { name: /^QA-12\..*Waiting for/ }).first().click();
     const mem = frame.getByRole("dialog").locator(".hrq-mem");
     await mem.waitFor();
-    assert.match(await mem.locator(".hrq-mem-h").innerText(), /^Memory now\s+1\.2 GB short$/, `${id} shortfall with the ended run hidden`);
+    assert.match(await mem.locator(".hrq-mem-h").innerText(), /^Memory now\s+2\.8 GB short$/, `${id} shortfall with the ended run hidden`);
     await hiding.keyboard.press("Escape");
+  }
+
+  // With 9.4 GB in use, other apps are 1.8 GB and 3.2 GB are free for runs: the 2 GB ask fits and the 4 GB ask is short.
+  const easy = await variant({ memoryUsedGb: 9.4 });
+  for (const [id, frame] of [["rail", easy.locator("#rail")], ["list", easy.locator("#list")]]) {
+    await frame.locator(".hrq-seg.other").first().waitFor();
+    await memoryNow(frame, `easy ${id} short`, { index: 0, heading: "0\\.8 GB short", key: /QA-12 needs 4 GB\s+reserved 1\.6 GB/ });
+    await easy.keyboard.press("Escape");
+    await memoryNow(frame, `easy ${id} fits`, { index: 1, heading: "fits now", key: /QA-12 needs 2 GB\s+reserved 1\.6 GB/ });
+    await easy.keyboard.press("Escape");
   }
 
   // The skip note blames asks past the computer. With the skipped run asking for 4 GB the asks total 14 of 16 GB, and
@@ -692,7 +703,7 @@ try {
     for (const [id, frame] of [["rail", partial.locator("#rail")], ["list", partial.locator("#list")]]) {
       await frame.locator(".hrq-seg.other").first().waitFor();
       await processorFallback(frame, `no ${what} ${id}`);
-      await memoryBar(frame, `no ${what} ${id}`, { heading: "2.8 GB free for runs", other: "3.8", free: "2.8" });
+      await memoryBar(frame, `no ${what} ${id}`, { heading: "1.2 GB free for runs", other: "3.8", free: "1.2" });
     }
     // Under Running only when one bar falls back, both lanes keep has-cap so the bars stay aligned while only the room lane appends · cap.
     await partial.evaluate(async () => {
@@ -706,7 +717,7 @@ try {
     assert.equal(lefts[0], lefts[1], `no ${what} running only keeps both bars aligned`);
     assert.equal(
       await guideOf(partial.locator("#list")),
-      "Each bar is this computer: 12 processors and 16 GB. On the processors bar a block’s length is what its run asked for, and the line inside shows current use. On the memory bar a block is its run’s ask, or its use when larger, or only its use once its program ended; the line inside shows current use, and an orange end shows use past the ask. Free is what is left after the runs and other apps. Infinitary also keeps some back and starts runs in line order, so free room is not a promise to start.",
+      "Each bar is this computer: 12 processors and 16 GB. On the processors bar a block’s length is what its run asked for, and the line inside shows current use. On the memory bar a block is its run’s ask, or its use when larger, or only its use once its program ended; the line inside shows current use, and an orange end shows use past the ask. Free is what is left after the runs, other apps and what Infinitary keeps back, the empty end of the memory bar. Infinitary also starts runs in line order, so free room is not a promise to start.",
       `guide without ${what}`,
     );
   }
@@ -721,7 +732,7 @@ try {
   for (const [id, frame] of [["rail", sliver.locator("#rail")], ["list", sliver.locator("#list")]]) {
     await frame.locator(".hrq-seg.other").first().waitFor();
     const other = frame.locator(".hrq-lane").nth(0).locator(".hrq-seg.other");
-    assert.equal(await frame.locator(".hrq-lane").nth(0).locator(".hrq-lane-s").innerText(), "6 free for runs", id);
+    assert.equal(await frame.locator(".hrq-lane").nth(0).locator(".hrq-lane-s").innerText(), "4.8 free for runs", id);
     assert.equal(await other.evaluate((el) => el.dataset.mute ?? "none"), "true", `${id} no label fits a 0.3 block`);
     assert.equal(await other.evaluate((el) => getComputedStyle(el).color === "rgba(0, 0, 0, 0)"), true, `${id} the label is not drawn`);
     // The block still names itself to a screen reader and on hover.

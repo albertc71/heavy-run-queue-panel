@@ -649,7 +649,8 @@ try {
   await page.evaluate(() => window.lab.setView("room"));
   await settle();
   await rail.locator(".hrq-lane-s").first().waitFor();
-  assert.equal(await rail.locator(".hrq-lane-s").nth(0).innerText(), "4.2 free for runs");
+  // A fifth of the Workstation's 4.2 idle processors is kept back.
+  assert.equal(await rail.locator(".hrq-lane-s").nth(0).innerText(), "3.36 free for runs");
   await rail.getByRole("region", { name: "Waiting requests" }).getByRole("button", { name: /^QA-12\./ }).first().click();
   await rail.getByRole("button", { name: "Ask to start QA-12 sooner" }).click();
   await rail.getByRole("radio", { name: /Skip the wait for this version only/ }).check();

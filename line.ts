@@ -599,6 +599,13 @@ export function compareStart(a: { priority: number; holds: number }, b: { priori
   return a.priority - b.priority || a.holds - b.holds;
 }
 
+/** The waiting run Infinitary most recently recorded as first in line but unable to start. */
+export function lastBlocked(waiting: Run[]): Run | undefined {
+  let last: Run | undefined;
+  for (const run of waiting) if (run.block && run.block.at > (last?.block?.at ?? -1)) last = run;
+  return last;
+}
+
 /**
  * The waiting runs in the order Infinitary starts them, next first: the more urgent task, then the task whose running
  * runs hold less memory, then the saved order, which is the order they joined. A run whose task has no known priority
@@ -611,8 +618,7 @@ export function compareStart(a: { priority: number; holds: number }, b: { priori
 export function startOrder(runs: Run[], priorityOf: (taskId: string) => number | undefined): { waiting: Run[]; unknown: number } {
   const { live, waiting } = sections(runs);
   const held = heldByTask(live);
-  let first: Run | undefined;
-  for (const run of waiting) if (run.block && run.block.at > (first?.block?.at ?? -1)) first = run;
+  const first = lastBlocked(waiting);
   if (first && held.has(first.taskId)) held.set(first.taskId, Number.MIN_VALUE);
   const known: { run: Run; priority: number; holds: number }[] = [];
   const unknown: Run[] = [];

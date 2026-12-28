@@ -24,13 +24,15 @@ const bundle = await build({
 });
 
 const reading = { singleRun: { key: "SYNC-312", ask: [4, 8.5], use: [0.07, 8] }, logicalCpus: 20, idleFraction: 1 - 2.2 / 20, totalGb: 31, memoryUsedGb: 23.7 };
-// Processors in use, and the processors heading each draws.
-const cpuInUse = [[2.2, "17.8 free for runs"], [1.2, "18.8 free for runs"]];
+// Processors in use, and the processors heading each draws: a fifth of the idle processors, 17.8 or 18.8, is kept back.
+const cpuInUse = [[2.2, "14.24 free for runs"], [1.2, "15.04 free for runs"]];
+// Of the 7.3 GB not in use, 0.5 GB is the rest of the run's ask and 3.1 GB, a tenth of 31 GB, is kept back.
+const memoryHeading = "3.7 GB free for runs";
 const widths = Array.from({ length: 71 }, (_, index) => 300 + index * 2);
 // Words and boxes have fractional edges; words within this of their block's room are left out of the fit check.
 const EDGE = 0.25;
 
-/** Each bar block's shown label: its words' own box (no padding), the room inside the block's border, and whether it is drawn. */
+/** Each bar block's shown label: its words' own box (no padding) and any margin it keeps clear, the room inside the block's border, and whether it is drawn. */
 function measure(root) {
   return [...root.querySelectorAll(".hrq-lane")].flatMap((lane, bar) => [...lane.querySelectorAll(".hrq-bar .hrq-seg")].flatMap((seg) => {
     const label = [...seg.querySelectorAll(".hrq-seg-txt")].find((element) => element.getClientRects().length > 0);
@@ -43,14 +45,15 @@ function measure(root) {
     range.selectNodeContents(label);
     const words = range.getBoundingClientRect();
     const labelStyle = getComputedStyle(label);
+    // The free block's label keeps a margin clear of the reserve's divider.
     return [{
       bar: bar === 0 ? "processors" : "memory",
       kind: ["run", "other", "rest"].find((name) => seg.classList.contains(name)),
       striped: seg.classList.contains("other"),
       text: label.textContent,
       room: right - left,
-      words: words.width,
-      inside: words.left >= left - 0.01 && words.right <= right + 0.01,
+      words: words.width + parseFloat(labelStyle.marginRight),
+      inside: words.left >= left - 0.01 && words.right + parseFloat(labelStyle.marginRight) <= right + 0.01,
       padding: parseFloat(labelStyle.paddingLeft) + parseFloat(labelStyle.paddingRight),
       drawn: labelStyle.color !== "rgba(0, 0, 0, 0)",
     }];
@@ -78,7 +81,7 @@ try {
   await page.evaluate(() => window.queueStore.set("pace", { seconds: 0.02 }));
   const rail = page.locator("#rail");
   await rail.locator(".hrq-seg.other").first().waitFor();
-  assert.deepEqual(await rail.locator(".hrq-lane-s").allInnerTexts(), [cpuInUse[0][1], "6.8 GB free for runs"], "the reading's headings");
+  assert.deepEqual(await rail.locator(".hrq-lane-s").allInnerTexts(), [cpuInUse[0][1], memoryHeading], "the reading's headings");
   // A label's padding, from the stylesheet, as the memory bar's wide blocks draw it.
   const padding = await rail.evaluate((root) => Object.fromEntries(["run", "other", "rest"].map((kind) => {
     const style = getComputedStyle(root.querySelectorAll(".hrq-lane")[1].querySelector(`.hrq-seg.${kind} .hrq-seg-txt`));

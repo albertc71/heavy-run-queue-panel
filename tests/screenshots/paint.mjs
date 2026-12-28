@@ -13,6 +13,8 @@ import { chromium } from "playwright";
 // Asked for (HERQ-149): the Held unused key line updates with every memory reading, so on long Room maps it takes a
 // layer of its own too (nine a surface, eighteen while the full list is open, and twenty-two with Reserved room on),
 // keeping the page layer unrepainted on every default reading.
+// Asked for (HERQ-323): the line under Waiting that says what the next run lacks states the same reading's free room, so
+// on a long list it takes a layer of its own in every view (ten a surface, twenty, and twenty-four with Reserved room on).
 // A surface put away and brought back holds its layers from its first frame, so none has to be added by painting again.
 // Asked for (plan for a lighter panel): a long waiting list is one drawing layer of its own in every view, whatever the
 // totals show, so scrolling it or changing one row leaves the page alone; no row has a layer; and no reading paints it.
@@ -41,8 +43,9 @@ const bundle = await build({
     const queued = Array.from({ length: 500 }, (_, i) =>
       ({ id: "q" + i, key: "QA-" + (i + 100), title: "Check the sample project " + i, shortTitle: "Check " + i, priority: i % 4, status: "active" }));
     const asks = [[3, 4], [2, 2], [3, 4], [1, 2], [2, 3]];
+    // The first waiting run has a recorded block, and asks more memory than any reading below leaves free.
     const lineWith = (waits) => ({ at: start, runs: [...running, ...Array.from({ length: waits }, (_, i) =>
-      run("w" + i, queued[i].id, "waiting", ...asks[i % 5]))] });
+      ({ ...run("w" + i, queued[i].id, "waiting", ...asks[i % 5]), ...(i ? {} : { block: { at: start, free: null } }) }))] });
 
     // Five runs that left within the hour, from a list the server kept for it.
     const minutes = (n) => start - n * 60_000;
@@ -233,7 +236,8 @@ try {
   const panelLayers = async (tree = layers) => (await Promise.all(tree.map(layerName))).filter((name) => name !== "page").sort();
 
   const shown = () => page.evaluate(() => [...document.querySelectorAll(".hrq-total-value")].map((b) => b.textContent));
-  // 5.4 and 7.8 of 12 processors in use leave 6.6 and 4.2 free, so each number changes and keeps its width.
+  // 5.4 and 7.8 of 12 processors in use leave 6.6 and 4.2 idle, 5.28 and 3.36 of them free for runs, so each number
+  // changes and keeps its width.
   const readings = [{ idle: 0.55, used: 10.2 * 2 ** 30 }, { idle: 0.35, used: 11.4 * 2 ** 30 }];
   let sent = 0;
   /** What Chromium paints or adds for one computer reading that changes every CPU and RAM number on screen. */
@@ -286,8 +290,9 @@ try {
       [`${id} ${bar} button.hrq-seg.other.is-layered`, `${id} ${bar} button.hrq-seg.rest.is-layered`, `${id} ${bar} span.hrq-lane-s.is-layered`]),
     `${id} span.hrq-held-key.is-layered`,
   ];
-  const rail = ["rail CPU", "rail RAM", ...room("rail")];
-  const both = ["list CPU", "list RAM", ...room("list"), ...rail];
+  const waitLine = (id) => `${id} p.hrq-queue-wait.is-layered`;
+  const rail = ["rail CPU", "rail RAM", ...room("rail"), waitLine("rail")];
+  const both = ["list CPU", "list RAM", ...room("list"), waitLine("list"), ...rail];
   const LISTS = { zen: "hrq-zen-waits", room: "hrq-waits.is-grouped", tiles: "hrq-tiles", timeline: "hrq-tl-waits" };
   // The full list draws Zen's waiting rows as columns, so it is the Room map's table too.
   const listLayer = (id, view = "room") => `${id} div.${id === "list" && view === "zen" ? `${LISTS.room}.` : ""}${LISTS[view]}.is-layered`;
@@ -303,7 +308,7 @@ try {
   }
 
   // 9.6 processors and 9.9 GB against 10.2 and 10.0: every total gains a digit one way and loses it the other. The bars'
-  // headings keep their width, 2.4 and 1.8 free processors and 4.4 and 4.3 GB free.
+  // headings keep their width: with the reserve taken out, 1.92 and 1.44 processors and 2.8 and 2.7 GB are free.
   const narrow = { idle: 0.2, used: 9.9 * 2 ** 30 };
   const wide = { idle: 0.15, used: 10 * 2 ** 30 };
   async function expectWidthChange(names, state) {
@@ -316,7 +321,7 @@ try {
       assert.deepEqual(await panelLayers(), [...heldWith(names)].sort(), `${state}: a new width keeps the same layers`);
     }
     const same = await repaintedBy({ idle: 0.225, used: 8.8 * 2 ** 30 });
-    assert.deepEqual(same.names, names, `${state}: the next reading of the same width repaints the numbers alone`);
+    assert.deepEqual(same.names, [...names].sort(), `${state}: the next reading of the same width repaints the numbers alone`);
     await page.evaluate((next) => lab.read(next), readings[(sent - 1) % 2]);
     console.log(`${state}: gaining and losing a digit kept the same ${names.length} layers.`);
   }
@@ -451,7 +456,7 @@ try {
             const totals = (id, showWaiting) => showWaiting && long && visible[id] && totalScope === "computer" ? [`${id} CPU`, `${id} RAM`] : [];
             // The bars follow the computer reading whatever the total shows, so they are layered on every long Room map.
             const bars = (id, showWaiting) => layered(id, showWaiting) ? room(id) : [];
-            const waitingLayers = (id, showWaiting) => showWaiting && long && visible[id] ? [listLayer(id, view)] : [];
+            const waitingLayers = (id, showWaiting) => showWaiting && long && visible[id] ? [waitLine(id), listLayer(id, view)] : [];
             const expected = [...totals("list", listWaiting), ...totals("rail", railWaiting),
               ...bars("list", listWaiting), ...bars("rail", railWaiting), ...waitingLayers("list", listWaiting), ...waitingLayers("rail", railWaiting)];
             await expectLayers(expected, state);
@@ -496,7 +501,7 @@ try {
   for (let i = 0; i < 4; i++) overEach.push((await repaintedBy(overReadings[i % 2])).names);
   // Free blocks and the memory heading do not change here, and the key line, which is unlayered, is the page's own painting.
   const overLayers = (id) => [`${id} CPU`, `${id} RAM`, `${id} memory button.hrq-seg.other.is-layered`, `${id} processors button.hrq-seg.other.is-layered`,
-    `${id} processors span.hrq-lane-s.is-layered`, `${id} span.hrq-held-key.is-layered`];
+    `${id} processors span.hrq-lane-s.is-layered`, `${id} span.hrq-held-key.is-layered`, waitLine(id)];
   // Each run of each bar is named by its key, so a repaint of one run cannot hide behind another's. Measured on main with the two
   // ticks in the same fixture, each reading repainted every run block of both bars (a run's width follows the bar's scale, and
   // other apps move it) and the layers above, and it had no over end or outline; the bar past the computer repaints the same

@@ -14,6 +14,7 @@ import {
   type Demand,
   FINISHED_WINDOW_OPTIONS,
   type FinishedWindowId,
+  lastBlocked,
   type Run,
   type RunUsage,
   type UsagePoint,
@@ -86,6 +87,8 @@ export type SurfaceDisplaySetting = {
   showReserved: boolean;
   showHistory: boolean;
   groupAsk: boolean;
+  /** One line under Waiting on what the next run lacks. */
+  showQueueWait: boolean;
   /** Zen and Room map give a task one waiting row, however many of its runs wait. */
   oneRowPerTask: boolean;
 };
@@ -116,6 +119,7 @@ export const DEFAULT_SURFACE_DISPLAY: SurfaceDisplaySetting = {
   showReserved: false,
   showHistory: false,
   groupAsk: false,
+  showQueueWait: true,
   oneRowPerTask: true,
 };
 
@@ -148,11 +152,12 @@ export const TOTAL_SCOPE_OPTIONS: { id: TotalScope; label: string; note?: string
   { id: "running", label: "Running only" },
 ];
 
-export type SurfaceToggleKey = "showNowAsk" | "showWaiting" | "showEnded" | "showFinished" | "showNames" | "showGuide" | "showReserved" | "showHistory" | "showMemoryOwners" | "oneRowPerTask";
+export type SurfaceToggleKey = "showNowAsk" | "showWaiting" | "showEnded" | "showFinished" | "showNames" | "showGuide" | "showReserved" | "showHistory" | "showMemoryOwners" | "showQueueWait" | "oneRowPerTask";
 
 export const SURFACE_TOGGLES: { key: SurfaceToggleKey; label: string; hint: string }[] = [
   { key: "showNowAsk", label: "Now / ask table", hint: "Per-run use under Room map" },
   { key: "showWaiting", label: "Waiting runs", hint: "Tasks waiting in line" },
+  { key: "showQueueWait", label: "What the queue waits for", hint: "What the next run lacks" },
   { key: "oneRowPerTask", label: "One row per task", hint: "Waiting runs in Zen and Room map" },
   { key: "showEnded", label: "Ended runs", hint: "Exited programs holding a place" },
   { key: "showFinished", label: "Finished runs", hint: "Runs that ended recently, with peak memory" },
@@ -205,6 +210,7 @@ export function parseSurfaceDisplay(value: unknown): SurfaceDisplaySetting {
     showGuide: typeof record.showGuide === "boolean" ? record.showGuide : DEFAULT_SURFACE_DISPLAY.showGuide,
     showReserved: typeof record.showReserved === "boolean" ? record.showReserved : DEFAULT_SURFACE_DISPLAY.showReserved,
     showHistory: typeof record.showHistory === "boolean" ? record.showHistory : DEFAULT_SURFACE_DISPLAY.showHistory,
+    showQueueWait: typeof record.showQueueWait === "boolean" ? record.showQueueWait : DEFAULT_SURFACE_DISPLAY.showQueueWait,
     oneRowPerTask: typeof record.oneRowPerTask === "boolean" ? record.oneRowPerTask : DEFAULT_SURFACE_DISPLAY.oneRowPerTask,
     groupAsk: record.groupAsk === true,
   };
@@ -263,6 +269,7 @@ export function isDefaultSurfaceDisplay(setting: SurfaceDisplaySetting): boolean
     && setting.showReserved === DEFAULT_SURFACE_DISPLAY.showReserved
     && setting.showHistory === DEFAULT_SURFACE_DISPLAY.showHistory
     && setting.groupAsk === DEFAULT_SURFACE_DISPLAY.groupAsk
+    && setting.showQueueWait === DEFAULT_SURFACE_DISPLAY.showQueueWait
     && setting.oneRowPerTask === DEFAULT_SURFACE_DISPLAY.oneRowPerTask
   );
 }
@@ -473,8 +480,9 @@ export function barSegments(
 /**
  * What Infinitary's load line keeps back from heavy runs. These copy `memoryMarginBytes` (the greater of 512 MiB or a
  * tenth of memory) and `IDLE_SHARE` (heavy runs get 0.8 of the idle processors) from Infinitary's
- * src/core/placed/resourceCapacity.ts, build 0.8.19. They are fixed there and the panel's readings do not carry them, so
- * these can drift if Infinitary changes them; the Room map draws them only behind the Reserved room switch.
+ * src/core/placed/resourceCapacity.ts, build 0.8.22. They are fixed there and the panel's readings do not carry them, so
+ * these can drift if Infinitary changes them. Every free room the panel states has them taken out; the Reserved room
+ * switch only decides whether the Room map's bars draw them as a block.
  */
 export const RESERVED_MEMORY_FLOOR_BYTES = 512 * 1024 ** 2;
 export const RESERVED_MEMORY_SHARE = 0.1;
@@ -491,9 +499,9 @@ export type MemoryRoom = {
   heldBytes: number;
   /** Memory in use on this computer beyond the running runs' resident memory. */
   otherBytes: number;
-  /** What Infinitary keeps back, whole; zero while the surface does not show reserved room. */
+  /** What Infinitary keeps back, whole. */
   reserveBytes: number;
-  /** The part of the reserve the bar draws at its end: never more than what is left after the runs and other apps. */
+  /** The part of the reserve that fits: never more than what is left after the runs and other apps. */
   reservedBytes: number;
   freeBytes: number;
   /** Physical memory unused on this computer (total minus memory in use, never below zero). */
@@ -515,14 +523,13 @@ export const footprintBytes = (run: Run, usage: RunUsage | undefined): number =>
 /**
  * Other apps are the computer's memory in use less the running runs' resident memory, never below zero (a resident
  * set counts shared pages, so the runs can add up to more than the whole). What is left is the total less each run's
- * footprint less other apps, never below zero; with the reserve on, free is what is left less the reserve. Null when any
+ * footprint less other apps, never below zero; free is that less the reserve. Null when any
  * of those readings is missing, so a missing one is never read as zero and never makes other apps look larger.
  */
 export function memoryRoom(
   running: Run[],
   usageByRunId: Record<string, RunUsage | undefined>,
   computer: ComputerResources | null,
-  withReserved = false,
 ): MemoryRoom | null {
   if (!computer || computer.memoryUsedBytes === null) return null;
   let resident = 0;
@@ -535,9 +542,7 @@ export function memoryRoom(
   }
   const otherBytes = Math.max(0, computer.memoryUsedBytes - resident);
   const left = Math.max(0, computer.memoryBytes - held - otherBytes);
-  const reserveBytes = withReserved
-    ? Math.max(RESERVED_MEMORY_FLOOR_BYTES, computer.memoryBytes * RESERVED_MEMORY_SHARE)
-    : 0;
+  const reserveBytes = Math.max(RESERVED_MEMORY_FLOOR_BYTES, computer.memoryBytes * RESERVED_MEMORY_SHARE);
   const reservedBytes = Math.min(left, reserveBytes);
   return {
     totalBytes: computer.memoryBytes,
@@ -572,17 +577,17 @@ export type ProcessorRoom = {
   other: number;
   /** The hollow ends together: what running runs asked for and do not use. The bar trims excess hollow on overflow. */
   hollow: number;
-  /** The part of the hollow ends the heading counts as free: none while other apps use what the runs leave, and less when the reserve is taken out. */
+  /** The part of the hollow ends the heading counts as free: none while other apps use what the runs leave, and less once the reserve is taken out. */
   hollowFree: number;
-  /** What Infinitary keeps back, whole; zero while the surface does not show reserved room. */
+  /** What Infinitary keeps back, whole. */
   reserve: number;
-  /** The part of the reserve the bar draws at its end: never more than what is left after the blocks and other apps. */
+  /** The part of the reserve that fits: never more than what is left after the blocks and other apps. */
   reserved: number;
-  /** What is left after the blocks, other apps and the drawn reserve: the free part outside the blocks. */
+  /** What is left after the blocks, other apps and the reserve that fits: the free part outside the blocks. */
   gap: number;
   /**
    * The idle processors less the reserve, never below zero: the heading's number. It is the gap plus the free part of
-   * the hollow ends, and the whole reserve comes out of it even where the gap was too small to draw it all.
+   * the hollow ends, and the whole reserve comes out of it even where the gap was too small to hold it all.
    */
   free: number;
 };
@@ -603,7 +608,6 @@ export function processorRoom(
   running: Run[],
   usageByRunId: Record<string, RunUsage | undefined>,
   computer: ComputerResources | null,
-  withReserved = false,
 ): ProcessorRoom | null {
   if (!computer || computer.cpuUsed === null) return null;
   let runsUsed = 0;
@@ -618,7 +622,7 @@ export function processorRoom(
   const other = Math.max(0, computer.cpuUsed - runsUsed);
   const idle = Math.max(0, computer.cpu - runsUsed - other);
   const left = Math.max(0, computer.cpu - runsHeld - other);
-  const reserve = withReserved ? RESERVED_PROCESSOR_SHARE * Math.max(0, computer.cpu - computer.cpuUsed) : 0;
+  const reserve = RESERVED_PROCESSOR_SHARE * Math.max(0, computer.cpu - computer.cpuUsed);
   const reserved = Math.min(left, reserve);
   return {
     total: computer.cpu,
@@ -709,7 +713,7 @@ export function outlineShare(scale: number, capacity: number | null): number {
 export const processorOverBy = (scale: number, capacity: number) => Math.max(0, round(round(scale) - round(capacity)));
 export const memoryOverBy = (scale: number, capacity: number) => `${Math.max(0, round(gbValue(scale) - gbValue(capacity)))} GB`;
 
-/** 4.2 free for runs */
+/** 3.36 free for runs */
 export const processorHeading = (room: ProcessorRoom) => `${round(room.free)} free for runs`;
 
 /** Whether a processors bar's drawn total exceeds capacity at the two-decimal display precision used for the over end and the overflow key. */
@@ -811,6 +815,31 @@ export type MemoryFit = { fits: boolean; shortBytes: number };
 export function memoryFit(room: MemoryRoom, askBytes: number): MemoryFit {
   const shortBytes = Math.max(0, askBytes - room.freeBytes);
   return { fits: shortBytes === 0, shortBytes };
+}
+
+/** What the next run asks of what it lacks, and the free room for runs it is short against, as each is printed. */
+export type QueueWait = { needs: string[]; free: string[]; verb: "is" | "are" };
+
+/**
+ * Speaks for the waiting run Infinitary last recorded as unable to start, and names processors, memory or both, whichever
+ * its ask passes; null when it passes neither. The two compare as printed, so the line never states an ask and a free
+ * room that read the same. A room that could not be worked out (null) names nothing of its own. `live` counts the running
+ * runs whose program is still open.
+ */
+export function queueWait(waiting: Run[], live: number, memory: MemoryRoom | null, processorsRoom: ProcessorRoom | null): QueueWait | null {
+  // With no running run's program open, Infinitary judges the next run against the whole computer, not what is free now.
+  const demand = live > 0 ? lastBlocked(waiting)?.demand : undefined;
+  if (!demand) return null;
+  const cpu = processorsRoom && round(demand.cpu) > round(processorsRoom.free) ? processorsRoom : null;
+  const ram = memory && gbValue(demand.memoryBytes) > gbValue(memory.freeBytes) ? memory : null;
+  if (!cpu && !ram) return null;
+  const freeCpu = cpu ? round(cpu.free) : 0;
+  return {
+    needs: [cpu && processorsLabel(demand.cpu), ram && memoryLabel(demand.memoryBytes)].filter((quantity) => quantity !== null),
+    // Beside the ask's "processors", processors alone need no unit a second time.
+    free: [cpu && (ram ? processorsLabel(freeCpu) : `${freeCpu}`), ram && memoryLabel(ram.freeBytes)].filter((quantity) => quantity !== null),
+    verb: cpu && (ram || freeCpu !== 1) ? "are" : "is",
+  };
 }
 
 /** 1.8 GB short; a shortfall under 0.005 GB still says so instead of rounding to zero. */
