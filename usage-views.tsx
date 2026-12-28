@@ -1,4 +1,5 @@
-import { type CSSProperties, Fragment } from "react";
+import { type CSSProperties, Fragment, useEffect, useState } from "react";
+import { MemoryOwners, type MemoryOwnerHost } from "./memory-owners-view.tsx";
 import { DEFAULT_PACE_MS, FINISHED_WINDOW_OPTIONS, type Run, type RunUsage, type UsagePoint } from "./line.ts";
 import type { TaskInfo } from "./use-line.ts";
 import {
@@ -23,7 +24,7 @@ import {
   runNumbers,
 } from "./words.ts";
 
-export function TotalBars({ scope, visible, computer, runs, usageByRunId, layered, computerLabel }: {
+export function TotalBars({ scope, visible, computer, runs, usageByRunId, layered, computerLabel, memoryOwners }: {
   scope: TotalScope;
   visible: boolean;
   computer: ComputerResources | null;
@@ -31,7 +32,12 @@ export function TotalBars({ scope, visible, computer, runs, usageByRunId, layere
   usageByRunId: Record<string, RunUsage | undefined>;
   layered?: boolean;
   computerLabel?: string;
+  memoryOwners?: MemoryOwnerHost & { enabled: boolean };
 }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!memoryOwners?.enabled || !visible) setOpen(false);
+  }, [memoryOwners?.enabled, visible]);
   if (!visible) return null;
   const totals = scope === "running" ? computeRunningTotals(runs, usageByRunId) : null;
   const rows = [
@@ -49,12 +55,19 @@ export function TotalBars({ scope, visible, computer, runs, usageByRunId, layere
       const text = validTotal ? `${display(used)} / ${display(total)}${unit}` : "—";
       return <div className={`hrq-total-row${meter.percent === null ? " is-gap" : ""}`} key={label}>
         <span>{label}</span>
-        <div className={`hrq-total-track ${meter.tone}`} role="meter" aria-label={`${label} total`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={meter.percent ?? undefined} aria-valuetext={meter.percent === null ? (validTotal ? `Unavailable of ${display(total)}${unit}` : "Unavailable") : `${display(used)} of ${display(total)}${unit}`}>
+        {label === "RAM" && memoryOwners?.enabled ? (
+          <button type="button" className="hrq-total-button" aria-label="Memory owners" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+            <span className={`hrq-total-track ${meter.tone}`} role="meter" aria-label={`${label} total`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={meter.percent ?? undefined} aria-valuetext={meter.percent === null ? (validTotal ? `Unavailable of ${display(total)}${unit}` : "Unavailable") : `${display(used)} of ${display(total)}${unit}`}>
+              {meter.percent !== null && <span style={{ width: `${meter.percent}%` }} />}
+            </span>
+          </button>
+        ) : <div className={`hrq-total-track ${meter.tone}`} role="meter" aria-label={`${label} total`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={meter.percent ?? undefined} aria-valuetext={meter.percent === null ? (validTotal ? `Unavailable of ${display(total)}${unit}` : "Unavailable") : `${display(used)} of ${display(total)}${unit}`}>
           {meter.percent !== null && <span style={{ width: `${meter.percent}%` }} />}
-        </div>
+        </div>}
         <span className="hrq-total-value">{text}</span>
       </div>;
     })}
+    {open && memoryOwners?.enabled && <MemoryOwners host={{ ...memoryOwners, available: memoryOwners.available && scope === "computer" }} computer={computer} runs={runs} usage={usageByRunId} />}
   </div>;
 }
 

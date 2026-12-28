@@ -6,6 +6,7 @@ import type { Run, RunUsage } from "./line.ts";
 import { listsRuns } from "./paired.ts";
 import { StoppedNotice } from "./stopped-view.tsx";
 import { TotalBars } from "./usage-views.tsx";
+import type { MemoryOwnerHost } from "./memory-owners-view.tsx";
 import type { SurfacePairedComputer } from "./use-line.ts";
 import type { PairedLines } from "./use-paired.ts";
 import { homeButtonLabel, homeInSentence, pairedCaveat, pairedNotice } from "./words.ts";
@@ -15,8 +16,8 @@ const NO_USAGE: Record<string, RunUsage | undefined> = {};
 const COPIED_MS = 2_000;
 
 /** A paired computer's own CPU and memory. They come from Infinitary, so they stay whether or not its queue arrives. */
-export function PairedTotals({ paired }: { paired: SurfacePairedComputer }) {
-  return <TotalBars scope="computer" visible computer={paired.resources} runs={NO_RUNS} usageByRunId={NO_USAGE} computerLabel={paired.label} />;
+export function PairedTotals({ paired, memoryOwners }: { paired: SurfacePairedComputer; memoryOwners?: MemoryOwnerHost & { enabled: boolean } }) {
+  return <TotalBars scope="computer" visible computer={paired.resources} runs={NO_RUNS} usageByRunId={NO_USAGE} computerLabel={paired.label} memoryOwners={memoryOwners} />;
 }
 
 function PairedComputerStatus({ status, unknownReason, memoryPressure }: {
@@ -87,7 +88,7 @@ function Command({ text, system }: { text: string; system?: string }) {
  * A paired computer's queue, or one line on why there is none. The home's runs are never drawn here. `children` draws
  * the runs; the surface leaves it out when it has nothing to draw.
  */
-export function PairedQueueView({ paired, homeLabel, lines, stoppedAt, now, onShowHome, totals = false, children }: {
+export function PairedQueueView({ paired, homeLabel, lines, stoppedAt, now, onShowHome, totals = false, memoryOwners, children }: {
   paired: SurfacePairedComputer;
   homeLabel: string;
   lines: PairedLines;
@@ -96,6 +97,7 @@ export function PairedQueueView({ paired, homeLabel, lines, stoppedAt, now, onSh
   now: number;
   onShowHome: () => void;
   totals?: boolean;
+  memoryOwners?: MemoryOwnerHost & { enabled: boolean };
   children?: ReactNode;
 }) {
   const { queue, setup, failed } = lines;
@@ -113,7 +115,7 @@ export function PairedQueueView({ paired, homeLabel, lines, stoppedAt, now, onSh
   const notice = queue && !listed && !stopped ? pairedNotice({ status: queue.status, setup, label, homeLabel, outOfReach }) : null;
   return (
     <div className="hrq-paired">
-      {totals && <PairedTotals paired={paired} />}
+      {totals && <PairedTotals paired={paired} memoryOwners={memoryOwners} />}
       <PairedComputerStatus status={paired.status} unknownReason={paired.unknownReason} memoryPressure={paired.memoryPressure} />
       {!queue && !stopped && <p className="hrq-note" role="status">{failed ? `Can’t read ${label}’s queue right now.` : `Reading ${label}’s queue`}</p>}
       {caveat && <p className="hrq-note" role="status">{caveat}</p>}

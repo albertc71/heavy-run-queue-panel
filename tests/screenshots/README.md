@@ -66,6 +66,8 @@ legend off removes the key lines; **Customize**, **Reset** and **Apply to both**
 the reserve inside the bar; live CPU overflow labels drawn CPU use on both surfaces while keeping the memory overflow
 key and missing-CPU asks fallback intact, and the orange end past the outline on each over-committed bar sits where the bar's scale puts the computer's size and opens a box naming how far past the computer it is when hovered (`over-end.mjs` holds that check).
 
+Run `node memory-owners.mjs` from this directory after changing the optional memory breakdown. It checks the default-off setting, opening and closing, the draft, and unsupported and paired fallbacks with an offline host.
+
 Run `node paint.mjs` from this directory after changing what redraws with a new computer reading. It
 opens the rail and the full list in the same offline Chromium and checks which graphics layers exist
 and which each reading paints again. With long waiting lists, computer totals use two isolated smooth bar rows in every view.

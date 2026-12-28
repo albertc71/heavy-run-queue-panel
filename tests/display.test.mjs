@@ -37,7 +37,8 @@ function allSurfaceConfigs() {
                   const showReserved = configs.length % 3 === 0;
                   const showHistory = configs.length % 5 === 0;
                   const groupAsk = configs.length % 2 === 0;
-                  configs.push({ runDisplay, zenUsage: configs.length % 2 ? "meters" : "text", totalScope, showTotalBars, showNowAsk, showWaiting, showEnded, showFinished, finishedWindow, showNames, showGuide, showReserved, showHistory, groupAsk });
+                  const showMemoryOwners = configs.length % 7 === 0;
+                  configs.push({ runDisplay, zenUsage: configs.length % 2 ? "meters" : "text", totalScope, showTotalBars, showMemoryOwners, showNowAsk, showWaiting, showEnded, showFinished, finishedWindow, showNames, showGuide, showReserved, showHistory, groupAsk });
                 }
               }
             }
@@ -76,13 +77,13 @@ function lateStore() {
   };
 }
 
-// Finished runs, reserved room, waiting history and the group ask start off; other visibility toggles start on.
 test("defaults use meters, whole-computer total, and default-off optional sections", async () => {
   assert.deepEqual(DEFAULT_SURFACE_DISPLAY, {
     runDisplay: "meters",
     zenUsage: "text",
     totalScope: "computer",
     showTotalBars: true,
+    showMemoryOwners: false,
     showNowAsk: true,
     showWaiting: true,
     showEnded: true,
@@ -226,6 +227,7 @@ test("invalid or partial display settings fall back per field to defaults", asyn
       zenUsage: "text",
       totalScope: "running",
       showTotalBars: true,
+      showMemoryOwners: false,
       showNowAsk: false,
       showWaiting: true,
       showEnded: true,
@@ -243,6 +245,7 @@ test("invalid or partial display settings fall back per field to defaults", asyn
   assert.equal(parseSurfaceDisplay({ showFinished: true }).showFinished, true);
   assert.equal(parseSurfaceDisplay({ showReserved: true }).showReserved, true);
   assert.equal(parseSurfaceDisplay({ groupAsk: true }).groupAsk, true);
+  assert.equal(parseSurfaceDisplay({ showMemoryOwners: true }).showMemoryOwners, true);
   for (const id of ["1h", "6h", "12h", "24h", "all"]) assert.equal(parseSurfaceDisplay({ finishedWindow: id }).finishedWindow, id);
   // A saved value that is not one of the five choices reads as 1 h, including ones another version might write.
   for (const odd of ["3d", "", 6, null, ["6h"]]) assert.equal(parseSurfaceDisplay({ finishedWindow: odd }).finishedWindow, "1h");

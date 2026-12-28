@@ -804,6 +804,17 @@
 .hrq-total-track.danger > span { background: var(--danger); }
 .hrq-total-track.gap { background: none; border: 1px dashed var(--line-2); box-sizing: border-box; }
 .hrq-total-value { font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hrq-total-button { position: relative; display: block; width: 100%; height: 6px; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.hrq-total-button::before { content: ""; position: absolute; inset: -3px 0; }
+.hrq-total-button .hrq-total-track { display: block; }
+.hrq-total-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.hrq-memory-owners, .hrq-memory-note { grid-column: 1 / -1; margin: 4px 0 0; color: var(--fg-2); font-size: 12px; }
+.hrq-memory-owners dl { display: grid; gap: 6px; margin: 0 0 10px; }
+.hrq-memory-owners dl > div { display: flex; justify-content: space-between; gap: 12px; }
+.hrq-memory-owners dd { margin: 0; white-space: nowrap; }
+.hrq-memory-owners .hrq-memory-sub { padding-left: 12px; color: var(--fg-3); }
+.hrq-memory-owners button { border: 1px solid var(--line-1); border-radius: 6px; background: transparent; color: var(--fg-1); padding: 5px 8px; cursor: pointer; }
+.hrq-memory-owners p { margin: 8px 0 0; }
 
 .hrq-zen-main { display: flex; align-items: center; min-width: 0; gap: 6px; }
 .hrq-zen-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

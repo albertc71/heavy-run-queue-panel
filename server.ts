@@ -1,6 +1,6 @@
 import type { BackgroundTask, ServerContext } from "@infinitary/contracts";
 import { type BigIntStats, type FSWatcher, constants, watch } from "node:fs";
-import { hash } from "node:crypto";
+import { hash, randomUUID } from "node:crypto";
 import { isUtf8 } from "node:buffer";
 import { open, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
@@ -10,6 +10,7 @@ import { type LogReader, createLogDetails, createLogReader } from "./log-queue.s
 import { createPairedServer } from "./paired.server.ts";
 import { queueHistory } from "./queue-history.ts";
 import { dataFolder, thisPlace } from "./place.server.ts";
+import { readOwnerScopes } from "./memory-owners.ts";
 import { type HeldIdentity, asHeldIdentities, createUsageSampler, readingsSupported } from "./proc-usage.ts";
 import { DEFAULT_SECONDS, DISPLAY_KEYS, PACE_KEY, paceSeconds, parseSurfaceDisplay } from "./words.ts";
 
@@ -487,11 +488,76 @@ async function readQueueHistory() {
   return last;
 }
 
+type OwnerSession = { surface: "rail" | "list"; controller?: AbortController; timer?: ReturnType<typeof setTimeout>; leaseMs: number };
+export function createMemoryOwnerActions(reader = readOwnerScopes, place = PLACE) {
+  const ownerSessions = new Map<string, OwnerSession>();
+  function closeOwnerSession(id: string): void {
+    const session = ownerSessions.get(id);
+    if (!session) return;
+    ownerSessions.delete(id);
+    session.controller?.abort();
+    if (session.timer) clearTimeout(session.timer);
+  }
+  function renewOwnerSession(id: string, session: OwnerSession): void {
+    if (session.timer) clearTimeout(session.timer);
+    function schedule(remaining: number) {
+      const delay = Math.min(remaining, MAX_TIMEOUT_MS);
+      session.timer = setTimeout(() => {
+        if (remaining > delay) schedule(remaining - delay);
+        else closeOwnerSession(id);
+      }, delay);
+      session.timer.unref?.();
+    }
+    schedule(session.leaseMs);
+  }
+  return {
+    memoryOwnersOpen: async (input: unknown, context: ServerContext) => {
+      const request = input && typeof input === "object" ? input as { surface?: unknown; paceMs?: unknown } : {};
+      const surface = request.surface === "rail" || request.surface === "list" ? request.surface : null;
+      if (!surface || !parseSurfaceDisplay(await context.db.get(DISPLAY_KEYS[surface])).showMemoryOwners) return null;
+      const pace = request.paceMs === null ? Number.MAX_SAFE_INTEGER
+        : typeof request.paceMs === "number" && Number.isFinite(request.paceMs) && request.paceMs > 0 ? request.paceMs : DEFAULT_PACE_MS;
+      const id = randomUUID();
+      const session: OwnerSession = { surface, leaseMs: Math.max(60_000, Math.min(Number.MAX_SAFE_INTEGER, pace * 2 + 10_000)) };
+      ownerSessions.set(id, session);
+      renewOwnerSession(id, session);
+      return id;
+    },
+    memoryOwnersClose: (input: unknown) => {
+      if (typeof input === "string") closeOwnerSession(input);
+    },
+    memoryOwners: async (input: unknown, context: ServerContext) => {
+      const id = typeof input === "string" ? input : "";
+      const session = ownerSessions.get(id);
+      if (!session) return null;
+      if (!parseSurfaceDisplay(await context.db.get(DISPLAY_KEYS[session.surface])).showMemoryOwners || ownerSessions.get(id) !== session) {
+        closeOwnerSession(id);
+        return null;
+      }
+      if (place.platform !== "linux") return { unavailable: "Memory owners require Linux cgroup v2." };
+      renewOwnerSession(id, session);
+      session.controller?.abort();
+      const controller = new AbortController();
+      session.controller = controller;
+      const uid = place.uid;
+      try {
+        return await reader(join(place.root, `sys/fs/cgroup/user.slice/user-${uid}.slice/user@${uid}.service`), controller.signal);
+      } catch {
+        if (controller.signal.aborted) return null;
+        return { unavailable: "Linux cgroup memory readings are missing or unreadable." };
+      } finally {
+        if (session.controller === controller) session.controller = undefined;
+      }
+    },
+  };
+}
+
 export const actions = {
   read: (_input: unknown, context: ServerContext) => readExplicit(context),
   queueHistory: () => readQueueHistory(),
   usage: async (_input?: unknown, context?: ServerContext) => usageSampler.sample(await resolvePaceMs(context)),
   supported: () => readingsSupported(),
+  ...createMemoryOwnerActions(),
   readPaired: (input: unknown, context: ServerContext) => paired.read(input, context),
   pace: async (input: unknown, context: ServerContext) => {
     const seconds = paceSeconds(input);

@@ -1902,6 +1902,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
           usageByRunId={usageByRun}
           layered={layeredTotals && display.totalScope === "computer"}
           computerLabel={computerLabel}
+          memoryOwners={{ ...askHost, surface: "rail", paceMs, enabled: display.showMemoryOwners, available: shown }}
         />
       )}
       {mode === "zen" && renderZen()}
