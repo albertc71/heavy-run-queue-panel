@@ -13,7 +13,7 @@ const bundle = await build({
     import { flushSync } from "react-dom";
     import { useTasks } from "../../use-line.ts";
 
-    const root = createRoot(document.getElementById("root"));
+    let root = createRoot(document.getElementById("root"));
     const active = new Set();
     const stopped = [];
     let board = [];
@@ -73,6 +73,10 @@ const bundle = await build({
         read.receive({ id: read.id, title });
       }),
       close: () => root.unmount(),
+      reopen: () => {
+        flushSync(() => root.unmount());
+        root = createRoot(document.getElementById("root"));
+      },
       reads: () => [...active].map(read => read.id ?? read.name).sort(),
       late: detail => flushSync(() => {
         for (const read of stopped) if (read.id === detail.id) read.receive(detail);
@@ -159,7 +163,7 @@ try {
     // More tasks than the 12 the panel looks up one by one, so that the cap is met and crossed.
     const pool = Array.from({ length: 24 }, (_, index) => `WEB-${index + 1}`);
     const some = share => pool.filter(() => random() < share);
-    const reached = { joins: 0, unarrived: 0, empty: 0, capped: 0, late: 0, answers: 0, renames: 0 };
+    const reached = { joins: 0, reopened: 0, unarrived: 0, empty: 0, capped: 0, late: 0, answers: 0, renames: 0 };
     let named = 0;
     for (let order = 0; order < orders; order++) {
       let running = [], finished = [], board = new Map(some(0.5).map(id => [id, `${id} as listed`])), arrived = true;
@@ -172,7 +176,7 @@ try {
       for (let step = 0; step < steps; step++) {
         const before = wanted().join();
         const opened = queue.opened();
-        let delivered = false, drew = false, event;
+        let delivered = false, drew = false, reopened = false, event;
         const draw = async () => {
           drew = true;
           queue.draw(running.map((taskId, index) => ({ id: `${taskId}-${index}`, taskId })), finished.map(taskId => ({ taskId })));
@@ -181,7 +185,7 @@ try {
           delivered = arrived;
           queue.board(rows());
         };
-        const choice = below(14);
+        const choice = below(15);
         if (choice === 0) { event = "a run joins"; running = [...running, pick(pool.slice(0, 6))]; await draw(); }
         else if (choice === 1) { event = "a run finishes"; const done = running.shift() ?? pick(pool); finished = [done, ...finished.filter(id => id !== done)]; await draw(); }
         else if (choice === 2) { event = "many runs have finished"; const more = some(0.7); finished = [...more, ...finished.filter(id => !more.includes(id))]; await draw(); }
@@ -206,13 +210,23 @@ try {
           running = []; finished = []; await draw(); await settle();
           arrived = false;
           queue.hold();
-        } else { event = "the board arrives"; arrived = true; delivered = true; queue.arrive(); }
+        } else if (choice === 13 || random() < 0.7) { event = "the board arrives"; arrived = true; delivered = true; queue.arrive(); }
+        else {
+          // A panel that has just opened has never had a board, which is not the same as one that emptied its own.
+          event = "the panel opens anew before the board arrives";
+          queue.reopen();
+          reopened = true;
+          arrived = false;
+          queue.hold();
+          await draw();
+          reached.reopened++;
+        }
         await settle();
 
         const ids = wanted();
         const at = `seed ${seed}, order ${order}, step ${step}, ${event}`;
         const check = (holds, words) => { if (!holds) throw new Error(`${at}: ${words}`); };
-        const newSubscription = !before && ids.length > 0;
+        const newSubscription = (!before || reopened) && ids.length > 0;
         check(queue.opened() - opened === (newSubscription ? 1 : 0), `${queue.opened() - opened} board subscriptions opened from [${before}] to [${ids}]`);
         check(queue.reads().filter(read => read === "tasks.board").length === (ids.length ? 1 : 0), `board subscriptions held: ${queue.reads()}`);
         const lookups = queue.lookups();
@@ -231,7 +245,7 @@ try {
         const names = ids.map(id => arrived && board.has(id) ? board.get(id) : lookups.find(lookup => lookup.id === id)?.answer).filter(Boolean);
         check(queue.text() === names.join(" | "), `shows "${queue.text()}", not "${names.join(" | ")}"`);
         // A run that just joined is named, and so has its priority, in the render that first draws it.
-        if (drew && arrived && before && ids.length) {
+        if (drew && !reopened && arrived && before && ids.length) {
           const first = queue.firstRender().split(" | ");
           check(ids.filter(id => board.has(id)).every(id => first.includes(board.get(id))), `first render "${queue.firstRender()}" lacks a listed task`);
           if (event === "a run joins") reached.joins++;
