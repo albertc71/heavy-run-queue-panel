@@ -169,6 +169,17 @@ try {
       // Off, the reserve keeps its room at each bar's end with no block drawn, so free is drawn at its true size.
       assert.equal(await frame.locator(".hrq-seg.reserved").count(), showReserved ? 2 : 0, `${at}, ${surface}`);
       assert.equal(await frame.locator(".hrq-seg.kept").count(), showReserved ? 0 : 2, `${at}, ${surface}`);
+      if (!showReserved) {
+        // The divider ends the free block, and a drawn "free" stays clear of its 1 px line.
+        const gaps = await frame.locator(".hrq-seg.rest .hrq-seg-txt").evaluateAll((labels) => labels
+          .filter((label) => getComputedStyle(label).color !== "rgba(0, 0, 0, 0)")
+          .map((label) => {
+            const range = document.createRange();
+            range.selectNodeContents(label);
+            return label.parentElement.getBoundingClientRect().right - range.getBoundingClientRect().right;
+          }));
+        assert.ok(gaps.length && gaps.every((gap) => gap >= 2.75), `${at}, ${surface}: "free" touches the divider: ${gaps}`);
+      }
       for (const [index, share] of [[0, 0.84 / 12], [1, 1.6 / 16]]) {
         const bar = frame.locator(".hrq-lane").nth(index).locator(".hrq-bar");
         const end = bar.locator(showReserved ? ".hrq-seg.reserved" : ".hrq-seg.kept");

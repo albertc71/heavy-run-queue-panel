@@ -501,7 +501,8 @@ function blockRoom(seg: HTMLElement): number {
 }
 function labelWidths(label: HTMLElement): { padded: number; words: number } {
   const style = getComputedStyle(label);
-  const words = label.getBoundingClientRect().width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  // A margin is room the words may not use either, as beside the reserve's divider (queue.css).
+  const words = label.getBoundingClientRect().width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) + parseFloat(style.marginRight);
   // A tight label draws no padding, so its usual padding comes from --hrq-seg-pad (queue.css). Taking data-tight off to
   // measure the padded label and putting it back would lay the block out twice and repaint it on every reading.
   return { words, padded: words + 2 * (parseFloat(style.getPropertyValue("--hrq-seg-pad")) || 0) };

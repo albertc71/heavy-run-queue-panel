@@ -712,6 +712,9 @@
    block repaints with a reading already, so the empty end needs no layer of its own. Its corners on that side are square,
    or they bend the divider into a bracket. */
 .hrq-seg.rest:has(+ .hrq-seg.kept) { border-start-end-radius: 0; border-end-end-radius: 0; box-shadow: inset -1px 0 0 var(--fg-3); }
+/* A label that only just fits its block keeps clear of the line. On the label, since padding on the block would widen it
+   past its share of the bar. */
+.hrq-seg.rest:has(+ .hrq-seg.kept) .hrq-seg-txt { margin-right: 3px; }
 .hrq-seg.run .hrq-seg-txt { position: relative; z-index: 1; }
 /* The idle part of a processors ask: hollow, in the bar's own colour, so it reads as free inside the block's outline. */
 .hrq-seg-idle { position: absolute; top: 0; bottom: 0; right: 0; background: var(--bg-2); border-left: 1px dashed color-mix(in srgb, var(--accent) 55%, transparent); pointer-events: none; }

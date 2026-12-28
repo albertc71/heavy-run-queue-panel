@@ -32,7 +32,7 @@ const widths = Array.from({ length: 71 }, (_, index) => 300 + index * 2);
 // Words and boxes have fractional edges; words within this of their block's room are left out of the fit check.
 const EDGE = 0.25;
 
-/** Each bar block's shown label: its words' own box (no padding), the room inside the block's border, and whether it is drawn. */
+/** Each bar block's shown label: its words' own box (no padding) and any margin it keeps clear, the room inside the block's border, and whether it is drawn. */
 function measure(root) {
   return [...root.querySelectorAll(".hrq-lane")].flatMap((lane, bar) => [...lane.querySelectorAll(".hrq-bar .hrq-seg")].flatMap((seg) => {
     const label = [...seg.querySelectorAll(".hrq-seg-txt")].find((element) => element.getClientRects().length > 0);
@@ -45,14 +45,15 @@ function measure(root) {
     range.selectNodeContents(label);
     const words = range.getBoundingClientRect();
     const labelStyle = getComputedStyle(label);
+    // The free block's label keeps a margin clear of the reserve's divider.
     return [{
       bar: bar === 0 ? "processors" : "memory",
       kind: ["run", "other", "rest"].find((name) => seg.classList.contains(name)),
       striped: seg.classList.contains("other"),
       text: label.textContent,
       room: right - left,
-      words: words.width,
-      inside: words.left >= left - 0.01 && words.right <= right + 0.01,
+      words: words.width + parseFloat(labelStyle.marginRight),
+      inside: words.left >= left - 0.01 && words.right + parseFloat(labelStyle.marginRight) <= right + 0.01,
       padding: parseFloat(labelStyle.paddingLeft) + parseFloat(labelStyle.paddingRight),
       drawn: labelStyle.color !== "rgba(0, 0, 0, 0)",
     }];
