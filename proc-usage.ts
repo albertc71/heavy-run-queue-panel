@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { closeSync, openSync, readSync, readdirSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { platform } from "node:os";
 import { promisify } from "node:util";
 import {
@@ -955,7 +956,8 @@ export function createUsageSampler(deps: SamplerDeps) {
   const boundedHolds = bounded<HeldIdentity[] | null, []>(deps.readHolds, null);
   const boundedPass = bounded<ProcPass, [RunPrograms]>(readPass, { rows: null });
   const boundedNamed = bounded<void, [HeldIdentity[], NamedPrograms]>(
-    (holds, named) => lookUpNamed(holds, named, deps.readProc ?? liveProc.read),
+    // Not liveProc.read: a command line can wait on its program's memory, and only a read off this thread can be given up.
+    (holds, named) => lookUpNamed(holds, named, deps.readProc ?? ((path) => readFile(path, "utf8"))),
     undefined,
   );
 
