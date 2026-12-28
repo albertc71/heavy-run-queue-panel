@@ -50,6 +50,14 @@ try {
   assert.equal(await list.locator(".hrq-history").evaluate((element) => element.scrollWidth <= element.clientWidth + 1), true);
   if (output) await writeFile(join(output, "history-narrow.png"), await list.screenshot({ animations: "disabled" }));
   await list.evaluate((element) => { element.style.width = "800px"; });
+  await page.evaluate(async () => {
+    window.originalLine = await window.queueStore.get(window.lineKey);
+    await window.queueStore.set(window.lineKey, { ...window.originalLine, runs: window.originalLine.runs.filter((run) => run.id !== "h") });
+  });
+  await list.getByRole("img", { name: /current queue has 4 waiting runs/ }).waitFor();
+  assert.match(await list.locator(".hrq-history").innerText(), /4 waiting now/);
+  await page.evaluate(() => window.queueStore.set(window.lineKey, window.originalLine));
+  await list.getByRole("img", { name: /current queue has 5 waiting runs/ }).waitFor();
   await list.getByRole("button", { name: "Hide waiting history" }).click();
   await list.getByRole("button", { name: "Customize" }).click();
   assert.equal(await setting.isChecked(), true);
@@ -65,15 +73,9 @@ try {
   await list.getByRole("button", { name: "Done customizing" }).click();
   await page.evaluate(() => { window.queueHistoryFixture = { ...window.queueHistoryFixture, reconciled: false, uncertain: true, hourComplete: false, points: [{ at: Date.now(), waiting: null }, { at: Date.now(), waiting: 5 }] }; });
   await list.getByRole("button", { name: "Show waiting history" }).click();
-  await list.getByText("The record is incomplete or does not match the queue, so earlier counts are hidden.").waitFor();
-  assert.match(await list.locator(".hrq-history").innerText(), /Last-hour counts are unavailable because records may be missing/);
+  await list.getByText("The record is incomplete or does not match the queue, so history and last-hour counts are unavailable.").waitFor();
+  assert.equal(await list.locator(".hrq-history svg").count(), 0);
   if (output) await writeFile(join(output, "history-incomplete.png"), await list.screenshot({ animations: "disabled" }));
-  await page.evaluate(async () => {
-    const line = await window.queueStore.get(window.lineKey);
-    await window.queueStore.set(window.lineKey, { ...line, runs: line.runs.filter((run) => run.id !== "h") });
-  });
-  await list.getByRole("img", { name: /current queue has 4 waiting runs/ }).waitFor();
-  assert.match(await list.locator(".hrq-history").innerText(), /4 waiting now/);
   const savedOn = await browser.newPage({ viewport: { width: 1200, height: 1200 }, locale: "en-US", timezoneId: "UTC", offline: true });
   try {
     await savedOn.clock.setFixedTime(new Date(now));

@@ -66,7 +66,7 @@ export function queueHistory(text: string, runs: Run[], now: number): QueueHisto
     if (line.event === "stopped") { stopped = true; hadStop = true; }
     else if (line.event === "resumed") stopped = false;
     if (line.at >= now - HOUR && (stopped || line.event === "resumed")) hourStopped = true;
-    else if (line.hold) {
+    if (line.hold) {
       const id = line.hold;
       if (line.event === "wait") {
         if (!waiting.has(id) && line.at >= now - HOUR) joined.add(id);

@@ -63,7 +63,7 @@ export function QueueHistoryView({ invoke, runs, readAt }: { invoke: PanelProps[
     </button>
     {open && (history === undefined ? <p>Reading waiting history…</p> : history === null ? <p>Waiting history is unavailable.</p> : <>
       <p className="hrq-history-period">Journal records: {new Date(history.from).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })} to {new Date(history.recordUntil).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</p>
-      {!history.reconciled && <p className="hrq-history-note">The record is incomplete or does not match the queue, so earlier counts are hidden.</p>}
+      {!history.reconciled ? <p className="hrq-history-note">The record is incomplete or does not match the queue, so history and last-hour counts are unavailable.</p> : <>
       <div className="hrq-history-plot">
         <div className="hrq-history-scale" aria-hidden="true"><span>{max}</span><span>0</span></div>
         <svg className="hrq-history-chart" viewBox="0 0 600 120" preserveAspectRatio="none" role="img" aria-label={`Recorded waiting history. The current queue has ${waiting.length} waiting runs.`}>
@@ -72,12 +72,11 @@ export function QueueHistoryView({ invoke, runs, readAt }: { invoke: PanelProps[
         </svg>
       </div>
       <div className="hrq-history-ends"><span>{new Date(history.from).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span><span>{waiting.length} waiting now</span></div>
-      {history.reconciled ? <>
-        <div className="hrq-history-counts" aria-label="Recorded in the last hour">
-          <span><strong>{history.joined}</strong> joined</span><span><strong>{history.started}</strong> started</span><span><strong>{history.left}</strong> left unstarted</span>
-        </div>
-        <p className="hrq-history-note">{history.hourComplete && matches ? "Last hour" : "Last hour may be incomplete"}. Reconstructed from the journal; missing records may change the history.</p>
-      </> : <p className="hrq-history-note">Last-hour counts are unavailable because records may be missing.</p>}
+      <div className="hrq-history-counts" aria-label="Recorded in the last hour">
+        <span><strong>{history.joined}</strong> joined</span><span><strong>{history.started}</strong> started</span><span><strong>{history.left}</strong> left unstarted</span>
+      </div>
+      <p className="hrq-history-note">{history.hourComplete && matches ? "Last hour" : "Last hour may be incomplete"}. Reconstructed from the journal; missing records may change the history.</p>
+      </>}
     </>)}
   </section>;
 }

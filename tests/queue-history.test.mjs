@@ -48,6 +48,16 @@ test("HERQ-315 marks stopped intervals and withholds history when the current qu
   assert.deepEqual(missing.points, [{ at: now, waiting: null }, { at: now, waiting: 1 }]);
 });
 
+test("HERQ-315 keeps recorded hold changes while a stop gap is open", () => {
+  const history = queueHistory(text([
+    event(100, "wait", "one"), event(50, "stopped", undefined), event(45, "wait", "two"), event(40, "resumed", undefined),
+  ]), [waiting("one", 100), waiting("two", 45)], now);
+  assert.equal(history.reconciled, true);
+  assert.equal(history.hourComplete, false);
+  assert.equal(history.points.at(-1).waiting, 2);
+  assert.ok(history.points.some((point) => point.at === now - 45 * minute && point.waiting === null));
+});
+
 test("HERQ-315 leaves a gap when an empty queue refills", () => {
   const history = queueHistory(text([
     event(80, "wait", "old"), event(60, "admit", "old"), event(30, "wait", "new"),
