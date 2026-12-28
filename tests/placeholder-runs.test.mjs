@@ -8,7 +8,8 @@ import { HELPER_RUNS_KEY, PACE_KEY } from "../words.ts";
 import { cleanUp } from "./clean-up.mjs";
 import { until } from "./helper-fixtures.mjs";
 import { serverContext } from "./paired-fixtures.mjs";
-import { LINUX_ONLY, RUNNER_BYTES, placedByHelper, smallLinux } from "./proc-fixtures.mjs";
+import { RUNNER_BYTES, placedByHelper } from "./placed-run.mjs";
+import { LINUX_ONLY, smallLinux } from "./proc-fixtures.mjs";
 
 // Asked for: a heavy run that only keeps a place for work done elsewhere shows that work's CPU and memory, as an option
 // the person turns on, "disabled by default". Its plan counts only a program that Infinitary's helper script names and

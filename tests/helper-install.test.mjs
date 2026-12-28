@@ -11,7 +11,7 @@ import {
   ID, RECEIVER, SENDER, assertRealUse, command, computer, connected, freePort, gone, infinitary, lineWith, missing, nearby, readText, setUp, until,
 } from "./helper-fixtures.mjs";
 import { serverContext } from "./paired-fixtures.mjs";
-import { RUNNER_BYTES, placedByHelper } from "./proc-fixtures.mjs";
+import { RUNNER_BYTES, placedByHelper } from "./placed-run.mjs";
 
 // The helper's installers, run as the panel and the guide show them, between two temporary homes over real SSH.
 // The sources are the accepted plan and the request that came with it: tell people "what command they need to run",
