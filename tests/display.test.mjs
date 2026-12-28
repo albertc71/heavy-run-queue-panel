@@ -36,7 +36,8 @@ function allSurfaceConfigs() {
                   // The reserved-room switch is taken the same way, one value each, so every other option meets both values.
                   const showReserved = configs.length % 3 === 0;
                   const showHistory = configs.length % 5 === 0;
-                  configs.push({ runDisplay, zenUsage: configs.length % 2 ? "meters" : "text", totalScope, showTotalBars, showNowAsk, showWaiting, showEnded, showFinished, finishedWindow, showNames, showGuide, showReserved, showHistory });
+                  const groupAsk = configs.length % 2 === 0;
+                  configs.push({ runDisplay, zenUsage: configs.length % 2 ? "meters" : "text", totalScope, showTotalBars, showNowAsk, showWaiting, showEnded, showFinished, finishedWindow, showNames, showGuide, showReserved, showHistory, groupAsk });
                 }
               }
             }
@@ -75,7 +76,7 @@ function lateStore() {
   };
 }
 
-// Finished runs, reserved room and waiting history are off by default; the other visibility toggles stay on.
+// Finished runs, reserved room, waiting history and the group ask start off; other visibility toggles start on.
 test("defaults use meters, whole-computer total, and default-off optional sections", async () => {
   assert.deepEqual(DEFAULT_SURFACE_DISPLAY, {
     runDisplay: "meters",
@@ -91,6 +92,7 @@ test("defaults use meters, whole-computer total, and default-off optional sectio
     showGuide: true,
     showReserved: false,
     showHistory: false,
+    groupAsk: false,
   });
   assert.deepEqual(await loadDisplaySettings(lateStore()), { rail: DEFAULT_SURFACE_DISPLAY, list: DEFAULT_SURFACE_DISPLAY });
   assert.equal(isDefaultSurfaceDisplay(DEFAULT_SURFACE_DISPLAY), true);
@@ -100,6 +102,7 @@ test("defaults use meters, whole-computer total, and default-off optional sectio
   assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, finishedWindow: "6h" }), false);
   assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, showReserved: true }), false);
   assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, showHistory: true }), false);
+  assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, groupAsk: true }), false);
   assert.deepEqual(FINISHED_WINDOW_OPTIONS.map((option) => option.label), ["1 h", "6 h", "12 h", "24 h", "All kept"]);
 });
 
@@ -150,6 +153,22 @@ test("quick presses on one surface all land, even before the first save's notifi
   const both = await loadDisplaySettings(store);
   assert.deepEqual(both.rail, both.list);
   assert.equal(both.rail.showGuide, false);
+
+  // The approved full-list group-ask setting must not silently change when Apply to both is pressed.
+  await saveSurfaceDisplay(store, "list", { groupAsk: true });
+  await copySurfaceDisplay(store, "rail", "list");
+  assert.equal((await loadDisplaySettings(store)).list.groupAsk, true);
+  await copySurfaceDisplay(store, "list", "rail");
+  assert.equal((await loadDisplaySettings(store)).rail.groupAsk, false);
+  await saveSurfaceDisplay(store, "list", { showHistory: true });
+  await copySurfaceDisplay(store, "rail", "list");
+  const listOnly = await loadDisplaySettings(store);
+  assert.equal(listOnly.list.groupAsk, true);
+  assert.equal(listOnly.list.showHistory, true);
+  await copySurfaceDisplay(store, "list", "rail");
+  const copied = await loadDisplaySettings(store);
+  assert.equal(copied.rail.groupAsk, false);
+  assert.equal(copied.rail.showHistory, false);
 
   // How far back is one of those options: it stays on its surface until Apply to both, and Reset puts it back to 1 h.
   await saveSurfaceDisplay(store, "list", { showFinished: true, finishedWindow: "24h" });
@@ -216,12 +235,14 @@ test("invalid or partial display settings fall back per field to defaults", asyn
       showGuide: true,
       showReserved: false,
       showHistory: false,
+      groupAsk: false,
     },
   );
   assert.equal(parseSurfaceDisplay({ zenUsage: "meters" }).zenUsage, "meters");
   assert.equal(parseSurfaceDisplay({ zenUsage: "bars" }).zenUsage, "text");
   assert.equal(parseSurfaceDisplay({ showFinished: true }).showFinished, true);
   assert.equal(parseSurfaceDisplay({ showReserved: true }).showReserved, true);
+  assert.equal(parseSurfaceDisplay({ groupAsk: true }).groupAsk, true);
   for (const id of ["1h", "6h", "12h", "24h", "all"]) assert.equal(parseSurfaceDisplay({ finishedWindow: id }).finishedWindow, id);
   // A saved value that is not one of the five choices reads as 1 h, including ones another version might write.
   for (const odd of ["3d", "", 6, null, ["6h"]]) assert.equal(parseSurfaceDisplay({ finishedWindow: odd }).finishedWindow, "1h");

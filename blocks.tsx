@@ -2,6 +2,7 @@ import type { PanelProps } from "@infinitary/contracts";
 import { Button, Empty, MicroLabel, StatusDot } from "@infinitary/ui";
 import { Fragment, type CSSProperties, type FocusEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type SharedComputer, useAsk } from "./cards/ask.tsx";
+import { GroupAsk } from "./cards/group-ask.tsx";
 import type { Target } from "./cards/requests.ts";
 import { type FinishedView, peakShare, ranLabel } from "./finished.ts";
 import { type Focus, NO_FOCUS, focusClass } from "./focus.ts";
@@ -635,11 +636,12 @@ function RoomDetails({ kind, memory, processors, pinned }: {
   );
 }
 
-function SectionHeading({ name, count, order }: { name: string; count: number; order?: string }) {
+function SectionHeading({ name, count, order, action }: { name: string; count: number; order?: string; action?: ReactNode }) {
   return (
     <div className="hrq-sec-head">
       <MicroLabel count={count}>{name}</MicroLabel>
       {order && <span className="hrq-sec-order">· {order}</span>}
+      {action}
     </div>
   );
 }
@@ -975,8 +977,23 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   const ended = useSameItems(parts.ended);
   const { waiting, unknown } = useMemo(() => startOrder(runs, (taskId) => tasks.get(taskId)?.priority), [runs, tasks]);
   const order = waitingOrder({ count: waiting.length, unknown, old, incomplete });
+  const [picking, setPicking] = useState(false);
+  const pickButton = useRef<HTMLButtonElement>(null);
+  const returnToPick = useRef(false);
+  const canPick = !rail && display.groupAsk && asks.size > 0;
+  const pickingNow = canPick && picking;
+  useEffect(() => { if (!canPick) setPicking(false); }, [canPick]);
+  useLayoutEffect(() => {
+    if (!pickingNow && returnToPick.current) {
+      returnToPick.current = false;
+      pickButton.current?.focus();
+    }
+  }, [pickingNow]);
+  const stopPicking = () => { returnToPick.current = true; setPicking(false); };
   // The legend setting hides the everyday words, never the ones that say the order may be wrong.
-  const waitingHeading = <SectionHeading name="Waiting" count={waiting.length} order={display.showGuide || !order.known ? order.words : undefined} />;
+  const waitingHeading = <SectionHeading name="Waiting" count={waiting.length} order={display.showGuide || !order.known ? order.words : undefined}
+    action={canPick && !pickingNow ? <Button ref={pickButton} size="sm" variant="secondary" className="hrq-pick-button" onClick={() => setPicking(true)}>Pick</Button> : null} />;
+  const pickingView = pickingNow ? <GroupAsk runs={runs} tasks={tasks} host={askHost} incomplete={incomplete} onClose={stopPicking} /> : null;
   const finishedByKey = useMemo(
     () => new Map(shownFinished(finished, !rail).map((run) => [finishedKey(run), run])),
     [finished, rail],
@@ -1622,7 +1639,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
         {display.showWaiting ? (
           <>
             {waitingHeading}
-            {roomWaiting}
+            {pickingNow ? pickingView : roomWaiting}
           </>
         ) : running.length === 0 && waiting.length > 0 ? (
           <Empty>Waiting runs hidden ({waiting.length})</Empty>
@@ -1683,7 +1700,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
         {display.showWaiting ? (
           <>
             {waitingHeading}
-            {waiting.length === 0 ? !incomplete && <Empty>{NOTHING_WAITING}</Empty> : (
+            {pickingNow ? pickingView : waiting.length === 0 ? !incomplete && <Empty>{NOTHING_WAITING}</Empty> : (
               <div className={`hrq-tiles${layeredWaits ? " is-layered" : ""}`}>{waitingTiles}</div>
             )}
           </>
@@ -1765,7 +1782,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
               <div className="hrq-tl-sec">
                 {waitingHeading}
               </div>
-              {waiting.length === 0 ? !incomplete && <div className="hrq-tl-sec"><Empty>{NOTHING_WAITING}</Empty></div> : <div className={`hrq-tl-waits${layeredWaits ? " is-layered" : ""}`}>{waitingLanes}</div>}
+              {pickingNow ? <div className="hrq-tl-sec">{pickingView}</div> : waiting.length === 0 ? !incomplete && <div className="hrq-tl-sec"><Empty>{NOTHING_WAITING}</Empty></div> : <div className={`hrq-tl-waits${layeredWaits ? " is-layered" : ""}`}>{waitingLanes}</div>}
             </>
           )}
           <div className="hrq-tl-axis">
@@ -1800,7 +1817,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     {focusBox}
     <SectionHeading name="Running" count={live.length} />
     {running.length ? running.map((run) => <ZenRow key={keysByRun.get(run)} {...rowProps(run, activeKey)} {...useProps(run)} meters={display.zenUsage === "meters"} />) : !incomplete && <Empty>{NOTHING_RUNNING}</Empty>}
-    {display.showWaiting ? <>{waitingHeading}{waiting.length ? <div className={`hrq-zen-waits${layeredWaits ? " is-layered" : ""}`}>{waitingZen}</div> : !incomplete && <Empty>{NOTHING_WAITING}</Empty>}</> : !running.length && waiting.length > 0 ? <Empty>Waiting runs hidden ({waiting.length})</Empty> : null}
+    {display.showWaiting ? <>{waitingHeading}{pickingNow ? pickingView : waiting.length ? <div className={`hrq-zen-waits${layeredWaits ? " is-layered" : ""}`}>{waitingZen}</div> : !incomplete && <Empty>{NOTHING_WAITING}</Empty>}</> : !running.length && waiting.length > 0 ? <Empty>Waiting runs hidden ({waiting.length})</Empty> : null}
     {pinnedTips}
     {finishedSection}
   </>;

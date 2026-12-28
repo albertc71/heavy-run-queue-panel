@@ -262,7 +262,7 @@ const board = () => ({
 });
 window.setBoard = (next) => {
   tasks.length = 0;
-  tasks.push(...next.map((entry) => task(entry.key, entry.title ?? entry.key, entry.shortTitle ?? entry.key, entry.priority ?? 2, entry.status)));
+  tasks.push(...next.map((entry) => ({ ...task(entry.key, entry.title ?? entry.key, entry.shortTitle ?? entry.key, entry.priority ?? 2, entry.status), ...(entry.place ? { place: entry.place } : {}) })));
   for (const send of boardListeners) send();
 };
 // finished.mjs counts the read subscriptions the panel holds; the host refuses more than 32 to one mount.
@@ -326,7 +326,13 @@ const railInvoke = invokeFrom("rail");
 const listInvoke = invokeFrom("list");
 async function invoke(name) {
   window.invoked.push(name);
-  if (name === "read") return line;
+  if (name === "read") {
+    if (window.holdNextRead) {
+      window.holdNextRead = false;
+      return new Promise((resolve) => { window.releaseRead = () => resolve(window.readReply ?? line); });
+    }
+    return window.readReply ?? line;
+  }
   if (name === "queueHistory" && window.queueHistoryFixture) return window.queueHistoryFixture;
   if (name === "queueHistory" && window.readQueueHistory) return window.readQueueHistory();
   if (name === "usage") {

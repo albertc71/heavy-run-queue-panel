@@ -70,6 +70,7 @@ export type SurfaceDisplaySetting = {
   /** Off by default: what Infinitary keeps back from heavy runs, drawn as a dashed block at the end of the Room map's bars. */
   showReserved: boolean;
   showHistory: boolean;
+  groupAsk: boolean;
 };
 
 export type DisplaySettings = {
@@ -96,6 +97,7 @@ export const DEFAULT_SURFACE_DISPLAY: SurfaceDisplaySetting = {
   showGuide: true,
   showReserved: false,
   showHistory: false,
+  groupAsk: false,
 };
 
 export const DEFAULT_DISPLAY_SETTINGS: DisplaySettings = {
@@ -181,6 +183,7 @@ export function parseSurfaceDisplay(value: unknown): SurfaceDisplaySetting {
     showGuide: typeof record.showGuide === "boolean" ? record.showGuide : DEFAULT_SURFACE_DISPLAY.showGuide,
     showReserved: typeof record.showReserved === "boolean" ? record.showReserved : DEFAULT_SURFACE_DISPLAY.showReserved,
     showHistory: typeof record.showHistory === "boolean" ? record.showHistory : DEFAULT_SURFACE_DISPLAY.showHistory,
+    groupAsk: record.groupAsk === true,
   };
 }
 
@@ -211,12 +214,12 @@ export function saveSurfaceDisplay(store: DisplayStore, surface: SurfaceName, pa
   });
 }
 
-/** Apply to both copies shared options without changing the list-only history choice. */
+/** Apply to both copies shared options without changing either list-only choice. */
 export function copySurfaceDisplay(store: DisplayStore, from: SurfaceName, to: SurfaceName): Promise<void> {
   return queueDisplayWrite(async () => {
     const chosen = parseSurfaceDisplay(await store.get(DISPLAY_KEYS[from]));
     const destination = parseSurfaceDisplay(await store.get(DISPLAY_KEYS[to]));
-    await store.set(DISPLAY_KEYS[to], { ...chosen, showHistory: destination.showHistory });
+    await store.set(DISPLAY_KEYS[to], { ...chosen, showHistory: destination.showHistory, groupAsk: destination.groupAsk });
   });
 }
 
@@ -235,6 +238,7 @@ export function isDefaultSurfaceDisplay(setting: SurfaceDisplaySetting): boolean
     && setting.showGuide === DEFAULT_SURFACE_DISPLAY.showGuide
     && setting.showReserved === DEFAULT_SURFACE_DISPLAY.showReserved
     && setting.showHistory === DEFAULT_SURFACE_DISPLAY.showHistory
+    && setting.groupAsk === DEFAULT_SURFACE_DISPLAY.groupAsk
   );
 }
 

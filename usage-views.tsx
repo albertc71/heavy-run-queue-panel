@@ -242,6 +242,10 @@ export function SurfaceDisplayEditor({ surface, setting, saving, onChange }: {
       <div className="hrq-disp-sec">
         <div className="hrq-menu-label">Show</div>
         <div className="hrq-toggles">
+          {surface === "list" && <label className="hrq-toggle-row">
+            <input type="checkbox" checked={setting.groupAsk} disabled={saving} onChange={() => onChange({ groupAsk: !setting.groupAsk })} />
+            <span><strong>Ask for several waiting tasks</strong><small>Pick tasks or projects in the full list</small></span>
+          </label>}
           {SURFACE_TOGGLES.filter((item) => item.key !== "showHistory" || surface === "list").map((item) => (
             <Fragment key={item.key}>
               <label className="hrq-toggle-row">
