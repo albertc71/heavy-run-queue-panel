@@ -253,7 +253,9 @@ export function useTasks(reads: PanelProps["reads"], runs: Run[], finished: Ende
     };
     look.current = () => {
       const listed = board.current;
-      if (!listed) return;
+      // A board can arrive after the render that empties the line and before this subscription is cleaned up. The empty
+      // string would then split into one task with an empty ID.
+      if (!listed || !wantedNow.current.ids.length) return;
       const off = wantedNow.current.newestFirst.split("\n").filter((id) => !listed.has(id));
       const unlisted = new Set(off.slice(0, CLOSED_LOOKUPS));
       // Every stop comes before the first new lookup, so a swap never holds more than the cap.
