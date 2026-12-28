@@ -13,7 +13,8 @@ import { longQueue } from "./long-queue.mjs";
 // opens the rest in the same list, in starting order, and "Show fewer" closes it from the heading or the list's end. When
 // one row would be hidden and fits where the link is, it shows instead. The rows that open under a clicked link's
 // resting pointer show no details until it moves. The full list is unchanged. Focus moves to the
-// first added row, and back to the link. The count settles without flicker or loop.
+// first added row, and back to the link, and is never dropped when the link goes. The count settles without flicker or
+// loop. A task's other runs open under its row without cutting it.
 // The rule checked at every rail height named below: the rows shown plus the link's number are all the waiting rows.
 // The page is the rail's frame here: its height is the room, as the app gives it to a panel that fills its rail.
 // node short-rail.mjs [pictures] also saves what it draws.
@@ -62,29 +63,31 @@ try {
     for (let frame = 0; frame < 3; frame++) await new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
   });
   /** Gives the rail another height, and waits until the panel has been told: the page reads the new height before that. */
-  const resize = async (page, height) => {
-    if (page.viewportSize().height === height) return;
+  const resize = async (page, height, width = page.viewportSize().width) => {
+    if (page.viewportSize().height === height && page.viewportSize().width === width) return;
     await page.evaluate(() => { window.resized = new Promise((done) => window.addEventListener("resize", done, { once: true })); });
-    await page.setViewportSize({ width: 320, height });
+    await page.setViewportSize({ width, height });
     await page.evaluate(() => window.resized);
     await settle(page);
   };
-  const draw = async (view, { waiting = 152, height = 480, theme = "dark" } = {}) => {
+  const draw = async (view, { waiting = 152, height = 480, theme = "dark", at = start } = {}) => {
     const page = await browser.newPage({ viewport: { width: 320, height }, deviceScaleFactor: outputDir ? 2 : 1, locale: "en-US", timezoneId: "UTC", offline: true });
     page.setDefaultTimeout(5000);
     page.on("pageerror", (error) => errors.push(error.message));
     await page.clock.setFixedTime(new Date(start));
     await page.setContent('<main id="root"></main>');
-    await page.evaluate((saved) => { window.initialStore = saved; }, { [LINE_KEY]: { at: start, runs: runsOf(waiting) }, view: { view, where: "both" }, [PACE_KEY]: { seconds: 0.01 } });
+    await page.evaluate((saved) => { window.initialStore = saved; }, { [LINE_KEY]: { at, runs: runsOf(waiting) }, view: { view, where: "both" }, [PACE_KEY]: { seconds: 0.01 } });
     await page.addScriptTag({ content: bundle.outputFiles[0].text });
     // The frame holds the panel alone: the rail's heading and padding are the app's, around it, and menus and details are
     // placed against the frame.
-    await page.addStyleTag({ content: "html, body { margin: 0; padding: 0 } html #rail { width: auto; border: 0; padding: 0; border-radius: 0 } #rail > header { display: none } html #rail section { transform: none; overflow: visible }" });
+    await page.addStyleTag({ content: "html, body { margin: 0; padding: 0 } html #rail { flex: 1; min-width: 0; width: auto; border: 0; padding: 0; border-radius: 0 } #rail > header { display: none } html #rail section { transform: none; overflow: visible }" });
     if (theme === "light") await page.addStyleTag({ content: LIGHT });
     await page.evaluate((tasks) => window.setBoard(tasks), long.board);
     await page.locator("#rail .hrq-sec-head").filter({ hasText: "Waiting" }).waitFor();
     await page.locator("#rail .hrq-key").first().waitFor();
     await settle(page);
+    // The panel ends 1.5 px short of the frame's usable width, which leaves room for the focus rings at its edge.
+    assert.equal(await page.locator("#rail .hrq").evaluate((panel) => Math.round(document.documentElement.clientWidth - panel.getBoundingClientRect().width)), 2, `${view}: the panel fills its frame`);
     return page;
   };
 
@@ -98,7 +101,9 @@ try {
     const fits = () => document.scrollingElement.scrollHeight <= window.innerHeight;
     const fitted = fits();
     let oneMore = false;
-    const left = says && link.getAttribute("aria-expanded") === "false" ? [...link.previousElementSibling.children].filter((child) => child.hasAttribute("data-cut")) : [];
+    // The waiting list is the last of these in every view; Tiles has the running ones in a list of their own.
+    const list = [...panel.querySelectorAll(".hrq-zen-waits, .hrq-waits, .hrq-tiles, .hrq-tl-waits")].at(-1);
+    const left = says && link.getAttribute("aria-expanded") === "false" ? [...list.children].filter((child) => child.hasAttribute("data-cut")) : [];
     if (left.length) {
       // The only row left out may take the link's place.
       if (left.length === 1) link.setAttribute("data-cut", "");
@@ -107,7 +112,7 @@ try {
       left[0].setAttribute("data-cut", "");
       link.removeAttribute("data-cut");
     }
-    return { keys: rows.map((row) => row.dataset.blockKey), drawn: drawn.map((row) => row.dataset.blockKey), says, fitted, oneMore };
+    return { keys: rows.map((row) => row.dataset.blockKey), drawn: drawn.map((row) => row.dataset.blockKey), says, fitted, oneMore, left: left.length };
   });
   const more = (says) => says === null ? 0 : Number(/^Show (\d+) more (?:task|run)s?$/.exec(says)?.[1]);
 
@@ -122,6 +127,7 @@ try {
     if (open >= 0) assert.ok(seen.drawn.includes(seen.keys[open]), `${at}: the task on screen shows`);
     if (seen.says !== null) assert.equal(seen.says.includes(TASK_VIEWS.includes(view) ? "task" : "run"), true, `${at}: ${seen.says}`);
     if (seen.drawn.length > (moved ? 2 : 1)) assert.equal(seen.fitted, true, `${at}: the rail scrolls with ${seen.drawn.length} rows shown`);
+    if (seen.says !== null) assert.ok(seen.left > 0, `${at}: the rows left out are found`);
     assert.equal(seen.oneMore, false, `${at}: one more row would fit beside "${seen.says}"`);
     assert.equal(await page.locator(".hrq-tip").count(), 0, `${at}: no details open by themselves`);
     return seen;
@@ -253,6 +259,138 @@ try {
     await page.close();
   }
   console.log("Opening and closing kept every view's order and focus; a new reading cut no row anew, and the full list listed all.");
+
+  // What changes under a short list.
+  const setLine = async (page, runs) => {
+    await page.evaluate(([key, value]) => window.queueStore.set(key, value), [LINE_KEY, { at: start, runs }]);
+    await settle(page);
+  };
+  const shownKeys = async (page) => (await read(page)).drawn;
+  const focusedKey = (page) => page.evaluate(() => document.activeElement?.dataset.blockKey);
+  for (const view of VIEWS) {
+    const rows = rowsOf(view, long.runs);
+    const firstOf = (runs) => `run:${rowsOf(view, runs)[0].id}`;
+
+    // The line falls to the one run that was furthest down it, whose row was cut.
+    let page = await draw(view);
+    await setLine(page, [...running, rows.at(-1)]);
+    await check(page, view, 1, -1, `${view}: one run left, from the end of the line`);
+    await page.close();
+
+    // The link goes while it has keyboard focus: the rail grows until every row fits.
+    page = await draw(view, { waiting: 6, height: 240 });
+    await page.locator("#rail .hrq-wait-more").focus();
+    await resize(page, 900);
+    await check(page, view, rowsOf(view, runsOf(6)).length, -1, `${view}: every row fits`);
+    assert.equal(await focusedKey(page), firstOf(runsOf(6)), `${view}: the link's focus went to the first row`);
+    await page.close();
+
+    // Closing an opened list on a line that has just become short enough to fit whole.
+    page = await draw(view);
+    await page.locator("#rail .hrq-wait-more").click();
+    await settle(page);
+    await page.evaluate(([key, value]) => {
+      document.querySelector("#rail .hrq-wait-more").click();
+      window.queueStore.set(key, value);
+    }, [LINE_KEY, { at: start, runs: runsOf(2) }]);
+    await settle(page);
+    await check(page, view, rowsOf(view, runsOf(2)).length, -1, `${view}: closed on two runs`);
+    assert.equal(await focusedKey(page), firstOf(runsOf(2)), `${view}: closing left focus on the first row`);
+    await page.close();
+
+    // The heading's "Show fewer" stays on the heading's first line.
+    page = await draw(view);
+    await page.locator("#rail .hrq-wait-more").click();
+    for (const width of [320, 260]) {
+      await resize(page, 480, width);
+      const heading = page.locator("#rail .hrq-sec-head").filter({ hasText: "Waiting" });
+      const [label, button] = [await heading.locator(":scope > :first-child").boundingBox(), await heading.getByRole("button", { name: "Show fewer" }).boundingBox()];
+      assert.ok(button.y < label.y + label.height, `${view}, ${width} px wide: Show fewer is ${button.y - label.y} px under its label`);
+    }
+    await page.close();
+
+    // A stale reading's note ends the panel, margin and all.
+    page = await draw(view, { at: start - 3_600_000 });
+    await page.locator("#rail .hrq > .hrq-note").last().waitFor();
+    await settle(page);
+    for (let height = 360; height <= 480; height += 1) {
+      await resize(page, height);
+      await check(page, view, rows.length, -1, `${view}, stale reading, ${height} px`);
+    }
+    await page.close();
+
+    // A wider rail can take rows without changing how high the shown ones are.
+    page = await draw(view);
+    for (let width = 320; width <= 640; width += 4) {
+      await resize(page, 480, width);
+      await check(page, view, rows.length, -1, `${view}, ${width} px wide`);
+    }
+    await page.close();
+  }
+
+  // A cut task loses its other run, and with it what made its row higher.
+  for (const view of TASK_VIEWS) {
+    const page = await draw(view);
+    const rows = rowsOf(view, long.runs);
+    const inLine = startOrder(long.runs, (id) => priorities.get(id)).waiting;
+    let lost = 0;
+    for (let height = 360; height <= 700; height += 2) {
+      await resize(page, height);
+      const next = rows[(await shownKeys(page)).length];
+      const others = inLine.filter((run) => run.taskId === next.taskId && run !== next);
+      if (others.length) lost++;
+      await setLine(page, long.runs.filter((run) => !others.includes(run)));
+      await check(page, view, rows.length, -1, `${view}, ${height} px, the next task down to one run`);
+      await setLine(page, long.runs);
+    }
+    assert.ok(lost, `${view}: at some height the next task had other runs`);
+    await page.close();
+  }
+
+  // Opening a task's other runs cuts no row: the rail scrolls to them.
+  for (const view of TASK_VIEWS) {
+    // Tall enough to show a task with several runs.
+    const page = await draw(view, { height: 640 });
+    const tasks = () => page.evaluate(() => [...document.querySelectorAll("#rail .hrq-task")]
+      .filter((task) => task.getClientRects().length).map((task) => task.querySelector("[data-block-key]").dataset.blockKey));
+    const closed = await tasks();
+    const toggle = page.locator("#rail .hrq-task .hrq-runs-toggle").filter({ visible: true }).last();
+    await toggle.focus();
+    const unchanged = async (when) => {
+      await settle(page);
+      assert.deepEqual(await tasks(), closed, `${view}: ${when}`);
+    };
+    await page.keyboard.press("Enter");
+    await unchanged("runs opened");
+    assert.equal(await toggle.getAttribute("aria-expanded"), "true", view);
+    assert.equal(await page.evaluate(() => document.activeElement?.className.includes("hrq-runs-toggle")), true, `${view}: focus stays on the runs button`);
+    assert.equal(await page.evaluate(() => document.scrollingElement.scrollHeight > window.innerHeight), true, `${view}: the rail scrolls to them`);
+    await page.locator("#rail .hrq-wait-more").click();
+    await settle(page);
+    await page.locator("#rail .hrq-wait-more").click();
+    await unchanged("the list opened and closed with a task's runs open");
+    await toggle.click();
+    await unchanged("runs closed again");
+    await page.close();
+  }
+
+  // On a narrow rail the place in line can take a line of its own, which starts where the ask does.
+  {
+    const page = await draw("zen");
+    await page.evaluate((shownTaskId) => window.setView({ shownTaskId }), LATE);
+    await settle(page);
+    let wrapped = 0;
+    for (let width = 320; width >= 200; width -= 4) {
+      await resize(page, 480, width);
+      const [ask, place] = await page.locator("#rail [data-moved] .hrq-zen-use > *").evaluateAll((parts) => parts.map((part) => part.getBoundingClientRect().toJSON()));
+      if (place.top < ask.bottom - 1) continue;
+      wrapped++;
+      assert.equal(place.left, ask.left, `${width} px wide: the wrapped place is indented`);
+    }
+    assert.ok(wrapped, "the place wraps at some width");
+    await page.close();
+  }
+  console.log("A drained or widened line, a stale note, an opened task and a narrow rail all kept the short list right.");
 
   // The rail is only as tall as its room, so a header menu taller than that scrolls inside itself.
   for (const name of ["Choose how often to check", "Choose how runs are shown"]) {

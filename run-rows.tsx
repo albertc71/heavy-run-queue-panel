@@ -199,7 +199,7 @@ export const ZenRow = memo(function ZenRow({ run, task, blockKey, lit, mark, ela
             <span className={memoryOver ? "hrq-zen-over" : ""}>{qty1(usage?.memoryBytes == null ? null : usage.memoryBytes / 2 ** 30)} GB</span>
           </>
         ) : (
-          <>asks {ask1(run.demand.cpu)} CPU · {ask1(run.demand.memoryBytes / 2 ** 30)} GB</>
+          <span>asks {ask1(run.demand.cpu)} CPU · {ask1(run.demand.memoryBytes / 2 ** 30)} GB</span>
         )}
         {place && <span className="hrq-place">{place}</span>}
       </span>

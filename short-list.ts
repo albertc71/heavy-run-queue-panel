@@ -14,12 +14,18 @@ const ROWS = ":not(.hrq-wait-head, .hrq-wait-total)";
 /** The bottom of the panel's content, in the document's own pixels. Menus and details boxes lie over it and do not count. */
 function foot(panel: HTMLElement): number {
   for (let child = panel.lastElementChild; child; child = child.previousElementSibling) {
-    const { position } = getComputedStyle(child);
+    const { position, marginBottom } = getComputedStyle(child);
     if (position !== "fixed" && position !== "absolute" && child.getClientRects().length) {
-      return child.getBoundingClientRect().bottom + window.scrollY;
+      return child.getBoundingClientRect().bottom + window.scrollY + parseFloat(marginBottom);
     }
   }
   return 0;
+}
+
+/** How much higher a task's row is for having its runs open under it. */
+function openedHeight(row: HTMLElement): number {
+  return row.matches(".hrq-task") && row.childElementCount > 1
+    ? row.getBoundingClientRect().height - row.firstElementChild!.getBoundingClientRect().height : 0;
 }
 
 /** Cuts the rows of `list` that do not fit the panel; answers how many it cut, or, opened, whether closing would cut any. */
@@ -30,10 +36,12 @@ function cutRows(panel: HTMLElement, list: HTMLElement, link: HTMLElement, open:
   const bottom = (row: HTMLElement) => row.getBoundingClientRect().bottom + window.scrollY;
   const draw = (shown: (index: number) => boolean) => rows.forEach((row, index) => row.toggleAttribute("data-cut", !shown(index)));
   for (const row of rows) row.removeAttribute("data-moved");
+  // Rows are fitted as if every task were closed, so that opening a task's runs cuts no row: the rail scrolls to them.
+  const end = () => rows.reduce((height, row) => height - openedHeight(row), foot(panel));
   if (expanded) {
     draw(() => true);
     link.setAttribute("data-cut", "");
-    const hidden = foot(panel) > room ? 1 : 0;
+    const hidden = end() > room ? 1 : 0;
     link.toggleAttribute("data-cut", !hidden);
     return hidden;
   }
@@ -43,12 +51,13 @@ function cutRows(panel: HTMLElement, list: HTMLElement, link: HTMLElement, open:
   for (;;) {
     draw((index) => index < drawn);
     link.setAttribute("data-cut", "");
-    all = rows.length <= drawn && foot(panel) <= room;
+    all = rows.length <= drawn && end() <= room;
     if (all) break;
     link.removeAttribute("data-cut");
     const top = rows.slice(0, drawn);
     const below = top.length ? foot(panel) - bottom(top[top.length - 1]) : 0;
-    front = top.filter((row) => bottom(row) + below <= room).length;
+    let opened = 0;
+    front = top.filter((row) => bottom(row) - (opened += openedHeight(row)) + below <= room).length;
     // Tiles lie several to a line, so a tall panel can hold more of them than were drawn.
     if (front < top.length || drawn >= rows.length) break;
     drawn *= 2;
@@ -58,7 +67,7 @@ function cutRows(panel: HTMLElement, list: HTMLElement, link: HTMLElement, open:
     draw((index) => set.has(index));
     // The row out of its place says which place it has, which can make it taller.
     rows[open].setAttribute("data-moved", "");
-    return foot(panel) <= room;
+    return end() <= room;
   }));
   draw((index) => shown.has(index));
   rows[open]?.toggleAttribute("data-moved", open >= shown.size);
@@ -70,7 +79,7 @@ function cutRows(panel: HTMLElement, list: HTMLElement, link: HTMLElement, open:
  * Keeps `list` to the rows that fit while the list is not expanded. `link` opens and closes it and follows it in the
  * panel. Both are measured again after every drawing, and whenever the rail gives the panel another height.
  */
-export function useShortList({ area, list, link, active, expanded, onExpand, open, focusRow }: {
+export function useShortList({ area, list, link, active, expanded, onExpand, open, from, focusRow }: {
   /** The view holding the list, inside the panel. */
   area: RefObject<HTMLElement | null>;
   list: RefObject<HTMLDivElement | null>;
@@ -81,6 +90,8 @@ export function useShortList({ area, list, link, active, expanded, onExpand, ope
   onExpand: (expanded: boolean) => void;
   /** The row of the task on screen, or -1. */
   open: number;
+  /** What the rows are drawn from: a change can resize a cut row, which nothing on screen shows. */
+  from: readonly unknown[];
   /** Gives a row focus without opening its details over the rows just shown. */
   focusRow: RefObject<(row: HTMLElement) => void>;
 }) {
@@ -88,7 +99,7 @@ export function useShortList({ area, list, link, active, expanded, onExpand, ope
   const [moved, setMoved] = useState(false);
   const then = useRef<{ row: HTMLElement | null } | "link" | null>(null);
   /** What the rows were last cut for. */
-  const last = useRef<{ drawn: Element[]; open: number; expanded: boolean; room: number; foot: number } | null>(null);
+  const last = useRef<{ drawn: unknown[]; open: number; expanded: boolean; room: number; width: number; foot: number } | null>(null);
 
   const measure = () => {
     // Not a ref of the panel's own: that one is attached only after its children's first effects.
@@ -96,31 +107,44 @@ export function useShortList({ area, list, link, active, expanded, onExpand, ope
     const rows = list.current;
     const more = link.current;
     if (!active || !root || !rows || !more) {
+      // A list left with one row has no link, and nothing of it is to stay cut.
+      for (const row of rows?.children ?? []) {
+        row.removeAttribute("data-cut");
+        row.removeAttribute("data-moved");
+      }
       last.current = null;
       setMoved(false);
       return setHidden(0);
     }
     // A collapsed panel lays nothing out; it is measured again once it is drawn.
     if (!root.getClientRects().length) return;
-    const drawn = [...rows.children, more];
+    const drawn = [...rows.children, more, ...from];
     const room = window.innerHeight;
+    const width = window.innerWidth;
     const before = last.current;
     // Cutting again for a drawing that changed nothing would repaint the panel on every reading.
     if (!then.current && before && before.open === open && before.expanded === expanded && before.room === room
-      && before.drawn.length === drawn.length && drawn.every((element, index) => element === before.drawn[index])
+      && before.width === width && before.drawn.length === drawn.length && drawn.every((item, index) => item === before.drawn[index])
       && before.foot === foot(root)) return;
     const scrolled = window.scrollY;
+    // Read before any row is hidden, which can take focus away.
+    const focused = document.activeElement;
     const cut = cutRows(root, rows, more, open, expanded);
     // Rows left out for a moment while measuring shorten the document, which would otherwise move the scroll.
     if (window.scrollY !== scrolled) window.scrollTo(window.scrollX, scrolled);
-    last.current = { drawn, open, expanded, room, foot: foot(root) };
+    last.current = { drawn, open, expanded, room, width, foot: foot(root) };
     setHidden(cut);
     setMoved(!!rows.querySelector(":scope > [data-moved]"));
     const wanted = then.current;
     then.current = null;
-    if (wanted === "link") more.focus();
-    else if (wanted?.row) focusRow.current(wanted.row);
-    else if (rows.contains(document.activeElement) && document.activeElement?.closest("[data-cut]")) more.focus();
+    if (wanted && wanted !== "link") {
+      if (wanted.row) focusRow.current(wanted.row);
+    } else if (wanted === "link" || (focused === more || rows.contains(focused)) && focused?.closest("[data-cut]")) {
+      // Once every row fits there is no link, and the first row takes its focus.
+      if (!more.hasAttribute("data-cut")) return more.focus();
+      const first = rows.querySelector<HTMLElement>("[data-block-key]");
+      if (first) focusRow.current(first);
+    }
   };
   const latest = useRef(measure);
   latest.current = measure;

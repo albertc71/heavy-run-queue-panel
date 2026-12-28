@@ -1020,7 +1020,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   const onScreen = (taskId: string) => focusClass(focus, taskId) === "hrq-edge";
   const openRow = !rail ? -1 : grouped ? taskRows.findIndex((row) => onScreen(row.taskId)) : waiting.findIndex((run) => onScreen(run.taskId));
   const shortList = useShortList({
-    area: areaRef, list: waitList, link: waitLink, active: rail, expanded: waitingExpanded, onExpand: onExpandWaiting, open: openRow, focusRow,
+    area: areaRef, list: waitList, link: waitLink, active: rail, expanded: waitingExpanded, onExpand: onExpandWaiting, open: openRow, from: [waiting, display], focusRow,
   });
   const openRun = waitingExpanded || openRow < 0 ? undefined : grouped ? taskRows[openRow].runs[0] : waiting[openRow];
   const openPlace = openRun && placeInLine(order.known ? placeOf.get(openRun) : undefined);

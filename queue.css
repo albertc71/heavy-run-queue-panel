@@ -10,7 +10,7 @@
 /* Its place in line, which only the row drawn out of its place shows. */
 .hrq-place { display: none; color: var(--fg-2); font-family: var(--font-ui); white-space: nowrap; }
 [data-moved] .hrq-place { display: inline; }
-.hrq-zen-use .hrq-place { margin-inline-start: 10px; }
+[data-moved] .hrq-zen-use { display: flex; flex-wrap: wrap; column-gap: 10px; }
 .hrq-wait-row .hrq-place, .hrq-tl-row > .hrq-place { grid-column: 1 / -1; justify-self: start; padding-inline-start: 19px; font-size: var(--text-xs); }
 /* The rail cuts off rings beyond its edge, so keep this focus ring inside it. */
 .hrq-more:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -234,10 +234,12 @@
    at the track's right edge, which is the panel's. */
 .hrq-blocks .hrq-bar .hrq-seg:is(.lit, :focus-visible),
 .hrq-blocks .hrq-sg:not([data-now]):is(.lit, :focus-visible) { outline-offset: -1px; }
-/* A summary too long to sit beside its label moves under it whole, so that no count or phrase is split. */
+/* A summary too long to sit beside its label moves under it whole, so that no count or phrase is split, unless the
+   heading also closes an opened list: then the summary wraps beside the label, and the link keeps the first line. */
 .hrq-sec-head { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; }
 .hrq-sec-order { font-size: var(--text-xs); color: var(--fg-3); }
-/* At the heading's end, and no taller than its words, so that opening the list moves no row. */
+.hrq-sec-order:has(+ .hrq-more) { flex: 1; }
+/* At the end of the heading's first line, and no taller than its words. */
 .hrq-sec-head > .hrq-more { margin-inline-start: auto; padding-block: 0; line-height: inherit; }
 
 /* Lanes stack their bar under the label and heading on the rail and narrow cards; wide cards switch to three columns
