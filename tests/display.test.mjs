@@ -160,6 +160,15 @@ test("quick presses on one surface all land, even before the first save's notifi
   assert.equal((await loadDisplaySettings(store)).list.groupAsk, true);
   await copySurfaceDisplay(store, "list", "rail");
   assert.equal((await loadDisplaySettings(store)).rail.groupAsk, false);
+  await saveSurfaceDisplay(store, "list", { showHistory: true });
+  await copySurfaceDisplay(store, "rail", "list");
+  const listOnly = await loadDisplaySettings(store);
+  assert.equal(listOnly.list.groupAsk, true);
+  assert.equal(listOnly.list.showHistory, true);
+  await copySurfaceDisplay(store, "list", "rail");
+  const copied = await loadDisplaySettings(store);
+  assert.equal(copied.rail.groupAsk, false);
+  assert.equal(copied.rail.showHistory, false);
 
   // How far back is one of those options: it stays on its surface until Apply to both, and Reset puts it back to 1 h.
   await saveSurfaceDisplay(store, "list", { showFinished: true, finishedWindow: "24h" });
