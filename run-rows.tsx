@@ -6,7 +6,7 @@ import { PriorityMark } from "./priority-mark.tsx";
 import { SkipMark } from "./skip-mark.tsx";
 import { RunPair, pairColumns } from "./usage-views.tsx";
 import { type TaskInfo, priorityOf } from "./use-line.ts";
-import { CLOSED_TASK, ENDED, type RunDisplayMode, SKIPPED_WAIT_TITLE, ask1, gbValue, memoryLabel, qty1, qtyDetail, round2, shortName, size, waitReason } from "./words.ts";
+import { CLOSED_TASK, ENDED, type RunDisplayMode, SKIPPED_WAIT_TITLE, ask1, gbValue, memoryLabel, placeInLine, qty1, qtyDetail, round2, shortName, size } from "./words.ts";
 
 /*
  * One row of each view. A long line makes a hundred or more of these, and most of what happens in the panel (the pointer
@@ -66,20 +66,32 @@ export function runTone(run: Run): "ok" | "ring" | "idle" {
 
 const classes = (...names: (string | false)[]) => names.filter(Boolean).join(" ");
 
+/** A run's ask in a table's CPU and RAM columns: Zen's always with one decimal, the Room map's as short as it prints. */
+function askCells(run: Run, oneDecimal: boolean) {
+  return (
+    <>
+      <span>{oneDecimal ? ask1(run.demand.cpu) : round2(run.demand.cpu)}</span>
+      <span>{oneDecimal ? ask1(run.demand.memoryBytes / 2 ** 30) : gbValue(run.demand.memoryBytes)}</span>
+    </>
+  );
+}
+
 /**
- * A waiting run of the Room map. It takes its place in line, not the reason in words: writing a time of day is the
- * slowest part of a row, so only a row that is drawn again may do it.
+ * A waiting run of the Room map, or of Zen in the full list. It says nothing of its place in line, so that one run
+ * leaving the front rebuilds no row behind it.
  */
-export const WaitRow = memo(function WaitRow({ run, task, blockKey, lit, mark, elapsed, ahead, showNames, blockHandlers }: RowProps & {
-  /** How many runs start before it; left out while that is not known. */
-  ahead?: number;
+export const WaitRow = memo(function WaitRow({ run, task, blockKey, lit, mark, elapsed, showNames, blockHandlers, grouped, many = false, oneDecimal = false }: RowProps & {
+  /** Whether the table has one row per task, which gives it a Runs column. */
+  grouped: boolean;
+  /** Whether its task has other waiting runs, whose button the row makes room for. */
+  many?: boolean;
+  oneDecimal?: boolean;
 }) {
-  const reason = waitReason(run, ahead);
   return (
     <button
       type="button"
-      className={classes("hrq-wait-row", lit && "lit", mark)}
-      aria-label={`${runAriaLabel(run, task, elapsed)}. ${reason}`}
+      className={classes("hrq-wait-row", many && "has-runs", lit && "lit", mark)}
+      aria-label={runAriaLabel(run, task, elapsed)}
       {...blockHandlers(blockKey)}
     >
       <span className="hrq-wait-task">
@@ -88,10 +100,65 @@ export const WaitRow = memo(function WaitRow({ run, task, blockKey, lit, mark, e
         <span className="hrq-key">{task?.key || CLOSED_TASK}</span>
         {task && showNames && <span className="hrq-title">{shortName(task)}</span>}
       </span>
-      <span className="hrq-wait-why">{reason}</span>
-      <span>{round2(run.demand.cpu)}</span>
-      <span>{gbValue(run.demand.memoryBytes)}</span>
+      {grouped && <span className="hrq-wait-runs" />}
+      {askCells(run, oneDecimal)}
       <span className="hrq-wait-age">{elapsed}</span>
+    </button>
+  );
+});
+
+/**
+ * Opens a task's one row to each of its waiting runs. It is a button of its own beside the row, which pressing still
+ * opens the first run's details.
+ */
+export const RunsToggle = memo(function RunsToggle({ taskId, name, count, open, mark, onToggle }: {
+  taskId: string;
+  name: string;
+  count: number;
+  open: boolean;
+  mark: string;
+  onToggle: (taskId: string) => void;
+}) {
+  return (
+    <button
+      type="button"
+      className={classes("hrq-runs-toggle", open && "open", mark === "hrq-other" && mark)}
+      aria-expanded={open}
+      aria-label={`${count} runs of ${name}`}
+      onClick={() => onToggle(taskId)}
+    >
+      {count} runs
+      <i className="hrq-fin-caret" aria-hidden="true" />
+    </button>
+  );
+});
+
+/** One run of an opened task: its place in line, ask and wait, in the columns of the rows around it. */
+export const QueuedRow = memo(function QueuedRow({ run, task, blockKey, lit, mark, elapsed, blockHandlers, ahead, table, oneDecimal = false }: Omit<RowProps, "showNames"> & {
+  /** How many runs start before it; left out while that is not known. */
+  ahead?: number;
+  /** Whether the rows around it are a table's, rather than the rail's two lines of Zen. */
+  table: boolean;
+  oneDecimal?: boolean;
+}) {
+  const place = placeInLine(ahead);
+  return (
+    <button
+      type="button"
+      className={classes(table ? "hrq-wait-row hrq-wait-sub" : "hrq-zen-row hrq-zen-sub", lit && "lit", mark)}
+      aria-label={`${runAriaLabel(run, task, elapsed)}. ${place}`}
+      {...blockHandlers(blockKey)}
+    >
+      <span className="hrq-queued-place">{place}</span>
+      {table ? (
+        <>
+          <span className="hrq-wait-runs" />
+          {askCells(run, oneDecimal)}
+        </>
+      ) : (
+        <span className="hrq-queued-ask">{ask1(run.demand.cpu)} CPU · {ask1(run.demand.memoryBytes / 2 ** 30)} GB</span>
+      )}
+      <span className={table ? "hrq-wait-age" : "hrq-zen-age"}>{elapsed}</span>
     </button>
   );
 });

@@ -14,6 +14,7 @@ import {
   type TotalScope,
   type ComputerResources,
   type RunDisplayMode,
+  ask1,
   buildTrendShapes,
   computeRunningTotals,
   gbValue,
@@ -142,17 +143,23 @@ export function numberColumns(runs: Run[], usageByRunId: Record<string, RunUsage
 }
 
 /**
- * The number columns of the Room map's waiting list, as the longest text of each in characters of the mono font. Every row
- * takes its widths from here, so a row lays out alone; columns shared as one grid would lay out every row for a change
- * to one.
+ * The columns of a waiting table, as the longest text of each in characters of the mono font. Every row takes its widths
+ * from here, so a row lays out alone; columns shared as one grid would lay out every row for a change to one.
  */
-export function waitColumns(waiting: Run[], total: { cpu: number; memoryBytes: number }, ages: string[]): CSSProperties {
-  const demands = [total, ...waiting.map((run) => run.demand)];
+export function waitColumns({ asks, ages, counts, oneDecimal }: {
+  /** Every ask a CPU or RAM cell prints, the total among them. */
+  asks: { cpu: number; memoryBytes: number }[];
+  ages: string[];
+  /** The runs of each task whose row has a button for them. */
+  counts: number[];
+  oneDecimal: boolean;
+}): CSSProperties {
   const longest = (words: string[]) => Math.max(0, ...words.map((word) => word.length));
   return {
-    "--hrq-wait-cpu": longest(demands.map((ask) => String(round2(ask.cpu)))),
-    "--hrq-wait-ram": longest(demands.map((ask) => String(gbValue(ask.memoryBytes)))),
+    "--hrq-wait-cpu": longest(asks.map((ask) => String(oneDecimal ? ask1(ask.cpu) : round2(ask.cpu)))),
+    "--hrq-wait-ram": longest(asks.map((ask) => String(oneDecimal ? ask1(ask.memoryBytes / 2 ** 30) : gbValue(ask.memoryBytes)))),
     "--hrq-wait-age": longest(ages),
+    "--hrq-wait-count": longest(counts.map((count) => `${count} runs`)),
   } as CSSProperties;
 }
 

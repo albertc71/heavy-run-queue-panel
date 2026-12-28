@@ -8,7 +8,7 @@ import { waitingList } from "./waiting-list.mjs";
 
 // Asked for: the waiting list shows what runs next, the top item first, from the top down, in every view and on both
 // surfaces. It says once, in few words, that this can change, and when priorities or the queue are missing or old it
-// says that instead. A run's own words give its place in this order, and its details still say when it joined.
+// says that instead. A run's details give its place in this order and still say when it joined.
 const outputDir = process.argv[2];
 if (outputDir) await mkdir(outputDir, { recursive: true });
 
@@ -80,14 +80,20 @@ try {
     const page = await draw(view, { runs });
     await both(page, { words: SURE, keys: STARTS }, view);
     if (view === "room") {
+      const reasons = [
+        "First in line at 5:12 PM, but only 1 processor and 2 GB were free.",
+        "One run is ahead. It was first at 5:07 PM, but only 1 processor and 2 GB were free.",
+        "2 runs are ahead. It was first at 4:51 PM, but only 1 processor and 2 GB were free.",
+        "3 runs are ahead.", "4 runs are ahead.", "5 runs are ahead.",
+      ];
       for (const id of ["rail", "list"]) {
-        const reasons = page.locator(`#${id}`).getByRole("region", { name: "Waiting requests" }).locator(".hrq-wait-row .hrq-wait-why");
-        assert.deepEqual(await reasons.allInnerTexts(), [
-          "First in line at 5:12 PM, but only 1 processor and 2 GB were free.",
-          "One run is ahead. It was first at 5:07 PM, but only 1 processor and 2 GB were free.",
-          "2 runs are ahead. It was first at 4:51 PM, but only 1 processor and 2 GB were free.",
-          "3 runs are ahead.", "4 runs are ahead.", "5 runs are ahead.",
-        ], id);
+        const surface = page.locator(`#${id}`);
+        for (const [index, key] of STARTS.entries()) {
+          await surface.getByRole("button", { name: new RegExp(`^${key}\\.`) }).last().click();
+          const details = (await surface.getByRole("dialog").innerText()).replace(/\s+/g, " ");
+          assert.ok(details.includes(reasons[index]), `${id}: ${key}'s details say "${reasons[index]}", not ${details}`);
+          await page.keyboard.press("Escape");
+        }
       }
     }
     if (view === "zen") {

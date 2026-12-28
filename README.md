@@ -30,6 +30,10 @@ In **Room map**, each bar is this computer. The outline always ends at the compu
 
 The waiting list reads from the top down, and the top run is next. This is the same in every view, and for a paired computer's queue. More urgent tasks come first. Between tasks of the same priority, the one whose running runs hold less memory goes first, then the run that joined first.
 
+In **Zen** and **Room map**, each waiting task has one row, in the place of its first run and with that run's ask and wait. The **Waiting** heading counts the runs and the tasks. A task with more than one waiting run also has an **N runs** button, which opens each run's place in line, CPU, memory and wait. Turn **One row per task** off to see a row for every run. The rail and the full list each keep their own choice. **Tiles** and **Timeline** always draw every run.
+
+In **Room map**, when Infinitary recorded why the first run could not start, one line under the **Waiting** heading says so.
+
 The order can change. A new run can join ahead of the others, and when the top run does not fit, another one may start before it.
 
 The panel says so beside the **Waiting** heading when it is not sure of the order:

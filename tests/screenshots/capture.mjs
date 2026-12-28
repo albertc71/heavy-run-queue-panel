@@ -260,9 +260,18 @@ try {
     }
   }
 
+  // Zen and the Room map keep a task's waiting runs behind its runs button; the other views draw each run.
+  async function waitingRun(frame, index) {
+    const runs = frame.getByRole("button", { name: "2 runs of QA-12" });
+    const named = frame.getByRole("button", { name: /^QA-12\..*Waiting for/ });
+    if (!await runs.count()) return named.nth(index);
+    if (await runs.getAttribute("aria-expanded") === "false") await runs.click();
+    return frame.locator(".hrq-wait-sub, .hrq-zen-sub").and(named).nth(index);
+  }
+
   // What the waiting run's pinned details say about memory, and that its boxes stay inside the details box.
   async function memoryNow(frame, name, { index, heading, key }) {
-    await frame.getByRole("button", { name: /^QA-12\..*Waiting for/ }).nth(index).click();
+    await (await waitingRun(frame, index)).click();
     const tip = frame.getByRole("dialog");
     await priorityOrder(frame, `${name} details`);
     const mem = tip.locator(".hrq-mem");
@@ -295,6 +304,8 @@ try {
     await memoryNow(frame, `${name} fits`, { index: 1, heading: "fits now", key: /runs hold 9.4 GB\s+other apps 3\.8 GB\s+QA-12 needs 2 GB/ });
     await page.keyboard.press("Escape");
     assert.equal(await frame.getByRole("dialog").count(), 0);
+    const opened = frame.getByRole("button", { name: "2 runs of QA-12", expanded: true });
+    if (await opened.count()) await opened.click();
   }
 
   // HERQ-188: every visible priority slot must precede its task key on both surfaces.
@@ -358,7 +369,7 @@ try {
     await frame.getByRole("dialog").getByRole("button", { name: "Open task" }).waitFor();
     await page.keyboard.press("Escape");
     assert.equal(await frame.getByRole("dialog").count(), 0);
-    const waiting = frame.locator(".hrq-zen-row").filter({ hasText: "QA-12" }).first();
+    const waiting = frame.getByRole("button", { name: /^QA-12\..*Waiting for/ }).first();
     await waiting.click();
     await frame.getByRole("dialog").getByRole("button", { name: /Ask to start QA-12 sooner/ }).waitFor();
     await page.keyboard.press("Escape");
@@ -443,14 +454,14 @@ try {
     "Each bar is this computer: 12 processors and 16 GB. On both bars a block is its run’s ask, or its use when larger, or only its use once its program ended; the line inside shows current use, and an orange end shows use past the ask. On the processors bar a hollow end is asked for but idle, which Infinitary counts as free as far as the computer has those processors idle. Free is what is left after the runs and other apps; on the processors bar it counts the free part of the hollow ends too. Infinitary also keeps some back and starts runs in line order, so free room is not a promise to start.",
     "the guide covers both bars",
   );
-  // Room map lists each wait, next on top, even when two requests belong to the same task.
+  // Asked for: the Room map has one waiting row a task, next on top, and totals what every waiting run asks.
   for (const frame of [rail, list]) {
     const waiting = frame.getByRole("region", { name: "Waiting requests" });
-    const rows = waiting.getByRole("button");
-    assert.equal(await rows.count(), 5);
-    assert.match(await rows.nth(0).innerText(), /WEB-3.*Next in line\./s);
-    assert.match(await rows.nth(1).innerText(), /QA-12.*One run is ahead\. It was first at 5:05 PM, but only 1 processor and 2 GB were free\./s);
-    assert.match(await rows.nth(2).innerText(), /QA-12.*2 runs are ahead\./s);
+    const rows = waiting.locator("button[data-block-key]");
+    assert.equal(await rows.count(), 4);
+    assert.match(await rows.nth(0).innerText(), /WEB-3/);
+    assert.match(await rows.nth(1).innerText(), /QA-12/);
+    assert.equal(await waiting.getByRole("button", { name: "2 runs of QA-12" }).count(), 1);
     assert.equal(await waiting.getByRole("group", { name: "Total requested: 11 processors, 15 GB" }).count(), 1);
   }
   // A running run's details offer Open task alone, even when its task has a waiting run.
