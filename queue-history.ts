@@ -15,6 +15,7 @@ export type QueueHistory = {
   left: number;
   hourComplete: boolean;
   uncertain: boolean;
+  reconciled: boolean;
 };
 
 /** Reconstruct only what the retained, diagnostic journal can describe; it is not a complete audit log. */
@@ -51,7 +52,7 @@ export function queueHistory(text: string, runs: Run[], now: number): QueueHisto
     if (line.event === "blocked" || line.event === "admit" || (line.event === "release" && line.why?.startsWith("it left the line:"))) waiting.add(id);
   }
   for (const run of runs) {
-    if (run.state === "waiting" && run.id && !earliest.has(run.id) && run.joined <= first) waiting.add(run.id);
+    if (run.state === "waiting" && run.id && run.joined < first && (!earliest.has(run.id) || earliest.get(run.id)?.event === "wait")) waiting.add(run.id);
   }
   const joined = new Set<string>(), started = new Set<string>(), left = new Set<string>();
   let stopped = false;
@@ -89,9 +90,11 @@ export function queueHistory(text: string, runs: Run[], now: number): QueueHisto
   const current = runs.filter((run) => run.state === "waiting");
   const currentIds = new Set(current.flatMap((run) => run.id ? [run.id] : []));
   const mismatch = currentIds.size !== current.length || currentIds.size !== waiting.size || [...currentIds].some((id) => !waiting.has(id));
-  if (mismatch || damaged || stopped) points.push({ at: now, waiting: null });
+  const reconciled = !mismatch && !damaged;
+  if (!reconciled) points.length = 0;
+  if (!reconciled || stopped) points.push({ at: now, waiting: null });
   points.push({ at: now, waiting: current.length });
   return { from, to: now, recordUntil: lines[lines.length - 1].at, points, joined: joined.size, started: started.size, left: left.size,
     hourComplete: first <= now - HOUR && !damaged && !hourStopped && !stopped && !mismatch,
-    uncertain: mismatch || damaged || stopped || hadStop };
+    uncertain: mismatch || damaged || stopped || hadStop, reconciled };
 }

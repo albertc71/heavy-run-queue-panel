@@ -28,6 +28,13 @@ test("HERQ-315 reads history on request without saving another record", async (t
   assert.equal(history.from, now - 120_000);
   assert.equal(history.joined, 1);
   assert.deepEqual((await readdir(join(folder, "load"))).sort(), ["holds.json", "journal.jsonl"]);
+  const repeated = Array.from({ length: 4_001 }, (_, index) => JSON.stringify({ ...line, at: new Date(now - 120_000 + index * 10).toISOString() })).join("\n") + "\n";
+  await writeFile(join(folder, "load", "journal.jsonl"), repeated);
+  const clipped = await server.actions.queueHistory();
+  assert.equal(clipped.points.length, 4_000);
+  assert.equal(clipped.from, now - 120_000 + 20);
+  await writeFile(join(folder, "load", "journal.jsonl"), Buffer.from([0xff, 0x0a]));
+  assert.equal(await server.actions.queueHistory(), undefined);
   await rm(join(folder, "load", "journal.jsonl"));
   assert.equal(await server.actions.queueHistory(), undefined);
 });

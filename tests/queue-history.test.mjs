@@ -23,17 +23,29 @@ test("HERQ-315 counts holds once and retains waits already present at the record
   assert.equal(history.uncertain, false);
 });
 
-test("HERQ-315 marks stopped intervals and reconciles a missing event with a gap", () => {
+test("HERQ-315 does not call a repeated wait a new arrival when the current hold joined before the record", () => {
   const history = queueHistory(text([
+    event(120, "blocked", "other"), event(30, "wait", "old"), event(20, "wait", "old"),
+  ]), [waiting("old", 180), waiting("other", 160)], now);
+  assert.equal(history.points[0].waiting, 2);
+  assert.equal(history.joined, 0);
+  assert.equal(history.points.at(-1).waiting, 2);
+});
+
+test("HERQ-315 marks stopped intervals and withholds history when the current queue cannot be reconciled", () => {
+  const journal = text([
     event(100, "wait", "one"),
     event(50, "stopped", undefined, { why: "could not save" }),
     event(40, "resumed", undefined, { why: "saved again" }),
     event(30, "blocked", "one"),
-  ]), [waiting("another", 5)], now);
+  ]);
+  const history = queueHistory(journal, [waiting("one", 100)], now);
   assert.equal(history.hourComplete, false);
   assert.equal(history.uncertain, true);
-  assert.deepEqual(history.points.filter((point) => point.waiting === null).map((point) => point.at), [now - 50 * minute, now - 40 * minute, now]);
-  assert.equal(history.points.at(-1).waiting, 1);
+  assert.deepEqual(history.points.filter((point) => point.waiting === null).map((point) => point.at), [now - 50 * minute, now - 40 * minute]);
+  const missing = queueHistory(journal, [waiting("another", 5)], now);
+  assert.equal(missing.reconciled, false);
+  assert.deepEqual(missing.points, [{ at: now, waiting: null }, { at: now, waiting: 1 }]);
 });
 
 test("HERQ-315 leaves a gap when an empty queue refills", () => {
@@ -53,6 +65,20 @@ test("HERQ-315 labels a short or damaged record as incomplete", () => {
   assert.equal(history.uncertain, true);
   assert.equal(history.points.at(-2).waiting, null);
   assert.equal(queueHistory("", [], now), undefined);
+});
+
+test("HERQ-315 bounded invariant: the last point matches every queue snapshot of three holds", () => {
+  const ids = ["a", "b", "c"];
+  for (let journalMask = 0; journalMask < 8; journalMask++) {
+    for (let queueMask = 0; queueMask < 8; queueMask++) {
+      const lines = [event(120, "refuse", undefined)];
+      for (let i = 0; i < ids.length; i++) if (journalMask & (1 << i)) lines.push(event(50 - i, "wait", ids[i]));
+      const runs = ids.filter((_, i) => queueMask & (1 << i)).map((id) => waiting(id, 50));
+      const history = queueHistory(text(lines), runs, now);
+      assert.equal(history.points.at(-1).waiting, runs.length);
+      assert.equal(history.reconciled, journalMask === queueMask);
+    }
+  }
 });
 
 test("HERQ-315 bounded invariant: repeated wait records never add a second hold", () => {

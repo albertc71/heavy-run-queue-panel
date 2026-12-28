@@ -19,6 +19,7 @@ const HOLDS = join(FOLDER, "holds.json");
 const JOURNAL = join(FOLDER, "journal.jsonl");
 const JOURNAL_LIMIT = 1024 * 1024;
 const HISTORY_LIMIT = 8 * JOURNAL_LIMIT;
+const HISTORY_POINTS = 4_000;
 const WATCH_DELAY = 25;
 /** ms. A thrown-away background read is repeated at once only after this long without a publication. */
 const REREAD_QUIET = 100;
@@ -462,9 +463,13 @@ async function readQueueHistory() {
     if (!sample || !sameStamp(holds, await holdsNow()) || !sameStamp(sample.journal, await stamp(JOURNAL))) return;
     const start = sample.uncut ? 0 : sample.bytes.indexOf(10) + 1;
     if (!sample.uncut && start === 0) return;
-    const history = queueHistory(sample.bytes.subarray(start).toString("utf8"), runs, Date.now());
+    const bytes = sample.bytes.subarray(start);
+    if (!isUtf8(bytes)) return;
+    const history = queueHistory(bytes.toString("utf8"), runs, Date.now());
     if (!history) return;
-    return { ...history, waitingIds: runs.filter((run) => run.state === "waiting").map((run) => run.id ?? null) };
+    const points = history.points.slice(-HISTORY_POINTS);
+    return { ...history, from: history.points.length > HISTORY_POINTS ? Math.max(history.from, points[0].at) : history.from, points,
+      waitingIds: runs.filter((run) => run.state === "waiting").map((run) => run.id ?? null) };
   } catch {
     return;
   }

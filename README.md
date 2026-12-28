@@ -47,7 +47,7 @@ If you pin a waiting run on the home computer, **Ask to start sooner** drafts a 
 
 When a project is focused in Infinitary, runs from other projects dim and the task on screen is highlighted.
 
-Two more things are off until you turn them on. **Finished runs** lists runs that ended recently, going back **1 h** by default and up to **All kept**. **Reserved room** shows the headroom Infinitary keeps back.
+Three more things are off until you turn them on. **Finished runs** lists runs that ended recently, going back **1 h** by default and up to **All kept**. **Reserved room** shows the headroom Infinitary keeps back. In the full list's **Customize**, **Waiting history** adds a button that opens a chart of the past queue and recorded arrivals, starts and departures in the last hour. The chart labels the range it can show, which may be shorter than a day or the retained journal. It reconstructs counts from a diagnostic record that can miss events, and leaves gaps when the line stops or empties and refills. The current count comes from the queue itself. History is read only while open and is not saved. On Windows as the home computer, history is unavailable.
 
 ### Live CPU and memory
 

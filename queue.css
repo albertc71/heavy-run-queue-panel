@@ -11,6 +11,14 @@
 .hrq-comp-notice .hrq-stopped { padding: 0; }
 .hrq-comp-notice .hrq-stopped p { font-size: inherit; text-wrap: balance; }
 .hrq-note { margin: 2px 0 4px; color: var(--fg-3); font-size: var(--text-xs); }
+.hrq-history { margin-top: 12px; }
+.hrq-card .hrq-history-period, .hrq-card .hrq-history-note { margin: 6px 0; color: var(--fg-3); font-size: var(--text-xs); }
+.hrq-history-plot { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
+.hrq-history-scale { display: flex; flex-direction: column; justify-content: space-between; padding: 4px 0; font-size: var(--text-xs); text-align: end; }
+.hrq-history-chart { display: block; width: 100%; height: 120px; border-bottom: 1px solid var(--line-2); }
+.hrq-history-ends { display: flex; justify-content: space-between; gap: 12px; margin: 4px 0 10px; font-size: var(--text-xs); }
+.hrq-history-counts { display: flex; flex-wrap: wrap; gap: 8px 24px; }
+.hrq-history-counts strong { color: var(--fg-1); }
 .hrq-more {
   justify-self: start;
   padding: 4px 6px;

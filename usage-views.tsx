@@ -1,4 +1,4 @@
-import { type CSSProperties, Fragment } from "react";
+import { type CSSProperties, Fragment, type ReactNode } from "react";
 import { DEFAULT_PACE_MS, FINISHED_WINDOW_OPTIONS, type Run, type RunUsage, type UsagePoint } from "./line.ts";
 import type { TaskInfo } from "./use-line.ts";
 import {
@@ -191,17 +191,20 @@ export function RunPair({ run, usage, points, nowAt, mode, paceMs = DEFAULT_PACE
 }
 
 /** Sends only what a press changes, so a save never carries other options from an older drawing. */
-export function SurfaceDisplayEditor({ surface, setting, saving, onChange }: {
+export function SurfaceDisplayEditor({ surface, setting, saving, onChange, extraChanged, extraToggle, onReset }: {
   surface: SurfaceName;
   setting: SurfaceDisplaySetting;
   saving?: boolean;
   onChange: (patch: Partial<SurfaceDisplaySetting>) => void;
+  extraChanged?: boolean;
+  extraToggle?: ReactNode;
+  onReset?: () => void;
 }) {
   const toggle = (key: SurfaceToggleKey) => {
     onChange({ [key]: !setting[key] });
   };
   const label = surface === "rail" ? "Rail" : "Full list";
-  const isDefault = isDefaultSurfaceDisplay(setting);
+  const isDefault = isDefaultSurfaceDisplay(setting) && !extraChanged;
 
   return (
     <div className="hrq-disp-ed" role="group" aria-label={`${label} display settings`}>
@@ -276,6 +279,7 @@ export function SurfaceDisplayEditor({ surface, setting, saving, onChange }: {
               )}
             </Fragment>
           ))}
+          {extraToggle}
         </div>
       </div>
 
@@ -285,7 +289,7 @@ export function SurfaceDisplayEditor({ surface, setting, saving, onChange }: {
             type="button"
             className="hrq-reset-btn"
             disabled={saving}
-            onClick={() => onChange({ ...DEFAULT_SURFACE_DISPLAY })}
+            onClick={() => onReset ? onReset() : onChange({ ...DEFAULT_SURFACE_DISPLAY })}
           >
             Reset {label.toLowerCase()} to defaults
           </button>
