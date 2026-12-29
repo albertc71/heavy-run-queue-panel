@@ -8,7 +8,7 @@ import { DEFAULT_SECONDS, paceSeconds } from "../../words.ts";
 
 // Asked for (check-interval refresh): every reading and redraw path on the rail and full list — processors bar, memory bar,
 // other apps, free, reserved, header totals, run rows (Room map Now/ask, Tiles, Timeline), Recent trends,
-// RunDetails/RoomDetails/MemoryNow and Ask-to-start-sooner CostBox — must refresh at the Check every N seconds
+// RunDetails/RoomDetails/MemoryNow and Skip wait CostBox — must refresh at the Check every N seconds
 // interval chosen in the clock dropdown (default 5 s), not every 1-2 s.
 const bundle = await build({
   absWorkingDir: import.meta.dirname,
@@ -494,7 +494,7 @@ try {
   }
   await page.evaluate(() => Promise.all(["rail", "list"].map((s) => lab.setDisplay(s, {}))));
 
-  // 4. Ask to start sooner CostBox opened MID-INTERVAL keeps the same paced reading as MemoryNow and the bars:
+  // 4. Skip wait CostBox opened MID-INTERVAL keeps the same paced reading as MemoryNow and the bars:
   await page.evaluate(() => lab.setView("room"));
   await settle();
   for (const id of ["rail", "list"]) {
@@ -509,7 +509,7 @@ try {
     await page.evaluate(() => lab.pushResource(0.80, 7.0));
     await settle();
     assert.deepEqual((await snapshot())[id].totals, ["8.4", "12.0"], `${id} bars still hold 8.4 / 12.0 at 2 s`);
-    // Open Ask to start sooner mid-interval: CostBox MUST show the same paced 8.4 busy reading (matching MemoryNow), NOT 2.4 busy!
+    // Open Skip wait mid-interval: CostBox MUST show the same paced 8.4 busy reading (matching MemoryNow), NOT 2.4 busy!
     await frame.getByRole("region", { name: "Waiting requests" }).getByRole("button").first().click();
     await frame.getByRole("button", { name: "Skip wait: QA-12" }).click();
     await frame.getByRole("radio", { name: /Skip the wait for this version only/ }).check();

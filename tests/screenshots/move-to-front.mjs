@@ -80,6 +80,15 @@ const TWO_URGENT_BOARD = [
   { key: "OPS-4", title: "Package the sample project", shortTitle: "Packaging", priority: 3 },
 ];
 
+const waitingOf = (frame, view, id) =>
+  view === "room" || (view === "zen" && id === "list")
+    ? frame.getByRole("region", { name: "Waiting requests" })
+    : view === "zen"
+      ? frame.locator(".hrq-zen-waits")
+      : view === "tiles"
+        ? frame.locator(".hrq-tiles").last()
+        : frame.locator(".hrq-tl-waits");
+
 async function checkNoOverflow(container, label) {
   const overflow = await container.evaluate((el) => el.scrollWidth - el.clientWidth);
   assert.ok(overflow <= 1, `${label}: horizontal overflow ${overflow}px`);
@@ -103,7 +112,7 @@ try {
     const { page, errors } = await openPage(browser, { board: NO_URGENT_BOARD, view });
     for (const id of ["rail", "list"]) {
       const frame = page.locator(`#${id}`);
-      const waiting = frame.getByRole("region", { name: "Waiting requests" });
+      const waiting = waitingOf(frame, view, id);
       // Zero extra buttons inside waiting rows (only row buttons plus the existing "2 runs of QA-12" pill on grouped views).
       const rowExtras = await waiting.locator("button").evaluateAll((btns) =>
         btns.filter((btn) => !btn.hasAttribute("data-block-key") && !/^\d+ runs of /.test(btn.getAttribute("aria-label") ?? "")).length,
@@ -148,26 +157,27 @@ try {
     await page.close();
   }
 
-  // 2. Urgent tie scenario: Raise to #N, Already urgent disabled, honest non-front draft, and urgent #1 omitted.
+  // 2. Urgent tie scenario: QA-12's runs (d, e) join before WEB-3 (f) with zero running memory, so QA-12 is #1
+  // (omitted), WEB-3 is already urgent at #3 behind QA-12 (disabled), API-8 stays at #4, and OPS-4 moves #5 -> #4.
   {
     const { page, errors } = await openPage(browser, { board: TWO_URGENT_BOARD });
     const rail = page.locator("#rail");
     const waiting = rail.getByRole("region", { name: "Waiting requests" });
     await waiting.getByRole("button", { name: /^API-8\./ }).first().click();
     const dialog = rail.getByRole("dialog");
-    await dialog.getByText(/Setting urgent keeps API-8 at #3, behind urgent WEB-3 and QA-12\. Still waits for room\./).waitFor();
-    await dialog.getByRole("button", { name: "Raise to #3: API-8" }).click();
+    await dialog.getByText(/Setting urgent keeps API-8 at #4, behind urgent QA-12 and WEB-3\. Still waits for room\./).waitFor();
+    await dialog.getByRole("button", { name: "Raise to #4: API-8" }).click();
     await dialog.getByText(DRAFT_READY).waitFor();
     assert.deepEqual(await page.evaluate(() => window.drafted), [
       "If API-8 is still waiting, make it urgent. Its heavy runs must still wait for room. ",
     ]);
     await page.keyboard.press("Escape");
 
-    // OPS-4 improves from #4 to #3 behind WEB-3 and QA-12.
+    // OPS-4 improves from #5 to #4 behind QA-12 and WEB-3.
     await page.evaluate(() => { window.drafted = []; });
     await waiting.getByRole("button", { name: /^OPS-4\./ }).first().click();
-    await dialog.getByText(/Setting urgent moves OPS-4 from #4 to #3, behind urgent WEB-3 and QA-12\. Still waits for room\./).waitFor();
-    await dialog.getByRole("button", { name: "Raise to #3: OPS-4" }).click();
+    await dialog.getByText(/Setting urgent moves OPS-4 from #5 to #4, behind urgent QA-12 and WEB-3\. Still waits for room\./).waitFor();
+    await dialog.getByRole("button", { name: "Raise to #4: OPS-4" }).click();
     await dialog.getByText(DRAFT_READY).waitFor();
     assert.deepEqual(await page.evaluate(() => window.drafted), [
       "If OPS-4 is still waiting, make it urgent. Its heavy runs must still wait for room. ",
@@ -175,16 +185,16 @@ try {
     if (outDir) await rail.screenshot({ path: join(outDir, "after-rail-urgent-tie.png"), animations: "disabled" });
     await page.keyboard.press("Escape");
 
-    // QA-12 is already urgent at #2 behind WEB-3.
-    await waiting.getByRole("button", { name: /^QA-12\./ }).first().click();
-    await dialog.getByText(/QA-12 is already urgent at #2, behind urgent WEB-3\./).waitFor();
-    const alreadyBtn = dialog.getByRole("button", { name: "Already urgent: QA-12" });
+    // WEB-3 is already urgent at #3 behind QA-12 (whose two waiting runs joined earlier).
+    await waiting.getByRole("button", { name: /^WEB-3\./ }).first().click();
+    await dialog.getByText(/WEB-3 is already urgent at #3, behind urgent QA-12\./).waitFor();
+    const alreadyBtn = dialog.getByRole("button", { name: "Already urgent: WEB-3" });
     assert.equal(await alreadyBtn.isDisabled(), true, "already urgent non-#1 is disabled");
     await page.keyboard.press("Escape");
 
-    // WEB-3 is already urgent at #1 -> omitted.
-    await waiting.getByRole("button", { name: /^WEB-3\./ }).first().click();
-    await dialog.getByText("WEB-3 is already #1 in line. Its heavy runs still wait for room.").waitFor();
+    // QA-12 is already urgent at #1 -> omitted.
+    await waiting.getByRole("button", { name: /^QA-12\./ }).first().click();
+    await dialog.getByText("QA-12 is already #1 in line. Its heavy runs still wait for room.").waitFor();
     assert.equal(await dialog.getByRole("button", { name: /^(Move to front|Raise to #|Make urgent|Already urgent)/ }).count(), 0);
     await page.keyboard.press("Escape");
 
@@ -217,7 +227,8 @@ try {
       await page.keyboard.press("Escape");
     }
 
-    // point.draft returning false shows the retry notice without claiming the draft is ready.
+    // Restore NO_URGENT_BOARD after the uncertain-order loop before checking declined/rejected drafts and read failure.
+    await page.evaluate((next) => window.setBoard(next), NO_URGENT_BOARD);
     await page.evaluate(async (key) => {
       window.drafted = [];
       window.draftReturns = false;
@@ -231,6 +242,14 @@ try {
     await dialog.getByText("The message box didn't take it. Try again.").waitFor();
     assert.equal(await dialog.getByText(DRAFT_READY).count(), 0, "declined draft never claims ready");
     await page.evaluate(() => { window.draftReturns = true; });
+    await page.keyboard.press("Escape");
+
+    // point.draft rejecting shows the same retry notice without claiming the draft is ready.
+    await page.evaluate(() => { window.drafted = []; window.draftThrows = true; });
+    await waiting.getByRole("button", { name: /^QA-12\./ }).first().click();
+    await dialog.getByRole("button", { name: "Move to front: QA-12" }).click();
+    await dialog.getByText("The message box didn't take it. Try again.").waitFor();
+    assert.equal(await dialog.getByText(DRAFT_READY).count(), 0, "rejected draft never claims ready");
     await page.keyboard.press("Escape");
 
     // Read failure reports the change and drafts nothing.
@@ -265,10 +284,12 @@ try {
     await dialog.getByText(DRAFT_READY).waitFor();
     assert.equal((await page.evaluate(() => window.drafted)).length, 1, "single draft on double Enter");
 
-    // 3b. Fresh-check downgrade: new urgent task WEB-3 joins while Move to front is checking QA-12.
+    // 3b. Fresh-check downgrade on API-8 (g joins after f): new urgent WEB-3 appears while checking API-8.
+    await page.keyboard.press("Escape");
+    await waiting.getByRole("button", { name: /^API-8\./ }).first().click();
     await page.evaluate(() => { window.drafted = []; window.holdNextRead = true; });
-    await moveBtn.click();
-    await dialog.getByText("Checking QA-12…").waitFor();
+    await dialog.getByRole("button", { name: "Move to front: API-8" }).click();
+    await dialog.getByText("Checking API-8…").waitFor();
     await page.evaluate(() => {
       window.setBoard([
         { key: "APP-7", title: "Build the desktop app", shortTitle: "Desktop build", priority: 1 },
@@ -280,28 +301,29 @@ try {
       ]);
       window.releaseRead();
     });
-    await dialog.getByText(/QA-12 would now land at #2, behind urgent WEB-3\./).waitFor();
+    await dialog.getByText(/API-8 would now land at #2, behind urgent WEB-3\./).waitFor();
     assert.deepEqual(await page.evaluate(() => window.drafted), [
-      "If QA-12 is still waiting, make it urgent. Its heavy runs must still wait for room. ",
+      "If API-8 is still waiting, make it urgent. Its heavy runs must still wait for room. ",
     ], "downgraded to non-front wording when urgent task appeared during check");
     await page.keyboard.press("Escape");
 
-    // Reset board to NO_URGENT_BOARD.
-    await page.evaluate((b) => window.setBoard(b), NO_URGENT_BOARD);
-
-    // 3c. Fresh-check becomes #1 while checking QA-12: nothing drafted.
-    await waiting.getByRole("button", { name: /^QA-12\./ }).first().click();
+    // 3c. Fresh-check becomes #1 while checking API-8 under TWO_URGENT_BOARD: nothing drafted.
+    await page.evaluate((b) => window.setBoard(b), TWO_URGENT_BOARD);
+    await waiting.getByRole("button", { name: /^API-8\./ }).first().click();
     await page.evaluate(async (key) => {
       window.drafted = [];
       const cur = await window.queueStore.get(key);
-      window.readReply = { ...cur, runs: cur.runs.filter((r) => r.taskId !== "WEB-3") };
+      window.readReply = { ...cur, runs: cur.runs.filter((r) => r.taskId !== "WEB-3" && r.taskId !== "QA-12") };
       window.holdNextRead = true;
     }, LINE_KEY);
-    await dialog.getByRole("button", { name: "Move to front: QA-12" }).click();
-    await dialog.getByText("Checking QA-12…").waitFor();
+    await dialog.getByRole("button", { name: "Raise to #4: API-8" }).click();
+    await dialog.getByText("Checking API-8…").waitFor();
     await page.evaluate(() => window.releaseRead());
-    await dialog.getByText("QA-12 is already #1 in line. Nothing was drafted.").waitFor();
+    await dialog.getByText("API-8 is already #1 in line. Nothing was drafted.").waitFor();
     assert.deepEqual(await page.evaluate(() => window.drafted), [], "no draft when task became #1 during fresh check");
+    await page.keyboard.press("Escape");
+    await page.evaluate((b) => window.setBoard(b), NO_URGENT_BOARD);
+    await waiting.getByRole("button", { name: /^QA-12\./ }).first().click();
 
     // 3d. Signature mismatches: started, left, priority changed, CPU changed, RAM changed, wait added, wait removed, 60 s timeout, popup closed.
     const mismatches = [

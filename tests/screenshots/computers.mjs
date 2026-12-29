@@ -645,7 +645,7 @@ try {
     assert.equal(await frame.locator(".hrq-total-bars").getAttribute("aria-label"), "Workstation resource total");
   }
 
-  // Room map and Ask-to-start-sooner while home is selected stay bound strictly to Workstation (12 CPUs / 16 GB).
+  // Room map and Skip wait while home is selected stay bound strictly to Workstation (12 CPUs / 16 GB).
   await page.evaluate(() => window.lab.setView("room"));
   await settle();
   await rail.locator(".hrq-lane-s").first().waitFor();

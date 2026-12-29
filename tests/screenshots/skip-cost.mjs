@@ -43,8 +43,8 @@ try {
 
     const readersBefore = await page.evaluate(() => window.resourceReaders());
     await frame.getByRole("region", { name: "Waiting requests" }).getByRole("button", { name: /^QA-12\./ }).first().click();
-    const raiseButton = frame.getByRole("button", { name: "Raise to #2: QA-12" });
-    assert.match(await raiseButton.getAttribute("class"), /\bprimary\b/, where("Raise to #2 is primary when Skip wait is closed"));
+    const raiseButton = frame.getByRole("button", { name: "Move to front: QA-12" });
+    assert.match(await raiseButton.getAttribute("class"), /\bprimary\b/, where("Move to front is primary when Skip wait is closed"));
     await frame.getByRole("button", { name: "Skip wait: QA-12" }).click();
     await frame.getByText("Skip capacity checks for QA-12?").waitFor();
     assert.deepEqual(
@@ -52,7 +52,7 @@ try {
       { tag: "LEGEND", text: "Skip capacity checks for QA-12? This covers all 2 of its waiting runs." },
       where("the heading takes focus when Skip wait opens"),
     );
-    assert.match(await raiseButton.getAttribute("class"), /\bsecondary\b/, where("Raise steps down to secondary while Skip wait is open"));
+    assert.match(await raiseButton.getAttribute("class"), /\bsecondary\b/, where("Move to front steps down to secondary while Skip wait is open"));
     assert.equal(await box.count(), 0, where("no box before a choice"));
     assert.equal(await frame.locator(".hrq-risk").count(), 0, where("no warning before a choice"));
     assert.equal(await frame.getByRole("radio").count(), 2, where("two override choices only, no urgent radio"));

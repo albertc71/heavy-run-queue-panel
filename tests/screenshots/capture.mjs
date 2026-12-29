@@ -372,7 +372,7 @@ try {
     assert.equal(await frame.getByRole("dialog").count(), 0);
     const waiting = frame.getByRole("button", { name: /^QA-12\..*Waiting for/ }).first();
     await waiting.click();
-    await frame.getByRole("dialog").getByRole("button", { name: "Raise to #2: QA-12" }).waitFor();
+    await frame.getByRole("dialog").getByRole("button", { name: "Move to front: QA-12" }).waitFor();
     await page.keyboard.press("Escape");
     await waiting.evaluate((element) => element.blur());
     const tracks = await frame.locator(".hrq-total-track").evaluateAll((elements) => elements.map((el) => ({ x: el.getBoundingClientRect().x, width: el.getBoundingClientRect().width })));
@@ -755,6 +755,7 @@ try {
   assert.equal(await side.getByRole("button", { name: /^(Move to front|Raise to #|Make urgent|Already urgent|Skip wait|Hide skip)/ }).count(), 0);
   await beside.keyboard.press("Escape");
   await side.getByRole("region", { name: "Waiting requests" }).getByRole("button", { name: /^QA-12\./ }).first().click();
+  // With QA-12 also running (holding 2 GB), urgent WEB-3 (holding 0 GB) stays ahead, so QA-12 raises to #2.
   await side.getByRole("button", { name: "Raise to #2: QA-12" }).waitFor();
   await side.getByRole("button", { name: "Skip wait: QA-12" }).waitFor();
   // A run that started by skipping the wait carries a neutral mark: on the rail beside its key, in the full list with

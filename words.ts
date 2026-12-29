@@ -880,7 +880,7 @@ export const DETAILS_EDGE = 8;
  * adds moves the whole card, and with it the block under the pointer: the pointer leaves, the box
  * closes, the card shrinks back under the pointer and the box opens again. There, hover and focus
  * details stay inside the card's own height, and only a pinned box too tall for the card, such as one
- * with Ask to start sooner open, grows it, from where it sat. The rail grows downward from a fixed
+ * with Skip wait open, grows it, from where it sat. The rail grows downward from a fixed
  * top, so its box goes under the block, or above it when there is room, and the rail grows to fit.
  */
 export function detailsSpot({ rail, pinned, height, tipHeight, blockTop, blockBottom, pinnedTop }: {

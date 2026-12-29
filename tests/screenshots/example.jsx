@@ -278,7 +278,7 @@ const board = () => ({
 });
 window.setBoard = (next) => {
   tasks.length = 0;
-  tasks.push(...next.map((entry) => ({ ...task(entry.key, entry.title ?? entry.key, entry.shortTitle ?? entry.key, entry.priority ?? 2, entry.status), ...(entry.place ? { place: entry.place } : {}) })));
+  tasks.push(...next.map((entry) => ({ ...task(entry.key, entry.title ?? entry.key, entry.shortTitle ?? entry.key, "priority" in entry ? entry.priority : 2, entry.status), ...(entry.place ? { place: entry.place } : {}) })));
   for (const send of boardListeners) send();
 };
 // finished.mjs counts the read subscriptions the panel holds; the host refuses more than 32 to one mount.
@@ -386,7 +386,14 @@ window.queueStore = store;
 window.opened = [];
 const point = {
   openTask: async (id) => { window.opened.push(id); },
-  draft: async (text) => { window.drafted.push(text); return window.draftReturns ?? true; },
+  draft: async (text) => {
+    window.drafted.push(text);
+    if (window.draftThrows) {
+      window.draftThrows = false;
+      throw new Error("draft rejected");
+    }
+    return window.draftReturns ?? true;
+  },
 };
 
 let press;

@@ -248,7 +248,7 @@ on a low rail. It takes several minutes. Pass a new directory name to keep pictu
 
 Run `node pace.mjs` from this directory to check that every reading and redraw path on the rail and the full list
 (processors bar, memory bar, other apps, free, reserved, totals, run rows across all four views, Recent trends,
-run/room details, Ask-to-start-sooner CostBox, stale clears and waiting-to-running transitions) follows the check
+run/room details, Skip wait CostBox, stale clears and waiting-to-running transitions) follows the check
 interval chosen in the clock dropdown (default 5 s, custom intervals and reset to Default) rather than refreshing every
 1–2 seconds.
 

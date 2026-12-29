@@ -112,7 +112,7 @@ If the panel's background process stops, the rail, full list and folded header d
 </p>
 
 <p align="center">
-  <img src="docs/details.webp" alt="Full list view with a waiting run's details pinned open, showing Memory now and Ask to start sooner" width="760">
+  <img src="docs/details.webp" alt="Full list view with a waiting run's details pinned open, showing Memory now, Move to front and Skip wait" width="760">
 </p>
 
 <p align="center">
@@ -120,9 +120,9 @@ If the panel's background process stops, the rail, full list and folded header d
 </p>
 
 <details>
-<summary>Another screenshot: Ask to start sooner</summary>
+<summary>Another screenshot: Skip wait</summary>
 <p align="center">
-  <img src="docs/rail-ask.webp" alt="A waiting run pinned on the side rail with Ask to start sooner choices and computer capacity check" width="320">
+  <img src="docs/rail-ask.webp" alt="A waiting run pinned on the side rail with Move to front, Skip wait capacity-override choices and computer capacity check" width="320">
 </p>
 </details>
 

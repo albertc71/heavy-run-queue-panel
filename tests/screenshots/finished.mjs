@@ -7,7 +7,7 @@ import { FINISHED_KEY } from "../../line.ts";
 import { LIGHT } from "./light-theme.mjs";
 
 // Asked for (HERQ-94 part finished-runs): a Finished section after Waiting in every view of the rail and the full list,
-// off by default and switched on in Customize. A row's details offer Open task and never Ask to start sooner (HERQ-88).
+// off by default and switched on in Customize. A row's details offer Open task and never Move to front or Skip wait (HERQ-88).
 // Pass a new folder to keep a picture of each state: node finished.mjs <new-directory>
 const output = process.argv[2];
 const bundle = await build({
