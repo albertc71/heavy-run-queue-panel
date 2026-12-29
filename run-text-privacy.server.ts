@@ -9,13 +9,18 @@ const flag = new RegExp(`^(?:${option}|bearer)$`, "i");
 const assignment = new RegExp(`^(${NAME})(=|:)(.*)$`, "is");
 const marker = new RegExp(`(?<![\\w.-])(?:["'](?:--?)?${NAME}[=:]\\s*|(?:${option}|${quotedOption})(?:\\s+|[=:]\\s*)|["']?${NAME}["']?[ \\t]*[=:]\\s*|bearer\\s+)`, "gi");
 const nextMarker = new RegExp(`^(?:(?:${option}|${quotedOption})(?=[=:\\s]|$)|["']${option}[=:]|bearer(?=\\s|$))`, "i");
-const shellParts = /\\(?:[\s\S]|$)|"(?:\\(?:[\s\S]|$)|[^"\\])*("|$)|'[^']*('|$)/g;
+const quoteParts = String.raw`\\(?:[\s\S]|$)|"(?:\\(?:[\s\S]|$)|[^"\\])*("|$)`;
+const singlePart = String.raw`'[^']*('|$)`;
+const shellParts = new RegExp(`${quoteParts}|${singlePart}`, "g");
+// A description can have possessives and contractions; a shell can open quotes inside a word.
+const proseParts = new RegExp(`${quoteParts}|(?<![\\p{L}\\p{N}])${singlePart}`, "gu");
 const value = /(?:"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\\[\s\S]|[^\s"'&;|<>()])+/y;
 const knownKey = /\b(?:gh[pousr]_[a-z0-9]{16,}|github_pat_[a-z0-9_]{20,}|sk-(?:proj-|ant-)?[a-z0-9_-]{16,}|xox[baprs]-[a-z0-9-]{10,}|(?:AKIA|ASIA)[A-Z0-9]{16}|(?:hf_|glpat-|AIza|npm_)[a-z0-9_-]{16,}|eyJ[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+)(?![a-z0-9_-])/gi;
 
-export function hideRunText(text: string): string {
+export function hideRunText(text: string, { shell = false } = {}): string {
+  const quotePattern = shell ? shellParts : proseParts;
   // A shell removes line continuations outside single quotes before assigning arguments.
-  const unfolded = text.replace(shellParts, (part) => part[0] === "'" ? part : part.replace(/\\[\s\S]/g, (escape) => escape === "\\\n" ? "" : escape));
+  const unfolded = text.replace(quotePattern, (part) => part[0] === "'" ? part : part.replace(/\\[\s\S]/g, (escape) => escape === "\\\n" ? "" : escape));
   const source = unfolded.replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g, HIDDEN)
     .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/?#@]+@/gi, `$1${HIDDEN}@`)
     .replace(/([?&])([^=&#\s]+)=([^&#\s]*)/g, (all, sep: string, name: string) => {
@@ -30,7 +35,7 @@ export function hideRunText(text: string): string {
   const take = new RegExp(value);
   let clean = "";
   let from = 0;
-  const parts = new RegExp(shellParts);
+  const parts = new RegExp(quotePattern);
   let part = parts.exec(source);
   for (let match; (match = seek.exec(source));) {
     const start = seek.lastIndex;
@@ -72,7 +77,7 @@ export function showRunArgv(argv: string[], shorten: (arg: string) => string): s
   const script = shellCommandIndex(argv);
   let hideNext = false;
   return argv.map((raw, index) => {
-    if (index === script) return displayArg(hideRunText(shorten(raw)));
+    if (index === script) return displayArg(hideRunText(shorten(raw), { shell: true }));
     const wasHidden = hideNext;
     hideNext = flag.test(raw);
     const prefix = raw.match(/^--?/)?.[0] ?? "";

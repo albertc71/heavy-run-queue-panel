@@ -43,7 +43,8 @@ test("covered values stay out of displayed argument and purpose text (seed 348)"
     const secret = `sampleOnly-${seed.toString(36)}-A9Q7MS8316`;
     const fragments = [secret, `second-${seed.toString(36)}-B73L14T796`];
     const decorated = forms[i % forms.length](key, ...fragments);
-    const spoken = hideRunText(`Check the import with ${decorated}`);
+    const introduction = ["Check the import with", "Check the user's import with", "Check the reviewers' import with", "Check our team's import with"][i % 4];
+    const spoken = hideRunText(`${introduction} ${decorated}`);
     const command = showRunArgv(["bash", "-c", `node check.mjs ${decorated}`], (x) => x);
     const options = i % 3 === 0 ? [`-${key}=${secret}`]
       : i % 3 === 1 ? ["--no-password", `--${key}`, `${secret} two words`]
@@ -69,6 +70,9 @@ test("covered values stay out of displayed argument and purpose text (seed 348)"
   const continuedHidden = "node publish.mjs --token     [hidden] --client-secret [hidden] --target desktop";
   assert.equal(hideRunText(`Check deployment with ${continued}`), `Check deployment with ${continuedHidden}`);
   assert.equal(showRunArgv(["bash", "-c", continued], (x) => x), `bash -c '${continuedHidden}'`);
+  for (const prefix of ["Check the user's", "Check the reviewers'", "Don't copy the staging", "Check François'", 'Check the "test account" owner\'s']) {
+    assert.equal(hideRunText(`${prefix} password: 'sample passphrase' before import`), `${prefix} password: [hidden] before import`);
+  }
 });
 
 const hold = {
