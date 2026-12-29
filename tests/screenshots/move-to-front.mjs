@@ -157,39 +157,46 @@ try {
     await page.close();
   }
 
-  // 2. Urgent tie scenario: QA-12's runs (d, e) join before WEB-3 (f) with zero running memory, so QA-12 is #1
-  // (omitted), WEB-3 is already urgent at #3 behind QA-12 (disabled), API-8 stays at #4, and OPS-4 moves #5 -> #4.
+  // 2. Urgent tie scenario (always-ask-front per card-baf3d741): QA-12's runs (d, e) join before WEB-3 (f) with zero
+  // running memory, so QA-12 is #1 (omitted), while WEB-3 (#3 urgent), API-8 (#4), and OPS-4 (#5->#4) all keep an
+  // enabled Move to front button with honest warning notes and front-of-queue drafts.
   {
     const { page, errors } = await openPage(browser, { board: TWO_URGENT_BOARD });
     const rail = page.locator("#rail");
     const waiting = rail.getByRole("region", { name: "Waiting requests" });
     await waiting.getByRole("button", { name: /^API-8\./ }).first().click();
     const dialog = rail.getByRole("dialog");
-    await dialog.getByText(/Setting urgent keeps API-8 at #4, behind urgent QA-12 and WEB-3\. Still waits for room\./).waitFor();
-    await dialog.getByRole("button", { name: "Raise to #4: API-8" }).click();
+    await dialog.getByText(/Setting urgent keeps API-8 at #4, behind urgent QA-12 and WEB-3\. Urgent alone won’t pass them; still waits for room\./).waitFor();
+    await dialog.getByRole("button", { name: "Move to front: API-8" }).click();
     await dialog.getByText(DRAFT_READY).waitFor();
     assert.deepEqual(await page.evaluate(() => window.drafted), [
-      "If API-8 is still waiting, make it urgent. Its heavy runs must still wait for room. ",
+      "If API-8 is still waiting, make it urgent and move it to the front of the queue ahead of other waiting urgent tasks. Its heavy runs must still wait for room. ",
     ]);
     await page.keyboard.press("Escape");
 
     // OPS-4 improves from #5 to #4 behind QA-12 and WEB-3.
     await page.evaluate(() => { window.drafted = []; });
     await waiting.getByRole("button", { name: /^OPS-4\./ }).first().click();
-    await dialog.getByText(/Setting urgent moves OPS-4 from #5 to #4, behind urgent QA-12 and WEB-3\. Still waits for room\./).waitFor();
-    await dialog.getByRole("button", { name: "Raise to #4: OPS-4" }).click();
+    await dialog.getByText(/Setting urgent moves OPS-4 from #5 to #4, behind urgent QA-12 and WEB-3\. Urgent alone won’t pass them; still waits for room\./).waitFor();
+    await dialog.getByRole("button", { name: "Move to front: OPS-4" }).click();
     await dialog.getByText(DRAFT_READY).waitFor();
     assert.deepEqual(await page.evaluate(() => window.drafted), [
-      "If OPS-4 is still waiting, make it urgent. Its heavy runs must still wait for room. ",
+      "If OPS-4 is still waiting, make it urgent and move it to the front of the queue ahead of other waiting urgent tasks. Its heavy runs must still wait for room. ",
     ]);
     if (outDir) await rail.screenshot({ path: join(outDir, "after-rail-urgent-tie.png"), animations: "disabled" });
     await page.keyboard.press("Escape");
 
-    // WEB-3 is already urgent at #3 behind QA-12 (whose two waiting runs joined earlier).
+    // WEB-3 is already urgent at #3 behind QA-12: keeps warning note AND enabled Move to front button.
+    await page.evaluate(() => { window.drafted = []; });
     await waiting.getByRole("button", { name: /^WEB-3\./ }).first().click();
-    await dialog.getByText(/WEB-3 is already urgent at #3, behind urgent QA-12\./).waitFor();
-    const alreadyBtn = dialog.getByRole("button", { name: "Already urgent: WEB-3" });
-    assert.equal(await alreadyBtn.isDisabled(), true, "already urgent non-#1 is disabled");
+    await dialog.getByText(/WEB-3 is already urgent at #3, behind urgent QA-12\. Urgent alone won’t pass them; still waits for room\./).waitFor();
+    const webMoveBtn = dialog.getByRole("button", { name: "Move to front: WEB-3" });
+    assert.equal(await webMoveBtn.isDisabled(), false, "already urgent non-#1 keeps Move to front enabled");
+    await webMoveBtn.click();
+    await dialog.getByText(DRAFT_READY).waitFor();
+    assert.deepEqual(await page.evaluate(() => window.drafted), [
+      "If WEB-3 is still waiting, move it to the front of the queue ahead of other waiting urgent tasks. Its heavy runs must still wait for room. ",
+    ]);
     await page.keyboard.press("Escape");
 
     // QA-12 is already urgent at #1 -> omitted.
@@ -198,7 +205,7 @@ try {
     assert.equal(await dialog.getByRole("button", { name: /^(Move to front|Raise to #|Make urgent|Already urgent)/ }).count(), 0);
     await page.keyboard.press("Escape");
 
-    // Uncertain order: old, incomplete, and unknown priority -> Make urgent, no #N, non-front wording, top row NOT omitted.
+    // Uncertain order: old, incomplete, and unknown priority -> Move to front, no #N, front-of-queue wording, top row NOT omitted.
     for (const [label, patch, board] of [
       ["old", { at: BASE_TIME.getTime() - 3 * 60_000 }, NO_URGENT_BOARD],
       ["incomplete", { at: BASE_TIME.getTime(), incomplete: true }, NO_URGENT_BOARD],
@@ -216,13 +223,13 @@ try {
       await waiting.getByRole("button", { name: /^WEB-3\./ }).first().click();
       await dialog.getByText(/Order is uncertain right now\./).waitFor();
       assert.doesNotMatch(await dialog.innerText(), /#\d/, `${label}: never claims rank number`);
-      await dialog.getByRole("button", { name: "Make urgent: WEB-3" }).waitFor();
+      await dialog.getByRole("button", { name: "Move to front: WEB-3" }).waitFor();
       if (label === "incomplete") {
-        await dialog.getByRole("button", { name: "Make urgent: WEB-3" }).click();
+        await dialog.getByRole("button", { name: "Move to front: WEB-3" }).click();
         await dialog.getByText(DRAFT_READY).waitFor();
         assert.deepEqual(await page.evaluate(() => window.drafted), [
-          "If WEB-3 is still waiting, make it urgent. Its heavy runs must still wait for room. ",
-        ], "incomplete uses non-front wording");
+          "If WEB-3 is still waiting, make it urgent and move it to the front of the queue ahead of other waiting tasks. Its heavy runs must still wait for room. ",
+        ], "incomplete uses front-of-queue wording without claiming priority 0 alone suffices");
       }
       await page.keyboard.press("Escape");
     }
@@ -301,10 +308,10 @@ try {
       ]);
       window.releaseRead();
     });
-    await dialog.getByText(/API-8 would now land at #2, behind urgent WEB-3\./).waitFor();
+    await dialog.getByText(/API-8 would land at #2 at urgent priority, behind urgent WEB-3\./).waitFor();
     assert.deepEqual(await page.evaluate(() => window.drafted), [
-      "If API-8 is still waiting, make it urgent. Its heavy runs must still wait for room. ",
-    ], "downgraded to non-front wording when urgent task appeared during check");
+      "If API-8 is still waiting, make it urgent and move it to the front of the queue ahead of other waiting urgent tasks. Its heavy runs must still wait for room. ",
+    ], "updated to urgent-tie front wording when urgent task appeared during check");
     await page.keyboard.press("Escape");
 
     // 3c. Fresh-check becomes #1 while checking API-8 under TWO_URGENT_BOARD: nothing drafted.
@@ -316,7 +323,7 @@ try {
       window.readReply = { ...cur, runs: cur.runs.filter((r) => r.taskId !== "WEB-3" && r.taskId !== "QA-12") };
       window.holdNextRead = true;
     }, LINE_KEY);
-    await dialog.getByRole("button", { name: "Raise to #4: API-8" }).click();
+    await dialog.getByRole("button", { name: "Move to front: API-8" }).click();
     await dialog.getByText("Checking API-8…").waitFor();
     await page.evaluate(() => window.releaseRead());
     await dialog.getByText("API-8 is already #1 in line. Nothing was drafted.").waitFor();
@@ -372,17 +379,17 @@ try {
     assert.deepEqual(await page.evaluate(() => window.drafted), [], "priority change drafts nothing");
     await page.evaluate((b) => window.setBoard(b), NO_URGENT_BOARD);
 
-    // Check old fresh reading uses non-front wording too.
+    // Check old fresh reading uses uncertain-order front-of-queue wording too.
     await page.evaluate(async (key) => {
       window.drafted = [];
       const cur = await window.queueStore.get(key);
       window.readReply = { ...cur, at: Date.now() - 3 * 60_000 };
     }, LINE_KEY);
     await dialog.getByRole("button", { name: "Move to front: QA-12" }).click();
-    await dialog.getByText(/Order is uncertain right now, so a general urgent request was drafted\./).waitFor();
+    await dialog.getByText(/Order is uncertain right now, so a front-of-queue request was drafted\./).waitFor();
     assert.deepEqual(await page.evaluate(() => window.drafted), [
-      "If QA-12 is still waiting, make it urgent. Its heavy runs must still wait for room. ",
-    ], "old fresh reading uses non-front wording");
+      "If QA-12 is still waiting, make it urgent and move it to the front of the queue ahead of other waiting tasks. Its heavy runs must still wait for room. ",
+    ], "old fresh reading uses uncertain-order front-of-queue wording");
 
     // 60 s timeout drafts nothing.
     await page.evaluate(async (key) => {

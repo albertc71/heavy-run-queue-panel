@@ -47,7 +47,7 @@ try {
     // OPS-4 is the last waiting row, so Tab from it reaches the details that open after it.
     await frame.getByRole("region", { name: "Waiting requests" }).getByRole("button").last().focus();
     await page.keyboard.press("Enter");
-    await dialog.getByRole("button", { name: "Raise to #2: OPS-4" }).waitFor();
+    await dialog.getByRole("button", { name: "Move to front: OPS-4" }).waitFor();
     await page.keyboard.press("Tab");
     assert.deepEqual(await active(), { tag: "BUTTON", text: "Open task", marked: false }, `${id}${withFinished ? " with finished runs" : ""}: Tab reaches Open task`);
     await page.evaluate(() => { document.activeElement.dataset.marker = "kept"; });

@@ -57,38 +57,33 @@ function describeFrontRank(key: string, priority: number, rank: FrontRank): {
   note: string;
   warn: boolean;
   label: string | null;
-  disabled: boolean;
 } {
   if (rank.known && rank.current === 1) {
     return {
       note: `${key} is already #1 in line. Its heavy runs still wait for room.`,
       warn: false,
       label: null,
-      disabled: false,
     };
   }
   const ahead = formatAhead(rank.aheadUrgent);
   if (priority === 0) {
     return rank.known && rank.current !== null
       ? {
-          note: `${key} is already urgent at #${rank.current}, ${rank.aheadUrgent.length ? `behind urgent ${ahead}` : "not first in line"}.`,
+          note: `${key} is already urgent at #${rank.current}, ${rank.aheadUrgent.length ? `behind urgent ${ahead}` : "not first in line"}. Urgent alone won’t pass them; still waits for room.`,
           warn: true,
-          label: "Already urgent",
-          disabled: true,
+          label: "Move to front",
         }
       : {
-          note: `${key} is already urgent. Its place in line can’t be confirmed right now.`,
+          note: `${key} is already urgent, and order is uncertain right now. Still waits for room.`,
           warn: true,
-          label: "Already urgent",
-          disabled: true,
+          label: "Move to front",
         };
   }
   if (!rank.known || rank.current === null || rank.next === null || (rank.next === 1 && rank.aheadUrgent.length > 0)) {
     return {
-      note: `Order is uncertain right now. Setting urgent puts ${key} ahead of less urgent tasks, still waiting for room.`,
+      note: `Order is uncertain right now. Urgent alone may still wait behind other urgent tasks; still waits for room.`,
       warn: false,
-      label: "Make urgent",
-      disabled: false,
+      label: "Move to front",
     };
   }
   if (rank.next === 1) {
@@ -96,15 +91,13 @@ function describeFrontRank(key: string, priority: number, rank: FrontRank): {
       note: `Setting urgent moves ${key} from #${rank.current} to #1. Still waits for room.`,
       warn: false,
       label: "Move to front",
-      disabled: false,
     };
   }
   const verb = rank.next === rank.current ? `keeps ${key} at #${rank.next}` : `moves ${key} from #${rank.current} to #${rank.next}`;
   return {
-    note: `Setting urgent ${verb}, behind urgent ${ahead}. Still waits for room.`,
-    warn: false,
-    label: `Raise to #${rank.next}`,
-    disabled: false,
+    note: `Setting urgent ${verb}, behind urgent ${ahead}. Urgent alone won’t pass them; still waits for room.`,
+    warn: true,
+    label: "Move to front",
   };
 }
 
@@ -142,7 +135,7 @@ export type SharedComputer = {
   sync?: ResourceSync;
 };
 
-/** One task's direct Move to front / Make urgent button and separate Skip wait override chooser. */
+/** One task's direct Move to front button and separate Skip wait override chooser. */
 export function useAsk(
   target: Target | undefined,
   { invoke, reads, point }: Host,
@@ -216,7 +209,7 @@ export function useAsk(
   }, [step.skipOpen, signature, invoke, reads]);
 
   function requestMove() {
-    if (!target || moveCheckRef.current || target.task.priority === 0 || (rank.known && rank.current === 1)) return;
+    if (!target || moveCheckRef.current || (rank.known && rank.current === 1)) return;
     const boundSignature = signature;
     const expectedRank = rank;
     let settled = false;
@@ -297,9 +290,9 @@ export function useAsk(
           const notice = !taken
             ? NOT_TAKEN
             : shiftedBehind
-              ? `${freshTarget.task.key} would now land at #${freshRank.next}, behind urgent ${formatAhead(freshRank.aheadUrgent)}. ${DRAFT_READY}`
+              ? `${freshTarget.task.key} would land at #${freshRank.next} at urgent priority, behind urgent ${formatAhead(freshRank.aheadUrgent)}. ${DRAFT_READY}`
               : becameUncertain
-                ? `Order is uncertain right now, so a general urgent request was drafted. ${DRAFT_READY}`
+                ? `Order is uncertain right now, so a front-of-queue request was drafted. ${DRAFT_READY}`
                 : DRAFT_READY;
           setStep((now) => (now.for === boundSignature ? { ...now, moveChecking: false, notice } : now));
         });
@@ -322,10 +315,9 @@ export function useAsk(
     <Button
       size="sm"
       // Step down to secondary while Skip wait is open so Write the message stays the single filled action.
-      variant={described.disabled || step.skipOpen ? "secondary" : undefined}
+      variant={step.skipOpen ? "secondary" : undefined}
       aria-label={`${described.label}: ${target.task.key}`}
       aria-busy={step.moveChecking || undefined}
-      disabled={described.disabled}
       onClick={requestMove}
     >
       {described.label}

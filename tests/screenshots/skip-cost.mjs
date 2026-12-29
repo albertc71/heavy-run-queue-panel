@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { build } from "esbuild-wasm";
 import { chromium } from "playwright";
 
-// HERQ-373 (Option B): Skip wait… keeps capacity checks separate from Move to front / Raise to #N,
+// HERQ-373 (Option B): Skip wait… keeps capacity checks separate from Move to front,
 // shows only the two unchecked override radios, tracks live paced computer readings in CostBox,
 // keeps keyboard focus stable, and drafts the exact existing override text only on Write the message.
 const bundle = await build({

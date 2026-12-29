@@ -94,17 +94,21 @@ export function predictFrontRank(
 }
 
 /**
- * Draft for a direct Move-to-front / Make-urgent ask. Claims moving to the front only when rank is known to land at #1
- * with no urgent task ahead; never drafts for a mismatched signature, an already-urgent task, or a known #1 task.
+ * Draft for a direct Move to front ask. Always asks for the front of the queue while still waiting for room, naming
+ * urgent tasks ahead when known, and never drafts for a mismatched signature, empty waits, or a known #1 task.
  */
 export function moveToFrontText(target: Target, reviewed: string, rank: FrontRank): string | null {
-  if (target.signature !== reviewed || target.task.priority === 0 || !target.waits.length) return null;
+  if (target.signature !== reviewed || !target.waits.length) return null;
   if (rank.known && (rank.current === null || rank.current === 1)) return null;
-  const { key } = target.task;
+  const { key, priority } = target.task;
   if (rank.known && rank.next === 1 && rank.aheadUrgent.length === 0) {
     return `If ${key} is still waiting, make it urgent so it moves to the front of the queue. Its heavy runs must still wait for room. `;
   }
-  return `If ${key} is still waiting, make it urgent. Its heavy runs must still wait for room. `;
+  const aheadKind = rank.known && rank.aheadUrgent.length > 0 ? "other waiting urgent tasks" : "other waiting tasks";
+  if (priority === 0) {
+    return `If ${key} is still waiting, move it to the front of the queue ahead of ${aheadKind}. Its heavy runs must still wait for room. `;
+  }
+  return `If ${key} is still waiting, make it urgent and move it to the front of the queue ahead of ${aheadKind}. Its heavy runs must still wait for room. `;
 }
 
 /**

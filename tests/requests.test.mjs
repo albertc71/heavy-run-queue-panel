@@ -167,8 +167,9 @@ test("in every short line, the request found for a run's task names only that ta
   }
 });
 
-// Formal verification (HERQ-373 rule a, bounded check): a Move-to-front draft is produced only for its bound active
-// local non-urgent non-#1 task signature, never after start/leave/change, and never contains skip/override wording.
+// Formal verification (HERQ-373 rule a, bounded check): a Move to front draft is produced only for its bound active
+// local non-#1 task signature (including non-#1 urgent tasks per card-baf3d741), never after start/leave/change, and
+// never contains skip or override wording.
 test("Move to front drafts only for the exact bound task signature and never includes skip or override wording", () => {
   const rankShapes = [
     { known: true, current: 2, next: 1, aheadUrgent: [] },
@@ -201,29 +202,30 @@ test("Move to front drafts only for the exact bound task signature and never inc
           checked++;
           const drafts = groups.map(group => moveToFrontText(group, review.signature, rank)).filter(Boolean);
           const alreadyFirst = rank.known && (rank.current === null || rank.current === 1);
-          const allowed = board === boards[0] && line === lines[0] && priority !== 0 && !alreadyFirst;
+          const allowed = board === boards[0] && line === lines[0] && !alreadyFirst;
           assert.equal(drafts.length, allowed ? 1 : 0, JSON.stringify({ priority, board, line, rank }));
           if (!allowed) continue;
           const [text] = drafts;
           assert.ok(text.length <= 500 && !/[\r\n]/.test(text));
           assert.doesNotMatch(text, /Compile assets|load-line|override|skip|I accept/i);
-          const claimsFront = rank.known && rank.next === 1 && rank.aheadUrgent.length === 0;
-          assert.equal(
-            text,
-            claimsFront
-              ? "If DOC-3 is still waiting, make it urgent so it moves to the front of the queue. Its heavy runs must still wait for room. "
-              : "If DOC-3 is still waiting, make it urgent. Its heavy runs must still wait for room. ",
-          );
+          const landsFirst = rank.known && rank.next === 1 && rank.aheadUrgent.length === 0;
+          const aheadKind = rank.known && rank.aheadUrgent.length > 0 ? "other waiting urgent tasks" : "other waiting tasks";
+          const expected = landsFirst
+            ? "If DOC-3 is still waiting, make it urgent so it moves to the front of the queue. Its heavy runs must still wait for room. "
+            : priority === 0
+              ? `If DOC-3 is still waiting, move it to the front of the queue ahead of ${aheadKind}. Its heavy runs must still wait for room. `
+              : `If DOC-3 is still waiting, make it urgent and move it to the front of the queue ahead of ${aheadKind}. Its heavy runs must still wait for room. `;
+          assert.equal(text, expected);
         }
       }
     }
   }
   assert.equal(checked, 4 * 13 * 11 * 6);
-  // Longest valid task key stays well within point.draft's 500-character limit.
+  // Longest valid task key stays well within point.draft's 500-character limit across urgent-tie wording too.
   const longTask = { id: "L", key: "ABCD-123456789", title: "x".repeat(200), priority: 2, status: "active" };
   const [longTarget] = targets([longTask], [{ ...wait, taskId: "L" }]);
-  const longText = moveToFrontText(longTarget, longTarget.signature, rankShapes[0]);
-  assert.ok(longText.length < 150 && longText.includes("ABCD-123456789"));
+  const longText = moveToFrontText(longTarget, longTarget.signature, rankShapes[1]);
+  assert.ok(longText.length < 200 && longText.includes("ABCD-123456789"));
 });
 
 // Formal verification (HERQ-373 rule b, seeded property test): predicted landing rank and ahead-urgent keys always
@@ -314,8 +316,10 @@ test("predicted landing rank matches independent start order across generated qu
     if (!orderKnown) {
       assert.deepEqual(actual, { known: false, current: null, next: null, aheadUrgent: [] }, `case ${i}`);
       const text = moveToFrontText(chosen, chosen.signature, actual);
-      if (chosen.task.priority === 0) assert.equal(text, null, `case ${i}`);
-      else assert.equal(text, `If ${chosen.task.key} is still waiting, make it urgent. Its heavy runs must still wait for room. `, `case ${i}`);
+      const expected = chosen.task.priority === 0
+        ? `If ${chosen.task.key} is still waiting, move it to the front of the queue ahead of other waiting tasks. Its heavy runs must still wait for room. `
+        : `If ${chosen.task.key} is still waiting, make it urgent and move it to the front of the queue ahead of other waiting tasks. Its heavy runs must still wait for room. `;
+      assert.equal(text, expected, `case ${i}`);
       continue;
     }
 
@@ -331,14 +335,17 @@ test("predicted landing rank matches independent start order across generated qu
     assert.deepEqual(actual, { known: true, current: expectedCur, next: expectedNext, aheadUrgent: expectedAhead }, `case ${i}`);
 
     const text = moveToFrontText(chosen, chosen.signature, actual);
-    if (chosen.task.priority === 0 || expectedCur === 1) {
+    if (expectedCur === 1) {
       assert.equal(text, null, `case ${i}`);
     } else if (expectedNext === 1) {
       assert.equal(expectedAhead.length, 0, `case ${i}`);
       assert.equal(text, `If ${chosen.task.key} is still waiting, make it urgent so it moves to the front of the queue. Its heavy runs must still wait for room. `, `case ${i}`);
     } else {
       assert.ok(expectedAhead.length > 0, `case ${i}`);
-      assert.equal(text, `If ${chosen.task.key} is still waiting, make it urgent. Its heavy runs must still wait for room. `, `case ${i}`);
+      const expected = chosen.task.priority === 0
+        ? `If ${chosen.task.key} is still waiting, move it to the front of the queue ahead of other waiting urgent tasks. Its heavy runs must still wait for room. `
+        : `If ${chosen.task.key} is still waiting, make it urgent and move it to the front of the queue ahead of other waiting urgent tasks. Its heavy runs must still wait for room. `;
+      assert.equal(text, expected, `case ${i}`);
     }
   }
 });
