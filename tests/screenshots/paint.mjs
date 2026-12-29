@@ -13,8 +13,9 @@ import { chromium } from "playwright";
 // Asked for (HERQ-149): the Held unused key line updates with every memory reading, so on long Room maps it takes a
 // layer of its own too (nine a surface, eighteen while the full list is open, and twenty-two with Reserved room on),
 // keeping the page layer unrepainted on every default reading.
-// Asked for (HERQ-323): the line under Waiting that says what the next run lacks states the same reading's free room, so
-// on a long list it takes a layer of its own in every view (ten a surface, twenty, and twenty-four with Reserved room on).
+// When What the queue waits for is turned on, the line under Waiting states the same reading's free room, so on a long
+// list it takes one more layer per surface (ten on the rail, twenty with both open). By default it is off, leaving nine
+// layers on the rail and eighteen while the full list is open.
 // A surface put away and brought back holds its layers from its first frame, so none has to be added by painting again.
 // Asked for (plan for a lighter panel): a long waiting list is one drawing layer of its own in every view, whatever the
 // totals show, so scrolling it or changing one row leaves the page alone; no row has a layer; and no reading paints it.
@@ -291,8 +292,8 @@ try {
     `${id} span.hrq-held-key.is-layered`,
   ];
   const waitLine = (id) => `${id} p.hrq-queue-wait.is-layered`;
-  const rail = ["rail CPU", "rail RAM", ...room("rail"), waitLine("rail")];
-  const both = ["list CPU", "list RAM", ...room("list"), waitLine("list"), ...rail];
+  const rail = ["rail CPU", "rail RAM", ...room("rail")];
+  const both = ["list CPU", "list RAM", ...room("list"), ...rail];
   const LISTS = { zen: "hrq-zen-waits", room: "hrq-waits.is-grouped", tiles: "hrq-tiles", timeline: "hrq-tl-waits" };
   // The full list draws Zen's waiting rows as columns, so it is the Room map's table too.
   const listLayer = (id, view = "room") => `${id} div.${id === "list" && view === "zen" ? `${LISTS.room}.` : ""}${LISTS[view]}.is-layered`;
@@ -405,6 +406,26 @@ try {
   await expectLayers(railHeld, "Reserved room off again, list closed");
   console.log(`Reserved room on added ${withReserved.length - both.length} layers (${reserved("rail").length} per surface), repainted with each reading except the memory reserve and nothing else, and went away when off.`);
 
+  // What the queue waits for on: the line under Waiting takes a layer of its own on each surface, repaints with each
+  // reading without painting the page or the waiting list, and goes away when turned off again.
+  await page.evaluate(() => lab.waits(50));
+  await page.evaluate(() => lab.draw("list"));
+  await page.waitForFunction(() => ["rail", "list"].every((id) => document.querySelectorAll(`#${id} .hrq-wait-row`).length === 50));
+  await page.evaluate(() => Promise.all(["rail", "list"].map((id) => lab.display(id, { showQueueWait: true }))));
+  await settle();
+  const withWaitLine = [...both, waitLine("rail"), waitLine("list")];
+  const waitLineHeld = [...withWaitLine, listLayer("rail"), listLayer("list")];
+  await expectLayers(waitLineHeld, "50 waiting, What the queue waits for on");
+  await page.mouse.move(0, 0);
+  const waitPainted = [];
+  for (let i = 0; i < 4; i++) waitPainted.push((await repaintedBy(readings[sent++ % 2])).names);
+  assert.deepEqual(waitPainted, waitPainted.map(() => [...withWaitLine].sort()), "What the queue waits for on: each reading repaints those layers and nothing else");
+  await page.evaluate(() => Promise.all(["rail", "list"].map((id) => lab.display(id, {}))));
+  await page.evaluate(() => lab.close("list"));
+  await settle();
+  await expectLayers(railHeld, "What the queue waits for off again, list closed");
+  console.log("What the queue waits for on added 2 layers (1 per surface), repainted with each reading without touching the page, and went away when off.");
+
   // Short lists keep the page's own painting and take no layer.
   await page.evaluate(() => lab.draw("list"));
   for (const waits of [5, 49]) {
@@ -456,7 +477,7 @@ try {
             const totals = (id, showWaiting) => showWaiting && long && visible[id] && totalScope === "computer" ? [`${id} CPU`, `${id} RAM`] : [];
             // The bars follow the computer reading whatever the total shows, so they are layered on every long Room map.
             const bars = (id, showWaiting) => layered(id, showWaiting) ? room(id) : [];
-            const waitingLayers = (id, showWaiting) => showWaiting && long && visible[id] ? [waitLine(id), listLayer(id, view)] : [];
+            const waitingLayers = (id, showWaiting) => showWaiting && long && visible[id] ? [listLayer(id, view)] : [];
             const expected = [...totals("list", listWaiting), ...totals("rail", railWaiting),
               ...bars("list", listWaiting), ...bars("rail", railWaiting), ...waitingLayers("list", listWaiting), ...waitingLayers("rail", railWaiting)];
             await expectLayers(expected, state);
@@ -501,7 +522,7 @@ try {
   for (let i = 0; i < 4; i++) overEach.push((await repaintedBy(overReadings[i % 2])).names);
   // Free blocks and the memory heading do not change here, and the key line, which is unlayered, is the page's own painting.
   const overLayers = (id) => [`${id} CPU`, `${id} RAM`, `${id} memory button.hrq-seg.other.is-layered`, `${id} processors button.hrq-seg.other.is-layered`,
-    `${id} processors span.hrq-lane-s.is-layered`, `${id} span.hrq-held-key.is-layered`, waitLine(id)];
+    `${id} processors span.hrq-lane-s.is-layered`, `${id} span.hrq-held-key.is-layered`];
   // Each run of each bar is named by its key, so a repaint of one run cannot hide behind another's. Measured on main with the two
   // ticks in the same fixture, each reading repainted every run block of both bars (a run's width follows the bar's scale, and
   // other apps move it) and the layers above, and it had no over end or outline; the bar past the computer repaints the same

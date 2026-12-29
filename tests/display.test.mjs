@@ -102,8 +102,7 @@ test("defaults use meters, whole-computer total, and default-off optional sectio
     showReserved: false,
     showHistory: false,
     groupAsk: false,
-    // HERQ-310: the card's "start" answer is on.
-    showQueueWait: true,
+    showQueueWait: false,
     oneRowPerTask: true,
   });
   assert.deepEqual(await loadDisplaySettings(lateStore()), { rail: DEFAULT_SURFACE_DISPLAY, list: DEFAULT_SURFACE_DISPLAY });
@@ -116,7 +115,7 @@ test("defaults use meters, whole-computer total, and default-off optional sectio
   assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, showHistory: true }), false);
   assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, groupAsk: true }), false);
   assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, oneRowPerTask: false }), false);
-  assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, showQueueWait: false }), false);
+  assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, showQueueWait: true }), false);
   for (const mode of ["hover", "rows"]) {
     assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, showPurpose: mode }), false);
     assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, showCommand: mode }), false);
@@ -205,6 +204,15 @@ test("quick presses on one surface all land, even before the first save's notifi
   await saveSurfaceDisplay(store, "rail", { ...DEFAULT_SURFACE_DISPLAY });
   assert.equal((await loadDisplaySettings(store)).rail.showReserved, false);
   assert.equal((await loadDisplaySettings(store)).list.showReserved, true);
+
+  // What the queue waits for starts off per surface: Apply to both carries it and Reset turns it off.
+  await saveSurfaceDisplay(store, "list", { showQueueWait: true });
+  assert.equal((await loadDisplaySettings(store)).rail.showQueueWait, false);
+  await copySurfaceDisplay(store, "list", "rail");
+  assert.equal((await loadDisplaySettings(store)).rail.showQueueWait, true);
+  await saveSurfaceDisplay(store, "rail", { ...DEFAULT_SURFACE_DISPLAY });
+  assert.equal((await loadDisplaySettings(store)).rail.showQueueWait, false);
+  assert.equal((await loadDisplaySettings(store)).list.showQueueWait, true);
 });
 
 test("HERQ-315 keeps waiting history list-only when applying shared settings", async () => {
@@ -238,6 +246,7 @@ test("invalid or partial display settings fall back per field to defaults", asyn
       showNames: false,
       showGuide: null,
       showReserved: "yes",
+      showQueueWait: "yes",
       oneRowPerTask: "no",
       showPurpose: "on",
       showCommand: 1,
@@ -245,6 +254,7 @@ test("invalid or partial display settings fall back per field to defaults", asyn
     { ...DEFAULT_SURFACE_DISPLAY, totalScope: "running", showNowAsk: false, showNames: false },
   );
   assert.equal(parseSurfaceDisplay({ oneRowPerTask: false }).oneRowPerTask, false);
+  assert.equal(parseSurfaceDisplay({ showQueueWait: true }).showQueueWait, true);
   assert.equal(parseSurfaceDisplay({ showQueueWait: false }).showQueueWait, false);
   assert.equal(parseSurfaceDisplay({ zenUsage: "meters" }).zenUsage, "meters");
   assert.equal(parseSurfaceDisplay({ zenUsage: "bars" }).zenUsage, "text");

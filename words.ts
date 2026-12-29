@@ -90,7 +90,7 @@ export type SurfaceDisplaySetting = {
   showReserved: boolean;
   showHistory: boolean;
   groupAsk: boolean;
-  /** One line under Waiting on what the next run lacks. */
+  /** Off by default: one line under Waiting on what the next run lacks. */
   showQueueWait: boolean;
   /** Zen and Room map give a task one waiting row, however many of its runs wait. */
   oneRowPerTask: boolean;
@@ -124,7 +124,7 @@ export const DEFAULT_SURFACE_DISPLAY: SurfaceDisplaySetting = {
   showReserved: false,
   showHistory: false,
   groupAsk: false,
-  showQueueWait: true,
+  showQueueWait: false,
   oneRowPerTask: true,
 };
 

@@ -559,13 +559,18 @@ try {
   await deliver("mac-air", macRuns(), using({ m1: use(2.2, 3.6) }));
   await pass(5_000);
   await until(() => words(rail), (text) => /2\.2/.test(text) && !/1\.3/.test(text), "a new reading shows by itself");
-  // HERQ-310 reason line: a paired computer's line uses that computer's own figures, or stays out. The Mac's 16 GB less
-  // the 7 GB its run holds, 5.6 GB of other apps and 1.6 GB kept back leave 1.8 GB for runs.
+  // What the queue waits for starts off; when enabled, a paired computer's line uses that computer's own figures or stays
+  // out. The Mac's 16 GB less the 7 GB its run holds, 5.6 GB of other apps and 1.6 GB kept back leave 1.8 GB for runs.
   const blockedRuns = () => macRuns().map((item) => item.id === "m2" ? { ...item, block: { at: now - 66 * MIN, free: null } } : item);
   const waitsFor = async (frame) => (await frame.locator(".hrq-queue-wait").allInnerTexts()).map((text) => text.replace(/\s+/g, " "));
+  const setQueueWait = (on) => page.evaluate(([keys, value]) => { for (const key of keys) window.lab.put(key, value); }, [Object.values(DISPLAY_KEYS), on ? { showQueueWait: true } : undefined]);
   await pass(1_000);
   await deliver("mac-air", blockedRuns(), using({ m1: use(2.2, 3.6) }));
   await pass(5_000);
+  for (const [frame, name] of [[rail, "rail"], [list, "list"]]) {
+    assert.deepEqual(await waitsFor(frame), [], `the ${name} hides the Mac's wait line by default`);
+  }
+  await setQueueWait(true);
   for (const [frame, name] of [[rail, "rail"], [list, "list"]]) {
     await until(() => waitsFor(frame), ["Next run needs 6 GB, 1.8 GB is free for runs"], `the ${name} states the Mac's own figures`);
   }
@@ -573,6 +578,7 @@ try {
   await pass(1_000);
   await deliver("mac-air", blockedRuns(), { behind: 65 * MIN });
   for (const [frame, name] of [[rail, "rail"], [list, "list"]]) await until(() => waitsFor(frame), [], `the ${name} states no figures the Mac did not send`);
+  await setQueueWait(false);
   await pass(1_000);
   await deliver("mac-air", macRuns(), using({ m1: use(2.2, 3.6) }));
   await pass(5_000);

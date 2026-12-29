@@ -10,7 +10,7 @@ import { LIGHT } from "./light-theme.mjs";
 // one line says what the next run lacks. It speaks for the waiting run with the newest recorded block, names memory,
 // processors or both, and shows nothing when neither is short, when nothing waits or when the numbers are unknown. Room
 // map and Memory now state the same free room, with the Reserved room switch off or on, and the Room map's own sentence
-// for the first run is gone while the run's details keep it. "What the queue waits for" starts on, per surface. Dark and
+// for the first run is gone while the run's details keep it. "What the queue waits for" starts off, per surface. Dark and
 // light, at 300, 320 and 800 px, the line is never cut. paired.mjs covers another computer's line.
 // node queue-wait.mjs [pictures] also saves what it draws.
 const outputDir = process.argv[2];
@@ -52,14 +52,21 @@ const bundle = await build({
 const browser = await chromium.launch();
 try {
   const errors = [];
-  const draw = async ({ runs = [...RUNNING, ...waiting(demand(4, 4))], view = "zen", width = { rail: 320, list: 800 }, theme = "dark", flags = {}, line = {}, display = {} } = {}) => {
+  const draw = async ({ runs = [...RUNNING, ...waiting(demand(4, 4))], view = "zen", width = { rail: 320, list: 800 }, theme = "dark", flags = {}, line = {}, display = {}, enabled = true } = {}) => {
     const page = await browser.newPage({ viewport: { width: 1700, height: 1500 }, deviceScaleFactor: outputDir ? 2 : 1, locale: "en-US", timezoneId: "UTC", offline: true });
     page.setDefaultTimeout(8000);
     page.on("pageerror", (error) => errors.push(error.message));
     await page.clock.setFixedTime(new Date(start));
     await page.setContent('<main id="root"></main>');
+    const savedDisplay = enabled
+      ? {
+        ...display,
+        "display.rail": { showQueueWait: true, ...display["display.rail"] },
+        "display.list": { showQueueWait: true, ...display["display.list"] },
+      }
+      : display;
     await page.evaluate(({ flags, saved }) => Object.assign(window, flags, { initialStore: saved }), {
-      flags, saved: { [LINE_KEY]: { at: start, runs, ...line }, view: { view, where: "both" }, ...display },
+      flags, saved: { [LINE_KEY]: { at: start, runs, ...line }, view: { view, where: "both" }, ...savedDisplay },
     });
     await page.addScriptTag({ content: bundle.outputFiles[0].text });
     await page.addStyleTag({ content: `html #rail { width: ${width.rail}px } html #list { width: ${width.list}px }` });
@@ -107,6 +114,25 @@ try {
     await page.mouse.move(0, 0);
     await frame.screenshot({ path: join(outputDir, `${name}-${surface}.png`), animations: "disabled" });
   };
+
+  // Off by default in every view, dark and light, even when the next run is short of both; Room map keeps its free room and reserve divider.
+  for (const view of ["zen", "room", "tiles", "timeline"]) {
+    for (const theme of ["dark", "light"]) {
+      const page = await draw({ view, theme, enabled: false });
+      await both(page, null, `default off, ${view}, ${theme}`);
+      if (view === "room") {
+        await page.locator("#rail .hrq-seg.rest").first().waitFor();
+        assert.deepEqual(await page.locator("#rail .hrq-lane-s").allInnerTexts(), ["3.36 free for runs", "1.2 GB free for runs"], `default off room headings, ${theme}`);
+        assert.equal(await page.locator("#rail .hrq-seg.kept").count(), 2, `default off room reserve divider, ${theme}`);
+      }
+      await page.close();
+    }
+  }
+  {
+    const invalid = await draw({ enabled: false, display: { "display.rail": { showQueueWait: "yes" }, "display.list": { showQueueWait: null } } });
+    await both(invalid, null, "invalid saved showQueueWait falls back to off");
+    await invalid.close();
+  }
 
   // Each kind of shortage, in each view, dark and light, on both surfaces at both widths.
   for (const view of ["zen", "room", "tiles", "timeline"]) {
@@ -197,33 +223,50 @@ try {
     await page.close();
   }
 
-  // The option starts on and each surface keeps its own choice.
-  const page = await draw();
+  // The option starts off, each surface keeps its own choice, Apply to both carries it, and Reset restores off.
+  const page = await draw({ enabled: false });
   const rail = page.locator("#rail");
   const list = page.locator("#list");
   const saved = (surface) => page.evaluate((surface) => window.queueStore.get(`display.${surface}`), surface);
+  await both(page, null, "starts off on both surfaces");
   await rail.getByRole("button", { name: "Choose how runs are shown" }).click();
   await rail.getByRole("tab", { name: "Rail" }).click();
   const railSwitch = rail.getByRole("checkbox", { name: /What the queue waits for/ });
-  assert.equal(await railSwitch.isChecked(), true, "the rail starts with it on");
+  assert.equal(await railSwitch.isChecked(), false, "the rail starts with it off");
   await shot(page, "rail", "option-menu");
-  await railSwitch.uncheck();
-  await rail.locator(".hrq-queue-wait").waitFor({ state: "detached" });
-  assert.deepEqual(await said(list), [BOTH], "the full list keeps its own setting");
-  assert.equal((await saved("rail")).showQueueWait, false);
+  await railSwitch.check();
+  await rail.locator(".hrq-queue-wait").waitFor();
+  assert.deepEqual(await said(rail), [BOTH], "checking on the rail shows the line");
+  assert.deepEqual(await said(list), [], "the full list keeps its own setting");
+  assert.equal((await saved("rail")).showQueueWait, true);
   await page.keyboard.press("Escape");
   await list.getByRole("button", { name: "Customize" }).click();
   const customize = list.getByRole("region", { name: "Customize queue display" });
   await customize.getByRole("tab", { name: "Full list" }).click();
   const listSwitch = customize.getByRole("checkbox", { name: /What the queue waits for/ });
-  assert.equal(await listSwitch.isChecked(), true, "the full list starts with it on");
-  await listSwitch.uncheck();
+  assert.equal(await listSwitch.isChecked(), false, "the full list starts with it off");
+  await listSwitch.check();
+  await list.locator(".hrq-queue-wait").waitFor();
+  assert.deepEqual(await said(list), [BOTH], "checking on the full list shows the line");
+  assert.equal((await saved("list")).showQueueWait, true);
+  await customize.getByRole("tab", { name: "Rail" }).click();
+  await customize.getByRole("checkbox", { name: /What the queue waits for/ }).uncheck();
+  await rail.locator(".hrq-queue-wait").waitFor({ state: "detached" });
+  assert.equal((await saved("rail")).showQueueWait, false);
+  assert.deepEqual(await said(list), [BOTH], "the full list stays on");
+  await customize.getByRole("tab", { name: "Full list" }).click();
+  await customize.getByRole("button", { name: "Apply to both" }).click();
+  await rail.locator(".hrq-queue-wait").waitFor();
+  assert.equal((await saved("rail")).showQueueWait, true);
+  await customize.getByRole("tab", { name: "Rail" }).click();
+  await customize.getByRole("button", { name: "Reset rail to defaults" }).click();
+  await rail.locator(".hrq-queue-wait").waitFor({ state: "detached" });
+  assert.equal((await saved("rail")).showQueueWait, false);
+  assert.deepEqual(await said(list), [BOTH], "resetting the rail leaves the full list on");
+  await customize.getByRole("tab", { name: "Full list" }).click();
+  await customize.getByRole("button", { name: "Reset full list to defaults" }).click();
   await list.locator(".hrq-queue-wait").waitFor({ state: "detached" });
   assert.equal((await saved("list")).showQueueWait, false);
-  await customize.getByRole("tab", { name: "Rail" }).click();
-  await customize.getByRole("checkbox", { name: /What the queue waits for/ }).check();
-  await rail.locator(".hrq-queue-wait").waitFor();
-  assert.deepEqual(await said(list), [], "the full list stays off");
   await page.close();
 
   assert.deepEqual(errors, []);

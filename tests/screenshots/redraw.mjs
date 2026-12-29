@@ -191,8 +191,11 @@ function world(seed) {
   };
   return {
     steps, pick, below, waiting,
-    /** Records that the first waiting run could not start, asking more of both than any reading below leaves free. */
-    stuck: () => change(waiting()[0], { demand: { cpu: 18, memoryBytes: 20 * GB }, block: { at: now, free: null } }),
+    /** Records that the first waiting run could not start and enables the wait line so readings move it. */
+    stuck: () => {
+      display = { ...display, showQueueWait: true };
+      change(waiting()[0], { demand: { cpu: 18, memoryBytes: 20 * GB }, block: { at: now, free: null } });
+    },
     /** Everything the page takes for the next reading of the queue, some seconds after the last one, or at its time when `still`. */
     next(still = false) {
       if (!still) now += 1000 * (1 + below(8));
