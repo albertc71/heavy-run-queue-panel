@@ -20,6 +20,11 @@ test("covered values stay out of displayed argument and purpose text (seed 348)"
     (key, v) => `--no-password --${key}=${v}`,
     (key, v, suffix) => `${key}=${v},${suffix} npm test`,
     (key, v, suffix) => `--${key} ${v},${suffix}`,
+    (key, v, suffix) => `${key}=${v}]${suffix} npm test`,
+    (key, v, suffix) => `'--${key}' ${v}}${suffix}`,
+    (key, v, suffix) => `--no-password "-${key}" ${v}]${suffix}`,
+    (key, v, suffix) => `"--${key}=${v} ${suffix}"`,
+    (key, v, suffix) => `'--${key}=${v} private'${suffix}`,
     (key, v) => `"${key}": "${v}"`,
     (key, v) => `${key}:\n  ${v}`,
     (key, v) => `"${key}": { "kind": "service", "value": "${v}" }`,
@@ -49,6 +54,10 @@ test("covered values stay out of displayed argument and purpose text (seed 348)"
   }
   assert.equal(hideRunText("Run npm test with the staging configuration"), "Run npm test with the staging configuration");
   assert.equal(showRunArgv(["node", "--test", "tests/import flows.test.mjs"], (x) => x), "node --test 'tests/import flows.test.mjs'");
+  assert.equal(showRunArgv(["bash", "-ec", "--", "TOKEN=sample]value npm test -- --reporter=spec"], (x) => x),
+    "bash -ec -- 'TOKEN=[hidden] npm test -- --reporter=spec'");
+  assert.equal(showRunArgv(["node", "build.mjs", "TOKEN=sample value with spaces", "--target=desktop"], (x) => x),
+    "node build.mjs TOKEN=[hidden] --target=desktop");
 });
 
 const hold = {

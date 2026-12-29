@@ -3,7 +3,7 @@ import { readFile, readlink } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { parseLinuxProc } from "./proc-usage.ts";
 import { findRunPurposes, shellTextKey } from "./run-purpose.server.ts";
-import { guessRunPurpose, hideRunText, showRunArgv } from "./run-text-privacy.server.ts";
+import { guessRunPurpose, hideRunText, isShell, shellCommandIndex, showRunArgv } from "./run-text-privacy.server.ts";
 import { RUN_TEXT_LIMIT, type RunText, type RunTextReading } from "./run-text.ts";
 import { DISPLAY_KEYS, parseSurfaceDisplay } from "./words.ts";
 
@@ -67,14 +67,13 @@ const sameRun = (a: Hold, b: Hold | undefined) => !!b && a.id === b.id && a.task
 const sameHold = (a: Hold, b: Hold | undefined) => sameRun(a, b) && a.state === b?.state;
 const born = (who: Identity) => BigInt(who.started.slice("linux:".length));
 const wrapper = (value: string | undefined) => basename(value ?? "") === "infinitary-load-run";
-const shell = (value: string | undefined) => /^(?:-?bash|sh|dash|zsh|ksh)$/.test(basename(value ?? ""));
 
 export function payloadOf(argv: string[], hold: Pick<Hold, "state" | "id">): string[] {
   if (hold.state === "running" && basename(argv[0] ?? "") === "infinitary-load-supervisor" && wrapper(argv[1]) && argv[2] === hold.id) {
     return argv.slice(3);
   }
   // The queue records admission before the group leader sees it and execs the supervisor.
-  if (!shell(argv[0]) || !wrapper(argv[1])) return [];
+  if (!isShell(argv[0]) || !wrapper(argv[1])) return [];
   const start = argv[2] === "_group" ? 5 : argv[2] === "_again" ? 7 : -1;
   if (start < 0 || argv[start] !== "run") return [];
   const sep = argv.indexOf("--", start + 1);
@@ -91,16 +90,6 @@ function scopePaths(data: string, taskId: string): (word: string) => string {
   };
 }
 
-function shellCommand(argv: string[]): string | undefined {
-  if (!shell(argv[0])) return undefined;
-  for (let i = 1; i < argv.length; i++) {
-    const arg = argv[i];
-    if (arg === "--" || !/^[-+]./.test(arg)) break;
-    if (/^-[a-zA-Z]*c[a-zA-Z]*$/.test(arg)) return argv[i + (argv[i + 1] === "--" ? 2 : 1)];
-    if (arg === "--rcfile" || arg === "--init-file" || /^[+-][oO]$/.test(arg)) i++;
-  }
-}
-
 async function shellCandidates(hold: Hold, lead: Birth, proc: RunTextProc): Promise<string[]> {
   if (!hold.caller || lead.parent !== hold.caller.pid) return [];
   const keys: string[] = [];
@@ -112,8 +101,8 @@ async function shellCandidates(hold: Hold, lead: Birth, proc: RunTextProc): Prom
       const parent = await proc.birth(child.parent);
       if (!parent || hop === 0 && !same(parent, hold.caller) || born(parent) > born(child)) return [];
       const argv = await proc.argv(parent.pid);
-      if (!shell(argv[0])) break;
-      const command = shellCommand(argv);
+      if (!isShell(argv[0])) break;
+      const command = argv[shellCommandIndex(argv)];
       const after = await proc.birth(parent.pid);
       if (!same(parent, after) || after?.parent !== parent.parent) return [];
       if (command) keys.unshift(shellTextKey(command));
