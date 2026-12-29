@@ -58,7 +58,7 @@ async function fitsWithin(group) {
     });
   });
 }
-async function draw({ view = "zen", display = {}, narrow = false, film = false, crowded = false, paired = false, holdList = false, omitOnce = false, clipped = false } = {}) {
+async function draw({ view = "zen", display = {}, narrow = false, film = false, crowded = false, paired = false, finished = false, holdList = false, holdBatchOnce = false, holdHoverOnce = false, omitOnce = false, omitListHoverOnce = false, clipped = false } = {}) {
   const top = await browser.newPage({ viewport: { width: narrow ? 720 : 1440, height: crowded ? 500 : 900 },
     offline: true, ...(film && video ? { recordVideo: { dir: video, size: { width: 1280, height: 800 } } } : {}) });
   top.setDefaultTimeout(5000);
@@ -73,8 +73,9 @@ async function draw({ view = "zen", display = {}, narrow = false, film = false, 
     purpose: run.state === "running" ? "Build the desktop preview" : "Check the delivery form in Chromium",
     command: run.state === "running" ? "npm run build:desktop" : "node --test tests/checkout/delivery.test.mjs",
   }])) : texts;
-  await page.evaluate(({ opts, samples, paired, at, holdList, omitOnce, clipped }) => {
+  await page.evaluate(({ opts, samples, paired, finished, at, holdList, holdBatchOnce, holdHoverOnce, omitOnce, omitListHoverOnce, clipped }) => {
     window.initialStore = opts;
+    if (finished) window.finishedRuns = "all";
     window.textReads = [];
     window.cutReads = [];
     window.offscreenReads = [];
@@ -115,9 +116,21 @@ async function draw({ view = "zen", display = {}, narrow = false, film = false, 
         holdList = false;
         return new Promise((resolve) => { window.releaseRunText = () => resolve(answer.map((row) => ({ ...row, text: {} }))); });
       }
+      if (input.surface === "list" && holdBatchOnce && scope === "rows") {
+        holdBatchOnce = false;
+        return new Promise((resolve) => { window.releaseBatch = () => resolve(answer); });
+      }
+      if (input.surface === "list" && holdHoverOnce && scope === "hover") {
+        holdHoverOnce = false;
+        return new Promise((resolve) => { window.releaseHover = () => resolve(answer); });
+      }
       if (input.surface === "rail" && omitOnce && input.ids.includes("a")) {
         omitOnce = false;
         return answer.filter((run) => run.id !== "a");
+      }
+      if (input.surface === "list" && omitListHoverOnce && scope === "hover" && input.ids.includes("d")) {
+        omitListHoverOnce = false;
+        return [];
       }
       return answer;
     };
@@ -128,7 +141,7 @@ async function draw({ view = "zen", display = {}, narrow = false, film = false, 
         runs: [{ id: "a", taskId: "APP-7", state: "waiting", joined: at - 450000, demand: { cpu: 2, memoryBytes: 2 ** 30 } }],
       } } : {}) });
     }
-  }, { opts, samples, paired, at, holdList, omitOnce, clipped });
+  }, { opts, samples, paired, finished, at, holdList, holdBatchOnce, holdHoverOnce, omitOnce, omitListHoverOnce, clipped });
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
   await page.addStyleTag({ content: `html #rail { width: 320px } html #list { width: ${narrow ? 300 : 920}px }` });
   if (narrow) await page.addStyleTag({ content: LIGHT });
@@ -169,6 +182,19 @@ try {
     assert.equal(await isPressed(purposeGroup(settings), "Off"), true);
     assert.equal(await pill(purposeGroup(settings), "Off").evaluate((btn) => btn === document.activeElement), true);
     assert.deepEqual(await page.evaluate(() => window.textReads), []);
+
+    // Switching pending widening options replaces the open notice without leaving two notices open.
+    await pill(purposeGroup(settings), "On hover").press("Enter");
+    await purposeHoverCost.waitFor();
+    await pill(purposeGroup(settings), "Rows and hover").press("Enter");
+    await settings.getByRole("group", { name: "Before you turn on run purpose" }).getByText(/runs shown on this Linux computer/i).waitFor();
+    assert.equal(await settings.locator(".hrq-cost-ask").count(), 1, "switching modes replaces the notice in place");
+    await pill(commandGroup(settings), "On hover").press("Enter");
+    const cmdNotice = settings.getByRole("group", { name: "Before you turn on run command on hover" });
+    await cmdNotice.waitFor();
+    assert.equal(await cmdNotice.getByText(/session files/).count(), 0);
+    assert.equal(await settings.locator(".hrq-cost-ask").count(), 1, "opening the other field replaces the first notice");
+    await cmdNotice.getByRole("button", { name: "Keep off" }).click();
 
     await pill(purposeGroup(settings), "On hover").press("Enter");
     await purposeHoverCost.getByRole("button", { name: "Turn on" }).click();
@@ -224,8 +250,19 @@ try {
     await pill(purposeGroup(railSettings3), "On hover").click();
     assert.equal(await isPressed(purposeGroup(railSettings3), "On hover"), true, "step-down needs no confirmation");
     await row(rail, "a").locator(".hrq-run-lines").waitFor({ state: "detached" });
-    await pill(purposeGroup(railSettings3), "Off").click();
-    assert.equal(await isPressed(purposeGroup(railSettings3), "Off"), true);
+    await page.keyboard.press("Escape");
+    // Stepping down Rows and hover -> On hover clears prefetched batch cache for non-hovered rows (b re-reads on hover).
+    const readsBeforeHoverB = await page.evaluate(() => window.textReads.length);
+    await row(rail, "b").hover();
+    await checkContains(hoverTip(rail), ".hrq-run-text-details dd", texts.b.purpose);
+    assert.deepEqual(await page.evaluate((start) => window.textReads.slice(start), readsBeforeHoverB),
+      [{ surface: "rail", ids: ["b"], scope: "hover" }], "stepping down to On hover clears batch cache before re-reading");
+    assert.equal(await row(rail, "b").locator(".hrq-run-lines").count(), 0);
+    await page.mouse.move(0, 0);
+
+    const railSettings4 = await railMenu(rail);
+    await pill(purposeGroup(railSettings4), "Off").click();
+    assert.equal(await isPressed(purposeGroup(railSettings4), "Off"), true);
     await page.keyboard.press("Escape");
     // Stepping down to Off clears cached hover details immediately without further reads.
     const readsAfterOff = await page.evaluate(() => window.textReads.length);
@@ -235,7 +272,7 @@ try {
     assert.equal(await page.evaluate(() => window.textReads.length), readsAfterOff, "Off sends no hover reads");
     await page.mouse.move(0, 0);
 
-    // Full list Run command: Off -> On hover -> Off, then Off -> Rows and hover -> Off, then pinned one-run read.
+    // Full list Run command: cancel On hover notice with Keep off, confirm Rows and hover directly, step down to Off, then test pinned one-run read.
     await rail.getByRole("button", { name: "Show details" }).click();
     const custom = await listMenu(list);
     assert.equal(await isPressed(purposeGroup(custom), "Off"), true);
@@ -338,7 +375,76 @@ try {
     await checkContains(row(missed.rail, "a"), ".hrq-run-lines code", texts.a.command);
     assert.equal((await missed.page.evaluate(() => window.textReads)).filter((input) => input.surface === "rail" && input.ids.includes("a")).length, 2);
     await missed.page.close();
-    console.log("Rows opened during a pending reply are read, and a run omitted from its first reading is retried.");
+
+    // On hover on Full list (Zen) and Room map (300 px light, both Rail and Full list).
+    const roomHover = await draw({ view: "room", narrow: true, display: { "display.rail": { showCommand: "hover", showPurpose: "hover" }, "display.list": { showCommand: "hover", showPurpose: "hover" } } });
+    await roomHover.rail.getByRole("button", { name: "Show details" }).click();
+    await row(roomHover.list, "d").waitFor();
+    assert.equal(await roomHover.page.locator(".hrq-run-lines").count(), 0, "On hover adds no inline lines in Room map");
+    assert.deepEqual(await roomHover.page.evaluate(() => window.textReads), [], "On hover prefetches nothing in Room map");
+    await row(roomHover.list, "d").hover();
+    await checkContains(hoverTip(roomHover.list), ".hrq-run-text-details pre", command);
+    await checkContains(hoverTip(roomHover.list), ".hrq-run-text-details dd", purpose);
+    assert.deepEqual(await roomHover.page.evaluate(() => window.textReads), [{ surface: "list", ids: ["d"], scope: "hover" }]);
+    await capture(roomHover.list, "list-room-hover");
+    await roomHover.page.mouse.move(0, 0);
+    await row(roomHover.rail, "a").press("Enter");
+    await checkContains(popup(roomHover.rail), ".hrq-run-text-details pre", texts.a.command);
+    assert.equal(await roomHover.page.locator(".hrq-run-lines").count(), 0);
+    await roomHover.page.close();
+
+    // In-flight step-down: stepping down while a rows batch or hover request is pending discards the late reply.
+    const inflightBatch = await draw({ display: { "display.list": { showPurpose: "rows" } }, holdBatchOnce: true });
+    await inflightBatch.rail.getByRole("button", { name: "Show details" }).click();
+    await inflightBatch.page.waitForFunction(() => typeof window.releaseBatch === "function");
+    const batchCustom = await listMenu(inflightBatch.list);
+    await pill(purposeGroup(batchCustom), "Off").click();
+    await inflightBatch.page.evaluate(() => window.releaseBatch());
+    await inflightBatch.page.waitForTimeout(50);
+    assert.equal(await inflightBatch.list.locator(".hrq-run-lines").count(), 0, "late rows batch reply after step-down adds no inline lines");
+    await row(inflightBatch.list, "d").hover();
+    await inflightBatch.page.waitForTimeout(200);
+    assert.equal(await hoverTip(inflightBatch.list).locator(".hrq-run-text-details").count(), 0, "late rows batch reply does not populate hover cache");
+    await inflightBatch.page.close();
+
+    const inflightHover = await draw({ display: { "display.list": { showCommand: "hover" } }, holdHoverOnce: true });
+    await inflightHover.rail.getByRole("button", { name: "Show details" }).click();
+    await row(inflightHover.list, "d").press("Enter");
+    await inflightHover.page.waitForFunction(() => typeof window.releaseHover === "function");
+    // Step down through the shared store so the pinned popover stays open during the late reply.
+    await inflightHover.page.evaluate(() => window.queueStore.set("display.list", { showCommand: "off" }));
+    await inflightHover.page.evaluate(() => window.releaseHover());
+    await inflightHover.page.waitForTimeout(50);
+    await popup(inflightHover.list).waitFor();
+    assert.equal(await popup(inflightHover.list).locator(".hrq-run-text-details").count(), 0, "late hover reply after step-down shows no details");
+    await inflightHover.page.close();
+
+    // Leaving before the 500 ms hover retry must not poison later hovers or pins (hover-missed-poisoning regression).
+    const retryHover = await draw({ display: { "display.list": { showCommand: "hover" } }, omitListHoverOnce: true });
+    await retryHover.rail.getByRole("button", { name: "Show details" }).click();
+    await row(retryHover.list, "d").hover();
+    await retryHover.page.waitForFunction(() => window.textReads.some((input) => input.surface === "list" && input.scope === "hover" && input.ids.includes("d")));
+    await retryHover.page.waitForTimeout(20);
+    await retryHover.page.mouse.move(0, 0);
+    await retryHover.page.waitForTimeout(40);
+    await row(retryHover.list, "d").hover();
+    await checkContains(hoverTip(retryHover.list), ".hrq-run-text-details pre", command);
+    await retryHover.page.close();
+
+    // Hover completing after switching Tiles -> Zen must not wipe inline rows (hover-stale-commit-view-switch regression).
+    const viewSwitch = await draw({ view: "tiles", display: { "display.list": { showCommand: "rows", showPurpose: "hover" } }, holdHoverOnce: true });
+    await viewSwitch.rail.getByRole("button", { name: "Show details" }).click();
+    await row(viewSwitch.list, "d").press("Enter");
+    await viewSwitch.page.waitForFunction(() => typeof window.releaseHover === "function");
+    // Switch the shared view setting so d stays pinned with its hover request in flight across Tiles -> Zen.
+    await viewSwitch.page.evaluate(() => window.queueStore.set("view", { view: "zen", where: "both" }));
+    await checkContains(row(viewSwitch.list, "d"), ".hrq-run-lines code", command);
+    await viewSwitch.page.evaluate(() => window.releaseHover());
+    await viewSwitch.page.waitForTimeout(50);
+    await checkContains(row(viewSwitch.list, "d"), ".hrq-run-lines code", command);
+    assert.equal(await row(viewSwitch.list, "d").locator(".hrq-run-lines > span").count(), 0);
+    await viewSwitch.page.close();
+    console.log("Rows opened during a pending reply are read; omitted runs retry; leaving before a hover retry does not poison later reads; in-flight step-downs and Tiles->Zen switches keep rows intact; Room map On hover stays compact.");
   }
 
   for (const view of ["zen", "room", "tiles", "timeline"]) {
@@ -357,6 +463,12 @@ try {
     } else if (!baseline) {
       assert.equal(await page.locator(".hrq-run-lines").count(), 0);
       assert.deepEqual(await page.evaluate(() => window.textReads), [], "graphical views do not prefetch text while no details are open");
+      await row(list, "a").hover();
+      assert.deepEqual(await page.evaluate(() => window.textReads), [], `${view}: unpinned hover waits 150 ms`);
+      await checkContains(hoverTip(list), ".hrq-run-text-details pre", texts.a.command);
+      await checkContains(hoverTip(list), ".hrq-run-text-details dd", texts.a.purpose);
+      assert.deepEqual(await page.evaluate(() => window.textReads), [{ surface: "list", ids: ["a"], scope: "hover" }], `${view}: unpinned hover fetches only hovered run`);
+      await page.mouse.move(0, 0);
     }
     await capture(rail, `rail-${view}`);
     await capture(list, `list-${view}`);
@@ -374,7 +486,10 @@ try {
       const card = await list.boundingBox();
       assert.ok(box.x >= card.x && box.x + box.width <= card.x + card.width, "details stay inside the card, with a scrollable command");
       if (view === "tiles" || view === "timeline") {
-        assert.deepEqual(await page.evaluate(() => window.textReads), [{ surface: "list", ids: ["d"], scope: "hover" }], "graphical view fetches only the pinned run");
+        assert.deepEqual(await page.evaluate(() => window.textReads), [
+          { surface: "list", ids: ["a"], scope: "hover" },
+          { surface: "list", ids: ["d"], scope: "hover" },
+        ], "graphical view fetches only hovered and pinned runs");
       }
     }
     await capture(list, `details-${view}`);
@@ -440,6 +555,18 @@ try {
     await clipped.top.close();
     console.log("The full-height frame reads only rows intersecting the host viewport, including rows newly visible after host scrolling.");
 
+    const finishedPage = await draw({ finished: true, display: { "display.list": { showFinished: true, showCommand: "rows", showPurpose: "rows" } } });
+    await finishedPage.rail.getByRole("button", { name: "Show details" }).click();
+    const doneRow = finishedPage.list.locator('button[data-block-key^="done:"]').first();
+    await doneRow.waitFor();
+    assert.equal(await doneRow.locator(".hrq-run-lines").count(), 0, "finished rows show no inline lines");
+    await doneRow.press("Enter");
+    await popup(finishedPage.list).waitFor();
+    assert.equal(await popup(finishedPage.list).locator(".hrq-run-text-details").count(), 0, "finished details show no run text");
+    assert.equal(await popup(finishedPage.list).getByRole("button", { name: /Read (command|purpose)/i }).count(), 0, "finished details show no read button");
+    assert.equal(await finishedPage.page.evaluate(() => window.textReads.some((input) => input.ids.some((id) => /^f\d+$/.test(id)))), false, "finished runs are never requested");
+    await finishedPage.page.close();
+
     const pair = await draw({ paired: true, display: enabled });
     await pair.rail.getByRole("button", { name: /Choose computer/ }).click();
     await pair.rail.getByRole("option", { name: /Paired builder/ }).click();
@@ -452,7 +579,7 @@ try {
     assert.equal(await popup(pair.rail).getByRole("button", { name: /read command and purpose/i }).count(), 0);
     assert.equal(await popup(pair.rail).locator(".hrq-run-text-details").count(), 0);
     await pair.page.close();
-    console.log(`The short rail keeps ${hoverCount} waiting tasks in On hover (same as Off) vs ${shown} in Rows and hover, requests no cut row, and excludes paired queues.`);
+    console.log(`The short rail keeps ${hoverCount} waiting tasks in On hover (same as Off) vs ${shown} in Rows and hover, requests no cut row, and excludes finished and paired queues.`);
   }
   assert.deepEqual(errors, []);
 } finally {

@@ -281,6 +281,9 @@ export function useRunText({ area, shown, commandMode, purposeMode, surface, inv
     if (sameContext && rowText === prev.rowText && detailText === prev.detailText) return;
     setReading({ surface, commandMode, purposeMode, rowCommand, rowPurpose, rowText, detailText });
   };
+  // Route async effect completions through the latest commit closure so a view switch cannot commit stale row flags.
+  const commitRef = useRef(commit);
+  commitRef.current = commit;
 
   // Keep cache scoped to active modes and prune vanished runs or stepped-down fields before hover/row effects run.
   useEffect(() => {
@@ -308,7 +311,7 @@ export function useRunText({ area, shown, commandMode, purposeMode, surface, inv
     if (modeChanged) prev.hoverMissed.clear();
     for (const key of prev.entries.keys()) if (!live.has(key)) prev.entries.delete(key);
     for (const key of prev.hoverMissed) if (!live.has(key)) prev.hoverMissed.delete(key);
-    commit(prev);
+    commitRef.current(prev);
   }, [shown, surface, commandMode, purposeMode, rowCommand, rowPurpose, detailCommand, detailPurpose, runs]);
 
   // Batch visible rows only when inline lines are active and at least one field is in "rows" mode.
@@ -359,7 +362,7 @@ export function useRunText({ area, shown, commandMode, purposeMode, surface, inv
             const key = runTextKey(row);
             if (keys.has(key) && liveRef.current.has(key)) mergeEntry(cache.entries, key, row.text, rowCommand, rowPurpose);
           }
-          commit(cache);
+          commitRef.current(cache);
         }
       } finally {
         if (!stopped) {
@@ -426,7 +429,7 @@ export function useRunText({ area, shown, commandMode, purposeMode, surface, inv
     let retried = false;
     let inFlight = false;
     const needsRead = () => {
-      if (cache.hoverMissed.has(activeKey)) return false;
+      if (retry || cache.hoverMissed.has(activeKey)) return false;
       const entry = cache.entries.get(activeKey);
       return (detailCommand && !entry?.commandLoaded) || (detailPurpose && !entry?.purposeLoaded);
     };
@@ -441,18 +444,21 @@ export function useRunText({ area, shown, commandMode, purposeMode, surface, inv
           for (const row of result) {
             if (runTextKey(row) === activeKey) mergeEntry(cache.entries, activeKey, row.text, detailCommand, detailPurpose);
           }
-          commit(cache);
+          commitRef.current(cache);
         }
       } finally {
         inFlight = false;
         if (!stopped && needsRead()) {
-          cache.hoverMissed.add(activeKey);
-          if (!retried && !retry) retry = window.setTimeout(() => {
-            retry = 0;
-            retried = true;
-            cache.hoverMissed.delete(activeKey);
-            void fire();
-          }, 500);
+          // Defer poisoning hoverMissed until the retry fails so leaving before 500 ms never blocks later reads.
+          if (!retried) {
+            retry = window.setTimeout(() => {
+              retry = 0;
+              retried = true;
+              void fire();
+            }, 500);
+          } else {
+            cache.hoverMissed.add(activeKey);
+          }
         }
       }
     }
