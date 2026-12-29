@@ -10,6 +10,7 @@ import { FinishedSection, finishedKey, shownFinished } from "./finished-view.tsx
 import { DEFAULT_PACE_MS, type Ended, type LiveUsage, type Run, type RunUsage, type UsagePoint, byTask, openSince, sections, skippedWait, startOrder, totalDemand } from "./line.ts";
 import { PriorityMark } from "./priority-mark.tsx";
 import { type LanePart, LaneRow, QueuedRow, RunsToggle, TileBlock, WaitRow, ZenRow, runAriaLabel, runStatusWord, runTone } from "./run-rows.tsx";
+import { useShortList } from "./short-list.ts";
 import { SkipMark } from "./skip-mark.tsx";
 import { RunPair, TotalBars, laneColumns, numberColumns, waitColumns } from "./usage-views.tsx";
 import { type ComputerResources, type ResourceSync, type TaskInfo, priorityOf, useComputerResources } from "./use-line.ts";
@@ -39,6 +40,7 @@ import {
   memoryRoom,
   notes,
   outlineShare,
+  placeInLine,
   processorBlock,
   processorOverBy,
   processorHeading,
@@ -50,8 +52,10 @@ import {
   queueWait,
   roomHeading,
   round2,
+  SHOW_FEWER,
   shortLabel,
   shortName,
+  showMore,
   size,
   skipNoteParts,
   THIS_COMPUTER,
@@ -637,9 +641,9 @@ function RoomDetails({ kind, memory, processors, pinned }: {
   );
 }
 
-function SectionHeading({ name, count, order, action }: { name: string; count: number; order?: string; action?: ReactNode }) {
+function SectionHeading({ name, count, order, action, closes }: { name: string; count: number; order?: string; action?: ReactNode; closes?: boolean }) {
   return (
-    <div className="hrq-sec-head">
+    <div className={closes ? "hrq-sec-head hrq-sec-closes" : "hrq-sec-head"}>
       <MicroLabel count={count}>{name}</MicroLabel>
       {order && <span className="hrq-sec-order">· {order}</span>}
       {action}
@@ -796,9 +800,11 @@ export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validK
   useLayoutEffect(() => {
     if (!activeKey) return;
     const anchor = anchorEl.current;
-    if (anchor?.dataset.blockKey === activeKey && areaRef.current?.contains(anchor)) return;
+    if (anchor?.dataset.blockKey === activeKey && areaRef.current?.contains(anchor) && !anchor.closest("[data-cut]")) return;
     // Admission can keep the run key but replace the waiting button with a running button.
-    anchorEl.current = drawnFor(openedFrom.current?.parentElement ?? areaRef.current, activeKey) ?? null;
+    const again = drawnFor(openedFrom.current?.parentElement ?? areaRef.current, activeKey);
+    // A row the short list cut is not on screen, so its details have nothing to sit by.
+    anchorEl.current = again && !again.closest("[data-cut]") ? again : null;
     if (!anchorEl.current) {
       setPinKey(null);
       setHoverKey(null);
@@ -872,6 +878,9 @@ export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validK
   const blockHandlers = useCallback((blockKey: string) => ({
     "data-block-key": blockKey,
     onPointerEnter: (event: ReactPointerEvent<HTMLElement>) => {
+      // A click gives the pointer's place in whole pixels and the events after it need not.
+      if (held.current && Math.abs(event.clientX - held.current.x) < 1 && Math.abs(event.clientY - held.current.y) < 1) return;
+      held.current = null;
       if (interaction.current.pinned || interaction.current.menuOpen) return;
       anchorEl.current = event.currentTarget;
       setHoverKey(blockKey);
@@ -909,6 +918,19 @@ export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validK
     setHoverKey(null);
   }, []);
 
+  /** Keeps a row that moves under the pointer, where it was clicked, from opening its details before the pointer moves. */
+  const held = useRef<{ x: number; y: number } | null>(null);
+  const holdHover = useCallback((click: { clientX: number; clientY: number }) => {
+    held.current = { x: click.clientX, y: click.clientY };
+  }, []);
+
+  /** Focus without the details that focusing a row opens. */
+  const focusQuietly = useCallback((row: HTMLElement) => {
+    suppressFocusEl.current = row;
+    row.focus();
+    suppressFocusEl.current = null;
+  }, []);
+
   // Pins the details of a block that another box lies over, from that box: the redraw anchors them to the block in the
   // box's own bar, and Escape returns focus to the box, since the block itself is out of the tab order.
   const openKey = useCallback((key: string, from: HTMLElement | null) => {
@@ -919,7 +941,7 @@ export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validK
     setPinKey(key);
   }, []);
 
-  return { activeKey, pinned, tipRef, blockHandlers, dismiss, openKey };
+  return { activeKey, pinned, tipRef, blockHandlers, dismiss, openKey, focusQuietly, holdHover };
 }
 
 /** The list drawn before while it holds the same items, so that what depends on it alone stands. */
@@ -931,7 +953,7 @@ function useSameItems<T>(items: T[]): T[] {
   return drawn.current;
 }
 
-export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, display, liveUsage, supported, computer: parentComputer, computerActive, computerLabel, resourceSync, asks, askHost, menuOpen = false, rootRef, layeredTotals, shown = false, finished = null, onShowAllFinished, focus = NO_FOCUS, focusBox = null, paceMs = DEFAULT_PACE_MS, trendPaceMs = paceMs, trendGapMs, totals = true, incomplete = false, old = false }: {
+export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, display, liveUsage, supported, computer: parentComputer, computerActive, computerLabel, resourceSync, asks, askHost, menuOpen = false, rootRef, layeredTotals, shown = false, finished = null, onShowAllFinished, focus = NO_FOCUS, focusBox = null, paceMs = DEFAULT_PACE_MS, trendPaceMs = paceMs, trendGapMs, totals = true, incomplete = false, old = false, waitingExpanded = false, onExpandWaiting = () => {} }: {
   mode: BlockMode;
   rail: boolean;
   runs: Run[];
@@ -971,6 +993,9 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   incomplete?: boolean;
   /** Whether the queue may have changed since it was read, so its order is the one it had then. */
   old?: boolean;
+  /** Whether the rail, which lists only the waiting rows that fit, was asked for the rest. */
+  waitingExpanded?: boolean;
+  onExpandWaiting?: (expanded: boolean) => void;
 }) {
   const place = useContext(Place);
   const parts = useMemo(() => sections(runs), [runs]);
@@ -988,6 +1013,28 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     if (!next.delete(taskId)) next.add(taskId);
     return next;
   }), []);
+  const areaRef = useRef<HTMLDivElement>(null);
+  const waitList = useRef<HTMLDivElement>(null);
+  const waitLink = useRef<HTMLButtonElement>(null);
+  const focusRow = useRef<(row: HTMLElement) => void>(() => {});
+  const onScreen = (taskId: string) => focusClass(focus, taskId) === "hrq-edge";
+  const openRow = !rail ? -1 : grouped ? taskRows.findIndex((row) => onScreen(row.taskId)) : waiting.findIndex((run) => onScreen(run.taskId));
+  const shortList = useShortList({
+    area: areaRef, list: waitList, link: waitLink, active: rail, expanded: waitingExpanded, onExpand: onExpandWaiting, open: openRow, from: [waiting, display], focusRow,
+  });
+  const openRun = waitingExpanded || openRow < 0 ? undefined : grouped ? taskRows[openRow].runs[0] : waiting[openRow];
+  const openPlace = openRun && placeInLine(order.known ? placeOf.get(openRun) : undefined);
+  // Given only once the fit has moved the row; a taller row then moves the panel's foot, which fits it again.
+  const placeFor = (run: Run) => shortList.moved && run === openRun ? openPlace : undefined;
+  const fewer = waitingExpanded && shortList.hidden > 0;
+  const rowCount = grouped ? taskRows.length : waiting.length;
+  // Kept in the page while it may be wanted, and cut with the rows when it is not: its height is part of the fit.
+  const shortLink = rail && rowCount > 1 ? (
+    <button ref={waitLink} type="button" className="hrq-more hrq-wait-more" aria-expanded={waitingExpanded}
+      onClick={(event) => { holdHover(event); (waitingExpanded ? shortList.collapse : shortList.expand)(); }}>
+      {waitingExpanded ? SHOW_FEWER : showMore(Math.max(1, shortList.hidden), grouped ? "task" : "run")}
+    </button>
+  ) : null;
   const [picking, setPicking] = useState(false);
   const pickButton = useRef<HTMLButtonElement>(null);
   const returnToPick = useRef(false);
@@ -1010,7 +1057,6 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   const runningTasks = useSameItems(running.map((run) => tasks.get(run.taskId)));
   const { keysByRun, runsByKey } = useMemo(() => mapRunKeys(runs), [runs]);
   const runningKeys = useSameItems(running.map((run) => keysByRun.get(run)!));
-  const areaRef = useRef<HTMLDivElement>(null);
   // The block keys each bar's over end hides, measured from the painted bar (see the fit below); a bar's ends are keyed by `rest:cpuOver` or `rest:memoryOver`.
   const [coveredBy, setCoveredBy] = useState<Record<string, string[]>>({});
 
@@ -1028,7 +1074,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     return runsByKey.has(key) ? key : null;
   };
 
-  const { activeKey, pinned, tipRef, blockHandlers, dismiss, openKey } = useRunPopover({
+  const { activeKey, pinned, tipRef, blockHandlers, dismiss, openKey, focusQuietly, holdHover } = useRunPopover({
     rail,
     menuOpen,
     rootRef,
@@ -1036,6 +1082,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     validKey,
     deps: [mode, runs, tasks, display, supported, now, readAt, parentComputer?.cpu, parentComputer?.memoryBytes, finished],
   });
+  focusRow.current = focusQuietly;
 
   // The enclosing surface passes its paced home computer reading while active; subscribe here only when rendered standalone without one.
   const hasParentComputer = computerActive ?? (mode === "room" || (display.showTotalBars && display.totalScope === "computer"));
@@ -1206,7 +1253,9 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     <SectionHeading name="Waiting" count={waiting.length} order={waitingSummary(
       display.showGuide || !order.known ? order.words : undefined, waiting.length, grouped ? taskRows.length : undefined,
     )}
-      action={canPick && !pickingNow ? <Button ref={pickButton} size="sm" variant="secondary" className="hrq-pick-button" onClick={() => setPicking(true)}>Pick</Button> : null} />
+      action={canPick && !pickingNow ? <Button ref={pickButton} size="sm" variant="secondary" className="hrq-pick-button" onClick={() => setPicking(true)}>Pick</Button>
+        : fewer ? <button type="button" className="hrq-more" onClick={(event) => { holdHover(event); shortList.collapse(); }}>{SHOW_FEWER}</button> : null}
+      closes={fewer} />
     {lacks && (
       <p className={`hrq-queue-wait${layeredWaits ? " is-layered" : ""}`}>
         Next run needs <b>{quantities(lacks.needs)}</b>, <em>{quantities(lacks.free)}</em> {lacks.verb} free for runs
@@ -1323,6 +1372,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   });
   const waitingTable = (oneDecimal: boolean, total?: { cpu: number; memoryBytes: number }, className = "") => (
     <div
+      ref={waitList}
       className={`hrq-waits${grouped ? " is-grouped" : ""}${className}${layeredWaits ? " is-layered" : ""}`}
       role="region"
       aria-label="Waiting requests"
@@ -1348,6 +1398,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
             elapsed={elapsed(run)}
             showNames={display.showNames}
             blockHandlers={blockHandlers}
+            place={placeFor(run)}
             grouped={grouped}
             many={runs > 1}
             oneDecimal={oneDecimal}
@@ -1368,7 +1419,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     if (mode !== "room" || !display.showWaiting) return null;
     if (!waiting.length) return !incomplete && <Empty>{NOTHING_WAITING}</Empty>;
     return waitingTable(false, totalDemand(waiting));
-  }, [mode, waiting, grouped, taskRows, opened, order.known, keysByRun, tasks, now, waitingKey, display.showNames, display.showWaiting, blockHandlers, focus, incomplete, layeredWaits]);
+  }, [mode, waiting, grouped, taskRows, opened, order.known, keysByRun, tasks, now, waitingKey, display.showNames, display.showWaiting, blockHandlers, focus, incomplete, layeredWaits, openPlace, openRun, shortList.moved]);
 
   const roomLanes = useMemo(() => {
     if (mode !== "room" || !running.length) return null;
@@ -1716,6 +1767,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
             {waitingHeading}
             {pickingNow ? pickingView : <>
               {roomWaiting}
+              {shortLink}
             </>}
           </>
         ) : running.length === 0 && waiting.length > 0 ? (
@@ -1759,8 +1811,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
 
   const compactTiles = display.runDisplay === "compact";
   const waitingTiles = useMemo(() => mode === "tiles" && display.showWaiting
-    ? waiting.map((run) => <TileBlock key={keysByRun.get(run)} {...rowProps(run, waitingKey)} compact={compactTiles} />) : null,
-  [mode, waiting, keysByRun, tasks, now, waitingKey, focus, display.showWaiting, display.showNames, compactTiles, blockHandlers]);
+    ? waiting.map((run) => <TileBlock key={keysByRun.get(run)} {...rowProps(run, waitingKey)} place={placeFor(run)} compact={compactTiles} />) : null,
+  [mode, waiting, keysByRun, tasks, now, waitingKey, focus, display.showWaiting, display.showNames, compactTiles, blockHandlers, openPlace, openRun, shortList.moved]);
 
   const runningTiles = mode === "tiles"
     ? running.map((run) => <TileBlock key={keysByRun.get(run)} {...rowProps(run, activeKey)} {...useProps(run)} compact={compactTiles} />) : null;
@@ -1778,7 +1830,10 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
           <>
             {waitingHeading}
             {pickingNow ? pickingView : waiting.length === 0 ? !incomplete && <Empty>{NOTHING_WAITING}</Empty> : (
-              <div className={`hrq-tiles${layeredWaits ? " is-layered" : ""}`}>{waitingTiles}</div>
+              <>
+                <div ref={waitList} className={`hrq-tiles${layeredWaits ? " is-layered" : ""}`}>{waitingTiles}</div>
+                {shortLink}
+              </>
             )}
           </>
         ) : running.length === 0 && waiting.length > 0 ? (
@@ -1831,8 +1886,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   };
 
   const waitingLanes = useMemo(() => mode === "timeline" && display.showWaiting
-    ? waiting.map((run) => <LaneRow key={keysByRun.get(run)} {...rowProps(run, waitingKey)} {...laneProps(run)} />) : null,
-  [mode, waiting, keysByRun, tasks, now, waitingKey, focus, display.showWaiting, display.showNames, blockHandlers, end, lanePart]);
+    ? waiting.map((run) => <LaneRow key={keysByRun.get(run)} {...rowProps(run, waitingKey)} {...laneProps(run)} place={placeFor(run)} />) : null,
+  [mode, waiting, keysByRun, tasks, now, waitingKey, focus, display.showWaiting, display.showNames, blockHandlers, end, lanePart, openPlace, openRun, shortList.moved]);
 
   const runningLanes = mode === "timeline"
     ? running.map((run) => <LaneRow key={keysByRun.get(run)} {...rowProps(run, activeKey)} {...laneProps(run)} {...useProps(run)} />) : null;
@@ -1890,7 +1945,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
               <div className="hrq-tl-sec">
                 {waitingHeading}
               </div>
-              {pickingNow ? <div className="hrq-tl-sec">{pickingView}</div> : waiting.length === 0 ? !incomplete && <div className="hrq-tl-sec"><Empty>{NOTHING_WAITING}</Empty></div> : <div className={`hrq-tl-waits${layeredWaits ? " is-layered" : ""}`}>{waitingLanes}</div>}
+              {pickingNow ? <div className="hrq-tl-sec">{pickingView}</div> : waiting.length === 0 ? !incomplete && <div className="hrq-tl-sec"><Empty>{NOTHING_WAITING}</Empty></div> : <div ref={waitList} className={`hrq-tl-waits${layeredWaits ? " is-layered" : ""}`}>{waitingLanes}</div>}
             </>
           )}
           <div className="hrq-tl-axis">
@@ -1908,6 +1963,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
               <span className="hrq-ax-end" style={{ left: "100%" }}>now</span>
             </div>
           </div>
+          {display.showWaiting && !pickingNow && waiting.length > 0 && shortLink}
         </div>
         {pinnedTips}
         {finishedSection}
@@ -1928,16 +1984,16 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     if (mode !== "zen" || !display.showWaiting || !waiting.length) return null;
     if (!rail) return waitingTable(true, undefined, " hrq-zen-waits");
     return (
-      <div className={`hrq-zen-waits${layeredWaits ? " is-layered" : ""}`} style={waitWidths([], true)}>
-        {waitingRows((run, key) => <ZenRow key={key} {...rowProps(run, waitingKey)} />, false, true)}
+      <div ref={waitList} className={`hrq-zen-waits${layeredWaits ? " is-layered" : ""}`} style={waitWidths([], true)}>
+        {waitingRows((run, key) => <ZenRow key={key} {...rowProps(run, waitingKey)} place={placeFor(run)} />, false, true)}
       </div>
     );
-  }, [mode, rail, waiting, grouped, taskRows, opened, order.known, keysByRun, tasks, now, waitingKey, focus, display.showWaiting, display.showNames, blockHandlers, layeredWaits]);
+  }, [mode, rail, waiting, grouped, taskRows, opened, order.known, keysByRun, tasks, now, waitingKey, focus, display.showWaiting, display.showNames, blockHandlers, layeredWaits, openPlace, openRun, shortList.moved]);
   const renderZen = () => <>
     {focusBox}
     <SectionHeading name="Running" count={live.length} />
     {running.length ? running.map((run) => <ZenRow key={keysByRun.get(run)} {...rowProps(run, activeKey)} {...useProps(run)} meters={display.zenUsage === "meters"} />) : !incomplete && <Empty>{NOTHING_RUNNING}</Empty>}
-    {display.showWaiting ? <>{waitingHeading}{pickingNow ? pickingView : waiting.length ? waitingZen : !incomplete && <Empty>{NOTHING_WAITING}</Empty>}</> : !running.length && waiting.length > 0 ? <Empty>Waiting runs hidden ({waiting.length})</Empty> : null}
+    {display.showWaiting ? <>{waitingHeading}{pickingNow ? pickingView : waiting.length ? <>{waitingZen}{shortLink}</> : !incomplete && <Empty>{NOTHING_WAITING}</Empty>}</> : !running.length && waiting.length > 0 ? <Empty>Waiting runs hidden ({waiting.length})</Empty> : null}
     {pinnedTips}
     {finishedSection}
   </>;

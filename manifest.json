@@ -8,7 +8,7 @@
     "y": "top"
   },
   "order": 111,
-  "size": "content",
+  "size": "fill",
   "presence": {
     "code": true
   },

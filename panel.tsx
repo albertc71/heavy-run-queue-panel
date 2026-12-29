@@ -76,6 +76,8 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
   const surface = useSurfaceVisible(root);
   const seen = surface.seen && !rail?.collapsed;
   const [pickedComputerId, selectComputer] = usePickedRailComputer(rail);
+  // Held here, not in the view, which is drawn afresh when the queue cannot be read for a moment.
+  const [waitingExpanded, setWaitingExpanded] = useState(false);
   // Tracks whether the rail has shown and has not yet hidden after its linger period so a hidden empty rail holds no resource subscription.
   const [railState, setRailState] = useState<"initial" | "shown" | "hidden">("initial");
   // A home whose own file cannot be read still shows its paired computers.
@@ -158,7 +160,7 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
   const queue = paired && lines.queue;
   const blocks = {
     mode, rail: true, runs, tasks, now, reads, point, computerActive, asks: requests, askHost: host, menuOpen: menus.menuOpen,
-    rootRef: root, finished, onShowAllFinished: openLine, focus, focusBox, paceMs, shown: near,
+    rootRef: root, finished, onShowAllFinished: openLine, focus, focusBox, paceMs, shown: near, waitingExpanded, onExpandWaiting: setWaitingExpanded,
     incomplete: paired ? !!queue && mayMissRuns(queue.status) : incomplete,
     old: paired ? !!queue && isLastSaved(queue.status) : isOld(line?.at, now),
   };

@@ -232,6 +232,12 @@ open, or the queue is old or may miss runs; when the Room map's headings, its fr
 room with **Reserved room** off or on; or when **What the queue waits for** does not start on and stay per surface. Pass
 a new directory name to keep pictures.
 
+Run `node short-rail.mjs` from this directory to check the rail's short waiting list in the same offline Chromium, with the
+page as the rail's frame. In every view and at every height from 240 to 760 px it checks that the rows shown and the link's
+number are all the waiting rows and that one more would not fit, then the task on screen far down the line, opening and
+closing by pointer and keyboard, a drained or widened line, a stale reading's note, a task's other runs, and the header menus
+on a low rail. It takes several minutes. Pass a new directory name to keep pictures.
+
 Run `node pace.mjs` from this directory to check that every reading and redraw path on the rail and the full list
 (processors bar, memory bar, other apps, free, reserved, totals, run rows across all four views, Recent trends,
 run/room details, Ask-to-start-sooner CostBox, stale clears and waiting-to-running transitions) follows the check

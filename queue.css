@@ -2,6 +2,16 @@
    rounded past its box. At 2px Chromium can repaint an extra layer in Room map with the list open
    and memory over capacity. A tall header menu must not stretch the rows. */
 .hrq { position: relative; display: grid; gap: 2px; align-content: start; margin-inline-end: 1.5px; }
+/* The rail panel fills its rail, so its own page scrolls. The scrollbar's room is kept from the start: rows are fitted to
+   the panel's height, and a scrollbar that narrowed them would change which fit. */
+:root:has(.hrq) { scrollbar-gutter: stable; }
+/* The rows the short list left out (short-list.ts). Their own display rules would beat [hidden]. */
+.hrq [data-cut] { display: none !important; }
+/* Its place in line, which only the row drawn out of its place shows. */
+.hrq-place { display: none; color: var(--fg-2); font-family: var(--font-ui); white-space: nowrap; }
+[data-moved] .hrq-place { display: inline; }
+[data-moved] .hrq-zen-use { display: flex; flex-wrap: wrap; column-gap: 10px; }
+.hrq-wait-row .hrq-place, .hrq-tl-row > .hrq-place { grid-column: 1 / -1; justify-self: start; padding-inline-start: 19px; font-size: var(--text-xs); }
 /* The rail cuts off rings beyond its edge, so keep this focus ring inside it. */
 .hrq-more:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .hrq-key { font-family: var(--font-mono); font-size: var(--text-xs); white-space: nowrap; }
@@ -43,6 +53,9 @@
 }
 
 .hrq-pace {
+  /* The panel is only as tall as its room on the rail, so a taller menu scrolls inside itself. */
+  max-height: calc(100vh - 12px);
+  overflow-y: auto;
   position: fixed;
   z-index: 4;
   transform-origin: top right;
@@ -224,6 +237,12 @@
 /* A summary too long to sit beside its label moves under it whole, so that no count or phrase is split. */
 .hrq-sec-head { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; }
 .hrq-sec-order { font-size: var(--text-xs); color: var(--fg-3); }
+/* Where the heading also closes an opened list, the link keeps the end of the first line and the summary takes the
+   full line below it, instead of wrapping in a narrow column beside the link. */
+.hrq-sec-closes > .hrq-more { order: 1; }
+.hrq-sec-closes > .hrq-sec-order { order: 2; flex-basis: 100%; }
+/* At the end of the heading's first line, and no taller than its words. */
+.hrq-sec-head > .hrq-more { margin-inline-start: auto; padding-block: 0; line-height: inherit; }
 
 /* Lanes stack their bar under the label and heading on the rail and narrow cards; wide cards switch to three columns
    whose third track holds the longest memory heading (e.g. "100.52 GB free for runs" or "100.52 GB of 125.75 GB"),
@@ -483,6 +502,8 @@
 /* Keep muted ticks in layout so fitAxis can measure when space returns without double layout. */
 .hrq-ax > span[data-mute="true"] { visibility: hidden; }
 .hrq-ax-mer { display: none; }
+/* A rail fills its frame: a label taller than the 16 px axis would reach past the last row and scroll the rail. */
+.is-rail .hrq-ax span { line-height: 16px; }
 @container (width >= 400px) {
   .hrq-card :is(.hrq-tl-row, .hrq-tl-axis) { grid-template-columns: 200px minmax(0, 1fr); column-gap: 10px; }
   .hrq-card .hrq-tl-name { display: inline; }

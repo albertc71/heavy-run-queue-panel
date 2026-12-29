@@ -26,6 +26,8 @@ type RowProps = {
   elapsed: string;
   showNames: boolean;
   blockHandlers: ReturnType<typeof useRunPopover>["blockHandlers"];
+  /** A waiting run's place in line, given to the one row a short list draws out of its place. */
+  place?: string;
 };
 
 /** What the row of a run with readings draws besides; a waiting row takes none, so that no reading can rebuild it. */
@@ -64,6 +66,8 @@ export function runTone(run: Run): "ok" | "ring" | "idle" {
   return run.state === "running" ? "ok" : "ring";
 }
 
+const placed = (label: string, place: string | undefined) => place ? `${label}. ${place}` : label;
+
 const classes = (...names: (string | false)[]) => names.filter(Boolean).join(" ");
 
 /** A run's ask in a table's CPU and RAM columns: Zen's always with one decimal, the Room map's as short as it prints. */
@@ -80,7 +84,7 @@ function askCells(run: Run, oneDecimal: boolean) {
  * A waiting run of the Room map, or of Zen in the full list. It says nothing of its place in line, so that one run
  * leaving the front rebuilds no row behind it.
  */
-export const WaitRow = memo(function WaitRow({ run, task, blockKey, lit, mark, elapsed, showNames, blockHandlers, grouped, many = false, oneDecimal = false }: RowProps & {
+export const WaitRow = memo(function WaitRow({ run, task, blockKey, lit, mark, elapsed, showNames, blockHandlers, place, grouped, many = false, oneDecimal = false }: RowProps & {
   /** Whether the table has one row per task, which gives it a Runs column. */
   grouped: boolean;
   /** Whether its task has other waiting runs, whose button the row makes room for. */
@@ -91,7 +95,7 @@ export const WaitRow = memo(function WaitRow({ run, task, blockKey, lit, mark, e
     <button
       type="button"
       className={classes("hrq-wait-row", many && "has-runs", lit && "lit", mark)}
-      aria-label={runAriaLabel(run, task, elapsed)}
+      aria-label={placed(runAriaLabel(run, task, elapsed), place)}
       {...blockHandlers(blockKey)}
     >
       <span className="hrq-wait-task">
@@ -103,6 +107,7 @@ export const WaitRow = memo(function WaitRow({ run, task, blockKey, lit, mark, e
       {grouped && <span className="hrq-wait-runs" />}
       {askCells(run, oneDecimal)}
       <span className="hrq-wait-age">{elapsed}</span>
+      {place && <span className="hrq-place">{place}</span>}
     </button>
   );
 });
@@ -164,7 +169,7 @@ export const QueuedRow = memo(function QueuedRow({ run, task, blockKey, lit, mar
 });
 
 /** A running or waiting run of Zen. */
-export const ZenRow = memo(function ZenRow({ run, task, blockKey, lit, mark, elapsed, showNames, blockHandlers, supported = false, meters = false, runDisplay = "meters", usage, points, nowAt = 0, paceMs, maxGapMs }: RowProps & UseProps & { meters?: boolean }) {
+export const ZenRow = memo(function ZenRow({ run, task, blockKey, lit, mark, elapsed, showNames, blockHandlers, place, supported = false, meters = false, runDisplay = "meters", usage, points, nowAt = 0, paceMs, maxGapMs }: RowProps & UseProps & { meters?: boolean }) {
   const running = run.state === "running";
   const ended = run.exitedAt !== undefined;
   const metered = running && supported && meters;
@@ -174,7 +179,7 @@ export const ZenRow = memo(function ZenRow({ run, task, blockKey, lit, mark, ela
     <button
       type="button"
       className={classes("hrq-zen-row", running && "is-running", mark, lit && "lit", ended && "hrq-ended")}
-      aria-label={runAriaLabel(run, task, elapsed, usage, supported)}
+      aria-label={placed(runAriaLabel(run, task, elapsed, usage, supported), place)}
       {...blockHandlers(blockKey)}
     >
       <span className="hrq-zen-main">
@@ -194,15 +199,16 @@ export const ZenRow = memo(function ZenRow({ run, task, blockKey, lit, mark, ela
             <span className={memoryOver ? "hrq-zen-over" : ""}>{qty1(usage?.memoryBytes == null ? null : usage.memoryBytes / 2 ** 30)} GB</span>
           </>
         ) : (
-          <>asks {ask1(run.demand.cpu)} CPU · {ask1(run.demand.memoryBytes / 2 ** 30)} GB</>
+          <span>asks {ask1(run.demand.cpu)} CPU · {ask1(run.demand.memoryBytes / 2 ** 30)} GB</span>
         )}
+        {place && <span className="hrq-place">{place}</span>}
       </span>
     </button>
   );
 });
 
 /** A running or waiting run of Tiles. */
-export const TileBlock = memo(function TileBlock({ run, task, blockKey, lit, mark, elapsed, showNames, blockHandlers, compact, supported = false, runDisplay = "meters", usage, points, nowAt = 0, paceMs, maxGapMs }: RowProps & UseProps & { compact: boolean }) {
+export const TileBlock = memo(function TileBlock({ run, task, blockKey, lit, mark, elapsed, showNames, blockHandlers, place, compact, supported = false, runDisplay = "meters", usage, points, nowAt = 0, paceMs, maxGapMs }: RowProps & UseProps & { compact: boolean }) {
   const running = run.state === "running";
   const ended = run.exitedAt !== undefined;
   const hasUse = running && supported;
@@ -211,7 +217,7 @@ export const TileBlock = memo(function TileBlock({ run, task, blockKey, lit, mar
       type="button"
       className={classes("hrq-tile", running ? "run" : "wait", hasUse && "has-use", compact && "is-compact", ended && "hrq-ended", mark, lit && "lit")}
       style={{ flexGrow: Math.max(0.25, gbValue(run.demand.memoryBytes)), flexShrink: 1, flexBasis: 0 }}
-      aria-label={runAriaLabel(run, task, elapsed, usage, supported)}
+      aria-label={placed(runAriaLabel(run, task, elapsed, usage, supported), place)}
       {...blockHandlers(blockKey)}
     >
       <span className="hrq-tile-top">
@@ -230,6 +236,7 @@ export const TileBlock = memo(function TileBlock({ run, task, blockKey, lit, mar
       ) : (
         <span className="hrq-tile-bot">
           <span>{round2(run.demand.cpu)} CPU · {memoryLabel(run.demand.memoryBytes)}</span>
+          {place && <span className="hrq-place">{place}</span>}
         </span>
       )}
     </button>
@@ -244,7 +251,7 @@ const lanePlace = (left: string | undefined, width: string): { style: CSSPropert
 
 /** A running or waiting run of the Timeline. The parts' places come as text, since a new object would rebuild the lane. */
 export const LaneRow = memo(function LaneRow({
-  run, task, blockKey, lit, mark, elapsed, showNames, blockHandlers,
+  run, task, blockKey, lit, mark, elapsed, showNames, blockHandlers, place,
   waitLeft, waitWidth, waitCut, runLeft, runWidth, runCut, blockLeft,
   supported = false, runDisplay = "meters", usage, points, nowAt = 0, paceMs, maxGapMs,
 }: RowProps & UseProps & {
@@ -262,7 +269,7 @@ export const LaneRow = memo(function LaneRow({
 }) {
   const ended = run.exitedAt !== undefined;
   const running = run.state === "running";
-  const label = runAriaLabel(run, task, elapsed, usage, supported);
+  const label = placed(runAriaLabel(run, task, elapsed, usage, supported), place);
   // The lane's parts each carry the class; only the label draws the edge's bar.
   const cell = mark === "hrq-edge" ? "hrq-edge hrq-edge-cont" : mark;
   return (
@@ -305,6 +312,7 @@ export const LaneRow = memo(function LaneRow({
           <RunPair run={run} usage={usage} points={points} nowAt={nowAt} mode={runDisplay} paceMs={paceMs} maxGapMs={maxGapMs} />
         </button>
       )}
+      {place && <span className="hrq-place">{place}</span>}
     </div>
   );
 });

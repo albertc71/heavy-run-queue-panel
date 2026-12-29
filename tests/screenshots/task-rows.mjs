@@ -56,7 +56,8 @@ const browser = await chromium.launch();
 try {
   const errors = [];
   const draw = async (view, { display = {}, width = { rail: 320, list: 800 }, queue = runs, theme = "dark" } = {}) => {
-    const page = await browser.newPage({ viewport: { width: 1200, height: 900 }, deviceScaleFactor: outputDir ? 2 : 1, locale: "en-US", timezoneId: "UTC", offline: true });
+    // Tall enough for the rail to list every waiting row, not only those a shorter rail would fit.
+    const page = await browser.newPage({ viewport: { width: 1200, height: 4000 }, deviceScaleFactor: outputDir ? 2 : 1, locale: "en-US", timezoneId: "UTC", offline: true });
     page.setDefaultTimeout(5000);
     page.on("pageerror", (error) => errors.push(error.message));
     await page.clock.setFixedTime(new Date(start));

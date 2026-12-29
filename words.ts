@@ -968,6 +968,10 @@ export function placeInLine(ahead: number | undefined): string {
   return `${place}${suffix} in line`;
 }
 
+/** The control under the rail's short waiting list; `noun` is what one of its rows is. */
+export const showMore = (hidden: number, noun: "task" | "run"): string => `Show ${hidden} more ${noun}${hidden === 1 ? "" : "s"}`;
+export const SHOW_FEWER = "Show fewer";
+
 /**
  * What the Waiting heading says after its count. `tasks` is how many rows hold the runs, given where a task has one row;
  * it is left out while every row is one run, since the count beside it says that already.

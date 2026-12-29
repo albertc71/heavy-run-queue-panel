@@ -231,8 +231,16 @@ try {
     await page.evaluate((mark) => { window.TASK = mark; }, TASK);
     await settle();
     /** Each waiting row as the page holds it, by its run's key; a row that stands for a task of several runs says so. */
-    const rows = (name = surface) => page.evaluate((rows) => Object.fromEntries([...document.querySelectorAll(rows)]
-      .map((button) => [(button.matches(".hrq-task-head:has(.hrq-runs-toggle) > button") ? TASK : "") + button.dataset.blockKey, (button.closest(".hrq-tl-row") ?? button).outerHTML])), `[data-name=${name}] ${WAITING}`);
+    const rows = (name = surface) => page.evaluate((rows) => Object.fromEntries([...document.querySelectorAll(rows)].map((button) => {
+      // The short list sets its attribute on the row after the drawing, so an equal row can hold it in another order.
+      const copy = (button.closest(".hrq-tl-row") ?? button).cloneNode(true);
+      for (const each of [copy, ...copy.querySelectorAll("*")]) {
+        const held = [...each.attributes].map(({ name, value }) => [name, value]).sort(([a], [b]) => a < b ? -1 : 1);
+        for (const name of each.getAttributeNames()) each.removeAttribute(name);
+        for (const [name, value] of held) each.setAttribute(name, value);
+      }
+      return [(button.matches(".hrq-task-head:has(.hrq-runs-toggle) > button") ? TASK : "") + button.dataset.blockKey, copy.outerHTML];
+    })), `[data-name=${name}] ${WAITING}`);
     const openTasks = async (name = surface) => {
       await page.evaluate((name) => { for (const button of document.querySelectorAll(`[data-name=${name}] .hrq-runs-toggle[aria-expanded=false]`)) button.click(); }, name);
       await settle();
@@ -381,7 +389,7 @@ try {
       // Each row is laid out alone, so its number columns must still stand under the others' and hold their words.
       const columns = await page.evaluate((surface) => {
         const root = document.getElementById(surface);
-        const edges = (selector, cells) => [...root.querySelectorAll(selector)].map((row) => cells(row).map((cell) => Math.round(cell.getBoundingClientRect().right * 10) / 10).join(" "));
+        const edges = (selector, cells) => [...root.querySelectorAll(selector)].filter((row) => row.getClientRects().length).map((row) => cells(row).map((cell) => Math.round(cell.getBoundingClientRect().right * 10) / 10).join(" "));
         return {
           // The heading, the rows and the total all end with the CPU and RAM columns, the total without the wait's.
           room: [...new Set([...edges(".hrq-wait-head, .hrq-wait-row", (row) => [...row.children].filter((cell) => !cell.matches(".hrq-wait-runs")).slice(1, 3)), ...edges(".hrq-wait-total", (row) => [...row.children].slice(1))])],

@@ -676,3 +676,19 @@ export function keepUnchanged<T extends { id?: string }>(prior: T[], next: T[]):
 export function longestMs(runs: Run[], now: number): number {
   return runs.reduce((max, run) => Math.max(max, now - openSince(run)), 0);
 }
+
+/**
+ * The rows a short list draws, as places in the line from 0. `all` says every row ends above the panel's foot with no
+ * link, `front` how many from the top do with the link under them, and `fits` whether just these rows and the link do.
+ * The next row always shows, and so does `open`, the row of the task on screen (-1 when it is not waiting), which takes
+ * the last row's place when it is further down.
+ */
+export function shortRows(total: number, open: number, all: boolean, front: number, fits: (shown: number[]) => boolean): number[] {
+  const top = (count: number) => Array.from({ length: count }, (_, index) => index);
+  if (all || total === 0) return top(total);
+  const count = Math.min(total, Math.max(1, front));
+  if (open < count) return top(count);
+  let above = count;
+  while (above > 1 && !fits([...top(above), open])) above -= 1;
+  return [...top(above), open];
+}

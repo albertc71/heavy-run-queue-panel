@@ -29,7 +29,8 @@ const errors = [];
 const pictures = new Map();
 
 async function open(flags = {}, { drawsFinished = true } = {}) {
-  const page = await browser.newPage({ viewport: { width: 1200, height: 1700 }, deviceScaleFactor: 2, locale: "en-US", timezoneId: "UTC", offline: true });
+  // Tall enough for the rail to list every waiting row, so no short list moves the task on screen.
+  const page = await browser.newPage({ viewport: { width: 1200, height: 4000 }, deviceScaleFactor: 2, locale: "en-US", timezoneId: "UTC", offline: true });
   page.setDefaultTimeout(8000);
   page.on("pageerror", (error) => errors.push(error.message));
   await page.clock.setFixedTime(new Date("2025-01-01T17:15:00Z"));
