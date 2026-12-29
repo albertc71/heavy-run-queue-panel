@@ -3,9 +3,10 @@ import { basename } from "node:path";
 const HIDDEN = "[hidden]";
 const WORD = "(?:password|passwd|passphrase|pwd|token|secret|key|credential|credentials)";
 const NAME = `(?:[a-z0-9]+[_.-])*(?:api|auth|access|refresh|client|private|deploy|signing|session|secretaccess|awssecretaccess)?${WORD}(?:[_.-][a-z0-9]+)*`;
-const flag = new RegExp(`^--${NAME}$`, "i");
+const flag = new RegExp(`^(?:--?${NAME}|bearer)$`, "i");
 const assignment = new RegExp(`^(${NAME})(=|:)(.*)$`, "is");
-const marker = new RegExp(`(^|[^\\w.-])((?:--${NAME}(?:\\s+|[=:]\\s*)|["']?${NAME}["']?[ \\t]*[=:]\\s*|bearer\\s+))`, "gi");
+const marker = new RegExp(`(?<![\\w.-])(?:--?${NAME}(?:\\s+|[=:]\\s*)|["']?${NAME}["']?[ \\t]*[=:]\\s*|bearer\\s+)`, "gi");
+const nextMarker = new RegExp(`^(?:--?${NAME}(?=[=:\\s]|$)|bearer(?=\\s|$))`, "i");
 const value = /(?:\[hidden\]|"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\\[\s\S]|[^\s"'&;|<>,)}\]])+/y;
 const knownKey = /\b(?:gh[pousr]_[a-z0-9]{16,}|github_pat_[a-z0-9_]{20,}|sk-(?:proj-|ant-)?[a-z0-9_-]{16,}|xox[baprs]-[a-z0-9-]{10,}|(?:AKIA|ASIA)[A-Z0-9]{16}|(?:hf_|glpat-|AIza|npm_)[a-z0-9_-]{16,}|eyJ[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+)(?![a-z0-9_-])/gi;
 
@@ -27,6 +28,8 @@ export function hideRunText(text: string): string {
   let from = 0;
   for (let match; (match = seek.exec(source));) {
     const start = seek.lastIndex;
+    // A named option can be a boolean; another named option must still redact its own value.
+    if (/\s$/.test(match[0]) && nextMarker.test(source.slice(start))) continue;
     take.lastIndex = start;
     take.exec(source);
     const end = take.lastIndex || start;
@@ -45,10 +48,11 @@ export function showRunArgv(argv: string[], shorten: (arg: string) => string): s
   let hideNext = false;
   return argv.map((raw) => {
     const wasHidden = hideNext;
-    hideNext = !wasHidden && (flag.test(raw) || /^bearer$/i.test(raw));
-    if (wasHidden) return HIDDEN;
-    const assigned = assignment.exec(raw.replace(/^--/, ""));
-    if (assigned) return `${raw.startsWith("--") ? "--" : ""}${assigned[1]}${assigned[2]}${HIDDEN}`;
+    hideNext = flag.test(raw);
+    const prefix = raw.match(/^--?/)?.[0] ?? "";
+    const assigned = assignment.exec(raw.slice(prefix.length));
+    if (assigned) return `${prefix}${assigned[1]}${assigned[2]}${HIDDEN}`;
+    if (wasHidden && !hideNext) return HIDDEN;
     const arg = hideRunText(shorten(raw));
     return arg && !/[\s'"\\;&|<>()]/.test(arg) ? arg : `'${arg.replace(/'/g, "'\\''")}'`;
   }).join(" ");

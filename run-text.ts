@@ -3,6 +3,8 @@ export type RunTextReading = { id: string; taskId: string; joined: number; state
 export const RUN_TEXT_LIMIT = 32;
 type RunTextKey = Omit<RunTextReading, "text" | "id"> & { id?: string };
 export const runTextKey = ({ id, taskId, joined, state }: RunTextKey) => JSON.stringify([id, taskId, joined, state]);
+export const runTextLifetime = ({ id, taskId, joined }: Omit<RunTextKey, "state">) => JSON.stringify([id, taskId, joined]);
+export type RunTextFields = { command: boolean; purpose: boolean };
 
 export const RUN_TEXT_OPTIONS = {
   showPurpose: { label: "Run purpose", hint: "What a run is for" },

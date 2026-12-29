@@ -391,9 +391,10 @@
 .hrq-task-head { position: relative; display: grid; min-width: 0; }
 .hrq-wait-runs { display: none; }
 .hrq-wait-row.has-runs { padding-bottom: 26px; }
-/* The rail's Zen row keeps the end of its second line for the button: "N runs" in characters, and the pill around them. */
+/* Only the bottom line shares space with the "N runs" pill. */
 .hrq-zen-waits:not(.hrq-waits) .hrq-runs-toggle { inset: auto 5px 3px auto; }
-.hrq-zen-waits:not(.hrq-waits) .hrq-zen-row:has(+ .hrq-runs-toggle) > :last-child { padding-inline-end: calc(var(--hrq-wait-count) * 1ch + 36px); }
+.hrq-zen-waits:not(.hrq-waits) .hrq-zen-row:has(+ .hrq-runs-toggle) > .hrq-zen-use:last-child,
+.hrq-zen-waits:not(.hrq-waits) .hrq-zen-row:has(+ .hrq-runs-toggle) > .hrq-run-lines:last-child > :last-child { padding-inline-end: calc(var(--hrq-wait-count) * 1ch + 36px); }
 .hrq-runs-toggle {
   position: absolute;
   inset: auto auto 3px 19px;
@@ -626,6 +627,7 @@
   color: var(--fg-2);
   font: inherit;
   min-height: 28px;
+  row-gap: 2px;
   cursor: pointer;
 }
 .hrq-rrow:hover { background: var(--bg-3); color: var(--fg-1); }
@@ -651,7 +653,7 @@
 
 /* Narrow tables give the key column only its width, so a long key widens it for every row and the bars stay aligned. */
 .is-rail .hrq-matrix:not(:has(.is-compact)) { grid-template-columns: minmax(58px, max-content) minmax(12px, 1fr) max-content minmax(12px, 1fr) max-content; column-gap: 6px; padding-inline: 3px; }
-.is-rail .hrq-cols, .is-rail .hrq-rrow { gap: 6px; padding-inline: 3px; }
+.is-rail .hrq-cols, .is-rail .hrq-rrow { column-gap: 6px; padding-inline: 3px; }
 .is-rail .hrq-cols:not(.is-compact), .is-rail .hrq-rrow:not(.is-compact) { margin-inline: -3px; }
 .is-rail .hrq-matrix .hrq-rrow:not(.is-compact) :is(.hrq-meter, .hrq-trend) { margin-right: -2px; }
 .is-rail .hrq-rrow-name, .is-rail .hrq-rrow-prio, .is-rail .hrq-rrow-age, .is-rail .hrq-cols > span:nth-child(4), .is-rail .hrq-skip-words { display: none; }
@@ -659,7 +661,7 @@
 
 @container (width < 560px) {
   .hrq-card .hrq-matrix:not(:has(.is-compact)) { grid-template-columns: minmax(58px, max-content) minmax(12px, 1fr) max-content minmax(12px, 1fr) max-content; column-gap: 6px; padding-inline: 3px; }
-  .hrq-card .hrq-cols, .hrq-card .hrq-rrow { gap: 6px; padding-inline: 3px; }
+  .hrq-card .hrq-cols, .hrq-card .hrq-rrow { column-gap: 6px; padding-inline: 3px; }
   .hrq-card .hrq-matrix :is(.hrq-cols, .hrq-rrow):not(.is-compact) { margin-inline: -3px; }
   .hrq-card .hrq-matrix .hrq-rrow:not(.is-compact) :is(.hrq-meter, .hrq-trend) { margin-right: -2px; }
   .hrq-card .hrq-rrow-name, .hrq-card .hrq-rrow-age, .hrq-card .hrq-cols > span:nth-child(4), .hrq-card .hrq-skip-words { display: none; }
@@ -723,7 +725,7 @@
 .hrq-run-text-details dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .hrq-run-text-details small { display: block; }
 .hrq-run-text-details :is(code, pre) { font: var(--text-xs)/1.45 var(--font-mono); }
-.hrq-run-text-details pre { overflow: auto; max-block-size: 8em; padding: 3px 5px; margin: 0; border-radius: var(--radius-s); background: var(--bg-3); }
+.hrq-run-text-details pre { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; max-block-size: 8em; padding: 3px 5px; margin: 0; border-radius: var(--radius-s); background: var(--bg-3); }
 .hrq-run-text-details pre:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .hrq-run-text-once { min-width: 0; margin-block-start: 6px; }
 .hrq-run-text-once > small { display: block; color: var(--fg-3); }

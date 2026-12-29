@@ -10,7 +10,7 @@ import { FinishedSection, finishedKey, shownFinished } from "./finished-view.tsx
 import { DEFAULT_PACE_MS, type Ended, type LiveUsage, type Run, type RunUsage, type UsagePoint, byTask, openSince, sections, skippedWait, startOrder, totalDemand } from "./line.ts";
 import { PriorityMark } from "./priority-mark.tsx";
 import { type LanePart, LaneRow, QueuedRow, RunsToggle, TileBlock, WaitRow, ZenRow, runAriaLabel, runStatusWord, runTone } from "./run-rows.tsx";
-import { type RunText, runTextKey } from "./run-text.ts";
+import { type RunText, type RunTextFields, runTextKey, runTextLifetime } from "./run-text.ts";
 import { RunTextDetails, RunTextLines, RunTextOnce, useRunText } from "./run-text-view.tsx";
 import { useShortList } from "./short-list.ts";
 import { SkipMark } from "./skip-mark.tsx";
@@ -204,7 +204,7 @@ export const Place = createContext(THIS_COMPUTER);
 export function RunDetails({ run, ahead, task, now, computer, computerActive = false, resourceSync, room, processors = null, roomMode = false, usage, supported, endedLeftOut = false, pinned, point, target, askHost, paceMs = DEFAULT_PACE_MS, text, readText }: {
   run: Run;
   text?: RunText;
-  readText?: "rail" | "list";
+  readText?: { surface: "rail" | "list"; fields: RunTextFields };
   /** How many runs start before this waiting one; left out while that is not known. */
   ahead?: number;
   task?: TaskInfo;
@@ -228,6 +228,15 @@ export function RunDetails({ run, ahead, task, now, computer, computerActive = f
   paceMs?: number;
 }) {
   const place = useContext(Place);
+  const [extra, setExtra] = useState<RunText | null>();
+  const once = pinned && run.id && run.exitedAt === undefined ? readText : undefined;
+  const more = once && extra ? extra : undefined;
+  const details = more ? {
+    command: text?.command ?? more.command,
+    folder: text?.folder ?? more.folder,
+    purpose: text?.purpose ?? more.purpose,
+    guessed: text?.purpose ? text.guessed : more.guessed,
+  } : text;
   const key = task?.key || CLOSED_TASK;
   const closed = task?.status === "done" || task?.status === "dropped";
   // tasks.detail can supply a closed record even after it leaves the active host board required by point.openTask.
@@ -259,7 +268,7 @@ export function RunDetails({ run, ahead, task, now, computer, computerActive = f
         <span className="hrq-tip-st">{runStatusWord(run)}</span>
       </div>
       <p className="hrq-tip-tt">{task?.title ?? CLOSED_TASK}</p>
-      <RunTextDetails text={text} pinned={pinned} />
+      <RunTextDetails text={details} pinned={pinned} />
       <dl className="hrq-tip-dl">
         {running && supported && (
           <>
@@ -381,8 +390,8 @@ export function RunDetails({ run, ahead, task, now, computer, computerActive = f
         <p className="hrq-tip-nt">Click to keep this open.</p>
       )}
       {/* With row text off, Tab from a pinned run must still reach Open task before the optional read. */}
-      {readText && pinned && run.id && run.exitedAt === undefined && (
-        <RunTextOnce key={runTextKey(run)} run={run} text={text} surface={readText} invoke={askHost.invoke} />
+      {once && (
+        <RunTextOnce run={run} fields={once.fields} extra={extra} onExtra={setExtra} surface={once.surface} invoke={askHost.invoke} />
       )}
     </>
   );
@@ -2042,9 +2051,12 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       {displayRun && (
         <div ref={tipRef} className={`hrq-tip${pinned ? " pin" : ""}${rail ? "" : " wide"}`} role={pinned ? "dialog" : "status"}>
           <RunDetails
+            key={`${pinned}:${runTextLifetime(displayRun)}`}
             run={displayRun}
             text={textFor(displayRun)}
-            readText={runTextShown && (!display.showCommand || !display.showPurpose) ? rail ? "rail" : "list" : undefined}
+            readText={runTextShown && (!display.showCommand || !display.showPurpose) ? {
+              surface: rail ? "rail" : "list", fields: { command: !display.showCommand, purpose: !display.showPurpose },
+            } : undefined}
             ahead={order.known && displayRun.state === "waiting" ? waiting.indexOf(displayRun) : undefined}
             task={tasks.get(displayRun.taskId)}
             now={now}

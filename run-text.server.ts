@@ -73,7 +73,8 @@ export function payloadOf(argv: string[], hold: Pick<Hold, "state" | "id">): str
   if (hold.state === "running" && basename(argv[0] ?? "") === "infinitary-load-supervisor" && wrapper(argv[1]) && argv[2] === hold.id) {
     return argv.slice(3);
   }
-  if (hold.state !== "waiting" || !shell(argv[0]) || !wrapper(argv[1])) return [];
+  // The queue records admission before the group leader sees it and execs the supervisor.
+  if (!shell(argv[0]) || !wrapper(argv[1])) return [];
   const start = argv[2] === "_group" ? 5 : argv[2] === "_again" ? 7 : -1;
   if (start < 0 || argv[start] !== "run") return [];
   const sep = argv.indexOf("--", start + 1);
@@ -81,12 +82,23 @@ export function payloadOf(argv: string[], hold: Pick<Hold, "state" | "id">): str
 }
 
 function scopePaths(data: string, taskId: string): (word: string) => string {
-  const worktrees = join(data, "worktrees") + "/";
+  const roots = [join(data, "worktrees") + "/", join(data, "crewmates") + "/"];
   return (word) => {
-    if (!word.startsWith(worktrees)) return word;
-    const [dir, ...path] = word.slice(worktrees.length).split("/");
+    const root = roots.find((root) => word.startsWith(root));
+    if (!root) return word;
+    const [dir, ...path] = word.slice(root.length).split("/");
     return (dir === taskId || dir === taskId.slice(0, 8)) && !path.includes("..") ? `…/${path.join("/")}` : word;
   };
+}
+
+function shellCommand(argv: string[]): string | undefined {
+  if (!shell(argv[0])) return undefined;
+  for (let i = 1; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--" || !/^[-+]./.test(arg)) break;
+    if (/^-[a-z]*c[a-z]*$/i.test(arg)) return argv[i + (argv[i + 1] === "--" ? 2 : 1)];
+    if (arg === "--rcfile" || arg === "--init-file" || /^[+-][oO]$/.test(arg)) i++;
+  }
 }
 
 async function shellCandidates(hold: Hold, lead: Birth, proc: RunTextProc): Promise<string[]> {
@@ -101,10 +113,10 @@ async function shellCandidates(hold: Hold, lead: Birth, proc: RunTextProc): Prom
       if (!parent || hop === 0 && !same(parent, hold.caller) || born(parent) > born(child)) return [];
       const argv = await proc.argv(parent.pid);
       if (!shell(argv[0])) break;
-      const at = argv.findIndex((arg, i) => i > 0 && /^-[a-z]*c[a-z]*$/i.test(arg));
+      const command = shellCommand(argv);
       const after = await proc.birth(parent.pid);
       if (!same(parent, after) || after?.parent !== parent.parent) return [];
-      if (at > 0 && argv[at + 1]) keys.unshift(shellTextKey(argv[at + 1]));
+      if (command) keys.unshift(shellTextKey(command));
       chain.push(parent);
       child = parent;
     } catch { break; }
@@ -139,10 +151,10 @@ export function createRunTextServer({ data, platform, readHeld, proc = live }: {
   async function load(input: unknown, context: ServerContext): Promise<RunTextReading[]> {
     const query = record(input);
     if (platform !== "linux" || !query || query.surface !== "rail" && query.surface !== "list" || !Array.isArray(query.ids)) return [];
-    const once = query.once === true && query.ids.length === 1;
-    const wanted = once ? { command: true, purpose: true } : await enabled(query.surface, context);
+    const once = query.once === true;
+    if (once && query.ids.length !== 1) return [];
+    const wanted = once ? { command: query.command === true, purpose: query.purpose === true } : await enabled(query.surface, context);
     if (!wanted.command && !wanted.purpose) return [];
-    if (query.once === true && !once) return [];
     const ids = new Set(query.ids.slice(0, RUN_TEXT_LIMIT).filter((id): id is string => typeof id === "string"));
     if (!ids.size) return [];
     const holds = holdsOf(await read());

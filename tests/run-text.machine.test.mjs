@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, truncate, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -15,7 +15,7 @@ test("Linux run details: real procfs, exact session words, redaction, opt-in and
   const root = await mkdtemp(join(tmpdir(), "queue-run-text-"));
   const taskId = "d61a0687";
   const sessions = join(root, "crewmates", taskId, "sessions");
-  const waitingDir = join(root, "worktrees", taskId, "packages", "import");
+  const waitingDir = join(root, "crewmates", taskId, "temp");
   const runningDir = join(root, "worktrees", taskId, "packages", "desktop");
   const folder = join(root, "load");
   const heldFile = join(folder, "holds.json");
@@ -32,8 +32,9 @@ test("Linux run details: real procfs, exact session words, redaction, opt-in and
   await writeFile(waitScript, "printf '%s\\n' \"$$\"; IFS= read -r _\n");
   await writeFile(runScript, "console.log(process.pid); process.stdin.resume();\n");
   const secret = "sample-only-not-a-real-password-2026";
-  const source = `setsid bash '${waitScript}' _group $$ 3 run --processors 3 --memory-mib 2400 -- npm run build --token '${secret}' --target desktop <&3 & wait`;
-  const waiter = spawn("bash", ["-c", source], { cwd: waitingDir, stdio: ["ignore", "pipe", "inherit", "pipe"] });
+  const config = join(waitingDir, "desktop.json");
+  const source = `setsid bash '${waitScript}' _group $$ 3 run --processors 3 --memory-mib 2400 -- npm run build --no-password -token '${secret}' --config '${config}' <&3 & wait`;
+  const waiter = spawn("bash", ["-c", "--", source], { cwd: waitingDir, stdio: ["ignore", "pipe", "inherit", "pipe"] });
   releases.push({ pipe: waiter.stdio[3], exited: once(waiter, "exit") });
   const running = spawn(process.execPath, [runScript, runs, "node", "--test", "tests/layout with spaces.test.mjs"], {
     argv0: "infinitary-load-supervisor", detached: true, cwd: runningDir, stdio: ["pipe", "pipe", "inherit"],
@@ -57,8 +58,14 @@ test("Linux run details: real procfs, exact session words, redaction, opt-in and
   const call = (command, description) => JSON.stringify({ type: "message", timestamp: new Date().toISOString(), message: { role: "assistant", content: [{
     type: "toolCall", name: "bash", arguments: { command, description },
   }] } });
-  const session = join(sessions, "2026-01-01T12-00-00.session.jsonl");
-  await writeFile(session, `${call(source, `Build the desktop preview with token=${secret}`)}\n${call(`${source}; pwd`, "Inspect the current folder")}\n`);
+  const session = join(sessions, "13b3c098-da70-41f8-a5ec-155395038d07.jsonl");
+  const sidecar = join(sessions, "13b3c098-da70-41f8-a5ec-155395038d07.served.jsonl");
+  const older = join(sessions, "b0a4f137-7082-4b04-9dcd-b8d3d04db746.jsonl");
+  await writeFile(older, `${call("git fetch", "Update before building")}\n`);
+  await truncate(older, 16 * 1024 * 1024);
+  await utimes(older, 1_700_000_000, 1_700_000_000);
+  await writeFile(session, `${call(source, "Read for a setup check")}\n`);
+  await writeFile(sidecar, `${call(source, "Repeated sidecar is not a tool call source")}\n`);
   const before = process.env.INFINITARY_DATA;
   process.env.INFINITARY_DATA = root;
   let server;
@@ -73,16 +80,18 @@ test("Linux run details: real procfs, exact session words, redaction, opt-in and
   const query = { surface: "rail", ids: [waits, runs] };
   const read = (input = query) => server.actions.runText(input, context);
   assert.deepEqual(await read(), []);
-  assert.deepEqual(await read({ ...query, once: true }), []);
-  assert.deepEqual((await read({ surface: "list", ids: [waits], once: true })).map(({ text }) => text), [{
-    command: "npm run build --token [hidden] --target desktop", folder: "…/packages/import", purpose: "Build the desktop preview with token=[hidden]",
-  }]);
+  assert.deepEqual(await read({ ...query, once: true, command: true }), []);
+  const command = "npm run build --no-password -token [hidden] --config …/temp/desktop.json";
+  const single = { surface: "list", ids: [waits], once: true };
+  assert.deepEqual((await read({ ...single, command: true })).map(({ text }) => text), [{ command, folder: "…/temp" }]);
+  await writeFile(session, `${call(source, `Build the desktop preview with -token ${secret}`)}\n${call(`${source}; pwd`, "Inspect the current folder")}\n`);
+  assert.deepEqual((await read({ ...single, purpose: true })).map(({ text }) => text), [{ purpose: "Build the desktop preview with -token [hidden]" }]);
   assert.deepEqual(await read(), [], "reading one pinned run does not opt the rail into reading the queue");
   saved.set(DISPLAY_KEYS.rail, { showPurpose: true });
-  assert.deepEqual((await read()).map(({ text }) => text), [{ purpose: "Build the desktop preview with token=[hidden]" }, { purpose: "Tests", guessed: true }]);
+  assert.deepEqual((await read()).map(({ text }) => text), [{ purpose: "Build the desktop preview with -token [hidden]" }, { purpose: "Tests", guessed: true }]);
   saved.set(DISPLAY_KEYS.rail, { showCommand: true });
   assert.deepEqual((await read()).map(({ id, text }) => ({ id, text })), [
-    { id: waits, text: { command: "npm run build --token [hidden] --target desktop", folder: "…/packages/import" } },
+    { id: waits, text: { command, folder: "…/temp" } },
     { id: runs, text: { command: "node --test 'tests/layout with spaces.test.mjs'", folder: "…/packages/desktop" } },
   ]);
   saved.set(DISPLAY_KEYS.rail, { showCommand: true, showPurpose: true });
@@ -102,4 +111,18 @@ test("Linux run details: real procfs, exact session words, redaction, opt-in and
   releases[0].pipe.end();
   await releases[0].exited;
   assert.deepEqual(await read(), [], "a vanished process has no details");
+
+  await writeFile(session, `${call(source, "Build the preview")}\n`);
+  const launcher = join(waitingDir, "start-desktop.sh");
+  await writeFile(launcher, `${source}\n`);
+  for (const options of [[], ["--"]]) {
+    const caller = spawn("bash", [...options, launcher, "-c", source], { cwd: waitingDir, stdio: ["ignore", "pipe", "inherit", "pipe"] });
+    const release = { pipe: caller.stdio[3], exited: once(caller, "exit") };
+    releases.push(release);
+    const pid = await ready(caller);
+    await writeFile(heldFile, JSON.stringify([{ ...waiting, pid, started: await born(pid), caller: { pid: caller.pid, started: await born(caller.pid) } }]));
+    assert.equal((await read())[0].text.purpose, "Build", `-c after a script ${options.length ? "and -- " : ""}is a script argument, not the launching command`);
+    release.pipe.end();
+    await release.exited;
+  }
 });

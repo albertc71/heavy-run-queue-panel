@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { open, readdir, realpath } from "node:fs/promises";
+import { lstat, open, readdir, realpath } from "node:fs/promises";
 import { hash } from "node:crypto";
 import { join } from "node:path";
 import { hideRunText } from "./run-text-privacy.server.ts";
@@ -37,14 +37,24 @@ export async function findRunPurposes(data: string, taskId: string, candidates: 
   const matches = new Map<string, string | null>();
   if (!/^[a-z0-9_-]{1,80}$/i.test(taskId) || !candidates.size) return new Map();
   const sessionFolder = join(data, "crewmates", taskId, "sessions");
-  let budget = MAX_SESSION_BYTES;
+  const files: { path: string; modified: number }[] = [];
   try {
     const root = await realpath(data);
     if (await realpath(sessionFolder) !== join(root, "crewmates", taskId, "sessions")) return new Map();
-    const files = await readdir(sessionFolder, { withFileTypes: true });
-    for (const item of files.filter((item) => item.isFile() && item.name.endsWith(".jsonl")).sort((a, b) => b.name.localeCompare(a.name))) {
-      if (budget <= 0) break;
-      const file = await open(join(sessionFolder, item.name), constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+    for (const item of await readdir(sessionFolder, { withFileTypes: true })) {
+      if (!item.isFile() || !item.name.endsWith(".jsonl") || item.name.endsWith(".served.jsonl")) continue;
+      const path = join(sessionFolder, item.name);
+      const stat = await lstat(path).catch(() => undefined);
+      if (stat?.isFile()) files.push({ path, modified: stat.mtimeMs });
+    }
+  } catch { return new Map(); }
+
+  let budget = MAX_SESSION_BYTES;
+  for (const { path } of files.sort((a, b) => b.modified - a.modified)) {
+    if (budget <= 0) break;
+    try {
+      const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+      const found = new Map<string, string | null>();
       try {
         const stat = await file.stat();
         if (!stat.isFile() || !stat.size) continue;
@@ -70,8 +80,8 @@ export async function findRunPurposes(data: string, taskId: string, candidates: 
               const key = shellTextKey(command);
               if (!candidates.has(key)) continue;
               const desc = hideRunText(args.description.trim()).slice(0, 2048);
-              const prior = matches.get(key);
-              matches.set(key, prior === undefined || prior === desc ? desc : null);
+              const prior = found.get(key);
+              found.set(key, prior === undefined || prior === desc ? desc : null);
             }
           }
           carry = skipping ? Buffer.alloc(0) : bytes.subarray(from);
@@ -80,10 +90,11 @@ export async function findRunPurposes(data: string, taskId: string, candidates: 
       } finally {
         await file.close();
       }
-    }
-  } catch {
-    // An unreadable or moving session is not a basis for attributing its words to a run.
-    return new Map();
+      for (const [key, text] of found) {
+        const prior = matches.get(key);
+        matches.set(key, prior === undefined || prior === text ? text : null);
+      }
+    } catch { continue; }
   }
   return new Map([...matches].filter((entry): entry is [string, string] => entry[1] !== null));
 }

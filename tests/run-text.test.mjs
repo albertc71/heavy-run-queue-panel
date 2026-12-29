@@ -15,6 +15,9 @@ test("covered values stay out of displayed argument and purpose text (seed 348)"
     (key, v) => `${key}="${v} with \\"quotes\\""`,
     (key, v) => `--${key} ${v}`,
     (key, v) => `--${key}=${v}`,
+    (key, v) => `-${key}=${v}`,
+    (key, v) => `--no-password -${key} ${v}`,
+    (key, v) => `--no-password --${key}=${v}`,
     (key, v) => `"${key}": "${v}"`,
     (key, v) => `${key}:\n  ${v}`,
     (key, v) => `"${key}": { "kind": "service", "value": "${v}" }`,
@@ -32,7 +35,10 @@ test("covered values stay out of displayed argument and purpose text (seed 348)"
     const decorated = forms[i % forms.length](key, secret);
     const spoken = hideRunText(`Check the import with ${decorated}`);
     const command = showRunArgv(["bash", "-c", `node check.mjs ${decorated}`], (x) => x);
-    const argv = showRunArgv(["node", "check.mjs", `--${key}`, `${secret} two words`], (x) => x);
+    const options = i % 3 === 0 ? [`-${key}=${secret}`]
+      : i % 3 === 1 ? ["--no-password", `--${key}`, `${secret} two words`]
+      : ["--no-password", `-${key}`, `${secret} two words`];
+    const argv = showRunArgv(["node", "check.mjs", ...options], (x) => x);
     for (const shown of [spoken, command, argv]) {
       assert.ok(shown.includes("[hidden]"), `case ${i}: marks hidden values`);
       assert.ok(!shown.includes(secret), `case ${i}: omits the generated value`);
@@ -50,12 +56,14 @@ const ask = { surface: "rail", ids: [hold.id] };
 
 // HERQ-348: a shown command or purpose belongs to the displayed run even if its process number is reused.
 test("bounds reuse and hold changes before, during, and after reading, including a warm cache", async () => {
-  for (const state of ["waiting", "running"]) for (const cached of [false, true]) {
+  for (const [state, phase] of [["waiting", "_group"], ["waiting", "_again"], ["running", "_group"], ["running", "_again"], ["running", "supervisor"]]) for (const cached of [false, true]) {
     for (const change of ["none", "before", "during", "after", "group", "removed", "ended", "other-task", "other-join", "other-hold", "changed-state"]) {
       const here = { ...hold, state };
       const leader = { pid: here.pid, parent: here.caller.pid, group: here.pid, started: here.started };
-      const argv = state === "waiting" ? ["bash", "/opt/app/infinitary-load-run", "_group", "40420", "3", "run", "--processors", "2", "--", "npm", "test"]
-        : ["/opt/app/infinitary-load-supervisor", "/opt/app/infinitary-load-run", here.id, "npm", "test"];
+      const argv = phase === "supervisor"
+        ? ["/opt/app/infinitary-load-supervisor", "/opt/app/infinitary-load-run", here.id, "npm", "test"]
+        : ["bash", "/opt/app/infinitary-load-run", phase, ...(phase === "_group" ? ["40420", "3"] : ["40421", "40420", "2", "0"]),
+          "run", "--processors", "2", "--", "npm", "test"];
       let changing = false;
       let births = 0;
       let snapshots = 0;
@@ -90,7 +98,7 @@ test("bounds reuse and hold changes before, during, and after reading, including
       births = snapshots = 0;
       const answer = await server.read(ask, context);
       if (change === "none") assert.deepEqual(answer, [{ id: here.id, taskId: here.taskId, joined: here.joined, state, text: { command: "npm test", folder: "…/", purpose: "Tests", guessed: true } }]);
-      else assert.deepEqual(answer, [], `${state}/${cached ? "cached" : "first read"}/${change}`);
+      else assert.deepEqual(answer, [], `${state}/${phase}/${cached ? "cached" : "first read"}/${change}`);
     }
   }
 });

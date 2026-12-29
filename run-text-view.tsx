@@ -2,7 +2,7 @@ import type { PanelProps } from "@infinitary/contracts";
 import { Button } from "@infinitary/ui";
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Run } from "./line.ts";
-import { RUN_TEXT_LIMIT, RUN_TEXT_OPTIONS, type RunText, type RunTextOption, type RunTextReading, runTextKey } from "./run-text.ts";
+import { RUN_TEXT_LIMIT, RUN_TEXT_OPTIONS, type RunText, type RunTextFields, type RunTextOption, type RunTextReading, runTextKey, runTextLifetime } from "./run-text.ts";
 import type { SurfaceName } from "./words.ts";
 
 export function RunTextToggle({ option, on, saving, ask, onAsk, onSave }: {
@@ -23,7 +23,7 @@ export function RunTextToggle({ option, on, saving, ask, onAsk, onSave }: {
     }
   }, [ask, saving]);
   return (
-    <div className="hrq-helper">
+    <>
       <label className="hrq-toggle-row">
         <input ref={box} type="checkbox" checked={on} aria-expanded={on ? undefined : ask} disabled={saving}
           onChange={() => {
@@ -42,7 +42,7 @@ export function RunTextToggle({ option, on, saving, ask, onAsk, onSave }: {
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 }
 
@@ -72,7 +72,7 @@ export function useRunText({ area, shown, command, purpose, surface, invoke, run
   const [reading, setReading] = useState<{ command: boolean; purpose: boolean; rows: Map<string, RunText> }>();
   const draws = command || purpose;
   const activeKey = active?.id && active.exitedAt === undefined ? runTextKey(active) : undefined;
-  const state = useRef<{ command: boolean; purpose: boolean; rows: Map<string, RunText>; tried: Set<string> } | undefined>(undefined);
+  const state = useRef<{ command: boolean; purpose: boolean; rows: Map<string, RunText> } | undefined>(undefined);
   useEffect(() => {
     if (!draws) {
       state.current = undefined;
@@ -81,31 +81,37 @@ export function useRunText({ area, shown, command, purpose, surface, invoke, run
     }
     if (!shown || !area.current) return;
     if (state.current?.command !== command || state.current?.purpose !== purpose) {
-      state.current = { command, purpose, rows: new Map(), tried: new Set() };
+      state.current = { command, purpose, rows: new Map() };
     }
     const cache = state.current;
     const root = area.current;
     const live = new Map([...runs.values()].flatMap((run) => run.id && run.exitedAt === undefined ? [[runTextKey(run), run.id] as const] : []));
     let pruned = false;
-    for (const key of cache.tried) if (!live.has(key)) {
-      cache.tried.delete(key);
-      pruned = cache.rows.delete(key) || pruned;
-    }
+    for (const key of cache.rows.keys()) if (!live.has(key)) pruned = cache.rows.delete(key) || pruned;
     if (pruned) setReading({ command, purpose, rows: new Map(cache.rows) });
     let stopped = false;
     let frame = 0;
     let busy = false;
-    const schedule = () => { if (!stopped && !frame && !busy) frame = requestAnimationFrame(() => void update()); };
+    let dirty = false;
+    let retry = 0;
+    let retried = false;
+    const missed = new Set<string>();
+    const unread = (key: string) => !cache.rows.has(key) && !missed.has(key);
+    const schedule = () => {
+      if (stopped) return;
+      if (busy) dirty = true;
+      else if (!frame) frame = requestAnimationFrame(() => void update());
+    };
     async function update() {
       frame = 0;
       const keys = new Set<string>();
-      if (activeKey && live.has(activeKey) && !cache.tried.has(activeKey)) keys.add(activeKey);
+      if (activeKey && live.has(activeKey) && unread(activeKey)) keys.add(activeKey);
       if (inline) for (const row of root.querySelectorAll<HTMLElement>("[data-run-text]")) {
         if (keys.size >= RUN_TEXT_LIMIT) break;
         const run = runs.get(row.dataset.blockKey ?? "");
         if (!run?.id || run.exitedAt !== undefined) continue;
         const key = runTextKey(run);
-        if (cache.tried.has(key) || !row.getClientRects().length) continue;
+        if (!unread(key) || !row.getClientRects().length) continue;
         const bounds = row.getBoundingClientRect();
         if (bounds.bottom > 0 && bounds.top < window.innerHeight) keys.add(key);
       }
@@ -113,22 +119,34 @@ export function useRunText({ area, shown, command, purpose, surface, invoke, run
       busy = true;
       try {
         const ids = [...keys].flatMap((key) => live.get(key) ?? []);
-        const result = await invoke<RunTextReading[]>("runText", { surface, ids });
-        if (!stopped && Array.isArray(result)) {
-          for (const key of keys) cache.tried.add(key);
-          for (const row of result) {
-            const key = runTextKey(row);
-            if (keys.has(key)) cache.rows.set(key, row.text);
+        const result = await invoke<RunTextReading[]>("runText", { surface, ids }).catch(() => undefined);
+        if (stopped) return;
+        let added = false;
+        if (Array.isArray(result)) for (const row of result) {
+          const key = runTextKey(row);
+          if (keys.has(key)) {
+            cache.rows.set(key, row.text);
+            added = true;
           }
-          setReading({ command, purpose, rows: new Map(cache.rows) });
         }
-      } catch {
-        // Retry only after a viewport or queue change. This optional text must not interrupt the line itself.
-        return;
+        if (added) setReading({ command, purpose, rows: new Map(cache.rows) });
       } finally {
+        if (!stopped) {
+          for (const key of keys) if (!cache.rows.has(key)) missed.add(key);
+          // Retry a transient hold or exec race once, without spinning on unreadable processes between queue reads.
+          if (missed.size && !retried && !retry) retry = window.setTimeout(() => {
+            retry = 0;
+            retried = true;
+            missed.clear();
+            schedule();
+          }, 500);
+        }
         busy = false;
+        if (dirty || keys.size === RUN_TEXT_LIMIT) {
+          dirty = false;
+          schedule();
+        }
       }
-      if (keys.size === RUN_TEXT_LIMIT) schedule();
     }
     const observer = inline ? new MutationObserver(schedule) : undefined;
     observer?.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-cut", "data-run-text"] });
@@ -140,6 +158,7 @@ export function useRunText({ area, shown, command, purpose, surface, invoke, run
     return () => {
       stopped = true;
       cancelAnimationFrame(frame);
+      clearTimeout(retry);
       observer?.disconnect();
       sizes?.disconnect();
       window.removeEventListener("scroll", schedule, true);
@@ -159,12 +178,12 @@ export function RunTextLines({ text }: { text?: RunText }) {
   );
 }
 
-export function RunTextOnce({ run, text, surface, invoke }: {
-  run: Run; text?: RunText; surface: SurfaceName; invoke: PanelProps["invoke"];
+export function RunTextOnce({ run, fields, extra, onExtra, surface, invoke }: {
+  run: Run; fields: RunTextFields; extra?: RunText | null; onExtra: (extra?: RunText | null) => void;
+  surface: SurfaceName; invoke: PanelProps["invoke"];
 }) {
   const [ask, setAsk] = useState(false);
   const [waiting, setWaiting] = useState(false);
-  const [extra, setExtra] = useState<RunText | null>();
   const trigger = useRef<HTMLButtonElement>(null);
   const restore = useRef(false);
   useLayoutEffect(() => {
@@ -175,30 +194,27 @@ export function RunTextOnce({ run, text, surface, invoke }: {
     setWaiting(true);
     restore.current = true;
     try {
-      const found = await invoke<RunTextReading[]>("runText", { surface, ids: [run.id], once: true });
-      const row = found.find((row) => runTextKey(row) === runTextKey(run));
-      setExtra(row && (row.text.command || row.text.purpose) ? row.text : null);
-    } catch { setExtra(null); }
+      const found = await invoke<RunTextReading[]>("runText", { surface, ids: [run.id], once: true, ...fields });
+      const row = found.find((row) => runTextLifetime(row) === runTextLifetime(run));
+      const command = fields.command ? row?.text.command : undefined;
+      const purpose = fields.purpose ? row?.text.purpose : undefined;
+      onExtra(command || purpose ? { command, folder: command ? row?.text.folder : undefined, purpose,
+        guessed: purpose ? row?.text.guessed : undefined } : null);
+    } catch { onExtra(null); }
     finally { setWaiting(false); }
   }
-  const added = extra && {
-    command: text?.command ? undefined : extra.command,
-    folder: text?.folder ? undefined : extra.folder,
-    purpose: text?.purpose ? undefined : extra.purpose,
-    guessed: extra.guessed,
-  };
+  const label = fields.command && fields.purpose ? "Read command and purpose" : fields.command ? "Read command" : "Read purpose";
   return <div className="hrq-run-text-once">
-    <RunTextDetails text={added || undefined} pinned />
     <button ref={trigger} type="button" className="hrq-more" disabled={waiting} aria-expanded={ask || !!extra}
       onClick={() => {
         if (!extra) setAsk(!ask);
-        setExtra(undefined);
+        onExtra(undefined);
       }}>
-      {waiting ? "Reading run details…" : extra ? "Hide extra details" : "Read command and purpose"}
+      {waiting ? "Reading run details…" : extra ? "Hide extra details" : label}
     </button>
     {extra === null && <small role="status">No extra details are available for this run.</small>}
     {ask && <div className="hrq-cost-ask" role="group" aria-label="Before you read this run">
-      <ReadingCost purpose once />
+      <ReadingCost purpose={fields.purpose} once />
       <div>
         <Button size="sm" variant="secondary" onClick={() => { restore.current = true; setAsk(false); }}>Keep off</Button>
         <Button size="sm" onClick={() => void show()}>Show for this run</Button>

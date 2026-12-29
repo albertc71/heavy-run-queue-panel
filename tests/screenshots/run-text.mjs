@@ -45,7 +45,7 @@ const listMenu = async (list) => {
   await list.getByRole("button", { name: "Customize", exact: true }).click();
   return list.getByRole("group", { name: "Full list display settings" });
 };
-async function draw({ view = "zen", display = {}, narrow = false, film = false, crowded = false, paired = false } = {}) {
+async function draw({ view = "zen", display = {}, narrow = false, film = false, crowded = false, paired = false, holdList = false, omitOnce = false } = {}) {
   const page = await browser.newPage({ viewport: { width: narrow ? 720 : 1440, height: crowded ? 500 : 900 },
     offline: true, ...(film && video ? { recordVideo: { dir: video, size: { width: 1280, height: 800 } } } : {}) });
   page.setDefaultTimeout(5000);
@@ -58,7 +58,7 @@ async function draw({ view = "zen", display = {}, narrow = false, film = false, 
     purpose: run.state === "running" ? "Build the desktop preview" : "Check the delivery form in Chromium",
     command: run.state === "running" ? "npm run build:desktop" : "node --test tests/checkout/delivery.test.mjs",
   }])) : texts;
-  await page.evaluate(({ opts, samples, paired, at }) => {
+  await page.evaluate(({ opts, samples, paired, at, holdList, omitOnce }) => {
     window.initialStore = opts;
     window.textReads = [];
     window.cutReads = [];
@@ -67,13 +67,22 @@ async function draw({ view = "zen", display = {}, narrow = false, film = false, 
       const cut = [...document.querySelectorAll(`#${input.surface} [data-cut] button[data-block-key], #${input.surface} button[data-cut][data-block-key]`)]
         .map((row) => row.dataset.blockKey.slice(4));
       window.cutReads.push(...input.ids.filter((id) => cut.includes(id)));
-      return line.runs.filter((run) => input.ids.includes(run.id) && samples[run.id]).map((run) => {
+      const answer = line.runs.filter((run) => input.ids.includes(run.id) && samples[run.id]).map((run) => {
         const available = samples[run.id];
         return { id: run.id, taskId: run.taskId, joined: run.joined, state: run.state, text: {
-          ...(input.once || settings.showCommand ? { command: available.command, folder: available.folder } : {}),
-          ...(input.once || settings.showPurpose ? { purpose: available.purpose, guessed: available.guessed } : {}),
+          ...((input.once ? input.command : settings.showCommand) ? { command: available.command, folder: available.folder } : {}),
+          ...((input.once ? input.purpose : settings.showPurpose) ? { purpose: available.purpose, guessed: available.guessed } : {}),
         } };
       });
+      if (input.surface === "list" && holdList) {
+        holdList = false;
+        return new Promise((resolve) => { window.releaseRunText = () => resolve(answer.map((row) => ({ ...row, text: {} }))); });
+      }
+      if (input.surface === "rail" && omitOnce && input.ids.includes("a")) {
+        omitOnce = false;
+        return answer.filter((run) => run.id !== "a");
+      }
+      return answer;
     };
     if (paired) {
       window.pairedComputers = [{ computerId: "remote", label: "Paired builder", reading: { status: "unknown", reason: "out-of-reach" } }];
@@ -82,7 +91,7 @@ async function draw({ view = "zen", display = {}, narrow = false, film = false, 
         runs: [{ id: "a", taskId: "APP-7", state: "waiting", joined: at - 450000, demand: { cpu: 2, memoryBytes: 2 ** 30 } }],
       } } : {}) });
     }
-  }, { opts, samples, paired, at });
+  }, { opts, samples, paired, at, holdList, omitOnce });
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
   await page.addStyleTag({ content: `html #rail { width: 320px } html #list { width: ${narrow ? 300 : 920}px }` });
   if (narrow) await page.addStyleTag({ content: LIGHT });
@@ -142,12 +151,58 @@ try {
     await checkContains(details, ".hrq-run-text-details dd", texts.a.purpose);
     assert.equal(await row(list, "a").locator(".hrq-run-lines").count(), 0);
     assert.equal(await page.evaluate(async () => (await window.queueStore.get("display.list")).showCommand), false);
-    assert.deepEqual((await page.evaluate(() => window.textReads)).filter((input) => input.once), [{ surface: "list", ids: ["a"], once: true }]);
+    assert.deepEqual((await page.evaluate(() => window.textReads)).filter((input) => input.once), [{ surface: "list", ids: ["a"], once: true, command: true, purpose: true }]);
     await page.keyboard.press("Escape");
     await details.waitFor({ state: "detached" });
     assert.equal(await row(list, "a").evaluate((button) => button === document.activeElement), true);
     await page.close();
     console.log("Both settings start off; confirmed purpose on the rail and command in the list independently; a single pinned read restores focus and writes no setting.");
+
+    const partial = await draw({ display: { "display.list": { showCommand: true } } });
+    await partial.rail.getByRole("button", { name: "Show details" }).click();
+    const pinned = popup(partial.list);
+    await row(partial.list, "f").press("Enter");
+    await checkContains(pinned, ".hrq-run-text-details pre", texts.f.command);
+    await pinned.getByRole("button", { name: "Read purpose" }).click();
+    await pinned.getByText(/session files/).waitFor();
+    await pinned.getByRole("button", { name: "Show for this run" }).click();
+    await pinned.getByRole("status").filter({ hasText: "No extra details are available" }).waitFor();
+    assert.equal(await pinned.getByRole("button", { name: "Hide extra details" }).count(), 0);
+    await partial.page.keyboard.press("Escape");
+    await pinned.waitFor({ state: "detached" });
+    await row(partial.list, "d").press("Enter");
+    await pinned.getByRole("button", { name: "Read purpose" }).click();
+    await pinned.getByRole("button", { name: "Show for this run" }).click();
+    await checkContains(pinned, ".hrq-run-text-details dd", purpose);
+    await checkContains(pinned, ".hrq-run-text-details pre", command);
+    assert.equal(await pinned.locator(".hrq-run-text-details").count(), 1);
+    await partial.page.evaluate(async (key) => {
+      const line = await window.queueStore.get(key);
+      const runs = line.runs.map((run) => run.id === "d" ? { ...run, state: "running", admitted: Date.now() } : run);
+      await window.queueStore.set(key, { ...line, runs });
+    }, LINE_KEY);
+    await pinned.getByLabel("Running").waitFor();
+    await checkContains(pinned, ".hrq-run-text-details dd", purpose);
+    await pinned.getByRole("button", { name: "Hide extra details" }).click();
+    assert.equal(await pinned.getByText(purpose, { exact: true }).count(), 0);
+    assert.deepEqual((await partial.page.evaluate(() => window.textReads)).filter((input) => input.once),
+      ["f", "d"].map((id) => ({ surface: "list", ids: [id], once: true, command: false, purpose: true })));
+    await partial.page.close();
+    console.log("A partial read requests only the missing field, reports no extra text when absent and keeps revealed text with the run through admission.");
+
+    const pending = await draw({ display: { "display.list": { showPurpose: true } }, holdList: true });
+    await pending.rail.getByRole("button", { name: "Show details" }).click();
+    await pending.page.waitForFunction(() => typeof window.releaseRunText === "function");
+    await pending.list.getByRole("button", { name: "2 runs of QA-12" }).press("Enter");
+    await row(pending.list, "e").waitFor();
+    await pending.page.evaluate(() => window.releaseRunText());
+    await checkContains(row(pending.list, "e"), ".hrq-run-lines > span", texts.e.purpose);
+    await pending.page.close();
+    const missed = await draw({ display: enabled, omitOnce: true });
+    await checkContains(row(missed.rail, "a"), ".hrq-run-lines code", texts.a.command);
+    assert.equal((await missed.page.evaluate(() => window.textReads)).filter((input) => input.surface === "rail" && input.ids.includes("a")).length, 2);
+    await missed.page.close();
+    console.log("Rows opened during a pending reply are read, and a run omitted from its first reading is retried.");
   }
 
   for (const view of ["zen", "room", "tiles", "timeline"]) {
@@ -174,7 +229,9 @@ try {
     await details.waitFor();
     if (!baseline) {
       await checkContains(details, ".hrq-run-text-details pre", command);
-      assert.equal(await details.locator(".hrq-run-text-details pre").textContent(), command);
+      const fullCommand = details.locator(".hrq-run-text-details pre");
+      assert.equal(await fullCommand.textContent(), command);
+      if (view === "room") assert.ok(await fullCommand.evaluate((box) => box.scrollWidth <= box.clientWidth), "the long command wraps on the narrow list");
       assert.equal(await details.locator(".hrq-run-text-details dd").first().textContent(), purpose);
       assert.equal(await details.locator(".hrq-run-text-details dd").last().textContent(), texts.d.folder);
       const box = await details.boundingBox();
