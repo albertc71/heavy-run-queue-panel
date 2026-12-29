@@ -11,12 +11,14 @@ import { createPairedServer } from "./paired.server.ts";
 import { queueHistory } from "./queue-history.ts";
 import { dataFolder, thisPlace } from "./place.server.ts";
 import { readOwnerScopes } from "./memory-owners.ts";
+import { createRunTextServer } from "./run-text.server.ts";
 import { type HeldIdentity, asHeldIdentities, createUsageSampler, readingsSupported } from "./proc-usage.ts";
 import { DEFAULT_SECONDS, DISPLAY_KEYS, HELPER_RUNS_KEY, PACE_KEY, paceSeconds, parseSurfaceDisplay } from "./words.ts";
 
 const PLACE = thisPlace();
 const FOLDER = join(dataFolder(PLACE), "load");
 const HOLDS = join(FOLDER, "holds.json");
+const runText = createRunTextServer({ data: dataFolder(PLACE), platform: PLACE.platform });
 const JOURNAL = join(FOLDER, "journal.jsonl");
 const JOURNAL_LIMIT = 1024 * 1024;
 const WATCH_DELAY = 25;
@@ -172,12 +174,17 @@ async function readLine(mine: number, context: ServerContext): Promise<Read> {
     const code = fileCode(error);
     if (holds === undefined) holds = code === "ENOENT" ? null : await stamp(HOLDS);
     // The app writes this file on its first heavy run, so a missing file means none yet.
-    if (code === "ENOENT") return { reading: { at, runs: [] }, holds, lineWords: "heavy-run line file not written yet: no heavy runs" };
+    if (code === "ENOENT") {
+      runText.prune([]);
+      return { reading: { at, runs: [] }, holds, lineWords: "heavy-run line file not written yet: no heavy runs" };
+    }
     return { reading: { at, unreadable: true }, holds, lineWords: `heavy-run line file could not be read: ${code}` };
   }
   let runs: Run[] | null;
   try {
-    runs = asRuns(JSON.parse(saved));
+    const raw = JSON.parse(saved);
+    runText.prune(raw);
+    runs = asRuns(raw);
   } catch {
     runs = null;
   }
@@ -531,6 +538,7 @@ async function helperRunsOn(context?: ServerContext): Promise<boolean> {
 export const actions = {
   read: (_input: unknown, context: ServerContext) => readExplicit(context),
   queueHistory: () => readQueueHistory(),
+  runText: (input: unknown, context: ServerContext) => runText.read(input, context),
   usage: async (_input?: unknown, context?: ServerContext) => {
     usageSampler.setHelperRuns(await helperRunsOn(context));
     return usageSampler.sample(await resolvePaceMs(context));

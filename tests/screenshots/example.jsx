@@ -334,14 +334,16 @@ window.usageAsked = (surface) => window.asksBy[surface];
 // finished.mjs reads which commands the panel sent.
 window.invoked = [];
 window.asksBy = { rail: 0, list: 0 };
-const invokeFrom = (surface) => (name) => {
+const invokeFrom = (surface) => (name, input) => {
   if (name === "usage") window.asksBy[surface]++;
-  return invoke(name);
+  return invoke(name, input);
 };
 const railInvoke = invokeFrom("rail");
 const listInvoke = invokeFrom("list");
-async function invoke(name) {
+async function invoke(name, input) {
   window.invoked.push(name);
+  if (name === "runText" && window.readRunText) return window.readRunText(input, saved.get(LINE_KEY), saved.get(`display.${input.surface}`));
+  if (name === "readPaired" && window.readPaired) return window.readPaired(input);
   if (name === "read") {
     if (window.holdNextRead) {
       window.holdNextRead = false;

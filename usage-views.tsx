@@ -2,6 +2,8 @@ import { type CSSProperties, Fragment, useEffect, useState } from "react";
 import { MemoryOwners, type MemoryOwnerHost } from "./memory-owners-view.tsx";
 import { DEFAULT_PACE_MS, FINISHED_WINDOW_OPTIONS, type Run, type RunUsage, type UsagePoint } from "./line.ts";
 import type { TaskInfo } from "./use-line.ts";
+import { isRunTextOption, type RunTextOption } from "./run-text.ts";
+import { RunTextToggle } from "./run-text-view.tsx";
 import {
   CLOSED_TASK,
   DEFAULT_SURFACE_DISPLAY,
@@ -206,12 +208,14 @@ export function RunPair({ run, usage, points, nowAt, mode, paceMs = DEFAULT_PACE
 }
 
 /** Sends only what a press changes, so a save never carries other options from an older drawing. */
-export function SurfaceDisplayEditor({ surface, setting, saving, onChange }: {
+export function SurfaceDisplayEditor({ surface, setting, saving, runTextSupported, onChange }: {
   surface: SurfaceName;
   setting: SurfaceDisplaySetting;
   saving?: boolean;
+  runTextSupported?: boolean;
   onChange: (patch: Partial<SurfaceDisplaySetting>) => void;
 }) {
+  const [ask, setAsk] = useState<RunTextOption | null>(null);
   const toggle = (key: SurfaceToggleKey) => {
     onChange({ [key]: !setting[key] });
   };
@@ -262,7 +266,10 @@ export function SurfaceDisplayEditor({ surface, setting, saving, onChange }: {
             <span><strong>Ask for several waiting tasks</strong><small>Pick tasks or projects in the full list</small></span>
           </label>}
           {SURFACE_TOGGLES.filter((item) => item.key !== "showHistory" || surface === "list").map((item) => (
-            <Fragment key={item.key}>
+            isRunTextOption(item.key) ? runTextSupported && (
+              <RunTextToggle key={item.key} option={item.key} on={setting[item.key]} saving={saving}
+                ask={ask === item.key} onAsk={setAsk} onSave={(on) => onChange({ [item.key]: on })} />
+            ) : <Fragment key={item.key}>
               <label className="hrq-toggle-row">
                 <input
                   type="checkbox"

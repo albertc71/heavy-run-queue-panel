@@ -1,4 +1,5 @@
 import type { PanelStore, PanelSummaryPart } from "@infinitary/contracts";
+import { RUN_TEXT_OPTIONS } from "./run-text.ts";
 export {
   type ComputerResources,
   type ComputerSize,
@@ -69,6 +70,8 @@ export type TotalScope = "computer" | "running";
 export type SurfaceName = "rail" | "list";
 
 export type SurfaceDisplaySetting = {
+  showPurpose: boolean;
+  showCommand: boolean;
   runDisplay: RunDisplayMode;
   zenUsage: "text" | "meters";
   totalScope: TotalScope;
@@ -104,6 +107,8 @@ export const DEFAULT_RUN_DISPLAY: RunDisplayMode = "meters";
 export const DEFAULT_TOTAL_SCOPE: TotalScope = "computer";
 
 export const DEFAULT_SURFACE_DISPLAY: SurfaceDisplaySetting = {
+  showPurpose: false,
+  showCommand: false,
   runDisplay: DEFAULT_RUN_DISPLAY,
   zenUsage: "text",
   totalScope: DEFAULT_TOTAL_SCOPE,
@@ -152,7 +157,7 @@ export const TOTAL_SCOPE_OPTIONS: { id: TotalScope; label: string; note?: string
   { id: "running", label: "Running only" },
 ];
 
-export type SurfaceToggleKey = "showNowAsk" | "showWaiting" | "showEnded" | "showFinished" | "showNames" | "showGuide" | "showReserved" | "showHistory" | "showMemoryOwners" | "showQueueWait" | "oneRowPerTask";
+export type SurfaceToggleKey = "showPurpose" | "showCommand" | "showNowAsk" | "showWaiting" | "showEnded" | "showFinished" | "showNames" | "showGuide" | "showReserved" | "showHistory" | "showMemoryOwners" | "showQueueWait" | "oneRowPerTask";
 
 export const SURFACE_TOGGLES: { key: SurfaceToggleKey; label: string; hint: string }[] = [
   { key: "showNowAsk", label: "Now / ask table", hint: "Per-run use under Room map" },
@@ -162,6 +167,8 @@ export const SURFACE_TOGGLES: { key: SurfaceToggleKey; label: string; hint: stri
   { key: "showEnded", label: "Ended runs", hint: "Exited programs holding a place" },
   { key: "showFinished", label: "Finished runs", hint: "Runs that ended recently, with peak memory" },
   { key: "showNames", label: "Task names", hint: "Titles beside task keys" },
+  { key: "showPurpose", ...RUN_TEXT_OPTIONS.showPurpose },
+  { key: "showCommand", ...RUN_TEXT_OPTIONS.showCommand },
   { key: "showGuide", label: "Labels and legend", hint: "Descriptions, capacities and key" },
   { key: "showReserved", label: "Reserved room", hint: "What Infinitary keeps back from heavy runs" },
   { key: "showHistory", label: "Waiting history", hint: "Runs waiting over the last day, with last-hour counts" },
@@ -193,6 +200,8 @@ export function parseSurfaceDisplay(value: unknown): SurfaceDisplaySetting {
     runDisplay: typeof record.runDisplay === "string" && RUN_DISPLAY_MODES.has(record.runDisplay)
       ? record.runDisplay as RunDisplayMode
       : DEFAULT_RUN_DISPLAY,
+    showPurpose: record.showPurpose === true,
+    showCommand: record.showCommand === true,
     zenUsage: record.zenUsage === "meters" ? "meters" : "text",
     totalScope: typeof record.totalScope === "string" && TOTAL_SCOPES.has(record.totalScope)
       ? record.totalScope as TotalScope
@@ -243,12 +252,15 @@ export function saveSurfaceDisplay(store: DisplayStore, surface: SurfaceName, pa
   });
 }
 
-/** Apply to both copies shared options without changing either list-only choice. */
+/** Applying visual options to both surfaces must not opt the destination into reading private text. */
 export function copySurfaceDisplay(store: DisplayStore, from: SurfaceName, to: SurfaceName): Promise<void> {
   return queueDisplayWrite(async () => {
     const chosen = parseSurfaceDisplay(await store.get(DISPLAY_KEYS[from]));
     const destination = parseSurfaceDisplay(await store.get(DISPLAY_KEYS[to]));
-    await store.set(DISPLAY_KEYS[to], { ...chosen, showHistory: destination.showHistory, groupAsk: destination.groupAsk });
+    await store.set(DISPLAY_KEYS[to], {
+      ...chosen, showHistory: destination.showHistory, groupAsk: destination.groupAsk,
+      showPurpose: destination.showPurpose, showCommand: destination.showCommand,
+    });
   });
 }
 
@@ -265,6 +277,8 @@ export function isDefaultSurfaceDisplay(setting: SurfaceDisplaySetting): boolean
     && setting.showFinished === DEFAULT_SURFACE_DISPLAY.showFinished
     && setting.finishedWindow === DEFAULT_SURFACE_DISPLAY.finishedWindow
     && setting.showNames === DEFAULT_SURFACE_DISPLAY.showNames
+    && setting.showPurpose === DEFAULT_SURFACE_DISPLAY.showPurpose
+    && setting.showCommand === DEFAULT_SURFACE_DISPLAY.showCommand
     && setting.showGuide === DEFAULT_SURFACE_DISPLAY.showGuide
     && setting.showReserved === DEFAULT_SURFACE_DISPLAY.showReserved
     && setting.showHistory === DEFAULT_SURFACE_DISPLAY.showHistory

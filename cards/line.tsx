@@ -276,9 +276,11 @@ export default function LineCard({ store, invoke, reads, point, view, card, card
           {helperRuns.supported && <HelperRunsToggle store={store} on={helperRuns.on} className="hrq-disp-sec" />}
 
           <SurfaceDisplayEditor
+            key={editSurface}
             surface={editSurface}
             setting={displaySettings[editSurface]}
             saving={saving}
+            runTextSupported={helperRuns.supported}
             onChange={(patch) => void saveDisplay(() => saveSurfaceDisplay(store, editSurface, patch))}
           />
           {saveError && <small role="alert" className="hrq-menu-error">Couldn’t save. Try again.</small>}
@@ -315,6 +317,7 @@ export default function LineCard({ store, invoke, reads, point, view, card, card
               computerLabel={computers.hasPaired ? computers.homeLabel : undefined}
               resourceSync={resourceSync}
               layeredTotals={layersTotals(mode, display, home.waiting.length, pageShown && near)}
+              runTextShown={pageShown && seen && helperRuns.supported}
             />
           ) : !incomplete && <Empty>No heavy runs right now</Empty>}
           {display.showHistory && <QueueHistoryView invoke={invoke} runs={runs} readAt={line.at ?? now} />}
