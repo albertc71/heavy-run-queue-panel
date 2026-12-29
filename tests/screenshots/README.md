@@ -122,6 +122,17 @@ or tile that clips it, when a mark overlaps its key, when a Timeline lane is und
 extent, when the page or the rail scrolls sideways, when an urgent mark takes a different width from a Normal one, or when a
 run's own button does not name its priority.
 
+Run `node timeline.mjs` from this directory to check the full list's **Timeline** across narrow, mid-width and wide cards
+(300, 320, 400, 438, 500, 598 and 800 px, dark and light) and the 300 px rail. It fails when a card under 400 px inside
+spends 200 px on the label column instead of sizing to the widest key, when cards from 400 px inside lose the 200 px label
+column or task names, when tracks fall below their readable minimum or misalign, when running CPU/RAM rows (Meters, Recent
+trends and uneven asks) clip or fail to span full width below 560 px inside, when time axis ticks overlap each other or
+`now` (including `12:12`, `12:13:05` and `12:14` with short, 9-character and 14-character keys on both cards and the 300 px
+rail), when long keys (`PLATFORM-98765`) or keys past the 55% cap (`INFRASTRUCTURE-987654`) clip priority marks or collapse
+the track, when focused-task highlighting or pinned details overflow at 300 px, or when wide cards (`>= 560 px` inside)
+regress from the 200 px label column with visible task names, uncut keys beside long titles, AM/PM axis ticks and
+track-aligned usage rows. Pass a new folder name to keep pictures.
+
 Run `node tile-edges.mjs` from this directory to check the right edge of **Tiles** at every whole rail width from 300 to
 440 px. The frame clips one device pixel at 4/3 scale to reproduce the missing border beside the scrollbar. With 59
 waiting runs and again with a short queue, the check measures tile borders, waiting requests, CPU and RAM totals and

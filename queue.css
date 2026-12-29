@@ -450,20 +450,19 @@
 .is-rail .hrq-tile-name { display: none; }
 
 .hrq-tl { display: grid; grid-template-columns: minmax(0, 1fr); row-gap: 3px; overflow-x: clip; }
-/* Each lane is its own grid, and they line up because the label column is the same on each. On the rail it holds the
-   widest key (laneColumns), the 37px of the dot, the mark, their gaps and padding, and a tenth so that rounding never
-   shortens a key that fits, but never more than a share of the rail: past that the key shortens and the mark stays. The
-   mono font on the lane makes ch the key's characters; its cells take the panel's font back. */
-.hrq-tl-row, .hrq-tl-axis { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 3px 10px; align-items: center; font-family: var(--font-mono); font-size: var(--text-xs); }
+/* Each lane is its own grid, and they line up because the label column is the same on each. On the rail and in full-list
+   cards under 400 px inside it holds the widest key (laneColumns), the 37px of the dot, the mark, their gaps and padding,
+   and a tenth so that rounding never shortens a key that fits, capped at a share of the row so the track stays readable:
+   past that the key shortens and the mark stays. The mono font on the lane makes ch the key's characters; its cells take
+   the panel's font back. From 400 px inside, cards switch to a fixed 200 px column that also holds task names. */
+.hrq-tl-row, .hrq-tl-axis { display: grid; grid-template-columns: clamp(64px, var(--hrq-lane-key) * 1ch + 37.1px, 55%) minmax(0, 1fr); gap: 3px 6px; align-items: center; font-family: var(--font-mono); font-size: var(--text-xs); }
 .hrq-tl .hrq-tl-row > * { font-family: var(--font-ui); }
-.is-rail :is(.hrq-tl-row, .hrq-tl-axis) { grid-template-columns: clamp(64px, var(--hrq-lane-key) * 1ch + 37.1px, 55%) minmax(0, 1fr); column-gap: 6px; }
 .hrq-tl-waits { margin-top: -3px; }
 .hrq-tl-waits > .hrq-tl-row { margin-top: 3px; }
 .hrq-tl-lab { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; overflow: hidden; }
 .hrq-tl-lab > :not(.hrq-key, .hrq-tl-name) { flex: none; }
-.is-rail .hrq-tl-lab .hrq-key { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.hrq-tl-name { overflow: hidden; text-overflow: ellipsis; color: var(--fg-2); font-size: var(--text-sm); }
-.is-rail .hrq-tl-name { display: none; }
+.hrq-tl-lab .hrq-key { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.hrq-tl-name { display: none; flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--fg-2); font-size: var(--text-sm); }
 .hrq-trk { position: relative; height: 20px; border-radius: var(--radius-xs); background: linear-gradient(var(--line-1), var(--line-1)) center / 100% 1px no-repeat; }
 .hrq-sg { position: absolute; top: 3px; bottom: 3px; min-width: 4px; padding: 0; border-radius: var(--radius-xs); background: none; cursor: pointer; }
 .hrq-sg::after { content: ""; position: absolute; inset: -5px -6px; }
@@ -479,8 +478,18 @@
 .hrq-bk { position: absolute; top: 50%; width: 8px; height: 8px; margin: -4px 0 0 -4px; transform: rotate(45deg); background: var(--warn); pointer-events: none; }
 .hrq-now { position: absolute; top: -2px; bottom: -2px; right: 0; width: 1px; background: var(--accent); pointer-events: none; }
 .hrq-ax { grid-column: 2; position: relative; height: 16px; font-family: var(--font-mono); font-size: var(--text-xs); color: var(--fg-3); }
-.hrq-ax span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.hrq-ax > span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
 .hrq-ax .hrq-ax-end { transform: translateX(-100%); color: var(--accent); }
+/* Keep muted ticks in layout so fitAxis can measure when space returns without double layout. */
+.hrq-ax > span[data-mute="true"] { visibility: hidden; }
+.hrq-ax-mer { display: none; }
+@container (width >= 400px) {
+  .hrq-card :is(.hrq-tl-row, .hrq-tl-axis) { grid-template-columns: 200px minmax(0, 1fr); column-gap: 10px; }
+  .hrq-card .hrq-tl-name { display: inline; }
+}
+@container (width >= 560px) {
+  .hrq-card .hrq-ax-mer { display: inline; }
+}
 
 .hrq-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; font-size: var(--text-xs); color: var(--fg-3); }
 .hrq-legend i { display: inline-block; width: 14px; height: 10px; border-radius: var(--radius-xs); margin-inline-end: 5px; vertical-align: -1px; }
@@ -633,9 +642,9 @@
 }
 
 .hrq-tl-couple {
-  grid-column: 2 / -1;
+  grid-column: 1 / -1;
   display: flex;
-  gap: 12px;
+  gap: 8px;
   align-items: center;
   width: 100%;
   min-width: 0;
@@ -648,7 +657,9 @@
   cursor: pointer;
 }
 .hrq-tl-couple:hover { background: var(--bg-3); color: var(--fg-1); }
-.is-rail .hrq-tl-couple { grid-column: 1 / -1; gap: 8px; }
+@container (width >= 560px) {
+  .hrq-card .hrq-tl-couple { grid-column: 2 / -1; gap: 12px; }
+}
 
 .hrq-tip-use { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .hrq-tip-use b { color: var(--accent); font-weight: 500; }
