@@ -4,7 +4,7 @@ import { basename, join } from "node:path";
 import { parseLinuxProc } from "./proc-usage.ts";
 import { findRunPurposes, shellTextKey } from "./run-purpose.server.ts";
 import { guessRunPurpose, hideRunText, isShell, shellCommandIndex, showRunArgv } from "./run-text-privacy.server.ts";
-import { RUN_TEXT_LIMIT, type RunText, type RunTextReading } from "./run-text.ts";
+import { RUN_TEXT_LIMIT, allowsRunText, type RunText, type RunTextFields, type RunTextReading, type RunTextScope } from "./run-text.ts";
 import { DISPLAY_KEYS, parseSurfaceDisplay } from "./words.ts";
 
 type Identity = { pid: number; started: string };
@@ -119,11 +119,12 @@ async function shellCandidates(hold: Hold, lead: Birth, proc: RunTextProc): Prom
 
 type Kept = { hold: Hold; command: string; folder?: string; guess?: string; candidates?: string[]; purpose?: string | null };
 
-export function createRunTextServer({ data, platform, readHeld, proc = live }: {
+export function createRunTextServer({ data, platform, readHeld, proc = live, readPurposes = findRunPurposes }: {
   data: string;
   platform: string;
   readHeld?: () => Promise<unknown>;
   proc?: RunTextProc;
+  readPurposes?: typeof findRunPurposes;
 }) {
   const read = readHeld ?? (async () => JSON.parse(await readFile(join(data, "load", "holds.json"), "utf8")) as unknown);
   const kept = new Map<string, Kept>();
@@ -132,17 +133,30 @@ export function createRunTextServer({ data, platform, readHeld, proc = live }: {
   };
   let pending = Promise.resolve();
 
-  async function enabled(surface: keyof typeof DISPLAY_KEYS, context: ServerContext) {
+  async function enabled(surface: keyof typeof DISPLAY_KEYS, scope: RunTextScope, context: ServerContext): Promise<RunTextFields> {
     const setting = parseSurfaceDisplay(await context.db.get(DISPLAY_KEYS[surface]));
-    return { command: setting.showCommand, purpose: setting.showPurpose };
+    return {
+      command: allowsRunText(setting.showCommand, scope),
+      purpose: allowsRunText(setting.showPurpose, scope),
+    };
   }
 
   async function load(input: unknown, context: ServerContext): Promise<RunTextReading[]> {
     const query = record(input);
     if (platform !== "linux" || !query || query.surface !== "rail" && query.surface !== "list" || !Array.isArray(query.ids)) return [];
     const once = query.once === true;
-    if (once && query.ids.length !== 1) return [];
-    const wanted = once ? { command: query.command === true, purpose: query.purpose === true } : await enabled(query.surface, context);
+    let scope: RunTextScope = "rows";
+    if (once) {
+      if (query.ids.length !== 1) return [];
+    } else if (query.scope === "hover") {
+      if (query.ids.length !== 1) return [];
+      scope = "hover";
+    } else if (query.scope !== undefined && query.scope !== "rows") {
+      return [];
+    }
+    const wanted = once
+      ? { command: query.command === true, purpose: query.purpose === true }
+      : await enabled(query.surface, scope, context);
     if (!wanted.command && !wanted.purpose) return [];
     const ids = new Set(query.ids.slice(0, RUN_TEXT_LIMIT).filter((id): id is string => typeof id === "string"));
     if (!ids.size) return [];
@@ -182,14 +196,15 @@ export function createRunTextServer({ data, platform, readHeld, proc = live }: {
         tasks.set(row.hold.taskId, taskRows);
       }
       for (const [taskId, taskRows] of tasks) {
-        const descriptions = await findRunPurposes(data, taskId, new Set(taskRows.flatMap((row) => row.candidates ?? [])));
+        const descriptions = await readPurposes(data, taskId, new Set(taskRows.flatMap((row) => row.candidates ?? [])));
         for (const row of taskRows) row.purpose = row.candidates?.map((key) => descriptions.get(key)).find((text) => text !== undefined) ?? null;
       }
     }
 
     const current = holdsOf(await read());
     prune(current);
-    const still = once ? wanted : await enabled(query.surface, context);
+    const still = once ? wanted : await enabled(query.surface, scope, context);
+    if (!still.command && !still.purpose) return [];
     const result: RunTextReading[] = [];
     for (const row of rows) {
       const { hold } = row;

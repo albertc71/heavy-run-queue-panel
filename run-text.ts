@@ -6,6 +6,30 @@ export const runTextKey = ({ id, taskId, joined, state }: RunTextKey) => JSON.st
 export const runTextLifetime = ({ id, taskId, joined }: Omit<RunTextKey, "state">) => JSON.stringify([id, taskId, joined]);
 export type RunTextFields = { command: boolean; purpose: boolean };
 
+export type RunTextMode = "off" | "hover" | "rows";
+export type RunTextScope = "rows" | "hover";
+export const HOVER_READ_DELAY_MS = 150;
+
+export const RUN_TEXT_MODES: { id: RunTextMode; label: string }[] = [
+  { id: "off", label: "Off" },
+  { id: "hover", label: "On hover" },
+  { id: "rows", label: "Rows and hover" },
+];
+
+export function parseRunTextMode(value: unknown): RunTextMode {
+  if (value === true) return "rows";
+  if (value === "off" || value === "hover" || value === "rows") return value;
+  return "off";
+}
+
+export function runTextModeRank(mode: RunTextMode): number {
+  return mode === "rows" ? 2 : mode === "hover" ? 1 : 0;
+}
+
+export function allowsRunText(mode: RunTextMode, scope: RunTextScope): boolean {
+  return scope === "rows" ? mode === "rows" : mode !== "off";
+}
+
 export const RUN_TEXT_OPTIONS = {
   showPurpose: { label: "Run purpose", hint: "What a run is for" },
   showCommand: { label: "Run command", hint: "The program and its arguments" },

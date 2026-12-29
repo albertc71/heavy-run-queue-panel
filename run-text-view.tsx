@@ -2,94 +2,321 @@ import type { PanelProps } from "@infinitary/contracts";
 import { Button } from "@infinitary/ui";
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Run } from "./line.ts";
-import { RUN_TEXT_LIMIT, RUN_TEXT_OPTIONS, type RunText, type RunTextFields, type RunTextOption, type RunTextReading, runTextKey, runTextLifetime } from "./run-text.ts";
+import {
+  HOVER_READ_DELAY_MS,
+  RUN_TEXT_LIMIT,
+  RUN_TEXT_MODES,
+  RUN_TEXT_OPTIONS,
+  type RunText,
+  type RunTextFields,
+  type RunTextMode,
+  type RunTextOption,
+  type RunTextReading,
+  type RunTextScope,
+  runTextKey,
+  runTextLifetime,
+  runTextModeRank,
+} from "./run-text.ts";
 import type { SurfaceName } from "./words.ts";
 
-export function RunTextToggle({ option, on, saving, ask, onAsk, onSave }: {
+export type RunTextAsk = { option: RunTextOption; to: RunTextMode };
+
+export function RunTextModePicker({ option, mode, surface, saving, ask, onAsk, onSave }: {
   option: RunTextOption;
-  on: boolean;
+  mode: RunTextMode;
+  surface: SurfaceName;
   saving?: boolean;
-  ask: boolean;
-  onAsk: (ask: RunTextOption | null) => void;
-  onSave: (on: boolean) => void;
+  ask: RunTextAsk | null;
+  onAsk: (ask: RunTextAsk | null) => void;
+  onSave: (mode: RunTextMode) => void;
 }) {
-  const box = useRef<HTMLInputElement>(null);
-  const restore = useRef(false);
+  const buttons = useRef<Partial<Record<RunTextMode, HTMLButtonElement | null>>>({});
+  const restore = useRef<RunTextMode | null>(null);
   const { label, hint } = RUN_TEXT_OPTIONS[option];
+  const surfaceLabel = surface === "rail" ? "Rail" : "Full list";
+  const pending = ask?.option === option && runTextModeRank(ask.to) > runTextModeRank(mode) ? ask.to : null;
+  const fromHover = mode === "hover" && pending === "rows";
+  const askTitle = fromHover ? "Before you show this on rows" : "Before you turn this on";
+  const askAria = pending === "hover"
+    ? `Before you turn on ${label.toLowerCase()} on hover`
+    : fromHover
+      ? `Before you show ${label.toLowerCase()} on rows`
+      : `Before you turn on ${label.toLowerCase()}`;
+
   useLayoutEffect(() => {
     if (!saving && restore.current) {
-      restore.current = false;
-      box.current?.focus();
+      const target = buttons.current[restore.current];
+      restore.current = null;
+      target?.focus();
     }
   }, [ask, saving]);
+
   return (
-    <>
-      <label className="hrq-toggle-row">
-        <input ref={box} type="checkbox" checked={on} aria-expanded={on ? undefined : ask} disabled={saving}
-          onChange={() => {
-            if (on) { restore.current = true; onSave(false); }
-            else onAsk(ask ? null : option);
-          }} />
-        <span><strong>{label}</strong><small>{hint}</small></span>
-      </label>
-      {ask && !on && (
-        <div className="hrq-cost-ask" role="group" aria-label={`Before you turn on ${label.toLowerCase()}`}>
-          <strong>Before you turn this on</strong>
-          <ReadingCost purpose={option === "showPurpose"} />
+    <div className="hrq-run-text-ctl">
+      <div className="hrq-run-text-head">
+        <strong>{label}</strong>
+        <small>{hint}</small>
+      </div>
+      <div className="hrq-seg-pills" role="group" aria-label={`${surfaceLabel} ${label.toLowerCase()}`}>
+        {RUN_TEXT_MODES.map((opt) => (
+          <button
+            key={opt.id}
+            ref={(node) => { buttons.current[opt.id] = node; }}
+            type="button"
+            aria-pressed={mode === opt.id}
+            aria-expanded={pending === opt.id ? true : undefined}
+            disabled={saving}
+            onClick={() => {
+              if (opt.id === mode) {
+                if (pending !== null) onAsk(null);
+                return;
+              }
+              if (runTextModeRank(opt.id) > runTextModeRank(mode)) {
+                onAsk(pending === opt.id ? null : { option, to: opt.id });
+              } else {
+                restore.current = opt.id;
+                onAsk(null);
+                onSave(opt.id);
+              }
+            }}
+          >
+            {opt.label}
+          </button>
+        ))}
+      </div>
+      {pending && (
+        <div className="hrq-cost-ask" role="group" aria-label={askAria}>
+          <strong>{askTitle}</strong>
+          <ReadingCost purpose={option === "showPurpose"} scope={pending} />
           <div>
-            <Button size="sm" variant="secondary" disabled={saving} onClick={() => { restore.current = true; onAsk(null); }}>Keep off</Button>
-            <Button size="sm" disabled={saving} onClick={() => { restore.current = true; onAsk(null); onSave(true); }}>Turn on</Button>
+            <Button size="sm" variant="secondary" disabled={saving} onClick={() => { restore.current = mode; onAsk(null); }}>
+              {mode === "hover" ? "Keep on hover" : "Keep off"}
+            </Button>
+            <Button size="sm" disabled={saving} onClick={() => { restore.current = pending; onAsk(null); onSave(pending); }}>
+              {fromHover ? "Show on rows" : "Turn on"}
+            </Button>
           </div>
         </div>
       )}
-    </>
+    </div>
   );
 }
 
-function ReadingCost({ purpose, once = false }: { purpose: boolean; once?: boolean }) {
+function ReadingCost({ purpose, scope }: { purpose: boolean; scope: "once" | RunTextScope }) {
+  const commandLine = scope === "once"
+    ? "Reads this run’s command line."
+    : scope === "hover"
+      ? "Reads the command line only of the run you point at, focus, or pin on this Linux computer."
+      : "Reads the command line of the runs shown on this Linux computer.";
+  const purposeLine = scope === "once"
+    ? "Opens this task’s session files to find what the crewmate said."
+    : scope === "hover"
+      ? "Opens that task’s session files to find what the crewmate said."
+      : "Opens those tasks’ session files to find what the crewmate said.";
   return <ul>
-    <li>{once ? "Reads this run’s command line." : "Reads the command line of the runs shown on this Linux computer."}</li>
-    {purpose && <li>{once ? "Opens this task’s session files to find what the crewmate said." : "Opens those tasks’ session files to find what the crewmate said."}</li>}
+    <li>{commandLine}</li>
+    {purpose && <li>{purposeLine}</li>}
     <li>Hides values with telling names, such as passwords or tokens. A password under an ordinary name can still show.</li>
     <li>These details can appear on other devices signed in to Infinitary when you view your home queue there. The panel doesn’t save them.</li>
   </ul>;
 }
 
 const empty = new Map<string, RunText>();
+const emptyResult: { rowText: ReadonlyMap<string, RunText>; detailText: ReadonlyMap<string, RunText> } = { rowText: empty, detailText: empty };
 
-export function useRunText({ area, shown, command, purpose, surface, invoke, runs, inline, active }: {
+type CachedEntry = { commandLoaded: boolean; purposeLoaded: boolean; text: RunText };
+type CacheState = {
+  surface: SurfaceName;
+  commandMode: RunTextMode;
+  purposeMode: RunTextMode;
+  entries: Map<string, CachedEntry>;
+  hoverMissed: Set<string>;
+};
+type ReadingState = {
+  surface: SurfaceName;
+  commandMode: RunTextMode;
+  purposeMode: RunTextMode;
+  rowCommand: boolean;
+  rowPurpose: boolean;
+  rowText: Map<string, RunText>;
+  detailText: Map<string, RunText>;
+};
+
+function pickText(text: RunText, command: boolean, purpose: boolean): RunText | undefined {
+  const out: RunText = {};
+  if (command && text.command) {
+    out.command = text.command;
+    if (text.folder) out.folder = text.folder;
+  }
+  if (purpose && text.purpose) {
+    out.purpose = text.purpose;
+    if (text.guessed) out.guessed = true;
+  }
+  return out.command || out.purpose ? out : undefined;
+}
+
+function sameText(a: RunText | undefined, b: RunText | undefined): boolean {
+  return a?.command === b?.command && a?.folder === b?.folder && a?.purpose === b?.purpose && a?.guessed === b?.guessed;
+}
+
+function buildMap(entries: Map<string, CachedEntry>, command: boolean, purpose: boolean, prev?: Map<string, RunText>): Map<string, RunText> {
+  if (!command && !purpose) return empty;
+  const next = new Map<string, RunText>();
+  for (const [key, entry] of entries) {
+    const picked = pickText(entry.text, command, purpose);
+    if (picked) next.set(key, picked);
+  }
+  if (prev && prev.size === next.size) {
+    let unchanged = true;
+    for (const [key, value] of next) if (!sameText(prev.get(key), value)) { unchanged = false; break; }
+    if (unchanged) return prev;
+  }
+  return next;
+}
+
+function clampMap(map: Map<string, RunText>, command: boolean, purpose: boolean): Map<string, RunText> {
+  if (!map.size || (!command && !purpose)) return empty;
+  const next = new Map<string, RunText>();
+  for (const [key, value] of map) {
+    const picked = pickText(value, command, purpose);
+    if (picked) next.set(key, picked);
+  }
+  return next;
+}
+
+function mergeEntry(entries: Map<string, CachedEntry>, key: string, incoming: RunText, reqCommand: boolean, reqPurpose: boolean) {
+  const prev = entries.get(key);
+  const text: RunText = { ...prev?.text };
+  if (reqCommand) {
+    if (incoming.command) {
+      text.command = incoming.command;
+      if (incoming.folder) text.folder = incoming.folder;
+      else delete text.folder;
+    } else {
+      delete text.command;
+      delete text.folder;
+    }
+  }
+  if (reqPurpose) {
+    if (incoming.purpose) {
+      text.purpose = incoming.purpose;
+      if (incoming.guessed) text.guessed = true;
+      else delete text.guessed;
+    } else {
+      delete text.purpose;
+      delete text.guessed;
+    }
+  }
+  entries.set(key, {
+    commandLoaded: reqCommand || !!prev?.commandLoaded,
+    purposeLoaded: reqPurpose || !!prev?.purposeLoaded,
+    text,
+  });
+}
+
+function stripCache(entries: Map<string, CachedEntry>, dropCommand: boolean, dropPurpose: boolean): boolean {
+  if (!dropCommand && !dropPurpose) return false;
+  let changed = false;
+  for (const [key, entry] of entries) {
+    const nextText: RunText = { ...entry.text };
+    let nextCmd = entry.commandLoaded;
+    let nextPurp = entry.purposeLoaded;
+    let entryChanged = false;
+    if (dropCommand && (nextCmd || nextText.command || nextText.folder)) {
+      delete nextText.command;
+      delete nextText.folder;
+      nextCmd = false;
+      entryChanged = true;
+    }
+    if (dropPurpose && (nextPurp || nextText.purpose || nextText.guessed)) {
+      delete nextText.purpose;
+      delete nextText.guessed;
+      nextPurp = false;
+      entryChanged = true;
+    }
+    if (!nextCmd && !nextPurp && !nextText.command && !nextText.purpose) {
+      entries.delete(key);
+      changed = true;
+    } else if (entryChanged) {
+      entries.set(key, { commandLoaded: nextCmd, purposeLoaded: nextPurp, text: nextText });
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+export function useRunText({ area, shown, commandMode, purposeMode, surface, invoke, runs, inline, active, pinned }: {
   area: RefObject<HTMLElement | null>;
   shown: boolean;
-  command: boolean;
-  purpose: boolean;
+  commandMode: RunTextMode;
+  purposeMode: RunTextMode;
   surface: SurfaceName;
   invoke: PanelProps["invoke"];
   runs: Map<string, Run>;
-  /** When no inline lines are drawn, only the details run needs reading. */
+  /** When no inline lines are drawn, only hovered, focused, or pinned runs are read. */
   inline: boolean;
   active: Run | undefined;
-}): ReadonlyMap<string, RunText> {
-  const [reading, setReading] = useState<{ command: boolean; purpose: boolean; rows: Map<string, RunText> }>();
-  const draws = command || purpose;
-  const activeKey = active?.id && active.exitedAt === undefined ? runTextKey(active) : undefined;
-  const state = useRef<{ command: boolean; purpose: boolean; rows: Map<string, RunText> } | undefined>(undefined);
+  pinned: boolean;
+}): { rowText: ReadonlyMap<string, RunText>; detailText: ReadonlyMap<string, RunText> } {
+  const [reading, setReading] = useState<ReadingState>();
+  const rowCommand = inline && commandMode === "rows";
+  const rowPurpose = inline && purposeMode === "rows";
+  const detailCommand = commandMode !== "off";
+  const detailPurpose = purposeMode !== "off";
+  const activeId = active?.id && active.exitedAt === undefined ? active.id : undefined;
+  const activeKey = active && activeId ? runTextKey(active) : undefined;
+  const cacheRef = useRef<CacheState | undefined>(undefined);
+  const readingRef = useRef<ReadingState | undefined>(undefined);
+  readingRef.current = reading;
+  const liveRef = useRef<Map<string, string>>(new Map());
+  const pinnedRef = useRef(pinned);
+  pinnedRef.current = pinned;
+  const triggerHoverRef = useRef<(() => void) | null>(null);
+
+  const commit = (cache: CacheState) => {
+    const prev = readingRef.current;
+    const sameContext = prev?.surface === surface && prev.commandMode === commandMode && prev.purposeMode === purposeMode && prev.rowCommand === rowCommand && prev.rowPurpose === rowPurpose;
+    const rowText = buildMap(cache.entries, rowCommand, rowPurpose, sameContext ? prev.rowText : undefined);
+    const detailText = buildMap(cache.entries, detailCommand, detailPurpose, sameContext ? prev.detailText : undefined);
+    if (sameContext && rowText === prev.rowText && detailText === prev.detailText) return;
+    setReading({ surface, commandMode, purposeMode, rowCommand, rowPurpose, rowText, detailText });
+  };
+
+  // Keep cache scoped to active modes and prune vanished runs or stepped-down fields before hover/row effects run.
   useEffect(() => {
-    if (!draws || !shown) {
-      state.current = undefined;
+    if (!shown || (!detailCommand && !detailPurpose)) {
+      cacheRef.current = undefined;
+      liveRef.current = new Map();
       setReading(undefined);
       return;
     }
-    if (!area.current) return;
-    if (state.current?.command !== command || state.current?.purpose !== purpose) {
-      state.current = { command, purpose, rows: new Map() };
-      setReading(undefined);
-    }
-    const cache = state.current;
-    const root = area.current;
     const live = new Map([...runs.values()].flatMap((run) => run.id && run.exitedAt === undefined ? [[runTextKey(run), run.id] as const] : []));
-    let pruned = false;
-    for (const key of cache.rows.keys()) if (!live.has(key)) pruned = cache.rows.delete(key) || pruned;
-    if (pruned) setReading({ command, purpose, rows: new Map(cache.rows) });
+    liveRef.current = live;
+    const prev = cacheRef.current;
+    if (!prev || prev.surface !== surface) {
+      cacheRef.current = { surface, commandMode, purposeMode, entries: new Map(), hoverMissed: new Set() };
+      setReading(undefined);
+      return;
+    }
+    const dropCommand = runTextModeRank(commandMode) < runTextModeRank(prev.commandMode);
+    const dropPurpose = runTextModeRank(purposeMode) < runTextModeRank(prev.purposeMode);
+    const modeChanged = prev.commandMode !== commandMode || prev.purposeMode !== purposeMode;
+    prev.commandMode = commandMode;
+    prev.purposeMode = purposeMode;
+    // Stepping down clears cached entries for that field so prefetched batch text never lingers in hover memory.
+    stripCache(prev.entries, dropCommand, dropPurpose);
+    if (modeChanged) prev.hoverMissed.clear();
+    for (const key of prev.entries.keys()) if (!live.has(key)) prev.entries.delete(key);
+    for (const key of prev.hoverMissed) if (!live.has(key)) prev.hoverMissed.delete(key);
+    commit(prev);
+  }, [shown, surface, commandMode, purposeMode, rowCommand, rowPurpose, detailCommand, detailPurpose, runs]);
+
+  // Batch visible rows only when inline lines are active and at least one field is in "rows" mode.
+  useEffect(() => {
+    if (!shown || (!rowCommand && !rowPurpose) || !area.current) return;
+    const cache = cacheRef.current;
+    if (!cache || cache.surface !== surface) return;
+    const root = area.current;
     let stopped = false;
     let frame = 0;
     let busy = false;
@@ -99,7 +326,11 @@ export function useRunText({ area, shown, command, purpose, surface, invoke, run
     const missed = new Set<string>();
     const observed = new Set<Element>();
     const visible = new Set<Element>();
-    const unread = (key: string) => !cache.rows.has(key) && !missed.has(key);
+    const unread = (key: string) => {
+      if (missed.has(key)) return false;
+      const entry = cache.entries.get(key);
+      return (rowCommand && !entry?.commandLoaded) || (rowPurpose && !entry?.purposeLoaded);
+    };
     const schedule = () => {
       if (stopped) return;
       if (busy) dirty = true;
@@ -107,34 +338,32 @@ export function useRunText({ area, shown, command, purpose, surface, invoke, run
     };
     async function update() {
       frame = 0;
+      const live = liveRef.current;
       const keys = new Set<string>();
-      if (activeKey && live.has(activeKey) && unread(activeKey)) keys.add(activeKey);
       for (const row of visible) {
         if (keys.size >= RUN_TEXT_LIMIT) break;
         if (!(row instanceof HTMLElement) || !root.contains(row) || row.closest("[data-cut]")) continue;
         const run = runs.get(row.dataset.blockKey ?? "");
         if (!run?.id || run.exitedAt !== undefined) continue;
         const key = runTextKey(run);
-        if (unread(key)) keys.add(key);
+        if (live.has(key) && unread(key)) keys.add(key);
       }
       if (!keys.size) return;
       busy = true;
       try {
         const ids = [...keys].flatMap((key) => live.get(key) ?? []);
-        const result = await invoke<RunTextReading[]>("runText", { surface, ids }).catch(() => undefined);
+        const result = await invoke<RunTextReading[]>("runText", { surface, ids, scope: "rows" }).catch(() => undefined);
         if (stopped) return;
-        let added = false;
-        if (Array.isArray(result)) for (const row of result) {
-          const key = runTextKey(row);
-          if (keys.has(key)) {
-            cache.rows.set(key, row.text);
-            added = true;
+        if (Array.isArray(result)) {
+          for (const row of result) {
+            const key = runTextKey(row);
+            if (keys.has(key) && liveRef.current.has(key)) mergeEntry(cache.entries, key, row.text, rowCommand, rowPurpose);
           }
+          commit(cache);
         }
-        if (added) setReading({ command, purpose, rows: new Map(cache.rows) });
       } finally {
         if (!stopped) {
-          for (const key of keys) if (!cache.rows.has(key)) missed.add(key);
+          for (const key of keys) if (unread(key)) missed.add(key);
           // Retry a transient hold or exec race once, without spinning on unreadable processes between queue reads.
           if (missed.size && !retried && !retry) retry = window.setTimeout(() => {
             retry = 0;
@@ -151,7 +380,7 @@ export function useRunText({ area, shown, command, purpose, surface, invoke, run
       }
     }
     // The implicit root clips against the host window too, unlike the full-list frame’s innerHeight.
-    const intersection = inline && typeof IntersectionObserver !== "undefined" ? new IntersectionObserver((entries) => {
+    const intersection = typeof IntersectionObserver !== "undefined" ? new IntersectionObserver((entries) => {
       for (const entry of entries) {
         if (observed.has(entry.target) && entry.isIntersecting && entry.intersectionRatio > 0) visible.add(entry.target);
         else visible.delete(entry.target);
@@ -183,8 +412,77 @@ export function useRunText({ area, shown, command, purpose, surface, invoke, run
       mutations?.disconnect();
       intersection?.disconnect();
     };
-  }, [area, shown, draws, command, purpose, surface, invoke, runs, inline, activeKey]);
-  return shown && (command || purpose) && reading?.command === command && reading.purpose === purpose ? reading.rows : empty;
+  }, [area, shown, rowCommand, rowPurpose, commandMode, purposeMode, surface, invoke, runs]);
+
+  // Single-run hover/focus/pin reads wait 150 ms while unpinned so pointer sweeps avoid scanning session files, and fire immediately when pinned.
+  useEffect(() => {
+    triggerHoverRef.current = null;
+    if (!shown || (!detailCommand && !detailPurpose) || !activeKey || !activeId) return;
+    const cache = cacheRef.current;
+    if (!cache || cache.surface !== surface) return;
+    let stopped = false;
+    let timer = 0;
+    let retry = 0;
+    let retried = false;
+    let inFlight = false;
+    const needsRead = () => {
+      if (cache.hoverMissed.has(activeKey)) return false;
+      const entry = cache.entries.get(activeKey);
+      return (detailCommand && !entry?.commandLoaded) || (detailPurpose && !entry?.purposeLoaded);
+    };
+    async function fire() {
+      if (timer) { clearTimeout(timer); timer = 0; }
+      if (stopped || inFlight || !liveRef.current.has(activeKey) || !needsRead()) return;
+      inFlight = true;
+      try {
+        const result = await invoke<RunTextReading[]>("runText", { surface, ids: [activeId], scope: "hover" }).catch(() => undefined);
+        if (stopped || !liveRef.current.has(activeKey)) return;
+        if (Array.isArray(result)) {
+          for (const row of result) {
+            if (runTextKey(row) === activeKey) mergeEntry(cache.entries, activeKey, row.text, detailCommand, detailPurpose);
+          }
+          commit(cache);
+        }
+      } finally {
+        inFlight = false;
+        if (!stopped && needsRead()) {
+          cache.hoverMissed.add(activeKey);
+          if (!retried && !retry) retry = window.setTimeout(() => {
+            retry = 0;
+            retried = true;
+            cache.hoverMissed.delete(activeKey);
+            void fire();
+          }, 500);
+        }
+      }
+    }
+    triggerHoverRef.current = () => { void fire(); };
+    if (needsRead()) {
+      if (pinnedRef.current) void fire();
+      else timer = window.setTimeout(() => { timer = 0; void fire(); }, HOVER_READ_DELAY_MS);
+    }
+    return () => {
+      stopped = true;
+      triggerHoverRef.current = null;
+      clearTimeout(timer);
+      clearTimeout(retry);
+    };
+  }, [shown, surface, commandMode, purposeMode, detailCommand, detailPurpose, invoke, activeKey, activeId]);
+
+  useEffect(() => {
+    if (pinned && activeKey) triggerHoverRef.current?.();
+  }, [pinned, activeKey]);
+
+  if (!shown || (!detailCommand && !detailPurpose) || !reading || reading.surface !== surface) return emptyResult;
+  const cmdDropped = runTextModeRank(commandMode) < runTextModeRank(reading.commandMode);
+  const purpDropped = runTextModeRank(purposeMode) < runTextModeRank(reading.purposeMode);
+  const rowText = !cmdDropped && !purpDropped && reading.rowCommand === rowCommand && reading.rowPurpose === rowPurpose
+    ? reading.rowText
+    : clampMap(reading.rowText, rowCommand && commandMode === reading.commandMode, rowPurpose && purposeMode === reading.purposeMode);
+  const detailText = !cmdDropped && !purpDropped
+    ? reading.detailText
+    : clampMap(reading.detailText, detailCommand && !cmdDropped, detailPurpose && !purpDropped);
+  return { rowText, detailText };
 }
 
 export function RunTextLines({ text }: { text?: RunText }) {
@@ -233,7 +531,7 @@ export function RunTextOnce({ run, fields, extra, onExtra, surface, invoke }: {
     </button>
     {extra === null && <small role="status">No extra details are available for this run.</small>}
     {ask && <div className="hrq-cost-ask" role="group" aria-label="Before you read this run">
-      <ReadingCost purpose={fields.purpose} once />
+      <ReadingCost purpose={fields.purpose} scope="once" />
       <div>
         <Button size="sm" variant="secondary" onClick={() => { restore.current = true; setAsk(false); }}>Keep off</Button>
         <Button size="sm" onClick={() => void show()}>Show for this run</Button>

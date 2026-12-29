@@ -2,8 +2,8 @@ import { type CSSProperties, Fragment, useEffect, useState } from "react";
 import { MemoryOwners, type MemoryOwnerHost } from "./memory-owners-view.tsx";
 import { DEFAULT_PACE_MS, FINISHED_WINDOW_OPTIONS, type Run, type RunUsage, type UsagePoint } from "./line.ts";
 import type { TaskInfo } from "./use-line.ts";
-import { isRunTextOption, type RunTextOption } from "./run-text.ts";
-import { RunTextToggle } from "./run-text-view.tsx";
+import { isRunTextOption } from "./run-text.ts";
+import { type RunTextAsk, RunTextModePicker } from "./run-text-view.tsx";
 import {
   CLOSED_TASK,
   DEFAULT_SURFACE_DISPLAY,
@@ -215,7 +215,7 @@ export function SurfaceDisplayEditor({ surface, setting, saving, runTextSupporte
   runTextSupported?: boolean;
   onChange: (patch: Partial<SurfaceDisplaySetting>) => void;
 }) {
-  const [ask, setAsk] = useState<RunTextOption | null>(null);
+  const [ask, setAsk] = useState<RunTextAsk | null>(null);
   const toggle = (key: SurfaceToggleKey) => {
     onChange({ [key]: !setting[key] });
   };
@@ -267,8 +267,8 @@ export function SurfaceDisplayEditor({ surface, setting, saving, runTextSupporte
           </label>}
           {SURFACE_TOGGLES.filter((item) => item.key !== "showHistory" || surface === "list").map((item) => (
             isRunTextOption(item.key) ? runTextSupported && (
-              <RunTextToggle key={item.key} option={item.key} on={setting[item.key]} saving={saving}
-                ask={ask === item.key} onAsk={setAsk} onSave={(on) => onChange({ [item.key]: on })} />
+              <RunTextModePicker key={item.key} option={item.key} mode={setting[item.key]} surface={surface} saving={saving}
+                ask={ask} onAsk={setAsk} onSave={(mode) => onChange({ [item.key]: mode })} />
             ) : <Fragment key={item.key}>
               <label className="hrq-toggle-row">
                 <input
@@ -311,7 +311,7 @@ export function SurfaceDisplayEditor({ surface, setting, saving, runTextSupporte
             type="button"
             className="hrq-reset-btn"
             disabled={saving}
-            onClick={() => onChange({ ...DEFAULT_SURFACE_DISPLAY })}
+            onClick={() => { setAsk(null); onChange({ ...DEFAULT_SURFACE_DISPLAY }); }}
           >
             Reset {label.toLowerCase()} to defaults
           </button>

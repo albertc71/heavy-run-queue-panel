@@ -87,14 +87,36 @@ test("Linux run details: real procfs, exact session words, redaction, opt-in and
   await writeFile(session, `${call(source, `Build the desktop preview with -token ${secret}`)}\n${call(`${source}; pwd`, "Inspect the current folder")}\n`);
   assert.deepEqual((await read({ ...single, purpose: true })).map(({ text }) => text), [{ purpose: "Build the desktop preview with -token [hidden]" }]);
   assert.deepEqual(await read(), [], "reading one pinned run does not opt the rail into reading the queue");
+  saved.set(DISPLAY_KEYS.rail, { showPurpose: "hover", showCommand: "off" });
+  assert.deepEqual(await read({ ...query, scope: "rows" }), [], "rows batch never returns hover-only purpose");
+  assert.deepEqual(await read(query), [], "omitted scope defaults to rows and hides hover-only purpose");
+  assert.deepEqual(await read({ ...query, scope: "hover" }), [], "hover scope refuses multiple IDs");
+  assert.deepEqual(await read({ surface: "rail", ids: [waits, waits], scope: "hover" }), [], "hover scope refuses duplicate IDs");
+  assert.deepEqual(await read({ surface: "rail", ids: [waits], scope: "invalid" }), [], "invalid scope is rejected");
+  assert.deepEqual(await read({ surface: "rail", ids: [waits] }), [], "omitted scope with one ID stays rows-scoped");
+  assert.deepEqual((await read({ surface: "rail", ids: [waits], scope: "hover" })).map(({ text }) => text),
+    [{ purpose: "Build the desktop preview with -token [hidden]" }]);
+  assert.deepEqual((await read({ surface: "rail", ids: [runs], scope: "hover" })).map(({ text }) => text),
+    [{ purpose: "Tests", guessed: true }]);
+
+  saved.set(DISPLAY_KEYS.rail, { showCommand: "rows", showPurpose: "hover" });
+  assert.deepEqual((await read({ ...query, scope: "rows" })).map(({ id, text }) => ({ id, text })), [
+    { id: waits, text: { command, folder: "…/temp" } },
+    { id: runs, text: { command: "node --test 'tests/layout with spaces.test.mjs'", folder: "…/packages/desktop" } },
+  ], "mixed mode rows batch returns only rows-enabled command");
+  assert.deepEqual((await read({ surface: "rail", ids: [waits], scope: "hover" })).map(({ text }) => text),
+    [{ command, folder: "…/temp", purpose: "Build the desktop preview with -token [hidden]" }],
+    "mixed mode hover read returns both command and purpose");
+
+  // Legacy saved true parses as "rows".
   saved.set(DISPLAY_KEYS.rail, { showPurpose: true });
-  assert.deepEqual((await read()).map(({ text }) => text), [{ purpose: "Build the desktop preview with -token [hidden]" }, { purpose: "Tests", guessed: true }]);
+  assert.deepEqual((await read({ ...query, scope: "rows" })).map(({ text }) => text), [{ purpose: "Build the desktop preview with -token [hidden]" }, { purpose: "Tests", guessed: true }]);
   saved.set(DISPLAY_KEYS.rail, { showCommand: true });
   assert.deepEqual((await read()).map(({ id, text }) => ({ id, text })), [
     { id: waits, text: { command, folder: "…/temp" } },
     { id: runs, text: { command: "node --test 'tests/layout with spaces.test.mjs'", folder: "…/packages/desktop" } },
   ]);
-  saved.set(DISPLAY_KEYS.rail, { showCommand: true, showPurpose: true });
+  saved.set(DISPLAY_KEYS.rail, { showCommand: "rows", showPurpose: "rows" });
   assert.equal((await read())[1].text.purpose, "Tests");
   await server.actions.read(null, context);
   assert.equal(saved.get(LINE_KEY).runs.length, 2);

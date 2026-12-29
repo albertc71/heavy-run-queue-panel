@@ -1,5 +1,5 @@
 import type { PanelStore, PanelSummaryPart } from "@infinitary/contracts";
-import { RUN_TEXT_OPTIONS } from "./run-text.ts";
+import { RUN_TEXT_OPTIONS, type RunTextMode, parseRunTextMode } from "./run-text.ts";
 export {
   type ComputerResources,
   type ComputerSize,
@@ -70,8 +70,8 @@ export type TotalScope = "computer" | "running";
 export type SurfaceName = "rail" | "list";
 
 export type SurfaceDisplaySetting = {
-  showPurpose: boolean;
-  showCommand: boolean;
+  showPurpose: RunTextMode;
+  showCommand: RunTextMode;
   runDisplay: RunDisplayMode;
   zenUsage: "text" | "meters";
   totalScope: TotalScope;
@@ -107,8 +107,8 @@ export const DEFAULT_RUN_DISPLAY: RunDisplayMode = "meters";
 export const DEFAULT_TOTAL_SCOPE: TotalScope = "computer";
 
 export const DEFAULT_SURFACE_DISPLAY: SurfaceDisplaySetting = {
-  showPurpose: false,
-  showCommand: false,
+  showPurpose: "off",
+  showCommand: "off",
   runDisplay: DEFAULT_RUN_DISPLAY,
   zenUsage: "text",
   totalScope: DEFAULT_TOTAL_SCOPE,
@@ -200,8 +200,8 @@ export function parseSurfaceDisplay(value: unknown): SurfaceDisplaySetting {
     runDisplay: typeof record.runDisplay === "string" && RUN_DISPLAY_MODES.has(record.runDisplay)
       ? record.runDisplay as RunDisplayMode
       : DEFAULT_RUN_DISPLAY,
-    showPurpose: record.showPurpose === true,
-    showCommand: record.showCommand === true,
+    showPurpose: parseRunTextMode(record.showPurpose),
+    showCommand: parseRunTextMode(record.showCommand),
     zenUsage: record.zenUsage === "meters" ? "meters" : "text",
     totalScope: typeof record.totalScope === "string" && TOTAL_SCOPES.has(record.totalScope)
       ? record.totalScope as TotalScope

@@ -1095,15 +1095,17 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
 
   const displayRun = activeKey && !activeKey.startsWith("rest:") ? runsByKey.get(activeKey) : undefined;
   const displayFinished = activeKey ? finishedByKey.get(activeKey) : undefined;
-  const mayReadText = runTextShown && (display.showCommand || display.showPurpose);
-  const runText = useRunText({
-    area: areaRef, shown: runTextShown, command: display.showCommand, purpose: display.showPurpose,
+  const inlineRunText = mode === "zen" || mode === "room";
+  const mayReadText = runTextShown && inlineRunText && (display.showCommand === "rows" || display.showPurpose === "rows");
+  const { rowText, detailText } = useRunText({
+    area: areaRef, shown: runTextShown, commandMode: display.showCommand, purposeMode: display.showPurpose,
     surface: rail ? "rail" : "list", invoke: askHost.invoke, runs: runsByKey,
-    inline: mode === "zen" || mode === "room", active: displayRun,
+    inline: inlineRunText, active: displayRun, pinned,
   });
-  const textFor = (run: Run) => run.exitedAt === undefined && runText.size ? runText.get(runTextKey(run)) : undefined;
+  const rowTextFor = (run: Run) => run.exitedAt === undefined && rowText.size ? rowText.get(runTextKey(run)) : undefined;
+  const detailTextFor = (run: Run) => run.exitedAt === undefined && detailText.size ? detailText.get(runTextKey(run)) : undefined;
   const shortList = useShortList({
-    area: areaRef, list: waitList, link: waitLink, active: rail, expanded: waitingExpanded, onExpand: onExpandWaiting, open: openRow, from: [waiting, display, runText], focusRow,
+    area: areaRef, list: waitList, link: waitLink, active: rail, expanded: waitingExpanded, onExpand: onExpandWaiting, open: openRow, from: [waiting, display, rowText], focusRow,
   });
   const openRun = waitingExpanded || openRow < 0 ? undefined : grouped ? taskRows[openRow].runs[0] : waiting[openRow];
   const openPlace = openRun && placeInLine(order.known ? placeOf.get(openRun) : undefined);
@@ -1351,14 +1353,14 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
                 </>
               )}
               <span className="hrq-rrow-age">{endedRun ? ENDED : elapsed(run)}</span>
-              <RunTextLines text={textFor(run)} />
+              <RunTextLines text={rowTextFor(run)} />
             </button>
           );
         })}
       </div>
     );
   }, [mode, running, runningKeys, runningTasks, now, readAt, liveUsage, supported, barKey, display.showNowAsk,
-    display.showNames, display.runDisplay, blockHandlers, focus, trendPaceMs, trendGapMs, runText, mayReadText]);
+    display.showNames, display.runDisplay, blockHandlers, focus, trendPaceMs, trendGapMs, rowText, mayReadText]);
 
   // The waiting rows of Zen and the Room map: a run each, or a task each with its runs under it while opened.
   const waitingRows = (row: (run: Run, key: string, runs: number) => ReactNode, table: boolean, oneDecimal: boolean) => {
@@ -1383,7 +1385,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
               lit={waitingKey === blockKey}
               mark={focusClass(focus, taskId)}
               elapsed={elapsed(run)}
-              text={textFor(run)}
+              text={rowTextFor(run)}
               mayReadText={mayReadText}
               ahead={order.known ? placeOf.get(run) : undefined}
               blockHandlers={blockHandlers}
@@ -1430,7 +1432,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
             showNames={display.showNames}
             blockHandlers={blockHandlers}
             place={placeFor(run)}
-            text={textFor(run)}
+            text={rowTextFor(run)}
             mayReadText={mayReadText}
             grouped={grouped}
             many={runs > 1}
@@ -1452,7 +1454,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     if (mode !== "room" || !display.showWaiting) return null;
     if (!waiting.length) return !incomplete && <Empty>{NOTHING_WAITING}</Empty>;
     return waitingTable(false, totalDemand(waiting));
-  }, [mode, waiting, grouped, taskRows, opened, order.known, keysByRun, tasks, now, waitingKey, display.showNames, display.showWaiting, blockHandlers, focus, incomplete, layeredWaits, openPlace, openRun, shortList.moved, runText, mayReadText]);
+  }, [mode, waiting, grouped, taskRows, opened, order.known, keysByRun, tasks, now, waitingKey, display.showNames, display.showWaiting, blockHandlers, focus, incomplete, layeredWaits, openPlace, openRun, shortList.moved, rowText, mayReadText]);
 
   const roomLanes = useMemo(() => {
     if (mode !== "room" || !running.length) return null;
@@ -2018,14 +2020,14 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     if (!rail) return waitingTable(true, undefined, " hrq-zen-waits");
     return (
       <div ref={waitList} className={`hrq-zen-waits${layeredWaits ? " is-layered" : ""}`} style={waitWidths([], true)}>
-        {waitingRows((run, key) => <ZenRow key={key} {...rowProps(run, waitingKey)} text={textFor(run)} mayReadText={mayReadText} place={placeFor(run)} />, false, true)}
+        {waitingRows((run, key) => <ZenRow key={key} {...rowProps(run, waitingKey)} text={rowTextFor(run)} mayReadText={mayReadText} place={placeFor(run)} />, false, true)}
       </div>
     );
-  }, [mode, rail, waiting, grouped, taskRows, opened, order.known, keysByRun, tasks, now, waitingKey, focus, display.showWaiting, display.showNames, blockHandlers, layeredWaits, openPlace, openRun, shortList.moved, runText, mayReadText]);
+  }, [mode, rail, waiting, grouped, taskRows, opened, order.known, keysByRun, tasks, now, waitingKey, focus, display.showWaiting, display.showNames, blockHandlers, layeredWaits, openPlace, openRun, shortList.moved, rowText, mayReadText]);
   const renderZen = () => <>
     {focusBox}
     <SectionHeading name="Running" count={live.length} />
-    {running.length ? running.map((run) => <ZenRow key={keysByRun.get(run)} {...rowProps(run, activeKey)} {...useProps(run)} text={textFor(run)} mayReadText={mayReadText} meters={display.zenUsage === "meters"} />) : !incomplete && <Empty>{NOTHING_RUNNING}</Empty>}
+    {running.length ? running.map((run) => <ZenRow key={keysByRun.get(run)} {...rowProps(run, activeKey)} {...useProps(run)} text={rowTextFor(run)} mayReadText={mayReadText} meters={display.zenUsage === "meters"} />) : !incomplete && <Empty>{NOTHING_RUNNING}</Empty>}
     {display.showWaiting ? <>{waitingHeading}{pickingNow ? pickingView : waiting.length ? <>{waitingZen}{shortLink}</> : !incomplete && <Empty>{NOTHING_WAITING}</Empty>}</> : !running.length && waiting.length > 0 ? <Empty>Waiting runs hidden ({waiting.length})</Empty> : null}
     {pinnedTips}
     {finishedSection}
@@ -2053,9 +2055,9 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
           <RunDetails
             key={`${pinned}:${runTextLifetime(displayRun)}`}
             run={displayRun}
-            text={textFor(displayRun)}
-            readText={runTextShown && (!display.showCommand || !display.showPurpose) ? {
-              surface: rail ? "rail" : "list", fields: { command: !display.showCommand, purpose: !display.showPurpose },
+            text={detailTextFor(displayRun)}
+            readText={runTextShown && (display.showCommand === "off" || display.showPurpose === "off") ? {
+              surface: rail ? "rail" : "list", fields: { command: display.showCommand === "off", purpose: display.showPurpose === "off" },
             } : undefined}
             ahead={order.known && displayRun.state === "waiting" ? waiting.indexOf(displayRun) : undefined}
             task={tasks.get(displayRun.taskId)}
