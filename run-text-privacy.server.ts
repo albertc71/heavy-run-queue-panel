@@ -7,15 +7,16 @@ const option = `--?${NAME}`;
 const quotedOption = `(?:"${option}"|'${option}')`;
 const flag = new RegExp(`^(?:${option}|bearer)$`, "i");
 const assignment = new RegExp(`^(${NAME})(=|:)(.*)$`, "is");
-const marker = new RegExp(`(?<![\\w.-])(?:(["'])(?:--?)?${NAME}[=:]|(?:${option}|${quotedOption})(?:\\s+|[=:]\\s*)|["']?${NAME}["']?[ \\t]*[=:]\\s*|bearer\\s+)`, "gi");
+const marker = new RegExp(`(?<![\\w.-])(?:["'](?:--?)?${NAME}[=:]\\s*|(?:${option}|${quotedOption})(?:\\s+|[=:]\\s*)|["']?${NAME}["']?[ \\t]*[=:]\\s*|bearer\\s+)`, "gi");
 const nextMarker = new RegExp(`^(?:(?:${option}|${quotedOption})(?=[=:\\s]|$)|["']${option}[=:]|bearer(?=\\s|$))`, "i");
+const shellParts = /\\(?:[\s\S]|$)|"(?:\\(?:[\s\S]|$)|[^"\\])*("|$)|'[^']*('|$)/g;
 const value = /(?:"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\\[\s\S]|[^\s"'&;|<>()])+/y;
-const quotedTail = { '"': /(?:\\[\s\S]|[^"\\])*"/y, "'": /[^']*'/y } as const;
 const knownKey = /\b(?:gh[pousr]_[a-z0-9]{16,}|github_pat_[a-z0-9_]{20,}|sk-(?:proj-|ant-)?[a-z0-9_-]{16,}|xox[baprs]-[a-z0-9-]{10,}|(?:AKIA|ASIA)[A-Z0-9]{16}|(?:hf_|glpat-|AIza|npm_)[a-z0-9_-]{16,}|eyJ[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+)(?![a-z0-9_-])/gi;
 
 export function hideRunText(text: string): string {
-  // A PEM value spans lines, including ones which have no identifying label of their own.
-  const source = text.replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g, HIDDEN)
+  // A shell removes line continuations outside single quotes before assigning arguments.
+  const unfolded = text.replace(shellParts, (part) => part[0] === "'" ? part : part.replace(/\\[\s\S]/g, (escape) => escape === "\\\n" ? "" : escape));
+  const source = unfolded.replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g, HIDDEN)
     .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/?#@]+@/gi, `$1${HIDDEN}@`)
     .replace(/([?&])([^=&#\s]+)=([^&#\s]*)/g, (all, sep: string, name: string) => {
       try {
@@ -29,22 +30,20 @@ export function hideRunText(text: string): string {
   const take = new RegExp(value);
   let clean = "";
   let from = 0;
+  const parts = new RegExp(shellParts);
+  let part = parts.exec(source);
   for (let match; (match = seek.exec(source));) {
     const start = seek.lastIndex;
-    // A named option can be a boolean; another named option must still redact its own value.
-    if (/\s$/.test(match[0]) && nextMarker.test(source.slice(start))) continue;
-    const quote = match[1];
-    let tail = start;
-    if (quote === '"' || quote === "'") {
-      const closing = quotedTail[quote];
-      closing.lastIndex = start;
-      tail = closing.test(source) ? closing.lastIndex : source.length;
-    }
+    while (part && part.index + part[0].length <= start) part = parts.exec(source);
+    const quote = part && part.index < start ? part[1] ?? part[2] : undefined;
+    // A bare named option can be a boolean; the next option must still redact its own value.
+    if (quote === undefined && /\s$/.test(match[0]) && nextMarker.test(source.slice(start))) continue;
+    // A closing quote belongs to this word, not to the next separately quoted argument.
+    const tail = part && quote !== undefined ? part.index + part[0].length : start;
     take.lastIndex = tail;
     take.exec(source);
     const end = take.lastIndex || tail;
-    // Structured prose and an unfinished quote have no safe boundary for resuming display.
-    const structured = !quote && (source[start] === "{" || source[start] === "[") && !source.startsWith(HIDDEN, start);
+    const structured = quote === undefined && (source[start] === "{" || source[start] === "[") && !source.startsWith(HIDDEN, start);
     const stop = structured || /["']/.test(source[end] ?? "") ? source.length : end;
     clean += source.slice(from, start) + HIDDEN + (quote ?? "");
     from = stop;

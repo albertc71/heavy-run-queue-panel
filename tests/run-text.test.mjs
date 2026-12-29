@@ -25,6 +25,8 @@ test("covered values stay out of displayed argument and purpose text (seed 348)"
     (key, v, suffix) => `--no-password "-${key}" ${v}]${suffix}`,
     (key, v, suffix) => `"--${key}=${v} ${suffix}"`,
     (key, v, suffix) => `'--${key}=${v} private'${suffix}`,
+    (_key, v, suffix) => `curl -H 'Authorization: Bearer ${v}' -H 'X-API-Key: ${suffix}' --output checks.json`,
+    (key, v, suffix) => [`--${key} `, `    ${v} --client-secret '${suffix}' --target desktop`].join("\\\n"),
     (key, v) => `"${key}": "${v}"`,
     (key, v) => `${key}:\n  ${v}`,
     (key, v) => `"${key}": { "kind": "service", "value": "${v}" }`,
@@ -58,6 +60,15 @@ test("covered values stay out of displayed argument and purpose text (seed 348)"
     "bash -ec -- 'TOKEN=[hidden] npm test -- --reporter=spec'");
   assert.equal(showRunArgv(["node", "build.mjs", "TOKEN=sample value with spaces", "--target=desktop"], (x) => x),
     "node build.mjs TOKEN=[hidden] --target=desktop");
+  const headers = `curl -H "Authorization: Bearer demo-access-value" -H 'X-API-Key: demo-service-value' --output checks.json`;
+  const headersHidden = `curl -H "Authorization: Bearer [hidden]" -H 'X-API-Key: [hidden]' --output checks.json`;
+  assert.equal(hideRunText(`Check the report with ${headers}`), `Check the report with ${headersHidden}`);
+  assert.equal(showRunArgv(["bash", "-c", headers], (x) => x),
+    "bash -c 'curl -H \"Authorization: Bearer [hidden]\" -H '\\''X-API-Key: [hidden]'\\'' --output checks.json'");
+  const continued = ["node publish.mjs --token ", "    demo-access-value --client-secret 'demo-service-value' --target desktop"].join("\\\n");
+  const continuedHidden = "node publish.mjs --token     [hidden] --client-secret [hidden] --target desktop";
+  assert.equal(hideRunText(`Check deployment with ${continued}`), `Check deployment with ${continuedHidden}`);
+  assert.equal(showRunArgv(["bash", "-c", continued], (x) => x), `bash -c '${continuedHidden}'`);
 });
 
 const hold = {
