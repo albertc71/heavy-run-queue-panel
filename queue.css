@@ -234,11 +234,13 @@
    at the track's right edge, which is the panel's. */
 .hrq-blocks .hrq-bar .hrq-seg:is(.lit, :focus-visible),
 .hrq-blocks .hrq-sg:not([data-now]):is(.lit, :focus-visible) { outline-offset: -1px; }
-/* A summary too long to sit beside its label moves under it whole, so that no count or phrase is split, unless the
-   heading also closes an opened list: then the summary wraps beside the label, and the link keeps the first line. */
+/* A summary too long to sit beside its label moves under it whole, so that no count or phrase is split. */
 .hrq-sec-head { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; }
 .hrq-sec-order { font-size: var(--text-xs); color: var(--fg-3); }
-.hrq-sec-order:has(+ .hrq-more) { flex: 1; }
+/* Where the heading also closes an opened list, the link keeps the end of the first line and the summary takes the
+   full line below it, instead of wrapping in a narrow column beside the link. */
+.hrq-sec-closes > .hrq-more { order: 1; }
+.hrq-sec-closes > .hrq-sec-order { order: 2; flex-basis: 100%; }
 /* At the end of the heading's first line, and no taller than its words. */
 .hrq-sec-head > .hrq-more { margin-inline-start: auto; padding-block: 0; line-height: inherit; }
 

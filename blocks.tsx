@@ -641,9 +641,9 @@ function RoomDetails({ kind, memory, processors, pinned }: {
   );
 }
 
-function SectionHeading({ name, count, order, action }: { name: string; count: number; order?: string; action?: ReactNode }) {
+function SectionHeading({ name, count, order, action, closes }: { name: string; count: number; order?: string; action?: ReactNode; closes?: boolean }) {
   return (
-    <div className="hrq-sec-head">
+    <div className={closes ? "hrq-sec-head hrq-sec-closes" : "hrq-sec-head"}>
       <MicroLabel count={count}>{name}</MicroLabel>
       {order && <span className="hrq-sec-order">· {order}</span>}
       {action}
@@ -1254,7 +1254,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       display.showGuide || !order.known ? order.words : undefined, waiting.length, grouped ? taskRows.length : undefined,
     )}
       action={canPick && !pickingNow ? <Button ref={pickButton} size="sm" variant="secondary" className="hrq-pick-button" onClick={() => setPicking(true)}>Pick</Button>
-        : fewer ? <button type="button" className="hrq-more" onClick={(event) => { holdHover(event); shortList.collapse(); }}>{SHOW_FEWER}</button> : null} />
+        : fewer ? <button type="button" className="hrq-more" onClick={(event) => { holdHover(event); shortList.collapse(); }}>{SHOW_FEWER}</button> : null}
+      closes={fewer} />
     {lacks && (
       <p className={`hrq-queue-wait${layeredWaits ? " is-layered" : ""}`}>
         Next run needs <b>{quantities(lacks.needs)}</b>, <em>{quantities(lacks.free)}</em> {lacks.verb} free for runs

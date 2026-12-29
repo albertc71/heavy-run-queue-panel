@@ -299,14 +299,17 @@ try {
     assert.equal(await focusedKey(page), firstOf(runsOf(2)), `${view}: closing left focus on the first row`);
     await page.close();
 
-    // The heading's "Show fewer" stays on the heading's first line.
+    // The heading's "Show fewer" stays on the heading's first line, and its summary is split on neither side of it.
     page = await draw(view);
     await page.locator("#rail .hrq-wait-more").click();
-    for (const width of [320, 260]) {
+    // 244 px is the app's rail; 232 px leaves room for its 12 px scrollbar.
+    for (const width of [320, 244, 232]) {
       await resize(page, 480, width);
       const heading = page.locator("#rail .hrq-sec-head").filter({ hasText: "Waiting" });
-      const [label, button] = [await heading.locator(":scope > :first-child").boundingBox(), await heading.getByRole("button", { name: "Show fewer" }).boundingBox()];
+      const [label, button] = [await heading.locator(".micro").boundingBox(), await heading.getByRole("button", { name: "Show fewer" }).boundingBox()];
       assert.ok(button.y < label.y + label.height, `${view}, ${width} px wide: Show fewer is ${button.y - label.y} px under its label`);
+      const summary = await heading.locator(".hrq-sec-order").boundingBox();
+      assert.ok(summary.height < 1.5 * label.height, `${view}, ${width} px wide: the summary takes ${summary.height} px`);
     }
     await page.close();
 
