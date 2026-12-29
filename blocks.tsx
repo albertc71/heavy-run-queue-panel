@@ -52,6 +52,7 @@ import {
   processorsLabel,
   qtyDetail,
   queueWait,
+  queueWaitLines,
   roomHeading,
   round2,
   SHOW_FEWER,
@@ -1278,10 +1279,55 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     return skipNoteParts({ cpu: cpuAsks.overflows, memory: memoryAsksPass }, keys);
   }, [mode, running, tasks, cpuAsks, memory]);
 
+  const waitLineRef = useRef<HTMLParagraphElement>(null);
+  const waitFitRef = useRef<{ kind: string; fullWidth: number; shortWidth: number }>({ kind: "", fullWidth: 0, shortWidth: 0 });
   // A queue that may have changed or may miss runs gives no numbers to state.
   const lacks = display.showQueueWait && !old && !incomplete ? queueWait(waiting, live.length, room, cpuRoom) : null;
-  // Each quantity is a span of its own, so a narrow rail breaks between two of them and never inside one.
-  const quantities = (list: string[]) => list.map((quantity, index) => <Fragment key={index}>{index > 0 && " and "}<span>{quantity}</span></Fragment>);
+  const waitCopy = lacks ? queueWaitLines(lacks) : null;
+  const waitKey = waitCopy ? waitCopy.fullText : "";
+  const waitKind = lacks ? (lacks.needs.length > 1 ? "both" : lacks.needs[0].endsWith("GB") ? "ram" : "cpu") : "";
+  // Keep the wait line strictly on one line without clipping or hiding numbers: full text when it fits, then compact
+  // CPU/GB wording, then dropping the repeated CPU unit on the free side for extreme values on a 300 px rail.
+  useLayoutEffect(() => {
+    const line = waitLineRef.current;
+    if (!line || !waitCopy) return;
+    let active = true;
+    const fitWaitLine = () => {
+      if (!active) return;
+      const roomWidth = line.clientWidth;
+      if (roomWidth <= 0) return;
+      const prev = waitFitRef.current;
+      const current = line.dataset.fit;
+      // Avoid extra layout passes on live reading ticks while the full wording is well past the box width.
+      if (current === "short" && prev.kind === waitKind && roomWidth + 40 < prev.fullWidth && line.scrollWidth <= roomWidth + 0.5) {
+        line.title = waitCopy.fullText;
+        return;
+      }
+      delete line.dataset.fit;
+      const fullWidth = line.scrollWidth;
+      if (fullWidth <= roomWidth + 0.5) {
+        waitFitRef.current = { kind: waitKind, fullWidth, shortWidth: 0 };
+        line.removeAttribute("title");
+        return;
+      }
+      line.dataset.fit = "short";
+      const shortWidth = line.scrollWidth;
+      waitFitRef.current = { kind: waitKind, fullWidth, shortWidth };
+      line.title = waitCopy.fullText;
+      if (shortWidth <= roomWidth + 0.5) return;
+      line.dataset.fit = "tight";
+    };
+    fitWaitLine();
+    const observer = new ResizeObserver(fitWaitLine);
+    observer.observe(line);
+    void line.ownerDocument.fonts?.ready.then(fitWaitLine);
+    return () => {
+      active = false;
+      observer.disconnect();
+    };
+  }, [waitKey, waitKind]);
+  // Each quantity is a span of its own so narrow text never splits a number from its unit.
+  const quantities = (list: string[], joiner = " and ") => list.map((quantity, index) => <Fragment key={index}>{index > 0 && joiner}<span>{quantity}</span></Fragment>);
   // The legend setting hides the everyday words, never the ones that say the order may be wrong.
   const waitingHeading = <>
     <SectionHeading name="Waiting" count={waiting.length} order={waitingSummary(
@@ -1290,9 +1336,21 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       action={canPick && !pickingNow ? <Button ref={pickButton} size="sm" variant="secondary" className="hrq-pick-button" onClick={() => setPicking(true)}>Pick</Button>
         : fewer ? <button type="button" className="hrq-more" onClick={(event) => { holdHover(event); shortList.collapse(); }}>{SHOW_FEWER}</button> : null}
       closes={fewer} />
-    {lacks && (
-      <p className={`hrq-queue-wait${layeredWaits ? " is-layered" : ""}`}>
-        Next run needs <b>{quantities(lacks.needs)}</b>, <em>{quantities(lacks.free)}</em> {lacks.verb} free for runs
+    {lacks && waitCopy && (
+      <p ref={waitLineRef} className={`hrq-queue-wait${layeredWaits ? " is-layered" : ""}`}>
+        <span className="hrq-qw-full">
+          Next run needs <b>{quantities(lacks.needs)}</b>, <em>{quantities(lacks.free)}</em> {lacks.verb} free for runs
+        </span>
+        <span className="hrq-qw-short">
+          {waitCopy.both
+            ? <>Needs <b>{quantities(waitCopy.shortNeeds, ", ")}</b> (<em>{quantities(waitCopy.shortFree, ", ")}</em> free)</>
+            : <>Next run needs <b>{quantities(waitCopy.shortNeeds, ", ")}</b>, <em>{quantities(waitCopy.shortFree, ", ")}</em> free</>}
+        </span>
+        <span className="hrq-qw-tight">
+          {waitCopy.both
+            ? <>Needs <b>{quantities(waitCopy.shortNeeds, ", ")}</b> (<em>{quantities(waitCopy.tightFree, ", ")}</em> free)</>
+            : <>Needs <b>{quantities(waitCopy.shortNeeds, ", ")}</b>, <em>{quantities(waitCopy.shortFree, ", ")}</em> free</>}
+        </span>
       </p>
     )}
   </>;

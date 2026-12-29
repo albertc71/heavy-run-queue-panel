@@ -565,9 +565,11 @@ try {
   const waitsFor = async (frame) => (await frame.locator(".hrq-queue-wait").allInnerTexts()).map((text) => text.replace(/\s+/g, " "));
   const setQueueWait = (on) => page.evaluate(([keys, value]) => { for (const key of keys) window.lab.put(key, value); }, [Object.values(DISPLAY_KEYS), on ? { showQueueWait: true } : undefined]);
   await pass(1_000);
-  await deliver("mac-air", blockedRuns(), using({ m1: use(2.2, 3.6) }));
+  // Deliver a distinct CPU figure (2.3) beside blockedRuns so both surfaces prove this delivery rendered before checking default-off.
+  await deliver("mac-air", blockedRuns(), using({ m1: use(2.3, 3.6) }));
   await pass(5_000);
   for (const [frame, name] of [[rail, "rail"], [list, "list"]]) {
+    await until(() => words(frame), (text) => /2\.3/.test(text) && !/2\.2/.test(text), `the ${name} rendered the blocked Mac delivery`);
     assert.deepEqual(await waitsFor(frame), [], `the ${name} hides the Mac's wait line by default`);
   }
   await setQueueWait(true);

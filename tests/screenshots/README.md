@@ -234,7 +234,7 @@ new directory name to keep pictures.
 
 Run `node queue-wait.mjs` from this directory to check the line under the Waiting heading that says what the next run
 lacks, on a fictional queue in all four views, on the rail and in the full list, dark and light, at 300, 320 and 800 px. It
-fails when the line does not name memory, processors or both as they are short, or is cut or covers other words; when
+fails when the line wraps onto more than one line, clips or drops any figure, does not name memory, processors or both as they are short, or covers other words; when
 it shows although nothing is short, nothing waits, no block is recorded, the readings it needs are missing, no program is
 open, or the queue is old or may miss runs; when the Room map's headings, its free block, the line and Memory now give different free
 room with **Reserved room** off or on; or when **What the queue waits for** does not start off and stay per surface. Pass

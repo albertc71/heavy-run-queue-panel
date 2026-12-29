@@ -834,6 +834,27 @@ export function memoryFit(room: MemoryRoom, askBytes: number): MemoryFit {
 /** What the next run asks of what it lacks, and the free room for runs it is short against, as each is printed. */
 export type QueueWait = { needs: string[]; free: string[]; verb: "is" | "are" };
 
+/** Full and narrow single-line variants of a wait line so narrow rails keep every figure on one line. */
+export type QueueWaitLines = {
+  fullText: string;
+  shortNeeds: string[];
+  shortFree: string[];
+  tightFree: string[];
+  both: boolean;
+};
+
+const shortWaitUnit = (quantity: string) => quantity.replace(/\s+processors?$/, " CPU");
+
+export function queueWaitLines(lacks: QueueWait): QueueWaitLines {
+  return {
+    fullText: `Next run needs ${lacks.needs.join(" and ")}, ${lacks.free.join(" and ")} ${lacks.verb} free for runs`,
+    shortNeeds: lacks.needs.map(shortWaitUnit),
+    shortFree: lacks.free.map(shortWaitUnit),
+    tightFree: lacks.free.map((quantity) => quantity.replace(/\s+processors?$/, "")),
+    both: lacks.needs.length > 1,
+  };
+}
+
 /**
  * Speaks for the waiting run Infinitary last recorded as unable to start, and names processors, memory or both, whichever
  * its ask passes; null when it passes neither. The two compare as printed, so the line never states an ask and a free

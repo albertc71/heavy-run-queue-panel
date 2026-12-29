@@ -71,6 +71,7 @@ try {
     await page.locator("#rail").getByRole("button", { name: "Show details" }).click();
     await page.evaluate((tasks) => window.setBoard(tasks), board);
     await page.locator("#list button[data-block-key]").first().waitFor();
+    await page.evaluate(() => new Promise((done) => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(done)), 0)));
     return page;
   };
   /** The Waiting heading, whose label and summary must each read whole on one line, and by default beside each other. */
