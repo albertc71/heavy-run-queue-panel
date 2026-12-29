@@ -57,7 +57,7 @@ Hover or click a run to see its timing and wait notes. For a waiting run, the de
 
 On Linux, choose **Off**, **On hover**, or **Rows and hover** independently for **Run purpose** and **Run command** in the rail’s view menu or in the full list’s **Customize**. Both start **Off** on each surface. Earlier saved `true` values are treated as **Rows and hover**; `false` and invalid values are treated as **Off**. **Apply to both** never copies these settings across surfaces. **On hover** keeps rows compact (including the rail’s waiting-task count) and reads only the single run you hover, focus, or pin—waiting 150 ms while unpinned so pointer sweeps avoid queuing session-file scans, and reading immediately when pinned. **Rows and hover** also adds at most one line per field in **Zen** and the **Room map** tables; the first row of a grouped waiting task describes its next run. **Tiles** and **Timeline** show details on hover and pin with no inline lines and no prefetch. Widening a mode (**Off** to **On hover**, **Off** to **Rows and hover**, or **On hover** to **Rows and hover**) shows a tailored notice first; stepping down applies immediately and clears disallowed cached text. In pinned details, **Read command** or **Read purpose** reads any field left **Off** (or **Read command and purpose** if both are **Off**) for just that run without changing the saved mode. The purpose uses the crewmate’s description when the launched shell command matches exactly, or a guess such as **Tests** if the program name gives a clue. Unrecognized or unreadable commands, ended runs, finished runs, and paired queues leave these details out.
 
-If you pin a waiting run on the home computer, **Ask to start sooner** drafts a message asking to make the task urgent or let it skip the wait. Nothing is sent until you send it.
+If you pin a waiting run on the home computer, **Move to front** drafts a message asking to move the task to the front of the queue while still waiting for room (omitted when known to be #1, and keeping a warning note when other urgent tasks are already ahead or order is uncertain), and **Skip wait…** opens separate capacity-override choices. Nothing is sent until you send it.
 
 When you turn on **Ask for several waiting tasks** under the full list's **Customize**, a **Pick** button appears beside Waiting for this computer's queue. Pick individual tasks or a project, then choose **Go first** or **Let others go first** to draft one message. Priority applies to the whole task; already running heavy runs keep going. Nothing is sent until you send it. The option is off until you turn it on and is remembered. A message that would exceed 500 characters is not drafted; select fewer tasks. Skipping the wait remains a one-task ask.
 
@@ -112,7 +112,7 @@ If the panel's background process stops, the rail, full list and folded header d
 </p>
 
 <p align="center">
-  <img src="docs/details.webp" alt="Full list view with a waiting run's details pinned open, showing Memory now and Ask to start sooner" width="760">
+  <img src="docs/details.webp" alt="Full list view with a waiting run's details pinned open, showing Memory now, Move to front and Skip wait" width="760">
 </p>
 
 <p align="center">
@@ -120,9 +120,9 @@ If the panel's background process stops, the rail, full list and folded header d
 </p>
 
 <details>
-<summary>Another screenshot: Ask to start sooner</summary>
+<summary>Another screenshot: Skip wait</summary>
 <p align="center">
-  <img src="docs/rail-ask.webp" alt="A waiting run pinned on the side rail with Ask to start sooner choices and computer capacity check" width="320">
+  <img src="docs/rail-ask.webp" alt="A waiting run pinned on the side rail with Move to front, Skip wait capacity-override choices and computer capacity check" width="320">
 </p>
 </details>
 

@@ -467,7 +467,7 @@ try {
   await rail.locator(".hrq-zen-row").last().click();
   const details = rail.getByRole("dialog");
   await details.waitFor();
-  assert.equal(await details.getByText("Ask to start sooner").count(), 0, "a run on another computer cannot be asked to start from here");
+  assert.equal(await details.getByRole("button", { name: /^(Move to front|Raise to #|Make urgent|Already urgent|Skip wait|Hide skip)/ }).count(), 0, "a run on another computer cannot be asked to start from here");
   await details.getByRole("button", { name: /^Open/ }).click();
   assert.equal((await page.evaluate(() => window.openedTasks)).length, 1);
   await page.keyboard.press("Escape");

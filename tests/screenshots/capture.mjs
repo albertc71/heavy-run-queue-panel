@@ -372,7 +372,7 @@ try {
     assert.equal(await frame.getByRole("dialog").count(), 0);
     const waiting = frame.getByRole("button", { name: /^QA-12\..*Waiting for/ }).first();
     await waiting.click();
-    await frame.getByRole("dialog").getByRole("button", { name: /Ask to start QA-12 sooner/ }).waitFor();
+    await frame.getByRole("dialog").getByRole("button", { name: "Move to front: QA-12" }).waitFor();
     await page.keyboard.press("Escape");
     await waiting.evaluate((element) => element.blur());
     const tracks = await frame.locator(".hrq-total-track").evaluateAll((elements) => elements.map((el) => ({ x: el.getBoundingClientRect().x, width: el.getBoundingClientRect().width })));
@@ -468,10 +468,10 @@ try {
   // A running run's details offer Open task alone, even when its task has a waiting run.
   await rail.getByRole("button", { name: /^DOC-2\..*Running/ }).last().click();
   await rail.getByRole("dialog").getByRole("button", { name: "Open task" }).waitFor();
-  assert.equal(await rail.getByRole("button", { name: /^Ask to start/ }).count(), 0);
+  assert.equal(await rail.getByRole("button", { name: /^(Move to front|Raise to #|Make urgent|Already urgent|Skip wait|Hide skip)/ }).count(), 0);
   await page.keyboard.press("Escape");
   await rail.getByRole("region", { name: "Waiting requests" }).getByRole("button", { name: /^QA-12\./ }).first().click();
-  await rail.getByRole("button", { name: "Ask to start QA-12 sooner" }).click();
+  await rail.getByRole("button", { name: "Skip wait: QA-12" }).click();
   await rail.getByRole("radio", { name: /Skip the wait for this version only/ }).check();
   await rail.locator(".hrq-cost.over").waitFor();
   await capture(rail, "rail-ask");
@@ -481,7 +481,7 @@ try {
   await list.getByRole("dialog").getByRole("button", { name: "Open task" }).waitFor();
   await capture(list, "details");
   await priorityOrder(list, "list run details");
-  await list.getByRole("button", { name: "Ask to start QA-12 sooner" }).click();
+  await list.getByRole("button", { name: "Skip wait: QA-12" }).click();
   await list.getByRole("radio", { name: /Skip the wait for this version only/ }).check();
   await list.locator(".hrq-cost.over").waitFor();
   await capture(list, "ask-sooner");
@@ -752,10 +752,12 @@ try {
   await side.getByRole("button", { name: "Show details" }).click();
   await side.getByRole("button", { name: /^QA-12\..*Running/ }).last().click();
   await side.getByRole("dialog").getByRole("button", { name: "Open task" }).waitFor();
-  assert.equal(await side.getByRole("button", { name: /^Ask to start/ }).count(), 0);
+  assert.equal(await side.getByRole("button", { name: /^(Move to front|Raise to #|Make urgent|Already urgent|Skip wait|Hide skip)/ }).count(), 0);
   await beside.keyboard.press("Escape");
   await side.getByRole("region", { name: "Waiting requests" }).getByRole("button", { name: /^QA-12\./ }).first().click();
-  await side.getByRole("button", { name: "Ask to start QA-12 sooner" }).waitFor();
+  // With QA-12 also running (holding 2 GB), urgent WEB-3 stays ahead at priority 0, while Move to front still shows.
+  await side.getByRole("button", { name: "Move to front: QA-12" }).waitFor();
+  await side.getByRole("button", { name: "Skip wait: QA-12" }).waitFor();
   // A run that started by skipping the wait carries a neutral mark: on the rail beside its key, in the full list with
   // words after its name. Runs started on capacity or on an idle computer carry nothing.
   const skipPage = await browser.newPage({ viewport: { width: 1200, height: 1200 }, deviceScaleFactor: 2, locale: "en-US", timezoneId: "UTC", offline: true });

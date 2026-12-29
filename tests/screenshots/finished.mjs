@@ -7,7 +7,7 @@ import { FINISHED_KEY } from "../../line.ts";
 import { LIGHT } from "./light-theme.mjs";
 
 // Asked for (HERQ-94 part finished-runs): a Finished section after Waiting in every view of the rail and the full list,
-// off by default and switched on in Customize. A row's details offer Open task and never Ask to start sooner (HERQ-88).
+// off by default and switched on in Customize. A row's details offer Open task and never Move to front or Skip wait (HERQ-88).
 // Pass a new folder to keep a picture of each state: node finished.mjs <new-directory>
 const output = process.argv[2];
 const bundle = await build({
@@ -103,7 +103,7 @@ try {
   await row.click();
   const dialog = rail.getByRole("dialog");
   await dialog.getByRole("button", { name: "Open task" }).waitFor();
-  assert.equal(await dialog.getByRole("button", { name: /^Ask to start/ }).count(), 0);
+  assert.equal(await dialog.getByRole("button", { name: /^(Move to front|Raise to #|Make urgent|Already urgent|Skip wait|Hide skip)/ }).count(), 0);
   assert.equal(await dialog.getByRole("button", { name: "Open task" }).evaluate((button) => button.matches(":focus")), false);
   // From the last of the three rows, the link to the full list comes first, then the pinned details.
   await page.keyboard.press("Tab");
@@ -163,8 +163,8 @@ try {
   await list.getByRole("button", { name: /^QA-12\..*Finished/ }).first().click();
   const pinned = list.getByRole("dialog");
   await pinned.getByRole("button", { name: "Open task" }).waitFor();
-  assert.equal(await pinned.getByRole("button", { name: /^Ask to start/ }).count(), 0);
-  assert.equal(await list.getByRole("button", { name: /^Ask to start/ }).count(), 0);
+  assert.equal(await pinned.getByRole("button", { name: /^(Move to front|Raise to #|Make urgent|Already urgent|Skip wait|Hide skip)/ }).count(), 0);
+  assert.equal(await list.getByRole("button", { name: /^(Move to front|Raise to #|Make urgent|Already urgent|Skip wait|Hide skip)/ }).count(), 0);
   await keep(page, list, "list-details");
   await page.keyboard.press("Escape");
 

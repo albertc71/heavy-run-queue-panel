@@ -47,7 +47,7 @@ try {
     // OPS-4 is the last waiting row, so Tab from it reaches the details that open after it.
     await frame.getByRole("region", { name: "Waiting requests" }).getByRole("button").last().focus();
     await page.keyboard.press("Enter");
-    await dialog.getByRole("button", { name: "Ask to start OPS-4 sooner" }).waitFor();
+    await dialog.getByRole("button", { name: "Move to front: OPS-4" }).waitFor();
     await page.keyboard.press("Tab");
     assert.deepEqual(await active(), { tag: "BUTTON", text: "Open task", marked: false }, `${id}${withFinished ? " with finished runs" : ""}: Tab reaches Open task`);
     await page.evaluate(() => { document.activeElement.dataset.marker = "kept"; });
@@ -59,7 +59,7 @@ try {
       await window.queueStore.set(key, { ...line, runs });
     }, LINE_KEY);
     await dialog.getByLabel("Running").waitFor();
-    assert.equal(await dialog.getByRole("button", { name: /^Ask to start/ }).count(), 0, `${id}: a started run offers no request`);
+    assert.equal(await dialog.getByRole("button", { name: /^(Move to front|Raise to #|Make urgent|Already urgent|Skip wait|Hide skip)/ }).count(), 0, `${id}: a started run offers no request`);
     assert.deepEqual(await active(), { tag: "BUTTON", text: "Open task", marked: true }, `${id}: focus stays on the same Open task button`);
 
     await page.keyboard.press("Enter");
