@@ -192,8 +192,11 @@ Run `node queue-history.mjs` from this directory to check **Waiting history** in
 
 Run `node finished.mjs` from this directory to check the **Finished runs** option in the same offline Chromium: it is off until
 switched on in the rail's menu or the full list's **Customize**, then shows the section after Waiting in each view with the
-newest three runs on the rail, the full list's rows and longest wait, run details with **Open task** and no request, and a
-**since** time when the journal starts inside the hour. Pass a new directory name to keep a picture of each state.
+newest three runs on the rail, the full list's rows and longest wait, run details with **Open task** and no request, a
+**since** time when the journal starts inside the hour, and narrow full-list cards down to 300 px wide (dark and light,
+all four views, 1 h ungrouped and 24 h task-grouped collapsed and expanded, pinned details, long keys, closed tasks and
+hour-plus durations) with no overlapping or cut text while keeping the 800 px full-list and rail inline layouts unchanged.
+Pass a new directory name to keep a picture of each state.
 
 Run `node focus.mjs` from this directory to check how the panel follows the focused project and the task on screen, in the same
 offline Chromium. It draws a queue of eight runs across the four views on the rail and in the full list and checks the box's words

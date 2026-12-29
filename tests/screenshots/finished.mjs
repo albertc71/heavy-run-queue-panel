@@ -3,6 +3,8 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { build } from "esbuild-wasm";
 import { chromium } from "playwright";
+import { FINISHED_KEY } from "../../line.ts";
+import { LIGHT } from "./light-theme.mjs";
 
 // Asked for (HERQ-94 part finished-runs): a Finished section after Waiting in every view of the rail and the full list,
 // off by default and switched on in Customize. A row's details offer Open task and never Ask to start sooner (HERQ-88).
@@ -435,6 +437,290 @@ try {
   await none.locator("#rail .hrq-seg.rest").first().waitFor();
   assert.equal(await none.locator("#rail .hrq-fin").count(), 0);
   await none.close();
+
+  // Asked for (HERQ-351): in narrow full-list cards down to 300 px wide (262 px inside), Finished runs columns fit with
+  // no overlapping or cut text across all four views and both 1 h ungrouped and >1 h task-grouped windows, while wide
+  // 800 px cards and the rail keep their inline layouts.
+  const settleFrame = (page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  const checkFinishedLayout = async (frame, at, { grouped, stackedBar, twoRow, showTitles }) => {
+    const read = await frame.evaluate((root, opts) => {
+      const sec = root.querySelector("section");
+      const secR = sec.getBoundingClientRect();
+      const fin = root.querySelector(".hrq-fin");
+      const finR = fin.getBoundingClientRect();
+      const faults = [];
+      if (finR.left < secR.left - 0.75 || finR.right > secR.right + 0.75) {
+        faults.push(`section edge exceeded (${finR.left.toFixed(1)}..${finR.right.toFixed(1)} vs ${secR.left.toFixed(1)}..${secR.right.toFixed(1)})`);
+      }
+      if (fin.scrollWidth > fin.clientWidth + 1) {
+        faults.push(`finished scrollWidth ${fin.scrollWidth} > clientWidth ${fin.clientWidth}`);
+      }
+      const textBoxes = (el) => {
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        const rects = [];
+        while (walker.nextNode()) {
+          const node = walker.currentNode;
+          if (!node.textContent.trim()) continue;
+          const parent = node.parentElement;
+          if (!parent || parent.matches(".hrq-title") || getComputedStyle(parent).display === "none") continue;
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          for (const rect of range.getClientRects()) {
+            if (rect.width > 0 && rect.height > 0) rects.push({ text: node.textContent.trim(), rect });
+          }
+        }
+        return rects;
+      };
+      const head = fin.querySelector(".hrq-fin-head");
+      const headTexts = [...head.querySelectorAll("span")]
+        .filter((el) => getComputedStyle(el).display !== "none" && el.getBoundingClientRect().width > 0)
+        .map((el) => el.textContent.trim());
+      const rows = [head, ...fin.querySelectorAll(".hrq-fin-row")];
+      let barChecked = 0;
+      let titleChecked = 0;
+      for (const [ri, row] of rows.entries()) {
+        const rowR = row.getBoundingClientRect();
+        if (rowR.left < secR.left - 0.75 || rowR.right > secR.right + 0.75) {
+          faults.push(`row ${ri} crosses card edge`);
+        }
+        const cells = [...row.children].flatMap((child) => getComputedStyle(child).display === "contents" ? [...child.children] : [child]);
+        const boxes = [];
+        for (const cell of cells) {
+          if (getComputedStyle(cell).display === "none") continue;
+          const r = cell.getBoundingClientRect();
+          if (r.width === 0 && r.height === 0) continue;
+          if (r.left < secR.left - 0.75 || r.right > secR.right + 0.75) {
+            faults.push(`row ${ri} cell "${cell.textContent.trim()}" outside card`);
+          }
+          for (const t of textBoxes(cell)) {
+            if (t.rect.left < r.left - 1 || t.rect.right > r.right + 1) {
+              faults.push(`row ${ri} text "${t.text}" overflows cell`);
+            }
+            if (t.rect.left < secR.left - 0.75 || t.rect.right > secR.right + 0.75) {
+              faults.push(`row ${ri} text "${t.text}" outside card`);
+            }
+          }
+          for (const sub of [cell, ...cell.querySelectorAll("*")]) {
+            if (sub.matches(".hrq-title") || getComputedStyle(sub).display === "none") continue;
+            if (sub.scrollWidth > sub.clientWidth + 1 && getComputedStyle(sub).display !== "inline") {
+              faults.push(`row ${ri} clipped "${sub.textContent.trim()}" (${sub.scrollWidth} > ${sub.clientWidth})`);
+            }
+          }
+          boxes.push({ text: cell.textContent.trim() || cell.className, r });
+        }
+        for (let a = 0; a < boxes.length; a++) {
+          for (let b = a + 1; b < boxes.length; b++) {
+            const ox = Math.min(boxes[a].r.right, boxes[b].r.right) - Math.max(boxes[a].r.left, boxes[b].r.left);
+            const oy = Math.min(boxes[a].r.bottom, boxes[b].r.bottom) - Math.max(boxes[a].r.top, boxes[b].r.top);
+            if (ox > 0.5 && oy > 0.5) {
+              faults.push(`row ${ri} overlap "${boxes[a].text}" vs "${boxes[b].text}"`);
+            }
+          }
+        }
+        if (ri > 0) {
+          const bar = row.querySelector(".hrq-fin-bar");
+          const num = row.querySelector(".hrq-fin-num");
+          if (bar && num) {
+            const barR = bar.getBoundingClientRect();
+            const numR = num.getBoundingClientRect();
+            barChecked++;
+            if (barR.width < 36) faults.push(`row ${ri} bar too narrow (${barR.width.toFixed(1)}px)`);
+            if (opts.stackedBar) {
+              if (barR.top < numR.bottom - 0.5) faults.push(`row ${ri} bar not stacked below peak figure`);
+            } else if (barR.right > numR.left + 0.5) {
+              faults.push(`row ${ri} inline bar crosses peak figure`);
+            }
+          }
+          const title = row.querySelector(".hrq-title");
+          if (title) {
+            titleChecked++;
+            const shown = getComputedStyle(title).display !== "none" && title.getBoundingClientRect().width > 0;
+            if (shown !== opts.showTitles) faults.push(`row ${ri} title visibility=${shown}, expected ${opts.showTitles}`);
+          }
+          if (opts.grouped) {
+            const firstR = row.children[0].getBoundingClientRect();
+            const secondR = row.children[1].getBoundingClientRect();
+            const isTwoRow = secondR.top >= firstR.bottom - 0.5;
+            if (isTwoRow !== opts.twoRow) faults.push(`row ${ri} twoRow=${isTwoRow}, expected ${opts.twoRow}`);
+          }
+        }
+      }
+      for (const moreBtn of fin.querySelectorAll(".hrq-fin-all")) {
+        const mr = moreBtn.getBoundingClientRect();
+        if (mr.left < secR.left - 0.75 || mr.right > secR.right + 0.75 || moreBtn.scrollWidth > moreBtn.clientWidth + 1) {
+          faults.push(`Show all button clipped (${moreBtn.textContent})`);
+        }
+      }
+      return { faults, headTexts, barChecked, titleChecked };
+    }, { grouped, stackedBar, twoRow, showTitles });
+    assert.deepEqual(read.faults, [], `${at}: ${read.faults.slice(0, 5).join("; ")}`);
+    assert.deepEqual(
+      read.headTexts,
+      grouped ? ["Task", "Last ended", "Runs", "Longest wait", "Typical peak / ask · GB"] : ["Task", "Ran", "Waited", "Peak / ask · GB"],
+      `${at}: expected visible headers`,
+    );
+    assert.ok(read.barChecked > 0, `${at}: checked no peak bars`);
+    assert.ok(read.titleChecked > 0, `${at}: checked no task titles`);
+  };
+
+  // 1 h ungrouped Finished runs: all four views at 300 px dark, plus 300 px light, 320, 380, 500 and 800 px in Room map.
+  for (const theme of ["dark", "light"]) {
+    const narrow1h = await open("all");
+    if (theme === "light") await narrow1h.addStyleTag({ content: LIGHT });
+    await narrow1h.evaluate(async () => {
+      await window.queueStore.set("display.rail", { showFinished: true });
+      await window.queueStore.set("display.list", { showFinished: true });
+    });
+    await narrow1h.locator("#rail").getByRole("button", { name: "Show details" }).click();
+    const list1h = narrow1h.locator("#list");
+    await list1h.locator(".hrq-fin-row").first().waitFor();
+    const widths = theme === "dark"
+      ? [[300, true, false], [320, true, false], [380, true, true], [500, false, true], [800, false, true]]
+      : [[300, true, false]];
+    for (const [width, stackedBar, showTitles] of widths) {
+      await list1h.evaluate((el, w) => { el.style.width = `${w}px`; }, width);
+      await settleFrame(narrow1h);
+      if (theme === "dark" && width === 300) {
+        for (const view of ["zen", "room", "tiles", "timeline"]) {
+          await setView(narrow1h, view);
+          await settleFrame(narrow1h);
+          await checkFinishedLayout(list1h, `1h list 300px ${view} dark`, { grouped: false, stackedBar, twoRow: false, showTitles });
+        }
+        await setView(narrow1h, "room");
+        await settleFrame(narrow1h);
+        // Pinned finished-run details and focus ring stay inside the 300 px card.
+        const firstRow = list1h.locator(".hrq-fin-row").first();
+        await firstRow.evaluate((el) => el.focus({ focusVisible: true }));
+        const ringOverflow = await list1h.evaluate((root) => {
+          const cardR = root.querySelector(".hrq-card").getBoundingClientRect();
+          const row = root.querySelector(".hrq-fin-row");
+          const st = getComputedStyle(row);
+          const w = st.outlineStyle === "none" ? 0 : parseFloat(st.outlineWidth);
+          const off = parseFloat(st.outlineOffset);
+          const r = row.getBoundingClientRect();
+          return {
+            drawn: w > 0,
+            left: cardR.left - (r.left - w - off),
+            right: (r.right + w + off) - cardR.right,
+          };
+        });
+        assert.ok(ringOverflow.drawn && ringOverflow.left <= 0.5 && ringOverflow.right <= 0.5,
+          `1h list 300px focus ring cut: ${JSON.stringify(ringOverflow)}`);
+        await firstRow.click();
+        const details = list1h.getByRole("dialog");
+        await details.getByRole("button", { name: "Open task" }).waitFor();
+        await settleFrame(narrow1h);
+        const detOverflow = await list1h.evaluate((root) => {
+          const secR = root.querySelector("section").getBoundingClientRect();
+          const box = root.querySelector(".hrq-tip.pin");
+          const br = box.getBoundingClientRect();
+          const btn = [...box.querySelectorAll("button")].find((b) => b.textContent.trim() === "Open task").getBoundingClientRect();
+          const rowR = root.querySelector(".hrq-fin-row").getBoundingClientRect();
+          return { boxRight: br.right - secR.right, btnRight: btn.right - secR.right, rowRight: rowR.right - secR.right, scroll: box.scrollWidth - box.clientWidth };
+        });
+        assert.ok(detOverflow.boxRight <= 0.75 && detOverflow.btnRight <= 0.75 && detOverflow.rowRight <= 0.75 && detOverflow.scroll <= 1,
+          `1h list 300px pinned details overflow: ${JSON.stringify(detOverflow)}`);
+        await narrow1h.keyboard.press("Escape");
+      } else {
+        await checkFinishedLayout(list1h, `1h list ${width}px ${theme}`, { grouped: false, stackedBar, twoRow: false, showTitles });
+      }
+      if (width === 300) await keep(narrow1h, list1h, `list-fin-1h-300-${theme}`);
+    }
+    // Rail at 300 px keeps its 4-track inline bar beside the peak figure.
+    if (theme === "dark") {
+      const rail1h = narrow1h.locator("#rail");
+      await rail1h.evaluate((el) => { el.style.width = "300px"; });
+      await settleFrame(narrow1h);
+      const railOk = await rail1h.evaluate((root) => {
+        const row = root.querySelector(".hrq-fin-row");
+        const bar = row.querySelector(".hrq-fin-bar").getBoundingClientRect();
+        const num = row.querySelector(".hrq-fin-num").getBoundingClientRect();
+        return bar.width >= 36 && bar.right <= num.left + 0.5 && root.querySelector(".hrq-fin").scrollWidth <= root.querySelector(".hrq-fin").clientWidth + 1;
+      });
+      assert.equal(railOk, true, "rail 300px Finished runs keeps inline bar without overflow");
+    }
+    await narrow1h.close();
+  }
+
+  // >1 h grouped Finished runs (24 h): collapsed and expanded across 300 (dark & light), 320, 380, 500 and 800 px.
+  for (const theme of ["dark", "light"]) {
+    const narrow24h = await open("reach");
+    if (theme === "light") await narrow24h.addStyleTag({ content: LIGHT });
+    await narrow24h.evaluate(async () => {
+      await window.queueStore.set("display.list", { showFinished: true, finishedWindow: "24h" });
+    });
+    await narrow24h.locator("#rail").getByRole("button", { name: "Show details" }).click();
+    const list24h = narrow24h.locator("#list");
+    await list24h.locator(".hrq-fin-grp").first().waitFor();
+    const widths = theme === "dark"
+      ? [[300, true, true, false], [320, true, true, false], [380, true, true, true], [500, true, false, true], [800, false, false, true]]
+      : [[300, true, true, false]];
+    for (const [width, stackedBar, twoRow, showTitles] of widths) {
+      await list24h.evaluate((el, w) => { el.style.width = `${w}px`; }, width);
+      await settleFrame(narrow24h);
+      await checkFinishedLayout(list24h, `24h list ${width}px ${theme} collapsed`, { grouped: true, stackedBar, twoRow, showTitles });
+      await list24h.locator(".hrq-fin-grp").first().click();
+      await list24h.locator(".hrq-fin-sub").first().waitFor();
+      await settleFrame(narrow24h);
+      await checkFinishedLayout(list24h, `24h list ${width}px ${theme} expanded`, { grouped: true, stackedBar, twoRow, showTitles });
+      if (width === 300) {
+        await keep(narrow24h, list24h, `list-fin-24h-300-${theme}`);
+        if (theme === "dark") {
+          await list24h.locator(".hrq-fin-sub").first().click();
+          const subDetails = list24h.getByRole("dialog");
+          await subDetails.getByRole("button", { name: "Open task" }).waitFor();
+          await settleFrame(narrow24h);
+          const subOverflow = await list24h.evaluate((root) => {
+            const secR = root.querySelector("section").getBoundingClientRect();
+            const box = root.querySelector(".hrq-tip.pin");
+            return { right: box.getBoundingClientRect().right - secR.right, scroll: box.scrollWidth - box.clientWidth };
+          });
+          assert.ok(subOverflow.right <= 0.75 && subOverflow.scroll <= 1, `24h sub-row 300px details overflow: ${JSON.stringify(subOverflow)}`);
+          await narrow24h.keyboard.press("Escape");
+        }
+      }
+      await list24h.locator(".hrq-fin-grp").first().click();
+      await list24h.locator(".hrq-fin-sub").first().waitFor({ state: "detached" });
+    }
+    await narrow24h.close();
+  }
+
+  // Narrow 300 px stress cases: long keys, Closed task, hour-plus ran/waited durations, large peak/ask and missing peaks.
+  const stress = await open("all");
+  await stress.locator("#rail").getByRole("button", { name: "Show details" }).click();
+  const stressList = stress.locator("#list");
+  await stress.evaluate(async (finKey) => {
+    const GB = 2 ** 30;
+    const now = Date.now();
+    const min = 60_000;
+    window.setBoard([
+      { key: "PLATFORM-98765", title: "Platform release build", shortTitle: "Platform build", priority: 1 },
+      { key: "SHOP-1364", title: "Checkout stress test", shortTitle: "Checkout stress", priority: 2 },
+    ]);
+    const runs = [
+      { id: "s1", taskId: "PLATFORM-98765", demand: { cpu: 4, memoryBytes: Math.round(125.8 * GB) }, joined: now - 132 * min, admitted: now - 67 * min, stopped: now - 2 * min, left: now - 2 * min, peakBytes: Math.round(100.5 * GB) },
+      { id: "s2", taskId: "UNKNOWN-CLOSED", demand: { cpu: 2, memoryBytes: 4 * GB }, joined: now - 90 * min, admitted: now - 25 * min, stopped: now - 5 * min, left: now - 5 * min, peakBytes: Math.round(4.4 * GB) },
+      { id: "s3", taskId: "SHOP-1364", demand: { cpu: 2, memoryBytes: 3 * GB }, joined: now - 20 * min, admitted: now - 20 * min, stopped: now - 10 * min, left: now - 10 * min },
+    ];
+    await window.queueStore.set(finKey, window.packFinished({ from: now - 24 * 60 * min, window: Infinity, runs }));
+    await window.queueStore.set("display.list", { showFinished: true, finishedWindow: "1h" });
+  }, FINISHED_KEY);
+  await stressList.locator(".hrq-fin-row").first().waitFor();
+  await stressList.evaluate((el) => { el.style.width = "300px"; });
+  await settleFrame(stress);
+  assert.deepEqual(await stressList.locator(".hrq-fin-row .hrq-key").allInnerTexts(), ["PLATFORM-98765", "Closed task", "SHOP-1364"], "stress case draws all three keys");
+  assert.match(await stressList.locator(".hrq-fin").innerText(), /1h 5m[\s\S]*100\.5 \/ 125\.8/, "stress case draws hour-plus duration and large peak/ask");
+  await checkFinishedLayout(stressList, "1h list 300px long keys and durations", { grouped: false, stackedBar: true, twoRow: false, showTitles: false });
+  await keep(stress, stressList, "list-fin-stress-1h-300");
+  await stress.evaluate(async () => { await window.queueStore.set("display.list", { showFinished: true, finishedWindow: "24h" }); });
+  await stressList.locator(".hrq-fin-grp").first().waitFor();
+  await stressList.locator(".hrq-fin-grp").first().click();
+  await stressList.locator(".hrq-fin-sub").first().waitFor();
+  await settleFrame(stress);
+  assert.deepEqual(await stressList.locator(".hrq-fin-grp .hrq-key").allInnerTexts(), ["PLATFORM-98765", "Closed task", "SHOP-1364"], "24h stress case draws all three task groups");
+  await checkFinishedLayout(stressList, "24h list 300px long keys and durations", { grouped: true, stackedBar: true, twoRow: true, showTitles: false });
+  await keep(stress, stressList, "list-fin-stress-24h-300");
+  await stress.close();
 
   assert.deepEqual(errors, []);
   if (output) {
