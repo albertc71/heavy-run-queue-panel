@@ -112,16 +112,16 @@ test("Linux run details: real procfs, exact session words, redaction, opt-in and
   await releases[0].exited;
   assert.deepEqual(await read(), [], "a vanished process has no details");
 
-  await writeFile(session, `${call(source, "Build the preview")}\n`);
   const launcher = join(waitingDir, "start-desktop.sh");
+  await writeFile(session, `${call(source, "Build the preview")}\n${call(launcher, "Start the desktop preview")}\n`);
   await writeFile(launcher, `${source}\n`);
-  for (const options of [[], ["--"]]) {
-    const caller = spawn("bash", [...options, launcher, "-c", source], { cwd: waitingDir, stdio: ["ignore", "pipe", "inherit", "pipe"] });
+  for (const args of [[launcher, "-c", source], ["--", launcher, "-c", source], ["-C", launcher]]) {
+    const caller = spawn("bash", args, { cwd: waitingDir, stdio: ["ignore", "pipe", "inherit", "pipe"] });
     const release = { pipe: caller.stdio[3], exited: once(caller, "exit") };
     releases.push(release);
     const pid = await ready(caller);
     await writeFile(heldFile, JSON.stringify([{ ...waiting, pid, started: await born(pid), caller: { pid: caller.pid, started: await born(caller.pid) } }]));
-    assert.equal((await read())[0].text.purpose, "Build", `-c after a script ${options.length ? "and -- " : ""}is a script argument, not the launching command`);
+    assert.equal((await read())[0].text.purpose, "Build", args[0] === "-C" ? "-C is noclobber, not a command option" : "-c after a script is not a shell option");
     release.pipe.end();
     await release.exited;
   }

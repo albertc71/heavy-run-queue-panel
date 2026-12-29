@@ -18,6 +18,8 @@ test("covered values stay out of displayed argument and purpose text (seed 348)"
     (key, v) => `-${key}=${v}`,
     (key, v) => `--no-password -${key} ${v}`,
     (key, v) => `--no-password --${key}=${v}`,
+    (key, v, suffix) => `${key}=${v},${suffix} npm test`,
+    (key, v, suffix) => `--${key} ${v},${suffix}`,
     (key, v) => `"${key}": "${v}"`,
     (key, v) => `${key}:\n  ${v}`,
     (key, v) => `"${key}": { "kind": "service", "value": "${v}" }`,
@@ -32,7 +34,8 @@ test("covered values stay out of displayed argument and purpose text (seed 348)"
   for (let i = 0; i < 1_024; i++) {
     const key = names[next(names.length)];
     const secret = `sampleOnly-${seed.toString(36)}-A9Q7MS8316`;
-    const decorated = forms[i % forms.length](key, secret);
+    const fragments = [secret, `second-${seed.toString(36)}-B73L14T796`];
+    const decorated = forms[i % forms.length](key, ...fragments);
     const spoken = hideRunText(`Check the import with ${decorated}`);
     const command = showRunArgv(["bash", "-c", `node check.mjs ${decorated}`], (x) => x);
     const options = i % 3 === 0 ? [`-${key}=${secret}`]
@@ -41,7 +44,7 @@ test("covered values stay out of displayed argument and purpose text (seed 348)"
     const argv = showRunArgv(["node", "check.mjs", ...options], (x) => x);
     for (const shown of [spoken, command, argv]) {
       assert.ok(shown.includes("[hidden]"), `case ${i}: marks hidden values`);
-      assert.ok(!shown.includes(secret), `case ${i}: omits the generated value`);
+      for (const fragment of fragments) assert.ok(!shown.includes(fragment), `case ${i}: omits the generated value`);
     }
   }
   assert.equal(hideRunText("Run npm test with the staging configuration"), "Run npm test with the staging configuration");

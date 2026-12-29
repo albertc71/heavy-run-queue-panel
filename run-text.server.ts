@@ -96,7 +96,7 @@ function shellCommand(argv: string[]): string | undefined {
   for (let i = 1; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--" || !/^[-+]./.test(arg)) break;
-    if (/^-[a-z]*c[a-z]*$/i.test(arg)) return argv[i + (argv[i + 1] === "--" ? 2 : 1)];
+    if (/^-[a-zA-Z]*c[a-zA-Z]*$/.test(arg)) return argv[i + (argv[i + 1] === "--" ? 2 : 1)];
     if (arg === "--rcfile" || arg === "--init-file" || /^[+-][oO]$/.test(arg)) i++;
   }
 }
@@ -141,7 +141,7 @@ export function createRunTextServer({ data, platform, readHeld, proc = live }: {
   const prune = (holds: Map<string, Hold>) => {
     for (const [id, entry] of kept) if (!sameRun(entry.hold, holds.get(id))) kept.delete(id);
   };
-  let pending: Promise<unknown> = Promise.resolve();
+  let pending = Promise.resolve();
 
   async function enabled(surface: keyof typeof DISPLAY_KEYS, context: ServerContext) {
     const setting = parseSurfaceDisplay(await context.db.get(DISPLAY_KEYS[surface]));
@@ -228,7 +228,7 @@ export function createRunTextServer({ data, platform, readHeld, proc = live }: {
     read(input: unknown, context: ServerContext): Promise<RunTextReading[]> {
       // Two open surfaces may ask at once. Never scan more than one task's session files at a time.
       const next = pending.then(() => load(input, context)).catch(() => []);
-      pending = next;
+      pending = next.then(() => undefined);
       return next;
     },
   };

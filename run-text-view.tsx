@@ -74,14 +74,15 @@ export function useRunText({ area, shown, command, purpose, surface, invoke, run
   const activeKey = active?.id && active.exitedAt === undefined ? runTextKey(active) : undefined;
   const state = useRef<{ command: boolean; purpose: boolean; rows: Map<string, RunText> } | undefined>(undefined);
   useEffect(() => {
-    if (!draws) {
+    if (!draws || !shown) {
       state.current = undefined;
       setReading(undefined);
       return;
     }
-    if (!shown || !area.current) return;
+    if (!area.current) return;
     if (state.current?.command !== command || state.current?.purpose !== purpose) {
       state.current = { command, purpose, rows: new Map() };
+      setReading(undefined);
     }
     const cache = state.current;
     const root = area.current;
@@ -96,6 +97,8 @@ export function useRunText({ area, shown, command, purpose, surface, invoke, run
     let retry = 0;
     let retried = false;
     const missed = new Set<string>();
+    const observed = new Set<Element>();
+    const visible = new Set<Element>();
     const unread = (key: string) => !cache.rows.has(key) && !missed.has(key);
     const schedule = () => {
       if (stopped) return;
@@ -106,14 +109,13 @@ export function useRunText({ area, shown, command, purpose, surface, invoke, run
       frame = 0;
       const keys = new Set<string>();
       if (activeKey && live.has(activeKey) && unread(activeKey)) keys.add(activeKey);
-      if (inline) for (const row of root.querySelectorAll<HTMLElement>("[data-run-text]")) {
+      for (const row of visible) {
         if (keys.size >= RUN_TEXT_LIMIT) break;
+        if (!(row instanceof HTMLElement) || !root.contains(row) || row.closest("[data-cut]")) continue;
         const run = runs.get(row.dataset.blockKey ?? "");
         if (!run?.id || run.exitedAt !== undefined) continue;
         const key = runTextKey(run);
-        if (!unread(key) || !row.getClientRects().length) continue;
-        const bounds = row.getBoundingClientRect();
-        if (bounds.bottom > 0 && bounds.top < window.innerHeight) keys.add(key);
+        if (unread(key)) keys.add(key);
       }
       if (!keys.size) return;
       busy = true;
@@ -148,21 +150,38 @@ export function useRunText({ area, shown, command, purpose, surface, invoke, run
         }
       }
     }
-    const observer = inline ? new MutationObserver(schedule) : undefined;
-    observer?.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-cut", "data-run-text"] });
-    const sizes = inline ? new ResizeObserver(schedule) : undefined;
-    sizes?.observe(root);
-    window.addEventListener("scroll", schedule, { capture: true, passive: true });
-    window.addEventListener("resize", schedule);
+    // The implicit root clips against the host window too, unlike the full-list frame’s innerHeight.
+    const intersection = inline && typeof IntersectionObserver !== "undefined" ? new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (observed.has(entry.target) && entry.isIntersecting && entry.intersectionRatio > 0) visible.add(entry.target);
+        else visible.delete(entry.target);
+      }
+      schedule();
+    }, { threshold: [0, 1e-6] }) : undefined;
+    function trackRows() {
+      if (!intersection) return;
+      const rows = new Set(root.querySelectorAll("[data-run-text]"));
+      for (const row of observed) if (!rows.has(row)) {
+        intersection.unobserve(row);
+        observed.delete(row);
+        visible.delete(row);
+      }
+      for (const row of rows) if (!observed.has(row)) {
+        observed.add(row);
+        intersection.observe(row);
+      }
+      schedule();
+    }
+    const mutations = intersection && new MutationObserver(trackRows);
+    mutations?.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-cut", "data-run-text", "data-block-key"] });
+    trackRows();
     schedule();
     return () => {
       stopped = true;
       cancelAnimationFrame(frame);
       clearTimeout(retry);
-      observer?.disconnect();
-      sizes?.disconnect();
-      window.removeEventListener("scroll", schedule, true);
-      window.removeEventListener("resize", schedule);
+      mutations?.disconnect();
+      intersection?.disconnect();
     };
   }, [area, shown, draws, command, purpose, surface, invoke, runs, inline, activeKey]);
   return shown && (command || purpose) && reading?.command === command && reading.purpose === purpose ? reading.rows : empty;

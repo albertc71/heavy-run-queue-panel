@@ -7,7 +7,7 @@ const flag = new RegExp(`^(?:--?${NAME}|bearer)$`, "i");
 const assignment = new RegExp(`^(${NAME})(=|:)(.*)$`, "is");
 const marker = new RegExp(`(?<![\\w.-])(?:--?${NAME}(?:\\s+|[=:]\\s*)|["']?${NAME}["']?[ \\t]*[=:]\\s*|bearer\\s+)`, "gi");
 const nextMarker = new RegExp(`^(?:--?${NAME}(?=[=:\\s]|$)|bearer(?=\\s|$))`, "i");
-const value = /(?:\[hidden\]|"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\\[\s\S]|[^\s"'&;|<>,)}\]])+/y;
+const value = /(?:\[hidden\]|"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\\[\s\S]|[^\s"'&;|<>)}\]])+/y;
 const knownKey = /\b(?:gh[pousr]_[a-z0-9]{16,}|github_pat_[a-z0-9_]{20,}|sk-(?:proj-|ant-)?[a-z0-9_-]{16,}|xox[baprs]-[a-z0-9-]{10,}|(?:AKIA|ASIA)[A-Z0-9]{16}|(?:hf_|glpat-|AIza|npm_)[a-z0-9_-]{16,}|eyJ[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+)(?![a-z0-9_-])/gi;
 
 export function hideRunText(text: string): string {

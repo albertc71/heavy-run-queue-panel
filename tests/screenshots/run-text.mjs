@@ -45,12 +45,14 @@ const listMenu = async (list) => {
   await list.getByRole("button", { name: "Customize", exact: true }).click();
   return list.getByRole("group", { name: "Full list display settings" });
 };
-async function draw({ view = "zen", display = {}, narrow = false, film = false, crowded = false, paired = false, holdList = false, omitOnce = false } = {}) {
-  const page = await browser.newPage({ viewport: { width: narrow ? 720 : 1440, height: crowded ? 500 : 900 },
+async function draw({ view = "zen", display = {}, narrow = false, film = false, crowded = false, paired = false, holdList = false, omitOnce = false, clipped = false } = {}) {
+  const top = await browser.newPage({ viewport: { width: narrow ? 720 : 1440, height: crowded ? 500 : 900 },
     offline: true, ...(film && video ? { recordVideo: { dir: video, size: { width: 1280, height: 800 } } } : {}) });
-  page.setDefaultTimeout(5000);
-  page.on("pageerror", (error) => errors.push(error.message));
-  await page.clock.setFixedTime(new Date(at));
+  top.setDefaultTimeout(5000);
+  top.on("pageerror", (error) => errors.push(error.message));
+  await top.clock.setFixedTime(new Date(at));
+  if (clipped) await top.setContent('<iframe title="Full-height panel" style="width: 1350px; height: 7500px; border: 0"></iframe>');
+  const page = clipped ? await (await top.locator("iframe").elementHandle()).contentFrame() : top;
   await page.setContent('<main id="root"></main>');
   const crowd = crowded ? longQueue(at) : null;
   const opts = { view: { view, where: "both" }, ...display, ...(crowd ? { [LINE_KEY]: { at, runs: crowd.runs } } : {}) };
@@ -58,15 +60,26 @@ async function draw({ view = "zen", display = {}, narrow = false, film = false, 
     purpose: run.state === "running" ? "Build the desktop preview" : "Check the delivery form in Chromium",
     command: run.state === "running" ? "npm run build:desktop" : "node --test tests/checkout/delivery.test.mjs",
   }])) : texts;
-  await page.evaluate(({ opts, samples, paired, at, holdList, omitOnce }) => {
+  await page.evaluate(({ opts, samples, paired, at, holdList, omitOnce, clipped }) => {
     window.initialStore = opts;
     window.textReads = [];
     window.cutReads = [];
+    window.offscreenReads = [];
     window.readRunText = (input, line, settings = {}) => {
       window.textReads.push(input);
       const cut = [...document.querySelectorAll(`#${input.surface} [data-cut] button[data-block-key], #${input.surface} button[data-cut][data-block-key]`)]
         .map((row) => row.dataset.blockKey.slice(4));
       window.cutReads.push(...input.ids.filter((id) => cut.includes(id)));
+      if (clipped && input.surface === "list") {
+        const frameTop = window.frameElement.getBoundingClientRect().top;
+        for (const row of document.querySelectorAll("#list button[data-run-text]")) {
+          const id = row.dataset.blockKey.slice(4);
+          const bounds = row.getBoundingClientRect();
+          if (input.ids.includes(id) && (bounds.top + frameTop >= window.parent.innerHeight || bounds.bottom + frameTop <= 0)) {
+            window.offscreenReads.push(id);
+          }
+        }
+      }
       const answer = line.runs.filter((run) => input.ids.includes(run.id) && samples[run.id]).map((run) => {
         const available = samples[run.id];
         return { id: run.id, taskId: run.taskId, joined: run.joined, state: run.state, text: {
@@ -91,14 +104,14 @@ async function draw({ view = "zen", display = {}, narrow = false, film = false, 
         runs: [{ id: "a", taskId: "APP-7", state: "waiting", joined: at - 450000, demand: { cpu: 2, memoryBytes: 2 ** 30 } }],
       } } : {}) });
     }
-  }, { opts, samples, paired, at, holdList, omitOnce });
+  }, { opts, samples, paired, at, holdList, omitOnce, clipped });
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
   await page.addStyleTag({ content: `html #rail { width: 320px } html #list { width: ${narrow ? 300 : 920}px }` });
   if (narrow) await page.addStyleTag({ content: LIGHT });
   if (crowd) await page.evaluate((board) => window.setBoard(board), crowd.board);
   const rail = page.locator("#rail");
   await rail.locator("button[data-block-key]").first().waitFor();
-  return { page, rail, list: page.locator("#list") };
+  return { top, page, rail, list: page.locator("#list") };
 }
 async function capture(scope, name) {
   if (pictures) await scope.screenshot({ path: join(pictures, `${name}.png`), animations: "disabled" });
@@ -264,6 +277,26 @@ try {
     assert.equal(shown + shortened, new Set(longQueue(at).runs.filter((run) => run.state === "waiting").map((run) => run.taskId)).size);
     assert.deepEqual(await page.evaluate(() => window.cutReads), [], "the closed rail fetches no cut waiting row");
     await page.close();
+
+    const clipped = await draw({ crowded: true, clipped: true, display: { "display.list": { showPurpose: true } } });
+    await clipped.rail.getByRole("button", { name: "Show details" }).click();
+    const first = clipped.list.locator("button[data-run-text]").first();
+    await checkContains(first, ".hrq-run-lines > span", "Build the desktop preview");
+    const last = clipped.list.locator(".hrq-task-head button[data-run-text]").last();
+    const lastRun = await last.evaluate((row) => ({
+      id: row.dataset.blockKey.slice(4),
+      below: row.getBoundingClientRect().top + window.frameElement.getBoundingClientRect().top > window.parent.innerHeight,
+    }));
+    assert.ok(lastRun.below, "the last task row is inside the tall frame but below the host viewport");
+    assert.ok(!(await clipped.page.evaluate((id) => window.textReads.some((input) => input.surface === "list" && input.ids.includes(id)), lastRun.id)),
+      "the offscreen row is not read before scrolling the host");
+    const offset = await last.evaluate((row) => row.getBoundingClientRect().top + window.frameElement.getBoundingClientRect().top);
+    await clipped.top.evaluate((y) => window.scrollBy(0, y - window.innerHeight / 2), offset);
+    await checkContains(last, ".hrq-run-lines > span", "Check the delivery form in Chromium");
+    assert.ok(await clipped.page.evaluate((id) => window.textReads.some((input) => input.surface === "list" && input.ids.includes(id)), lastRun.id));
+    assert.deepEqual(await clipped.page.evaluate(() => window.offscreenReads), [], "no batch reads rows clipped by the host");
+    await clipped.top.close();
+    console.log("The full-height frame reads only rows intersecting the host viewport, including rows newly visible after host scrolling.");
 
     const pair = await draw({ paired: true, display: enabled });
     await pair.rail.getByRole("button", { name: /Choose computer/ }).click();
