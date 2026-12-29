@@ -123,6 +123,8 @@ const enabled = { "display.rail": { showCommand: true, showPurpose: true }, "dis
 
 try {
   if (!baseline) {
+    // HERQ-349’s privacy decision: explain signed-in access from the home queue before every kind of opt-in.
+    const sharingNotice = /details can appear on other devices signed in to Infinitary when you view your home queue there/i;
     const { page, rail, list } = await draw();
     const settings = await railMenu(rail);
     await commandBox(settings).waitFor();
@@ -132,6 +134,7 @@ try {
     const purposeCost = settings.getByRole("group", { name: "Before you turn on run purpose" });
     await purposeCost.getByText(/session files/).waitFor();
     await capture(rail, "purpose-cost");
+    await purposeCost.getByText(sharingNotice).waitFor();
     await purposeCost.getByRole("button", { name: "Keep off" }).click();
     assert.equal(await purposeBox(settings).isChecked(), false);
     assert.equal(await purposeBox(settings).evaluate((box) => box === document.activeElement), true);
@@ -149,6 +152,10 @@ try {
     await commandBox(custom).click();
     const commandCost = custom.getByRole("group", { name: "Before you turn on run command" });
     assert.equal(await commandCost.getByText(/session files/).count(), 0);
+    await capture(list, "command-cost");
+    await commandCost.getByText(sharingNotice).waitFor();
+    assert.equal(await commandBox(custom).isChecked(), false);
+    assert.equal(await page.evaluate(() => window.textReads.some((input) => input.surface === "list")), false);
     await commandCost.getByRole("button", { name: "Turn on" }).click();
     await checkContains(row(list, "a"), ".hrq-run-lines code", texts.a.command);
     assert.equal(await row(list, "a").locator(".hrq-run-lines > span").count(), 0);
@@ -159,6 +166,8 @@ try {
     const details = popup(list);
     await details.getByRole("button", { name: "Read command and purpose" }).click();
     await capture(list, "one-run-cost");
+    await details.getByText(sharingNotice).waitFor();
+    assert.equal(await page.evaluate(() => window.textReads.some((input) => input.once)), false);
     await details.getByRole("button", { name: "Show for this run" }).click();
     await checkContains(details, ".hrq-run-text-details pre", texts.a.command);
     await checkContains(details, ".hrq-run-text-details dd", texts.a.purpose);
@@ -169,7 +178,7 @@ try {
     await details.waitFor({ state: "detached" });
     assert.equal(await row(list, "a").evaluate((button) => button === document.activeElement), true);
     await page.close();
-    console.log("Both settings start off; confirmed purpose on the rail and command in the list independently; a single pinned read restores focus and writes no setting.");
+    console.log("Both settings start off; the purpose, command and one-run prompts disclose signed-in access before confirmation; a single pinned read restores focus and writes no setting.");
 
     const partial = await draw({ display: { "display.list": { showCommand: true } } });
     await partial.rail.getByRole("button", { name: "Show details" }).click();

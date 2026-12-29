@@ -51,7 +51,7 @@ function ReadingCost({ purpose, once = false }: { purpose: boolean; once?: boole
     <li>{once ? "Reads this run’s command line." : "Reads the command line of the runs shown on this Linux computer."}</li>
     {purpose && <li>{once ? "Opens this task’s session files to find what the crewmate said." : "Opens those tasks’ session files to find what the crewmate said."}</li>}
     <li>Hides values with telling names, such as passwords or tokens. A password under an ordinary name can still show.</li>
-    <li>Nothing is saved or sent to another computer.</li>
+    <li>These details can appear on other devices signed in to Infinitary when you view your home queue there. The panel doesn’t save them.</li>
   </ul>;
 }
 
