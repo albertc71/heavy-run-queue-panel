@@ -3,6 +3,8 @@ import { type CSSProperties, memo } from "react";
 import type { useRunPopover } from "./blocks.tsx";
 import { type Run, type RunUsage, type UsagePoint, skippedWait } from "./line.ts";
 import { PriorityMark } from "./priority-mark.tsx";
+import type { RunText } from "./run-text.ts";
+import { RunTextLines } from "./run-text-view.tsx";
 import { SkipMark } from "./skip-mark.tsx";
 import { RunPair, pairColumns } from "./usage-views.tsx";
 import { type TaskInfo, priorityOf } from "./use-line.ts";
@@ -25,6 +27,8 @@ type RowProps = {
   /** How long the run has been running, waiting or over. */
   elapsed: string;
   showNames: boolean;
+  text?: RunText;
+  mayReadText?: boolean;
   blockHandlers: ReturnType<typeof useRunPopover>["blockHandlers"];
   /** A waiting run's place in line, given to the one row a short list draws out of its place. */
   place?: string;
@@ -84,7 +88,7 @@ function askCells(run: Run, oneDecimal: boolean) {
  * A waiting run of the Room map, or of Zen in the full list. It says nothing of its place in line, so that one run
  * leaving the front rebuilds no row behind it.
  */
-export const WaitRow = memo(function WaitRow({ run, task, blockKey, lit, mark, elapsed, showNames, blockHandlers, place, grouped, many = false, oneDecimal = false }: RowProps & {
+export const WaitRow = memo(function WaitRow({ run, task, blockKey, lit, mark, elapsed, showNames, text, mayReadText, blockHandlers, place, grouped, many = false, oneDecimal = false }: RowProps & {
   /** Whether the table has one row per task, which gives it a Runs column. */
   grouped: boolean;
   /** Whether its task has other waiting runs, whose button the row makes room for. */
@@ -96,6 +100,7 @@ export const WaitRow = memo(function WaitRow({ run, task, blockKey, lit, mark, e
       type="button"
       className={classes("hrq-wait-row", many && "has-runs", lit && "lit", mark)}
       aria-label={placed(runAriaLabel(run, task, elapsed), place)}
+      data-run-text={mayReadText ? "" : undefined}
       {...blockHandlers(blockKey)}
     >
       <span className="hrq-wait-task">
@@ -108,6 +113,7 @@ export const WaitRow = memo(function WaitRow({ run, task, blockKey, lit, mark, e
       {askCells(run, oneDecimal)}
       <span className="hrq-wait-age">{elapsed}</span>
       {place && <span className="hrq-place">{place}</span>}
+      <RunTextLines text={text} />
     </button>
   );
 });
@@ -139,7 +145,7 @@ export const RunsToggle = memo(function RunsToggle({ taskId, name, count, open, 
 });
 
 /** One run of an opened task: its place in line, ask and wait, in the columns of the rows around it. */
-export const QueuedRow = memo(function QueuedRow({ run, task, blockKey, lit, mark, elapsed, blockHandlers, ahead, table, oneDecimal = false }: Omit<RowProps, "showNames"> & {
+export const QueuedRow = memo(function QueuedRow({ run, task, blockKey, lit, mark, elapsed, text, mayReadText, blockHandlers, ahead, table, oneDecimal = false }: Omit<RowProps, "showNames"> & {
   /** How many runs start before it; left out while that is not known. */
   ahead?: number;
   /** Whether the rows around it are a table's, rather than the rail's two lines of Zen. */
@@ -152,6 +158,7 @@ export const QueuedRow = memo(function QueuedRow({ run, task, blockKey, lit, mar
       type="button"
       className={classes(table ? "hrq-wait-row hrq-wait-sub" : "hrq-zen-row hrq-zen-sub", lit && "lit", mark)}
       aria-label={`${runAriaLabel(run, task, elapsed)}. ${place}`}
+      data-run-text={mayReadText ? "" : undefined}
       {...blockHandlers(blockKey)}
     >
       <span className="hrq-queued-place">{place}</span>
@@ -164,12 +171,13 @@ export const QueuedRow = memo(function QueuedRow({ run, task, blockKey, lit, mar
         <span className="hrq-queued-ask">{ask1(run.demand.cpu)} CPU · {ask1(run.demand.memoryBytes / 2 ** 30)} GB</span>
       )}
       <span className={table ? "hrq-wait-age" : "hrq-zen-age"}>{elapsed}</span>
+      <RunTextLines text={text} />
     </button>
   );
 });
 
 /** A running or waiting run of Zen. */
-export const ZenRow = memo(function ZenRow({ run, task, blockKey, lit, mark, elapsed, showNames, blockHandlers, place, supported = false, meters = false, runDisplay = "meters", usage, points, nowAt = 0, paceMs, maxGapMs }: RowProps & UseProps & { meters?: boolean }) {
+export const ZenRow = memo(function ZenRow({ run, task, blockKey, lit, mark, elapsed, showNames, text, mayReadText, blockHandlers, place, supported = false, meters = false, runDisplay = "meters", usage, points, nowAt = 0, paceMs, maxGapMs }: RowProps & UseProps & { meters?: boolean }) {
   const running = run.state === "running";
   const ended = run.exitedAt !== undefined;
   const metered = running && supported && meters;
@@ -180,6 +188,7 @@ export const ZenRow = memo(function ZenRow({ run, task, blockKey, lit, mark, ela
       type="button"
       className={classes("hrq-zen-row", running && "is-running", mark, lit && "lit", ended && "hrq-ended")}
       aria-label={placed(runAriaLabel(run, task, elapsed, usage, supported), place)}
+      data-run-text={mayReadText && !ended ? "" : undefined}
       {...blockHandlers(blockKey)}
     >
       <span className="hrq-zen-main">
@@ -203,6 +212,7 @@ export const ZenRow = memo(function ZenRow({ run, task, blockKey, lit, mark, ela
         )}
         {place && <span className="hrq-place">{place}</span>}
       </span>
+      <RunTextLines text={text} />
     </button>
   );
 });

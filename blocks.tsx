@@ -10,6 +10,8 @@ import { FinishedSection, finishedKey, shownFinished } from "./finished-view.tsx
 import { DEFAULT_PACE_MS, type Ended, type LiveUsage, type Run, type RunUsage, type UsagePoint, byTask, openSince, sections, skippedWait, startOrder, totalDemand } from "./line.ts";
 import { PriorityMark } from "./priority-mark.tsx";
 import { type LanePart, LaneRow, QueuedRow, RunsToggle, TileBlock, WaitRow, ZenRow, runAriaLabel, runStatusWord, runTone } from "./run-rows.tsx";
+import { type RunText, runTextKey } from "./run-text.ts";
+import { RunTextDetails, RunTextLines, RunTextOnce, useRunText } from "./run-text-view.tsx";
 import { useShortList } from "./short-list.ts";
 import { SkipMark } from "./skip-mark.tsx";
 import { RunPair, TotalBars, laneColumns, numberColumns, waitColumns } from "./usage-views.tsx";
@@ -199,8 +201,10 @@ function MemoryNow({ room, run, name }: { room: MemoryRoom; run: Run; name: stri
 /** The computer whose queue a view draws, as its details name it in a sentence. */
 export const Place = createContext(THIS_COMPUTER);
 
-export function RunDetails({ run, ahead, task, now, computer, computerActive = false, resourceSync, room, processors = null, roomMode = false, usage, supported, endedLeftOut = false, pinned, point, target, askHost, paceMs = DEFAULT_PACE_MS }: {
+export function RunDetails({ run, ahead, task, now, computer, computerActive = false, resourceSync, room, processors = null, roomMode = false, usage, supported, endedLeftOut = false, pinned, point, target, askHost, paceMs = DEFAULT_PACE_MS, text, readText }: {
   run: Run;
+  text?: RunText;
+  readText?: "rail" | "list";
   /** How many runs start before this waiting one; left out while that is not known. */
   ahead?: number;
   task?: TaskInfo;
@@ -255,6 +259,9 @@ export function RunDetails({ run, ahead, task, now, computer, computerActive = f
         <span className="hrq-tip-st">{runStatusWord(run)}</span>
       </div>
       <p className="hrq-tip-tt">{task?.title ?? CLOSED_TASK}</p>
+      {readText && pinned && run.id && run.exitedAt === undefined
+        ? <RunTextOnce key={runTextKey(run)} run={run} text={text} surface={readText} invoke={askHost.invoke} />
+        : <RunTextDetails text={text} pinned={pinned} />}
       <dl className="hrq-tip-dl">
         {running && supported && (
           <>
@@ -953,7 +960,7 @@ function useSameItems<T>(items: T[]): T[] {
   return drawn.current;
 }
 
-export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, display, liveUsage, supported, computer: parentComputer, computerActive, computerLabel, resourceSync, asks, askHost, menuOpen = false, rootRef, layeredTotals, shown = false, finished = null, onShowAllFinished, focus = NO_FOCUS, focusBox = null, paceMs = DEFAULT_PACE_MS, trendPaceMs = paceMs, trendGapMs, totals = true, incomplete = false, old = false, waitingExpanded = false, onExpandWaiting = () => {} }: {
+export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, display, liveUsage, supported, computer: parentComputer, computerActive, computerLabel, resourceSync, asks, askHost, menuOpen = false, rootRef, layeredTotals, shown = false, finished = null, onShowAllFinished, focus = NO_FOCUS, focusBox = null, paceMs = DEFAULT_PACE_MS, trendPaceMs = paceMs, trendGapMs, totals = true, incomplete = false, old = false, waitingExpanded = false, onExpandWaiting = () => {}, runTextShown = false }: {
   mode: BlockMode;
   rail: boolean;
   runs: Run[];
@@ -976,6 +983,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   layeredTotals?: boolean;
   /** Whether the surface is on or near the screen, so a long waiting list may hold its drawing layer. */
   shown?: boolean;
+  /** Only the visible local queue can request process text. */
+  runTextShown?: boolean;
   /** The Finished section this surface draws; null while its option is off or nothing ended in the hour. */
   finished?: FinishedView | null;
   onShowAllFinished?: () => void;
@@ -1019,22 +1028,6 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
   const focusRow = useRef<(row: HTMLElement) => void>(() => {});
   const onScreen = (taskId: string) => focusClass(focus, taskId) === "hrq-edge";
   const openRow = !rail ? -1 : grouped ? taskRows.findIndex((row) => onScreen(row.taskId)) : waiting.findIndex((run) => onScreen(run.taskId));
-  const shortList = useShortList({
-    area: areaRef, list: waitList, link: waitLink, active: rail, expanded: waitingExpanded, onExpand: onExpandWaiting, open: openRow, from: [waiting, display], focusRow,
-  });
-  const openRun = waitingExpanded || openRow < 0 ? undefined : grouped ? taskRows[openRow].runs[0] : waiting[openRow];
-  const openPlace = openRun && placeInLine(order.known ? placeOf.get(openRun) : undefined);
-  // Given only once the fit has moved the row; a taller row then moves the panel's foot, which fits it again.
-  const placeFor = (run: Run) => shortList.moved && run === openRun ? openPlace : undefined;
-  const fewer = waitingExpanded && shortList.hidden > 0;
-  const rowCount = grouped ? taskRows.length : waiting.length;
-  // Kept in the page while it may be wanted, and cut with the rows when it is not: its height is part of the fit.
-  const shortLink = rail && rowCount > 1 ? (
-    <button ref={waitLink} type="button" className="hrq-more hrq-wait-more" aria-expanded={waitingExpanded}
-      onClick={(event) => { holdHover(event); (waitingExpanded ? shortList.collapse : shortList.expand)(); }}>
-      {waitingExpanded ? SHOW_FEWER : showMore(Math.max(1, shortList.hidden), grouped ? "task" : "run")}
-    </button>
-  ) : null;
   const [picking, setPicking] = useState(false);
   const pickButton = useRef<HTMLButtonElement>(null);
   const returnToPick = useRef(false);
@@ -1091,6 +1084,29 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
 
   const displayRun = activeKey && !activeKey.startsWith("rest:") ? runsByKey.get(activeKey) : undefined;
   const displayFinished = activeKey ? finishedByKey.get(activeKey) : undefined;
+  const mayReadText = runTextShown && (display.showCommand || display.showPurpose);
+  const runText = useRunText({
+    area: areaRef, shown: runTextShown, command: display.showCommand, purpose: display.showPurpose,
+    surface: rail ? "rail" : "list", invoke: askHost.invoke, runs: runsByKey,
+    inline: mode === "zen" || mode === "room", active: displayRun,
+  });
+  const textFor = (run: Run) => run.exitedAt === undefined && runText.size ? runText.get(runTextKey(run)) : undefined;
+  const shortList = useShortList({
+    area: areaRef, list: waitList, link: waitLink, active: rail, expanded: waitingExpanded, onExpand: onExpandWaiting, open: openRow, from: [waiting, display, runText], focusRow,
+  });
+  const openRun = waitingExpanded || openRow < 0 ? undefined : grouped ? taskRows[openRow].runs[0] : waiting[openRow];
+  const openPlace = openRun && placeInLine(order.known ? placeOf.get(openRun) : undefined);
+  // Given only once the fit has moved the row; a taller row then moves the panel's foot, which fits it again.
+  const placeFor = (run: Run) => shortList.moved && run === openRun ? openPlace : undefined;
+  const fewer = waitingExpanded && shortList.hidden > 0;
+  const rowCount = grouped ? taskRows.length : waiting.length;
+  // Kept in the page while it may be wanted, and cut with the rows when it is not: its height is part of the fit.
+  const shortLink = rail && rowCount > 1 ? (
+    <button ref={waitLink} type="button" className="hrq-more hrq-wait-more" aria-expanded={waitingExpanded}
+      onClick={(event) => { holdHover(event); (waitingExpanded ? shortList.collapse : shortList.expand)(); }}>
+      {waitingExpanded ? SHOW_FEWER : showMore(Math.max(1, shortList.hidden), grouped ? "task" : "run")}
+    </button>
+  ) : null;
 
   // After Waiting in every view, so a new reading redraws it only when the finished runs, tasks or highlight change.
   const finishedSection = useMemo(() => finished && (
@@ -1303,6 +1319,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
               type="button"
               className={cls}
               aria-label={runAriaLabel(run, task, elapsed(run), usage, supported)}
+              data-run-text={mayReadText && !endedRun ? "" : undefined}
               {...blockHandlers(blockKey)}
             >
               <span className="hrq-rrow-pid">
@@ -1323,13 +1340,14 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
                 </>
               )}
               <span className="hrq-rrow-age">{endedRun ? ENDED : elapsed(run)}</span>
+              <RunTextLines text={textFor(run)} />
             </button>
           );
         })}
       </div>
     );
   }, [mode, running, runningKeys, runningTasks, now, readAt, liveUsage, supported, barKey, display.showNowAsk,
-    display.showNames, display.runDisplay, blockHandlers, focus, trendPaceMs, trendGapMs]);
+    display.showNames, display.runDisplay, blockHandlers, focus, trendPaceMs, trendGapMs, runText, mayReadText]);
 
   // The waiting rows of Zen and the Room map: a run each, or a task each with its runs under it while opened.
   const waitingRows = (row: (run: Run, key: string, runs: number) => ReactNode, table: boolean, oneDecimal: boolean) => {
@@ -1354,6 +1372,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
               lit={waitingKey === blockKey}
               mark={focusClass(focus, taskId)}
               elapsed={elapsed(run)}
+              text={textFor(run)}
+              mayReadText={mayReadText}
               ahead={order.known ? placeOf.get(run) : undefined}
               blockHandlers={blockHandlers}
               table={table}
@@ -1399,6 +1419,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
             showNames={display.showNames}
             blockHandlers={blockHandlers}
             place={placeFor(run)}
+            text={textFor(run)}
+            mayReadText={mayReadText}
             grouped={grouped}
             many={runs > 1}
             oneDecimal={oneDecimal}
@@ -1419,7 +1441,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     if (mode !== "room" || !display.showWaiting) return null;
     if (!waiting.length) return !incomplete && <Empty>{NOTHING_WAITING}</Empty>;
     return waitingTable(false, totalDemand(waiting));
-  }, [mode, waiting, grouped, taskRows, opened, order.known, keysByRun, tasks, now, waitingKey, display.showNames, display.showWaiting, blockHandlers, focus, incomplete, layeredWaits, openPlace, openRun, shortList.moved]);
+  }, [mode, waiting, grouped, taskRows, opened, order.known, keysByRun, tasks, now, waitingKey, display.showNames, display.showWaiting, blockHandlers, focus, incomplete, layeredWaits, openPlace, openRun, shortList.moved, runText, mayReadText]);
 
   const roomLanes = useMemo(() => {
     if (mode !== "room" || !running.length) return null;
@@ -1985,14 +2007,14 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     if (!rail) return waitingTable(true, undefined, " hrq-zen-waits");
     return (
       <div ref={waitList} className={`hrq-zen-waits${layeredWaits ? " is-layered" : ""}`} style={waitWidths([], true)}>
-        {waitingRows((run, key) => <ZenRow key={key} {...rowProps(run, waitingKey)} place={placeFor(run)} />, false, true)}
+        {waitingRows((run, key) => <ZenRow key={key} {...rowProps(run, waitingKey)} text={textFor(run)} mayReadText={mayReadText} place={placeFor(run)} />, false, true)}
       </div>
     );
-  }, [mode, rail, waiting, grouped, taskRows, opened, order.known, keysByRun, tasks, now, waitingKey, focus, display.showWaiting, display.showNames, blockHandlers, layeredWaits, openPlace, openRun, shortList.moved]);
+  }, [mode, rail, waiting, grouped, taskRows, opened, order.known, keysByRun, tasks, now, waitingKey, focus, display.showWaiting, display.showNames, blockHandlers, layeredWaits, openPlace, openRun, shortList.moved, runText, mayReadText]);
   const renderZen = () => <>
     {focusBox}
     <SectionHeading name="Running" count={live.length} />
-    {running.length ? running.map((run) => <ZenRow key={keysByRun.get(run)} {...rowProps(run, activeKey)} {...useProps(run)} meters={display.zenUsage === "meters"} />) : !incomplete && <Empty>{NOTHING_RUNNING}</Empty>}
+    {running.length ? running.map((run) => <ZenRow key={keysByRun.get(run)} {...rowProps(run, activeKey)} {...useProps(run)} text={textFor(run)} mayReadText={mayReadText} meters={display.zenUsage === "meters"} />) : !incomplete && <Empty>{NOTHING_RUNNING}</Empty>}
     {display.showWaiting ? <>{waitingHeading}{pickingNow ? pickingView : waiting.length ? <>{waitingZen}{shortLink}</> : !incomplete && <Empty>{NOTHING_WAITING}</Empty>}</> : !running.length && waiting.length > 0 ? <Empty>Waiting runs hidden ({waiting.length})</Empty> : null}
     {pinnedTips}
     {finishedSection}
@@ -2019,6 +2041,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
         <div ref={tipRef} className={`hrq-tip${pinned ? " pin" : ""}${rail ? "" : " wide"}`} role={pinned ? "dialog" : "status"}>
           <RunDetails
             run={displayRun}
+            text={textFor(displayRun)}
+            readText={runTextShown && (!display.showCommand || !display.showPurpose) ? rail ? "rail" : "list" : undefined}
             ahead={order.known && displayRun.state === "waiting" ? waiting.indexOf(displayRun) : undefined}
             task={tasks.get(displayRun.taskId)}
             now={now}

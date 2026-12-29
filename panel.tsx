@@ -20,6 +20,7 @@ import {
   useFinishedList,
   useFinishedView,
   useFocus,
+  useHelperRuns,
   useLine,
   usePickedRailComputer,
   useReadOnEnable,
@@ -66,6 +67,7 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
   const viewSetting = useViewSetting(store, setViewReady);
   const displaySettings = useDisplaySettings(store, setDisplayReady);
   const display = displaySettings.rail;
+  const helperRuns = useHelperRuns(store, invoke);
   const finishedList = useFinishedList(store, display.showFinished);
   useReadOnEnable(invoke, display.showFinished ? display.finishedWindow : null);
   const mode = activeViewFor(viewSetting, "rail");
@@ -194,7 +196,7 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
       />
       <ViewMenu
         store={store}
-        invoke={invoke}
+        helperRuns={helperRuns}
         root={root}
         open={menus.active === VIEW_ASK}
         askedSeq={menus.active === VIEW_ASK ? menus.seq : 0}
@@ -249,6 +251,7 @@ export default function Panel({ store, invoke, reads, asks, rail, cards, point, 
               computerLabel={computers.hasPaired ? computers.homeLabel : undefined}
               resourceSync={resourceSync}
               layeredTotals={layeredTotals}
+              runTextShown={seen && helperRuns.supported}
             />
           )}
           {stale && <div className="hrq-note">{stale}</div>}

@@ -132,7 +132,7 @@ const STAT_COUNTERS = /\s*(\S+)\s+(\S+)\s+(\S+)(?:\s+\S+){4}\s+(\S+)\s+(\S+)(?:\
  * Its birth stamp is `linux:` and stat's field 22, the same stamp the app saves for a hold's leader.
  * Resident memory is field 24 of the same record, so both describe one process even if its number is reused.
  */
-function parseLinuxProc(
+export function parseLinuxProc(
   pid: number,
   stat: string,
   seenAt: number,

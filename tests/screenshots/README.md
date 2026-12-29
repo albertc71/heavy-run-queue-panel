@@ -32,6 +32,8 @@ and scale are fixed. The surrounding frame, dark theme and shared UI controls ar
 the host, not a capture of the installed app. Like the host's frame, the stand-in cuts whatever
 reaches past the panel's box, outlines and shadows included.
 
+Run `node run-text.mjs [pictures]` for the Linux run text journey. It checks the two independent opt-ins, a one-run read from pinned details, keyboard focus, grouped runs, the short rail, and the paired view. The host reply is a stand-in here; `node --test tests/run-text.machine.test.mjs` exercises the same server action against real Linux processes and disposable session records.
+
 The command also fails, and writes nothing, when the meters in a CPU or RAM column of the Now / ask or Zen
 view differ in length, when a tile's CPU and RAM meters differ in length, when a run's
 reading or request prints other than one decimal, or when the numbers, slashes or requests of a

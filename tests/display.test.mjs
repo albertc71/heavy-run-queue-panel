@@ -40,7 +40,9 @@ function allSurfaceConfigs() {
                   const showMemoryOwners = configs.length % 7 === 0;
                   const oneRowPerTask = configs.length % 11 === 0;
                   const showQueueWait = configs.length % 13 === 0;
-                  configs.push({ runDisplay, zenUsage: configs.length % 2 ? "meters" : "text", totalScope, showTotalBars, showMemoryOwners, showNowAsk, showWaiting, showEnded, showFinished, finishedWindow, showNames, showGuide, showReserved, showHistory, groupAsk, showQueueWait, oneRowPerTask });
+                  const showPurpose = configs.length % 17 === 0;
+                  const showCommand = configs.length % 19 === 0;
+                  configs.push({ runDisplay, zenUsage: configs.length % 2 ? "meters" : "text", totalScope, showTotalBars, showMemoryOwners, showNowAsk, showWaiting, showEnded, showFinished, finishedWindow, showNames, showGuide, showReserved, showHistory, groupAsk, showQueueWait, oneRowPerTask, showPurpose, showCommand });
                 }
               }
             }
@@ -81,6 +83,9 @@ function lateStore() {
 
 test("defaults use meters, whole-computer total, and default-off optional sections", async () => {
   assert.deepEqual(DEFAULT_SURFACE_DISPLAY, {
+    // HERQ-348: neither run text reading starts on.
+    showPurpose: false,
+    showCommand: false,
     runDisplay: "meters",
     zenUsage: "text",
     totalScope: "computer",
@@ -229,26 +234,10 @@ test("invalid or partial display settings fall back per field to defaults", asyn
       showGuide: null,
       showReserved: "yes",
       oneRowPerTask: "no",
+      showPurpose: "on",
+      showCommand: 1,
     }),
-    {
-      runDisplay: "meters",
-      zenUsage: "text",
-      totalScope: "running",
-      showTotalBars: true,
-      showMemoryOwners: false,
-      showNowAsk: false,
-      showWaiting: true,
-      showEnded: true,
-      showFinished: false,
-      finishedWindow: "1h",
-      showNames: false,
-      showGuide: true,
-      showReserved: false,
-      showHistory: false,
-      groupAsk: false,
-      showQueueWait: true,
-      oneRowPerTask: true,
-    },
+    { ...DEFAULT_SURFACE_DISPLAY, totalScope: "running", showNowAsk: false, showNames: false },
   );
   assert.equal(parseSurfaceDisplay({ oneRowPerTask: false }).oneRowPerTask, false);
   assert.equal(parseSurfaceDisplay({ showQueueWait: false }).showQueueWait, false);

@@ -373,6 +373,9 @@
 .hrq-wait-task .hrq-title { flex: 1; font: var(--text-xs)/1.4 var(--font-ui); color: var(--fg-2); }
 .hrq-wait-task .hrq-key { white-space: normal; }
 .hrq-wait-age { color: var(--fg-3); white-space: nowrap; }
+.hrq-run-lines { grid-column: 1 / -1; display: grid; gap: 1px; min-width: 0; padding-inline-start: 19px; text-align: start; color: var(--fg-2); font: var(--text-xs)/1.4 var(--font-ui); }
+.hrq-run-lines > * { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.hrq-run-lines > code { font-family: var(--font-mono); }
 .hrq-queue-wait, .hrq-card .hrq-queue-wait { margin: 0 0 3px; padding-inline: 5px; color: var(--fg-2); font-size: var(--text-xs); text-wrap: balance; }
 .hrq-queue-wait.is-layered { will-change: transform; }
 .hrq-queue-wait :is(b, em) { font-style: normal; font-weight: 600; }
@@ -390,7 +393,7 @@
 .hrq-wait-row.has-runs { padding-bottom: 26px; }
 /* The rail's Zen row keeps the end of its second line for the button: "N runs" in characters, and the pill around them. */
 .hrq-zen-waits:not(.hrq-waits) .hrq-runs-toggle { inset: auto 5px 3px auto; }
-.hrq-zen-waits:not(.hrq-waits) .hrq-zen-row:has(+ .hrq-runs-toggle) .hrq-zen-use { padding-right: calc(var(--hrq-wait-count) * 1ch + 36px); }
+.hrq-zen-waits:not(.hrq-waits) .hrq-zen-row:has(+ .hrq-runs-toggle) > :last-child { padding-inline-end: calc(var(--hrq-wait-count) * 1ch + 36px); }
 .hrq-runs-toggle {
   position: absolute;
   inset: auto auto 3px 19px;
@@ -429,6 +432,7 @@
   .hrq-card .hrq-waits .hrq-task-head { grid-template-columns: minmax(0, 1fr) var(--hrq-wait-cols); column-gap: 12px; padding-inline-end: 5px; font: var(--text-xs)/1.4 var(--font-mono); }
   .hrq-card .hrq-waits .hrq-task-head > .hrq-wait-row { grid-area: 1 / 1 / 2 / -1; margin-inline-end: -5px; width: auto; }
   .hrq-card .hrq-waits .hrq-runs-toggle { position: relative; inset: auto; grid-area: 1 / 2; align-self: center; justify-self: end; margin-top: 1px; }
+  .hrq-card .hrq-waits .hrq-task-head:has(.hrq-run-lines) .hrq-runs-toggle { align-self: start; margin-top: 5px; }
 }
 
 .hrq-tiles { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
@@ -714,6 +718,16 @@
 .hrq-tip-dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 0; }
 .hrq-tip-dl dt { color: var(--fg-3); font-size: var(--text-xs); padding-top: 1px; }
 .hrq-tip-dl dd { margin: 0; }
+.hrq-run-text-details { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 10px; margin: 4px 0 8px; min-width: 0; }
+.hrq-run-text-details dt, .hrq-run-text-details small { color: var(--fg-3); font-size: var(--text-xs); }
+.hrq-run-text-details dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.hrq-run-text-details small { display: block; }
+.hrq-run-text-details :is(code, pre) { font: var(--text-xs)/1.45 var(--font-mono); }
+.hrq-run-text-details pre { overflow: auto; max-block-size: 8em; padding: 3px 5px; margin: 0; border-radius: var(--radius-s); background: var(--bg-3); }
+.hrq-run-text-details pre:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.hrq-run-text-once { min-width: 0; margin-block-end: 6px; }
+.hrq-run-text-once > small { display: block; color: var(--fg-3); }
+.hrq-run-text-once .hrq-cost-ask { margin-block: 4px; }
 /* The full list's box is wide and short when the card has room; narrower cards keep the single-column layout so facts do not clip. */
 @container (width >= 560px) {
   .hrq-tip.wide { display: grid; grid-template-columns: auto auto auto minmax(0, 1fr) auto; column-gap: 7px; align-items: center; }
