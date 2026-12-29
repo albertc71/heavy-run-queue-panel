@@ -51,6 +51,7 @@ import {
   processorRoom,
   processorsLabel,
   qtyDetail,
+  type QueueWait,
   queueWait,
   queueWaitLines,
   roomHeading,
@@ -977,6 +978,126 @@ function useSameItems<T>(items: T[]): T[] {
   return drawn.current;
 }
 
+const WAIT_CHAR_SHRINK_PX = 12;
+const WAIT_FIT_MARGIN_PX = 28;
+
+// Each quantity is a span of its own so narrow text never splits a number from its unit.
+const waitQuantities = (list: string[], joiner = " and ") =>
+  list.map((quantity, index) => <Fragment key={index}>{index > 0 && joiner}<span>{quantity}</span></Fragment>);
+
+// Mounted beside the Waiting heading so view switches and Waiting-runs toggles create a fresh element and re-measure it.
+function WaitLine({ lacks, layered }: { lacks: QueueWait; layered: boolean }) {
+  const lineRef = useRef<HTMLParagraphElement>(null);
+  const copy = queueWaitLines(lacks);
+  const kind = copy.both ? "both" : lacks.needs[0].endsWith("GB") ? "ram" : "cpu";
+  const fullLen = copy.fullText.length;
+  const shortLen = copy.both
+    ? `Needs ${copy.shortNeeds.join(", ")} (${copy.shortFree.join(", ")} free)`.length
+    : `Next run needs ${copy.shortNeeds[0]}, ${copy.shortFree[0]} free`.length;
+  const stateRef = useRef<{
+    room: number;
+    kind: string;
+    fullLen: number;
+    shortLen: number;
+    fullWidth: number;
+    shortWidth: number;
+  } | null>(null);
+  const latestRef = useRef({ fullText: copy.fullText, kind, fullLen, shortLen });
+  latestRef.current = { fullText: copy.fullText, kind, fullLen, shortLen };
+
+  const fit = useCallback((force: boolean) => {
+    const line = lineRef.current;
+    if (!line) return;
+    const room = line.clientWidth;
+    if (room <= 0) return;
+    const { fullText, kind: nextKind, fullLen: nextFullLen, shortLen: nextShortLen } = latestRef.current;
+    const prev = force ? null : stateRef.current;
+    const current = line.dataset.fit;
+    const sameBoxAndKind = prev !== null && prev.room === room && prev.kind === nextKind;
+    // Skip flipping dataset.fit (which forces extra layouts per tick) only when the previously measured wider tier still
+    // clears room after subtracting an upper bound on how much shorter text could have shrunk it.
+    const fullStillOver = sameBoxAndKind
+      && prev.fullWidth - Math.max(0, prev.fullLen - nextFullLen) * WAIT_CHAR_SHRINK_PX - WAIT_FIT_MARGIN_PX > room;
+
+    if (current === "tight" && fullStillOver) {
+      const shortStillOver = prev.shortWidth - Math.max(0, prev.shortLen - nextShortLen) * WAIT_CHAR_SHRINK_PX - WAIT_FIT_MARGIN_PX > room;
+      if (shortStillOver) {
+        if (line.title !== fullText) line.title = fullText;
+        return;
+      }
+    }
+    if (current === "short" && fullStillOver) {
+      const shortWidth = line.scrollWidth;
+      if (shortWidth <= room + 0.5) {
+        if (line.title !== fullText) line.title = fullText;
+        stateRef.current = { ...prev, shortLen: nextShortLen, shortWidth };
+        return;
+      }
+      line.dataset.fit = "tight";
+      if (line.title !== fullText) line.title = fullText;
+      stateRef.current = { ...prev, shortLen: nextShortLen, shortWidth };
+      return;
+    }
+
+    if (current) delete line.dataset.fit;
+    const fullWidth = line.scrollWidth;
+    if (fullWidth <= room + 0.5) {
+      stateRef.current = { room, kind: nextKind, fullLen: nextFullLen, shortLen: nextShortLen, fullWidth, shortWidth: 0 };
+      if (line.hasAttribute("title")) line.removeAttribute("title");
+      return;
+    }
+    line.dataset.fit = "short";
+    const shortWidth = line.scrollWidth;
+    stateRef.current = { room, kind: nextKind, fullLen: nextFullLen, shortLen: nextShortLen, fullWidth, shortWidth };
+    if (line.title !== fullText) line.title = fullText;
+    if (shortWidth <= room + 0.5) return;
+    line.dataset.fit = "tight";
+  }, []);
+
+  useLayoutEffect(() => {
+    fit(false);
+  }, [fit, copy.fullText]);
+
+  useEffect(() => {
+    const line = lineRef.current;
+    if (!line) return;
+    let active = true;
+    const observer = new ResizeObserver(() => {
+      if (!active || line.clientWidth === stateRef.current?.room) return;
+      fit(true);
+    });
+    observer.observe(line);
+    const fonts = line.ownerDocument.fonts;
+    if (fonts && fonts.status !== "loaded") {
+      void fonts.ready.then(() => {
+        if (active) fit(true);
+      });
+    }
+    return () => {
+      active = false;
+      observer.disconnect();
+    };
+  }, [fit]);
+
+  return (
+    <p ref={lineRef} className={`hrq-queue-wait${layered ? " is-layered" : ""}`}>
+      <span className="hrq-qw-full">
+        Next run needs <b>{waitQuantities(lacks.needs)}</b>, <em>{waitQuantities(lacks.free)}</em> {lacks.verb} free for runs
+      </span>
+      <span className="hrq-qw-short">
+        {copy.both
+          ? <>Needs <b>{waitQuantities(copy.shortNeeds, ", ")}</b> (<em>{waitQuantities(copy.shortFree, ", ")}</em> free)</>
+          : <>Next run needs <b>{waitQuantities(copy.shortNeeds, ", ")}</b>, <em>{waitQuantities(copy.shortFree, ", ")}</em> free</>}
+      </span>
+      <span className="hrq-qw-tight">
+        {copy.both
+          ? <>Needs <b>{waitQuantities(copy.shortNeeds, ", ")}</b> (<em>{waitQuantities(copy.tightFree, ", ")}</em> free)</>
+          : <>Needs <b>{waitQuantities(copy.shortNeeds, ", ")}</b>, <em>{waitQuantities(copy.shortFree, ", ")}</em> free</>}
+      </span>
+    </p>
+  );
+}
+
 export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, display, liveUsage, supported, computer: parentComputer, computerActive, computerLabel, resourceSync, asks, askHost, menuOpen = false, rootRef, layeredTotals, shown = false, finished = null, onShowAllFinished, focus = NO_FOCUS, focusBox = null, paceMs = DEFAULT_PACE_MS, trendPaceMs = paceMs, trendGapMs, totals = true, incomplete = false, old = false, waitingExpanded = false, onExpandWaiting = () => {}, runTextShown = false }: {
   mode: BlockMode;
   rail: boolean;
@@ -1279,55 +1400,8 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
     return skipNoteParts({ cpu: cpuAsks.overflows, memory: memoryAsksPass }, keys);
   }, [mode, running, tasks, cpuAsks, memory]);
 
-  const waitLineRef = useRef<HTMLParagraphElement>(null);
-  const waitFitRef = useRef<{ kind: string; fullWidth: number; shortWidth: number }>({ kind: "", fullWidth: 0, shortWidth: 0 });
   // A queue that may have changed or may miss runs gives no numbers to state.
-  const lacks = display.showQueueWait && !old && !incomplete ? queueWait(waiting, live.length, room, cpuRoom) : null;
-  const waitCopy = lacks ? queueWaitLines(lacks) : null;
-  const waitKey = waitCopy ? waitCopy.fullText : "";
-  const waitKind = lacks ? (lacks.needs.length > 1 ? "both" : lacks.needs[0].endsWith("GB") ? "ram" : "cpu") : "";
-  // Keep the wait line strictly on one line without clipping or hiding numbers: full text when it fits, then compact
-  // CPU/GB wording, then dropping the repeated CPU unit on the free side for extreme values on a 300 px rail.
-  useLayoutEffect(() => {
-    const line = waitLineRef.current;
-    if (!line || !waitCopy) return;
-    let active = true;
-    const fitWaitLine = () => {
-      if (!active) return;
-      const roomWidth = line.clientWidth;
-      if (roomWidth <= 0) return;
-      const prev = waitFitRef.current;
-      const current = line.dataset.fit;
-      // Avoid extra layout passes on live reading ticks while the full wording is well past the box width.
-      if (current === "short" && prev.kind === waitKind && roomWidth + 40 < prev.fullWidth && line.scrollWidth <= roomWidth + 0.5) {
-        line.title = waitCopy.fullText;
-        return;
-      }
-      delete line.dataset.fit;
-      const fullWidth = line.scrollWidth;
-      if (fullWidth <= roomWidth + 0.5) {
-        waitFitRef.current = { kind: waitKind, fullWidth, shortWidth: 0 };
-        line.removeAttribute("title");
-        return;
-      }
-      line.dataset.fit = "short";
-      const shortWidth = line.scrollWidth;
-      waitFitRef.current = { kind: waitKind, fullWidth, shortWidth };
-      line.title = waitCopy.fullText;
-      if (shortWidth <= roomWidth + 0.5) return;
-      line.dataset.fit = "tight";
-    };
-    fitWaitLine();
-    const observer = new ResizeObserver(fitWaitLine);
-    observer.observe(line);
-    void line.ownerDocument.fonts?.ready.then(fitWaitLine);
-    return () => {
-      active = false;
-      observer.disconnect();
-    };
-  }, [waitKey, waitKind]);
-  // Each quantity is a span of its own so narrow text never splits a number from its unit.
-  const quantities = (list: string[], joiner = " and ") => list.map((quantity, index) => <Fragment key={index}>{index > 0 && joiner}<span>{quantity}</span></Fragment>);
+  const lacks = display.showWaiting && display.showQueueWait && !old && !incomplete ? queueWait(waiting, live.length, room, cpuRoom) : null;
   // The legend setting hides the everyday words, never the ones that say the order may be wrong.
   const waitingHeading = <>
     <SectionHeading name="Waiting" count={waiting.length} order={waitingSummary(
@@ -1336,23 +1410,7 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
       action={canPick && !pickingNow ? <Button ref={pickButton} size="sm" variant="secondary" className="hrq-pick-button" onClick={() => setPicking(true)}>Pick</Button>
         : fewer ? <button type="button" className="hrq-more" onClick={(event) => { holdHover(event); shortList.collapse(); }}>{SHOW_FEWER}</button> : null}
       closes={fewer} />
-    {lacks && waitCopy && (
-      <p ref={waitLineRef} className={`hrq-queue-wait${layeredWaits ? " is-layered" : ""}`}>
-        <span className="hrq-qw-full">
-          Next run needs <b>{quantities(lacks.needs)}</b>, <em>{quantities(lacks.free)}</em> {lacks.verb} free for runs
-        </span>
-        <span className="hrq-qw-short">
-          {waitCopy.both
-            ? <>Needs <b>{quantities(waitCopy.shortNeeds, ", ")}</b> (<em>{quantities(waitCopy.shortFree, ", ")}</em> free)</>
-            : <>Next run needs <b>{quantities(waitCopy.shortNeeds, ", ")}</b>, <em>{quantities(waitCopy.shortFree, ", ")}</em> free</>}
-        </span>
-        <span className="hrq-qw-tight">
-          {waitCopy.both
-            ? <>Needs <b>{quantities(waitCopy.shortNeeds, ", ")}</b> (<em>{quantities(waitCopy.tightFree, ", ")}</em> free)</>
-            : <>Needs <b>{quantities(waitCopy.shortNeeds, ", ")}</b>, <em>{quantities(waitCopy.shortFree, ", ")}</em> free</>}
-        </span>
-      </p>
-    )}
+    {lacks && <WaitLine key={mode} lacks={lacks} layered={layeredWaits} />}
   </>;
 
   const elapsed = (run: Run) => age(now - openSince(run));

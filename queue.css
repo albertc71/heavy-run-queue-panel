@@ -387,6 +387,7 @@
   margin: 0 0 3px;
   padding-inline: 5px;
   overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--fg-2);
   font-size: var(--text-xs);
   white-space: nowrap;
