@@ -345,6 +345,10 @@ async function invoke(name, input) {
   if (name === "runText" && window.readRunText) return window.readRunText(input, saved.get(LINE_KEY), saved.get(`display.${input.surface}`));
   if (name === "readPaired" && window.readPaired) return window.readPaired(input);
   if (name === "read") {
+    if (window.failNextRead) {
+      window.failNextRead = false;
+      throw new Error("read failed");
+    }
     if (window.holdNextRead) {
       window.holdNextRead = false;
       return new Promise((resolve) => { window.releaseRead = () => resolve(window.readReply ?? line); });
@@ -382,7 +386,7 @@ window.queueStore = store;
 window.opened = [];
 const point = {
   openTask: async (id) => { window.opened.push(id); },
-  draft: async (text) => { window.drafted.push(text); return true; },
+  draft: async (text) => { window.drafted.push(text); return window.draftReturns ?? true; },
 };
 
 let press;

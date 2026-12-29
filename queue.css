@@ -746,6 +746,9 @@
 /* Scoped to the box so the card's own paragraph spacing does not leave a gap under each note. */
 .hrq-tip .hrq-tip-nt { margin: 6px 0 0; font-size: var(--text-xs); color: var(--fg-3); }
 .hrq-tip-bt { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.hrq-tip .hrq-rank-note { margin: 8px 0 0; font-size: var(--text-xs); color: var(--fg-2); }
+.hrq-tip .hrq-rank-note.warn { color: var(--warn); }
+.hrq-tip .hrq-rank-note + .hrq-tip-bt { margin-top: 6px; }
 .hrq-tip .hrq-ask { margin: 8px 0 0; padding: 10px; }
 /* A popup is narrow enough to wrap the question, and a fieldset draws its top edge through a wrapped legend.
    A floated legend is laid out inside the box instead. */

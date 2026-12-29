@@ -3,7 +3,7 @@ import { Button, Empty, MicroLabel, StatusDot } from "@infinitary/ui";
 import { Fragment, type CSSProperties, type FocusEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type SharedComputer, useAsk } from "./cards/ask.tsx";
 import { GroupAsk } from "./cards/group-ask.tsx";
-import type { Target } from "./cards/requests.ts";
+import { type FrontRank, type Target, predictFrontRank } from "./cards/requests.ts";
 import { type FinishedView, peakShare, ranLabel } from "./finished.ts";
 import { type Focus, NO_FOCUS, focusClass } from "./focus.ts";
 import { FinishedSection, finishedKey, shownFinished } from "./finished-view.tsx";
@@ -115,8 +115,9 @@ function inLineText(run: Run): string {
     : `${age(wait)}, from ${clock(run.joined)}`;
 }
 
-function RunAsk({ target, host, room, canOpen, openTask, paceMs = DEFAULT_PACE_MS, sharedComputer }: {
+function RunAsk({ target, frontRank, host, room, canOpen, openTask, paceMs = DEFAULT_PACE_MS, sharedComputer }: {
   target?: Target;
+  frontRank?: FrontRank;
   host: Host;
   room: MemoryRoom | null;
   canOpen: boolean;
@@ -124,13 +125,15 @@ function RunAsk({ target, host, room, canOpen, openTask, paceMs = DEFAULT_PACE_M
   paceMs?: number;
   sharedComputer?: SharedComputer;
 }) {
-  const { button, review } = useAsk(target, host, () => room, paceMs, sharedComputer);
+  const { rankNote, rankWarn, moveButton, skipButton, review } = useAsk(target, host, () => room, paceMs, sharedComputer, frontRank);
   return (
     <>
-      {(canOpen || button) && (
+      {target && rankNote && <p className={`hrq-rank-note${rankWarn ? " warn" : ""}`}>{rankNote}</p>}
+      {(canOpen || moveButton || skipButton) && (
         <div className="hrq-tip-bt">
           {canOpen && <Button size="sm" variant="secondary" onClick={openTask}>Open task</Button>}
-          {button}
+          {moveButton}
+          {skipButton}
         </div>
       )}
       {target && review}
@@ -201,7 +204,7 @@ function MemoryNow({ room, run, name }: { room: MemoryRoom; run: Run; name: stri
 /** The computer whose queue a view draws, as its details name it in a sentence. */
 export const Place = createContext(THIS_COMPUTER);
 
-export function RunDetails({ run, ahead, task, now, computer, computerActive = false, resourceSync, room, processors = null, roomMode = false, usage, supported, endedLeftOut = false, pinned, point, target, askHost, paceMs = DEFAULT_PACE_MS, text, readText }: {
+export function RunDetails({ run, ahead, task, now, computer, computerActive = false, resourceSync, room, processors = null, roomMode = false, usage, supported, endedLeftOut = false, pinned, point, target, frontRank, askHost, paceMs = DEFAULT_PACE_MS, text, readText }: {
   run: Run;
   text?: RunText;
   readText?: { surface: "rail" | "list"; fields: RunTextFields };
@@ -224,6 +227,7 @@ export function RunDetails({ run, ahead, task, now, computer, computerActive = f
   pinned: boolean;
   point: PanelProps["point"];
   target?: Target;
+  frontRank?: FrontRank;
   askHost: Host;
   paceMs?: number;
 }) {
@@ -379,6 +383,7 @@ export function RunDetails({ run, ahead, task, now, computer, computerActive = f
         <RunAsk
           key={run.taskId}
           target={run.state === "waiting" && run.exitedAt === undefined ? target : undefined}
+          frontRank={frontRank}
           host={askHost}
           room={room ?? null}
           canOpen={canOpen}
@@ -717,7 +722,7 @@ export function useRunPopover({ rail, menuOpen = false, rootRef, areaRef, validK
   // Where focus last sat inside the open details, and the covered block its action stood for. A reading that takes the
   // details' block away unmounts the whole box with that action in it; focus is then given back inside the same bar.
   const focusIn = useRef<{ bar: Element | null; key: string | null } | null>(null);
-  // Where a pinned box sat before its content grew (Ask to start sooner), so it grows the card from there.
+  // Where a pinned box sat before its content grew (Skip wait), so it grows the card from there.
   // It lasts as long as the pin: new samples redraw the box at each check interval and must not move it.
   const pinnedTop = useRef<{ key: string; top: number } | null>(null);
 
@@ -2074,6 +2079,9 @@ export function BlockView({ mode, rail, runs, tasks, now, readAt, reads, point, 
             pinned={pinned}
             point={point}
             target={asks.get(displayRun.taskId)}
+            frontRank={pinned && displayRun.state === "waiting" && displayRun.exitedAt === undefined && asks.has(displayRun.taskId)
+              ? predictFrontRank(asks.get(displayRun.taskId)!, runs, tasks.values(), order.known)
+              : undefined}
             askHost={askHost}
             paceMs={paceMs}
           />

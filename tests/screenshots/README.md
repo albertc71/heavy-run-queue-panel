@@ -161,11 +161,17 @@ the panel that cuts what it holds, naming the side, when a Zen row draws no time
 17m, or when a row's time ends less than 2 px from the ring's inner edge. It measures where a ring lies, not how it is
 painted, so a Timeline segment's faded start counts as drawn.
 
-Run `node skip-cost.mjs` from this directory to check the cost box in Ask to start sooner on the rail and in the full
-list: no box before a choice or for **Make this task urgent**, the figures and words (memory counted as what runs hold plus other apps) when both totals are passed, when
+Run `node skip-cost.mjs` from this directory to check the cost box in **Skip wait…** on the rail and in the full
+list: two override radios only (no urgent radio), **Move to front** / **Raise to #N** stepping down to secondary while open, no box before a choice, the figures and words (memory counted as what runs hold plus other apps) when both totals are passed, when
 only the computer's reading changes to leave room, and when what is in use cannot be read, that a changing reading
-leaves keyboard focus alone, that **Write the message** drafts the same text, and that closing the choices stops
+leaves keyboard focus alone, that **Write the message** drafts the same text, and that **Cancel** and **Hide skip** close without drafting and stop
 reading the computer. Pass a new folder name to keep a picture of each state.
+
+Run `node move-to-front.mjs [pictures]` from this directory to check Option B's popup-only **Move to front** button across
+all four views on the rail and full list: #1 draft wording when no urgent task waits, **Raise to #N** and disabled **Already urgent**
+under urgent ties, **Make urgent** when order is old, incomplete or missing priorities, omission on #1, fresh read/board signature checks
+(including rank downgrade, becoming #1, duplicate Enter, popup close and 60 s timeout), zero extra waiting-row controls, untouched running/exited
+runs, and 300 px narrow dark and light layouts.
 
 Run `node folded.mjs` from this directory to check what the panel says on its folded rail. It drives the real
 panel with a recording `rail.summarize` on a paused clock, and checks the counts, the strong waiting part that

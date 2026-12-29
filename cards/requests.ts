@@ -1,9 +1,19 @@
-import { type Run, byTask } from "../line.ts";
+import { type Run, byTask, startOrder } from "../line.ts";
 import type { TaskInfo } from "../use-line.ts";
 import { type ComputerResources, type MemoryRoom, gbValue, round2 } from "../words.ts";
 
 export type Choice = "urgent" | "version" | "task";
 export type Target = { task: TaskInfo; waits: Run[]; signature: string };
+export type FrontRank = {
+  /** True only when the queue reading and all waiting priorities support naming exact positions. */
+  known: boolean;
+  /** 1-indexed position of this task's earliest waiting run now; null when unknown or absent. */
+  current: number | null;
+  /** 1-indexed position after setting this task's priority to 0; null when unknown or absent. */
+  next: number | null;
+  /** Distinct keys of already-urgent waiting tasks that still rank ahead after setting priority to 0. */
+  aheadUrgent: string[];
+};
 
 /** A task asks only while one of its runs waits; a task whose runs all run has nothing a request could speed up. */
 export function targets(tasks: Iterable<TaskInfo>, runs: Run[]): Target[] {
@@ -45,6 +55,56 @@ export function requestText(target: Target, reviewed: string, choice: Choice | n
   const scope = choice === "version" ? "for this version only" : "until the task ends";
   return `If ${key} is still waiting with no exception, let all its heavy runs skip the queue ${scope}. ` +
     "I accept that my computer may slow down or run out of memory. ";
+}
+
+const UNKNOWN_RANK: FrontRank = { known: false, current: null, next: null, aheadUrgent: [] };
+
+/**
+ * Predicts where `target`'s earliest waiting run sits now and after setting its priority to 0, using `startOrder`.
+ * Returns `known: false` whenever `orderKnown` is false, any waiting priority is missing/invalid, or `target` is absent.
+ */
+export function predictFrontRank(
+  target: Target,
+  runs: Run[],
+  tasks: Iterable<TaskInfo>,
+  orderKnown: boolean,
+): FrontRank {
+  if (!orderKnown) return UNKNOWN_RANK;
+  const byId = new Map<string, TaskInfo>();
+  for (const row of tasks) byId.set(row.id, row);
+  const priorityOf = (id: string) => {
+    const priority = byId.get(id)?.priority;
+    return priority !== undefined && [0, 1, 2, 3].includes(priority) ? priority : undefined;
+  };
+  const before = startOrder(runs, priorityOf);
+  if (before.unknown > 0) return UNKNOWN_RANK;
+  const curIdx = before.waiting.findIndex((run) => run.taskId === target.task.id);
+  if (curIdx < 0) return UNKNOWN_RANK;
+  const after = startOrder(runs, (id) => (id === target.task.id ? 0 : priorityOf(id)));
+  const nextIdx = after.waiting.findIndex((run) => run.taskId === target.task.id);
+  if (nextIdx < 0) return UNKNOWN_RANK;
+  const seen = new Set<string>();
+  const aheadUrgent: string[] = [];
+  for (const run of after.waiting.slice(0, nextIdx)) {
+    if (run.taskId === target.task.id || seen.has(run.taskId)) continue;
+    seen.add(run.taskId);
+    aheadUrgent.push(byId.get(run.taskId)?.key || "another task");
+  }
+  return { known: true, current: curIdx + 1, next: nextIdx + 1, aheadUrgent };
+}
+
+/**
+ * Draft for a direct Move-to-front / Make-urgent ask. Claims moving to the front only when rank is known to land at #1
+ * with no urgent task ahead; never drafts for a mismatched signature, an already-urgent task, or a known #1 task.
+ */
+export function moveToFrontText(target: Target, reviewed: string, rank: FrontRank): string | null {
+  if (target.signature !== reviewed || target.task.priority === 0 || !target.waits.length) return null;
+  if (rank.known && (rank.current === null || rank.current === 1)) return null;
+  const { key } = target.task;
+  if (rank.known && rank.next === 1 && rank.aheadUrgent.length === 0) {
+    return `If ${key} is still waiting, make it urgent so it moves to the front of the queue. Its heavy runs must still wait for room. `;
+  }
+  return `If ${key} is still waiting, make it urgent. Its heavy runs must still wait for room. `;
 }
 
 /**

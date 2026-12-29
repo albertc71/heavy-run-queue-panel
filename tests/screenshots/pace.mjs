@@ -511,7 +511,7 @@ try {
     assert.deepEqual((await snapshot())[id].totals, ["8.4", "12.0"], `${id} bars still hold 8.4 / 12.0 at 2 s`);
     // Open Ask to start sooner mid-interval: CostBox MUST show the same paced 8.4 busy reading (matching MemoryNow), NOT 2.4 busy!
     await frame.getByRole("region", { name: "Waiting requests" }).getByRole("button").first().click();
-    await frame.getByRole("button", { name: "Ask to start QA-12 sooner" }).click();
+    await frame.getByRole("button", { name: "Skip wait: QA-12" }).click();
     await frame.getByRole("radio", { name: /Skip the wait for this version only/ }).check();
     const cost = frame.locator(".hrq-cost");
     const memNow = frame.locator(".hrq-mem");

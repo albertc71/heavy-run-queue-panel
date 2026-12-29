@@ -4,10 +4,9 @@ import { join } from "node:path";
 import { build } from "esbuild-wasm";
 import { chromium } from "playwright";
 
-// Asked for (HERQ-94 proposal 4): Ask to start sooner shows what skipping the wait would add to what the computer is
-// doing, for both skip choices on a waiting run's details, on the rail and in the full list. Making the task urgent
-// shows no box. The box follows the computer's readings, never moves the keyboard focus, and the drafted message is the
-// one it always was.
+// HERQ-373 (Option B): Skip wait… keeps capacity checks separate from Move to front / Raise to #N,
+// shows only the two unchecked override radios, tracks live paced computer readings in CostBox,
+// keeps keyboard focus stable, and drafts the exact existing override text only on Write the message.
 const bundle = await build({
   absWorkingDir: import.meta.dirname,
   entryPoints: ["example.jsx"],
@@ -19,7 +18,6 @@ const bundle = await build({
   define: { "process.env.NODE_ENV": '"production"' },
 });
 
-// Pass a new folder to keep a picture of each state the box shows.
 const pictures = process.argv[2];
 if (pictures) await mkdir(pictures);
 const OVER = "More than this computer has: it may slow down or run out of memory.";
@@ -34,9 +32,8 @@ try {
     await page.clock.setFixedTime(new Date("2025-01-01T17:15:00Z"));
     await page.setContent('<main id="root"></main>');
     await page.addScriptTag({ content: bundle.outputFiles[0].text });
-  await page.evaluate(() => window.queueStore.set("view", { view: "room", where: "both" }));
+    await page.evaluate(() => window.queueStore.set("view", { view: "room", where: "both" }));
     await page.locator("#rail").getByRole("button", { name: "Show details" }).click();
-    // Use a fast pace so rapid resource changes below settle without waiting 5 s each.
     await page.evaluate(() => window.queueStore.set("pace", { seconds: 0.02 }));
     const frame = page.locator(`#${id}`);
     const box = frame.locator(".hrq-cost");
@@ -44,25 +41,21 @@ try {
     const where = (what) => `${id}: ${what}`;
     const active = () => page.evaluate(() => document.activeElement.closest("label")?.textContent ?? document.activeElement.tagName);
 
-    // QA-12 has two waiting runs asking 3 + 2 processors and 4 + 2 GB; the computer has 12 processors and 16 GB, with
-    // 11.4 GB in use and 7.8 processors busy.
     const readersBefore = await page.evaluate(() => window.resourceReaders());
     await frame.getByRole("region", { name: "Waiting requests" }).getByRole("button", { name: /^QA-12\./ }).first().click();
-    await frame.getByRole("button", { name: "Ask to start QA-12 sooner" }).click();
-    // Opening the choices puts keyboard focus on their heading, before any radio is picked.
-    await frame.getByText("How should QA-12 start sooner?").waitFor();
+    const raiseButton = frame.getByRole("button", { name: "Raise to #2: QA-12" });
+    assert.match(await raiseButton.getAttribute("class"), /\bprimary\b/, where("Raise to #2 is primary when Skip wait is closed"));
+    await frame.getByRole("button", { name: "Skip wait: QA-12" }).click();
+    await frame.getByText("Skip capacity checks for QA-12?").waitFor();
     assert.deepEqual(
       await page.evaluate(() => ({ tag: document.activeElement.tagName, text: document.activeElement.textContent })),
-      { tag: "LEGEND", text: "How should QA-12 start sooner? This covers all 2 of its waiting runs." },
-      where("the heading takes focus when the choices open"),
+      { tag: "LEGEND", text: "Skip capacity checks for QA-12? This covers all 2 of its waiting runs." },
+      where("the heading takes focus when Skip wait opens"),
     );
+    assert.match(await raiseButton.getAttribute("class"), /\bsecondary\b/, where("Raise steps down to secondary while Skip wait is open"));
     assert.equal(await box.count(), 0, where("no box before a choice"));
     assert.equal(await frame.locator(".hrq-risk").count(), 0, where("no warning before a choice"));
-    assert.equal(await frame.getByRole("radio").count(), 3, where("three choices"));
-
-    await frame.getByRole("radio", { name: /Make this task urgent/ }).check();
-    assert.equal(await box.count(), 0, where("urgent shows no box"));
-    assert.equal(await frame.locator(".hrq-risk").count(), 0, where("urgent shows no warning"));
+    assert.equal(await frame.getByRole("radio").count(), 2, where("two override choices only, no urgent radio"));
 
     await frame.getByRole("radio", { name: /Skip the wait for this version only/ }).check();
     await box.waitFor();
@@ -77,9 +70,6 @@ try {
 
     await frame.getByRole("radio", { name: /Skip the wait until the task ends/ }).check();
     assert.equal(await text(), `Memory 19.2 / 16 GB 13.2 held or in use + 6 for QA-12 CPU 12.8 / 12 7.8 busy + 5 for QA-12 ${OVER}`, where("same covered runs"));
-
-    await frame.getByRole("radio", { name: /Make this task urgent/ }).check();
-    assert.equal(await box.count(), 0, where("back to urgent drops the box"));
 
     // The box follows the computer while the choices stay open, and the keyboard focus stays where it was.
     await frame.getByRole("radio", { name: /Skip the wait for this version only/ }).focus();
@@ -117,7 +107,6 @@ try {
     assert.equal(await frame.getByText("Fits in what is free now.").count(), 0, where("unread use never fits"));
     assert.equal(await frame.locator(".hrq-cost .hrq-risk").innerText(), WARNING, where("the warning keeps its warning colour"));
     if (pictures) await frame.locator(".hrq-ask").screenshot({ path: join(pictures, `${id}-unread.png`) });
-    // A computer reading that is not fresh leaves the old warning alone.
     await page.evaluate(() => window.setResources(11.4, 0.35, "stale"));
     await frame.locator(".hrq-ask > .hrq-risk").waitFor();
     assert.equal(await box.count(), 0, where("no size, no box"));
@@ -126,37 +115,38 @@ try {
     await box.waitFor();
     if (pictures) await frame.locator(".hrq-ask").screenshot({ path: join(pictures, `${id}-over.png`) });
 
-    // The drafted message is the same as before, and Room map reuses the surface's paced computer reading without adding another.
+    // The drafted message is unchanged, and Room map reuses the surface's paced computer reading without adding another.
     await frame.getByRole("button", { name: "Write the message" }).click();
     assert.deepEqual(await page.evaluate(() => window.drafted), [
       "If QA-12 is still waiting with no exception, let all its heavy runs skip the queue for this version only. " +
       "I accept that my computer may slow down or run out of memory. ",
-    ], where("the draft"));
+    ], where("the version draft"));
     assert.equal(await page.evaluate(() => window.resourceReaders()), readersBefore, where("no extra reading left open"));
 
-    // The other two choices draft their own text, and Cancel closes the choices with no draft.
-    const ask = async (choice) => {
-      await frame.getByRole("button", { name: "Ask to start QA-12 sooner" }).click();
-      await frame.getByRole("radio", { name: choice }).check();
-    };
-    await ask(/Make this task urgent/);
-    await frame.getByRole("button", { name: "Write the message" }).click();
-    await ask(/Skip the wait until the task ends/);
+    await frame.getByRole("button", { name: "Skip wait: QA-12" }).click();
+    await frame.getByRole("radio", { name: /Skip the wait until the task ends/ }).check();
     await box.waitFor();
     await frame.getByRole("button", { name: "Write the message" }).click();
     assert.deepEqual((await page.evaluate(() => window.drafted)).slice(1), [
-      "If QA-12 is still waiting, make it urgent. Its heavy runs must still wait for room. ",
       "If QA-12 is still waiting with no exception, let all its heavy runs skip the queue until the task ends. " +
       "I accept that my computer may slow down or run out of memory. ",
-    ], where("the urgent and until-the-task-ends drafts"));
-    await ask(/Skip the wait for this version only/);
+    ], where("the until-the-task-ends draft"));
+
+    await frame.getByRole("button", { name: "Skip wait: QA-12" }).click();
+    await frame.getByRole("radio", { name: /Skip the wait for this version only/ }).check();
     await box.waitFor();
     assert.equal(await page.evaluate(() => window.resourceReaders()), readersBefore, where("Room map reuses the surface's computer reading"));
     await frame.getByRole("button", { name: "Cancel" }).click();
     await box.waitFor({ state: "detached" });
     assert.equal(await page.getByRole("radio").count(), 0, where("Cancel closes the choices"));
-    assert.equal((await page.evaluate(() => window.drafted)).length, 3, where("Cancel drafts nothing"));
+    assert.equal((await page.evaluate(() => window.drafted)).length, 2, where("Cancel drafts nothing"));
     assert.equal(await page.evaluate(() => window.resourceReaders()), readersBefore, where("Cancel keeps the same readers"));
+
+    await frame.getByRole("button", { name: "Skip wait: QA-12" }).click();
+    await frame.getByText("Skip capacity checks for QA-12?").waitFor();
+    await frame.getByRole("button", { name: "Hide skip: QA-12" }).click();
+    await frame.locator(".hrq-ask").waitFor({ state: "detached" });
+    assert.equal((await page.evaluate(() => window.drafted)).length, 2, where("Hide skip drafts nothing"));
 
     await page.close();
   }
