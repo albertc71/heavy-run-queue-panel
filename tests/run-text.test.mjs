@@ -130,14 +130,143 @@ test("bounds reuse and hold changes before, during, and after reading, including
   }
 });
 
-// HERQ-348: both settings start off, and opt-in cannot be copied from one surface onto the other.
+// HERQ-348 / HERQ-371: run-text modes start off, and opt-in cannot be copied from one surface onto the other.
 test("copying visual settings keeps the receiving surface's own run text permissions", async () => {
   const saved = new Map();
   const store = { get: async (key) => saved.get(key), set: async (key, value) => { saved.set(key, value); } };
   const readPicks = async () => Object.values(await loadDisplaySettings(store)).map((s) => [s.showPurpose, s.showCommand, s.showNames]);
-  await saveSurfaceDisplay(store, "rail", { showPurpose: true, showNames: false });
-  await saveSurfaceDisplay(store, "list", { showCommand: true });
+  await saveSurfaceDisplay(store, "rail", { showPurpose: "rows", showNames: false });
+  await saveSurfaceDisplay(store, "list", { showCommand: "hover" });
   await copySurfaceDisplay(store, "rail", "list");
-  assert.deepEqual(await readPicks(), [[true, false, false], [false, true, false]]);
+  assert.deepEqual(await readPicks(), [["rows", "off", false], ["off", "hover", false]]);
   assert.ok(saved.has(DISPLAY_KEYS.rail) && saved.has(DISPLAY_KEYS.list));
+});
+
+// HERQ-371: bounded check over every (showPurpose, showCommand, scope, ids) tuple (144 cases) enforcing hover-only minimization.
+test("bounded check: hover-only minimization and scope enforcement across all mode, scope, and batch combinations", async () => {
+  const h1 = { ...hold, id: "5457700c-a7d1-41ed-9823-2135cb5c81e8", taskId: "d61a0687", pid: 40421, caller: { pid: 40420, started: "linux:1092884" } };
+  const h2 = { ...hold, id: "2d80e609-c365-4ac7-a1b4-bda4c944e5e3", taskId: "af108685", pid: 40422, caller: { pid: 40420, started: "linux:1092884" } };
+  const holds = [h1, h2];
+  const byPid = new Map(holds.map((item) => [item.pid, item]));
+  const modes = ["off", "hover", "rows"];
+  const scopes = [undefined, "rows", "hover", "all"];
+  const batches = [[], [h1.id], [h1.id, h2.id], [h1.id, h1.id]];
+  let checked = 0;
+
+  for (const showPurpose of modes) {
+    for (const showCommand of modes) {
+      for (const scope of scopes) {
+        for (const ids of batches) {
+          let procCalls = 0;
+          const purposeTasks = [];
+          const server = createRunTextServer({
+            data: "/test/app",
+            platform: "linux",
+            readHeld: async () => holds,
+            proc: {
+              birth: async (pid) => {
+                procCalls++;
+                const match = byPid.get(pid);
+                if (match) return { pid: match.pid, parent: match.caller.pid, group: match.pid, started: match.started };
+                return { pid: 40420, parent: 40401, group: 40420, started: "linux:1092884" };
+              },
+              argv: async (pid) => {
+                procCalls++;
+                const match = byPid.get(pid);
+                if (match) return ["bash", "/opt/app/infinitary-load-run", "_group", "40420", "3", "run", "--processors", "2", "--", "npm", "test"];
+                return ["bash", "-c", `build-${pid}`];
+              },
+              cwd: async () => "/test/app/worktrees/d61a0687",
+            },
+            readPurposes: async (_data, taskId) => {
+              purposeTasks.push(taskId);
+              return new Map();
+            },
+          });
+          const context = { db: { get: async () => ({ showPurpose, showCommand }) } };
+          const query = scope === undefined ? { surface: "rail", ids } : { surface: "rail", ids, scope };
+          const answer = await server.read(query, context);
+
+          // Derive expected fields directly from the specification.
+          const validScope = scope === undefined || scope === "rows" || scope === "hover";
+          const validIds = ids.length > 0 && (scope !== "hover" || ids.length === 1);
+          const effectiveScope = scope === "hover" && ids.length === 1 ? "hover" : "rows";
+          const wantCmd = validScope && validIds && (showCommand === "rows" || (effectiveScope === "hover" && showCommand === "hover"));
+          const wantPurp = validScope && validIds && (showPurpose === "rows" || (effectiveScope === "hover" && showPurpose === "hover"));
+          const tag = `${showPurpose}/${showCommand}/${String(scope)}/len=${ids.length}`;
+
+          if (!wantCmd && !wantPurp) {
+            assert.deepEqual(answer, [], tag);
+            assert.equal(procCalls, 0, `${tag}: reads no proc entries`);
+            assert.deepEqual(purposeTasks, [], `${tag}: scans no session files`);
+          } else {
+            const uniqueIds = [...new Set(ids)];
+            assert.deepEqual(answer.map((row) => row.id).sort(), uniqueIds.slice().sort(), tag);
+            for (const row of answer) {
+              assert.equal("command" in row.text, wantCmd, `${tag}: command presence`);
+              assert.equal("folder" in row.text, wantCmd, `${tag}: folder presence`);
+              assert.equal("purpose" in row.text, wantPurp, `${tag}: purpose presence`);
+            }
+            if (!wantPurp) {
+              assert.deepEqual(purposeTasks, [], `${tag}: scans no session files when purpose not allowed`);
+            } else {
+              const expectedTasks = [...new Set(uniqueIds.map((id) => holds.find((item) => item.id === id).taskId))].sort();
+              assert.deepEqual(purposeTasks.slice().sort(), expectedTasks, `${tag}: scans only requested tasks`);
+            }
+          }
+          checked++;
+        }
+      }
+    }
+  }
+  assert.equal(checked, 144);
+});
+
+// HERQ-371: stepping a mode down while async reads are in flight cancels the stepped-down field from the response.
+test("stepping down settings mid-flight cancels disallowed fields on rows and hover reads", async () => {
+  const leader = { pid: hold.pid, parent: hold.caller.pid, group: hold.pid, started: hold.started };
+  const argv = ["bash", "/opt/app/infinitary-load-run", "_group", "40420", "3", "run", "--processors", "2", "--", "npm", "test"];
+  const cases = [
+    {
+      name: "rows->hover drops purpose while keeping command",
+      before: { showCommand: "rows", showPurpose: "rows" },
+      after: { showCommand: "rows", showPurpose: "hover" },
+      scope: "rows",
+      expected: [{ id: hold.id, taskId: hold.taskId, joined: hold.joined, state: "waiting", text: { command: "npm test", folder: "…/" } }],
+    },
+    {
+      name: "hover->off on both cancels entire response",
+      before: { showCommand: "hover", showPurpose: "hover" },
+      after: { showCommand: "off", showPurpose: "off" },
+      scope: "hover",
+      expected: [],
+    },
+    {
+      name: "hover->off on command keeps hover purpose only",
+      before: { showCommand: "hover", showPurpose: "hover" },
+      after: { showCommand: "off", showPurpose: "hover" },
+      scope: "hover",
+      expected: [{ id: hold.id, taskId: hold.taskId, joined: hold.joined, state: "waiting", text: { purpose: "Tests", guessed: true } }],
+    },
+  ];
+  for (const item of cases) {
+    let settings = item.before;
+    const server = createRunTextServer({
+      data: "/test/app",
+      platform: "linux",
+      readHeld: async () => [hold],
+      proc: {
+        birth: async (pid) => pid === hold.pid ? leader : { ...hold.caller, group: 40420, parent: 40401 },
+        argv: async (pid) => pid === hold.pid ? argv : ["bash", "-c", "npm test"],
+        cwd: async () => "/test/app/worktrees/d61a0687",
+      },
+      readPurposes: async () => {
+        settings = item.after;
+        return new Map();
+      },
+    });
+    const context = { db: { get: async () => settings } };
+    const answer = await server.read({ surface: "rail", ids: [hold.id], scope: item.scope }, context);
+    assert.deepEqual(answer, item.expected, item.name);
+  }
 });

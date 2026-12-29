@@ -40,8 +40,9 @@ function allSurfaceConfigs() {
                   const showMemoryOwners = configs.length % 7 === 0;
                   const oneRowPerTask = configs.length % 11 === 0;
                   const showQueueWait = configs.length % 13 === 0;
-                  const showPurpose = configs.length % 17 === 0;
-                  const showCommand = configs.length % 19 === 0;
+                  const modes = ["off", "hover", "rows"];
+                  const showPurpose = modes[Math.floor(configs.length / 7) % 3];
+                  const showCommand = modes[Math.floor(configs.length / 11) % 3];
                   configs.push({ runDisplay, zenUsage: configs.length % 2 ? "meters" : "text", totalScope, showTotalBars, showMemoryOwners, showNowAsk, showWaiting, showEnded, showFinished, finishedWindow, showNames, showGuide, showReserved, showHistory, groupAsk, showQueueWait, oneRowPerTask, showPurpose, showCommand });
                 }
               }
@@ -83,9 +84,9 @@ function lateStore() {
 
 test("defaults use meters, whole-computer total, and default-off optional sections", async () => {
   assert.deepEqual(DEFAULT_SURFACE_DISPLAY, {
-    // HERQ-348: neither run text reading starts on.
-    showPurpose: false,
-    showCommand: false,
+    // HERQ-348 / HERQ-371: neither run text reading starts on.
+    showPurpose: "off",
+    showCommand: "off",
     runDisplay: "meters",
     zenUsage: "text",
     totalScope: "computer",
@@ -116,6 +117,10 @@ test("defaults use meters, whole-computer total, and default-off optional sectio
   assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, groupAsk: true }), false);
   assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, oneRowPerTask: false }), false);
   assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, showQueueWait: false }), false);
+  for (const mode of ["hover", "rows"]) {
+    assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, showPurpose: mode }), false);
+    assert.equal(isDefaultSurfaceDisplay({ ...DEFAULT_SURFACE_DISPLAY, showCommand: mode }), false);
+  }
   assert.deepEqual(FINISHED_WINDOW_OPTIONS.map((option) => option.label), ["1 h", "6 h", "12 h", "24 h", "All kept"]);
 });
 
@@ -247,6 +252,16 @@ test("invalid or partial display settings fall back per field to defaults", asyn
   assert.equal(parseSurfaceDisplay({ showReserved: true }).showReserved, true);
   assert.equal(parseSurfaceDisplay({ groupAsk: true }).groupAsk, true);
   assert.equal(parseSurfaceDisplay({ showMemoryOwners: true }).showMemoryOwners, true);
+  for (const mode of ["off", "hover", "rows"]) {
+    assert.equal(parseSurfaceDisplay({ showPurpose: mode }).showPurpose, mode);
+    assert.equal(parseSurfaceDisplay({ showCommand: mode }).showCommand, mode);
+  }
+  assert.equal(parseSurfaceDisplay({ showPurpose: true }).showPurpose, "rows");
+  assert.equal(parseSurfaceDisplay({ showCommand: true }).showCommand, "rows");
+  for (const invalid of [false, "on", "all", "ROWS", "", 1, 0, null, undefined, [], {}]) {
+    assert.equal(parseSurfaceDisplay({ showPurpose: invalid }).showPurpose, "off");
+    assert.equal(parseSurfaceDisplay({ showCommand: invalid }).showCommand, "off");
+  }
   for (const id of ["1h", "6h", "12h", "24h", "all"]) assert.equal(parseSurfaceDisplay({ finishedWindow: id }).finishedWindow, id);
   // A saved value that is not one of the five choices reads as 1 h, including ones another version might write.
   for (const odd of ["3d", "", 6, null, ["6h"]]) assert.equal(parseSurfaceDisplay({ finishedWindow: odd }).finishedWindow, "1h");
@@ -256,4 +271,27 @@ test("approved legacy off setting remains hidden and preserves explicit scope ch
   assert.equal(parseSurfaceDisplay({ totalScope: "off" }).showTotalBars, false);
   assert.equal(parseSurfaceDisplay({ totalScope: "off" }).totalScope, "computer");
   assert.deepEqual(parseSurfaceDisplay({ totalScope: "running", showTotalBars: false }), { ...DEFAULT_SURFACE_DISPLAY, totalScope: "running", showTotalBars: false });
+});
+
+// HERQ-371: Apply to both never copies run-text modes across surfaces for any of the 81 (rail, list) mode pairs.
+test("bounded check: Apply to both preserves destination run-text modes across all 81 pairs", async () => {
+  const modes = ["off", "hover", "rows"];
+  const pairs = [];
+  for (const showPurpose of modes) for (const showCommand of modes) pairs.push({ showPurpose, showCommand });
+  let checked = 0;
+  for (const rail of pairs) {
+    for (const list of pairs) {
+      const store = lateStore();
+      await saveSurfaceDisplay(store, "rail", { ...rail, showNames: false });
+      await saveSurfaceDisplay(store, "list", { ...list, showNames: true });
+      await copySurfaceDisplay(store, "rail", "list");
+      let loaded = await loadDisplaySettings(store);
+      assert.deepEqual([loaded.list.showPurpose, loaded.list.showCommand, loaded.list.showNames], [list.showPurpose, list.showCommand, false]);
+      await copySurfaceDisplay(store, "list", "rail");
+      loaded = await loadDisplaySettings(store);
+      assert.deepEqual([loaded.rail.showPurpose, loaded.rail.showCommand, loaded.rail.showNames], [rail.showPurpose, rail.showCommand, false]);
+      checked++;
+    }
+  }
+  assert.equal(checked, 81);
 });
