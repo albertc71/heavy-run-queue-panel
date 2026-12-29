@@ -560,6 +560,7 @@ try {
       `${at}: expected visible headers`,
     );
     assert.ok(read.barChecked > 0, `${at}: checked no peak bars`);
+    assert.ok(read.titleChecked > 0, `${at}: checked no task titles`);
   };
 
   // 1 h ungrouped Finished runs: all four views at 300 px dark, plus 300 px light, 320, 380, 500 and 800 px in Room map.
