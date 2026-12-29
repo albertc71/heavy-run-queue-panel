@@ -500,6 +500,8 @@
 /* Keep muted ticks in layout so fitAxis can measure when space returns without double layout. */
 .hrq-ax > span[data-mute="true"] { visibility: hidden; }
 .hrq-ax-mer { display: none; }
+/* A rail fills its frame: a label taller than the 16 px axis would reach past the last row and scroll the rail. */
+.is-rail .hrq-ax span { line-height: 16px; }
 @container (width >= 400px) {
   .hrq-card :is(.hrq-tl-row, .hrq-tl-axis) { grid-template-columns: 200px minmax(0, 1fr); column-gap: 10px; }
   .hrq-card .hrq-tl-name { display: inline; }

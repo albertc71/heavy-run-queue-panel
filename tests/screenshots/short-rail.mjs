@@ -79,8 +79,8 @@ try {
     await page.evaluate((saved) => { window.initialStore = saved; }, { [LINE_KEY]: { at, runs: runsOf(waiting) }, view: { view, where: "both" }, [PACE_KEY]: { seconds: 0.01 } });
     await page.addScriptTag({ content: bundle.outputFiles[0].text });
     // The frame holds the panel alone: the rail's heading and padding are the app's, around it, and menus and details are
-    // placed against the frame.
-    await page.addStyleTag({ content: "html, body { margin: 0; padding: 0 } html #rail { flex: 1; min-width: 0; width: auto; border: 0; padding: 0; border-radius: 0 } #rail > header { display: none } html #rail section { transform: none; overflow: visible }" });
+    // placed against the frame. The app gives a panel its own line height, which sets how high each line is.
+    await page.addStyleTag({ content: "html, body { margin: 0; padding: 0 } html #rail { flex: 1; min-width: 0; width: auto; border: 0; padding: 0; border-radius: 0 } #rail > header { display: none } html #rail section { transform: none; overflow: visible } html:root { line-height: 1.55 }" });
     if (theme === "light") await page.addStyleTag({ content: LIGHT });
     await page.evaluate((tasks) => window.setBoard(tasks), long.board);
     await page.locator("#rail .hrq-sec-head").filter({ hasText: "Waiting" }).waitFor();
@@ -139,7 +139,8 @@ try {
       const total = rowsOf(view, runsOf(waiting)).length;
       const page = await draw(view, { waiting });
       const shown = new Set();
-      for (let height = HEIGHTS.from; height <= HEIGHTS.to; height += waiting === 152 ? 1 : 4) {
+      // Six rows can all fit with nothing to spare, where anything reaching past the last one scrolls the rail.
+      for (let height = HEIGHTS.from; height <= HEIGHTS.to; height += waiting >= 6 ? 1 : 4) {
         await resize(page, height);
         shown.add((await check(page, view, total, -1, `${view}, ${waiting} waiting, ${height} px`)).drawn.length);
       }
