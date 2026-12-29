@@ -181,26 +181,30 @@ export function RunTextOnce({ run, text, surface, invoke }: {
     } catch { setExtra(null); }
     finally { setWaiting(false); }
   }
-  return <>
-    <RunTextDetails text={extra ?? text} pinned />
-    <div className="hrq-run-text-once">
-      <button ref={trigger} type="button" className="hrq-more" disabled={waiting} aria-expanded={ask || !!extra}
-        onClick={() => {
-          if (!extra) setAsk(!ask);
-          setExtra(undefined);
-        }}>
-        {waiting ? "Reading run details…" : extra ? "Hide extra details" : "Read command and purpose"}
-      </button>
-      {extra === null && <small role="status">No extra details are available for this run.</small>}
-      {ask && <div className="hrq-cost-ask" role="group" aria-label="Before you read this run">
-        <ReadingCost purpose once />
-        <div>
-          <Button size="sm" variant="secondary" onClick={() => { restore.current = true; setAsk(false); }}>Keep off</Button>
-          <Button size="sm" onClick={() => void show()}>Show for this run</Button>
-        </div>
-      </div>}
-    </div>
-  </>;
+  const added = extra && {
+    command: text?.command ? undefined : extra.command,
+    folder: text?.folder ? undefined : extra.folder,
+    purpose: text?.purpose ? undefined : extra.purpose,
+    guessed: extra.guessed,
+  };
+  return <div className="hrq-run-text-once">
+    <RunTextDetails text={added || undefined} pinned />
+    <button ref={trigger} type="button" className="hrq-more" disabled={waiting} aria-expanded={ask || !!extra}
+      onClick={() => {
+        if (!extra) setAsk(!ask);
+        setExtra(undefined);
+      }}>
+      {waiting ? "Reading run details…" : extra ? "Hide extra details" : "Read command and purpose"}
+    </button>
+    {extra === null && <small role="status">No extra details are available for this run.</small>}
+    {ask && <div className="hrq-cost-ask" role="group" aria-label="Before you read this run">
+      <ReadingCost purpose once />
+      <div>
+        <Button size="sm" variant="secondary" onClick={() => { restore.current = true; setAsk(false); }}>Keep off</Button>
+        <Button size="sm" onClick={() => void show()}>Show for this run</Button>
+      </div>
+    </div>}
+  </div>;
 }
 
 export function RunTextDetails({ text, pinned }: { text?: RunText; pinned: boolean }) {

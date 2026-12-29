@@ -259,9 +259,7 @@ export function RunDetails({ run, ahead, task, now, computer, computerActive = f
         <span className="hrq-tip-st">{runStatusWord(run)}</span>
       </div>
       <p className="hrq-tip-tt">{task?.title ?? CLOSED_TASK}</p>
-      {readText && pinned && run.id && run.exitedAt === undefined
-        ? <RunTextOnce key={runTextKey(run)} run={run} text={text} surface={readText} invoke={askHost.invoke} />
-        : <RunTextDetails text={text} pinned={pinned} />}
+      <RunTextDetails text={text} pinned={pinned} />
       <dl className="hrq-tip-dl">
         {running && supported && (
           <>
@@ -381,6 +379,10 @@ export function RunDetails({ run, ahead, task, now, computer, computerActive = f
         />
       ) : (
         <p className="hrq-tip-nt">Click to keep this open.</p>
+      )}
+      {/* With row text off, Tab from a pinned run must still reach Open task before the optional read. */}
+      {readText && pinned && run.id && run.exitedAt === undefined && (
+        <RunTextOnce key={runTextKey(run)} run={run} text={text} surface={readText} invoke={askHost.invoke} />
       )}
     </>
   );
