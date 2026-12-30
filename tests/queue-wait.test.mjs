@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { homeComputerResources, memoryRoom, processorRoom, queueWait } from "../words.ts";
+import { homeComputerResources, memoryRoom, processorRoom, queueWait, queueWaitLines } from "../words.ts";
 
 // HERQ-310 reason line, built as HERQ-323: one line under Waiting says what the next run lacks, such as "Next run needs
 // 3.6 GB, 0.2 GB is free for runs". It speaks for the waiting run with the newest recorded block, names memory,
@@ -24,6 +24,20 @@ test("the line states the newest blocked run's ask and the free room it is short
   assert.deepEqual(queueWait([front], 2, room(8 * GB), processors(2.5)), { needs: ["4 processors"], free: ["2.5"], verb: "are" });
   assert.deepEqual(queueWait([front], 2, room(8 * GB), processors(1)), { needs: ["4 processors"], free: ["1"], verb: "is" });
   assert.deepEqual(queueWait([front], 2, room(0), processors(1)), { needs: ["4 processors", "3.56 GB"], free: ["1 processor", "0 GB"], verb: "are" });
+  assert.deepEqual(queueWaitLines(queueWait([front], 2, room(0), processors(0.11))), {
+    fullText: "Next run needs 4 processors and 3.56 GB, 0.11 processors and 0 GB are free for runs",
+    shortNeeds: ["4 CPU", "3.56 GB"],
+    shortFree: ["0.11 CPU", "0 GB"],
+    tightFree: ["0.11", "0 GB"],
+    both: true,
+  });
+  assert.deepEqual(queueWaitLines(queueWait([front], 2, room(8 * GB), processors(2.5))), {
+    fullText: "Next run needs 4 processors, 2.5 are free for runs",
+    shortNeeds: ["4 CPU"],
+    shortFree: ["2.5"],
+    tightFree: ["2.5"],
+    both: false,
+  });
 });
 
 /** A fixed sequence of numbers from 0 up to 1, so a failing case comes back on every run. */

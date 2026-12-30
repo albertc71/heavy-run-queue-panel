@@ -75,8 +75,8 @@ Run `node memory-owners.mjs` from this directory after changing the optional mem
 Run `node paint.mjs` from this directory after changing what redraws with a new computer reading. It
 opens the rail and the full list in the same offline Chromium and checks which graphics layers exist
 and which each reading paints again. With long waiting lists, computer totals use two isolated smooth bar rows in every view.
-On Room map, a reading that keeps each number's width paints those rows, each lane's heading, other-apps block and free block, the Held unused
-key line and the line under Waiting that says what the next run lacks, ten on the rail and twenty while the full list is open.
+On Room map, a reading that keeps each number's width paints those rows, each lane's heading, other-apps block and free block and the Held unused
+key line, nine on the rail and eighteen while the full list is open. Turning **What the queue waits for** on adds the line under Waiting that says what the next run lacks as one layer per surface (ten on the rail, twenty while the full list is open).
 A waiting list of 50 runs or more is one more layer on its surface in every view, whatever the totals show; no reading
 paints it, and no row has a layer of its own.
 It also covers every view, total, waiting-list and visibility choice, that closing, hiding or
@@ -225,8 +225,8 @@ known. Pass a new directory name to keep pictures.
 Run `node task-rows.mjs` from this directory to check the waiting rows that stand for tasks, with 152 generated waiting
 runs of 60 tasks. It opens Zen and the Room map on the rail and in the full list and fails when a task does not have one
 row at its first run's place with that run's ask and wait, when the heading counts the tasks wrongly, or when a button
-opens or closes a task's runs wrongly from the keyboard, or a row does not pin its details. It also checks that what the
-next run lacks stands under the heading and the Room map has no reason column, and, dark and light, that the full list's columns line up
+opens or closes a task's runs wrongly from the keyboard, or a row does not pin its details. It also checks that the line under Waiting stays hidden until **What the queue waits for** is on, shows what the
+next run lacks when turned on, and that the Room map has no reason column, and, dark and light, that the full list's columns line up
 with their headings at 320 and 800 px, that no **N runs** button covers words on either surface, and that the heading
 splits no count or phrase. It checks that the task on screen, the other projects' rows and the priority marks show as
 before, that Tiles and Timeline draw every run, and that **One row per task** starts on and is kept per surface. Pass a
@@ -234,10 +234,10 @@ new directory name to keep pictures.
 
 Run `node queue-wait.mjs` from this directory to check the line under the Waiting heading that says what the next run
 lacks, on a fictional queue in all four views, on the rail and in the full list, dark and light, at 300, 320 and 800 px. It
-fails when the line does not name memory, processors or both as they are short, or is cut or covers other words; when
+fails when the line wraps onto more than one line, clips or drops any figure, does not name memory, processors or both as they are short, or covers other words; when
 it shows although nothing is short, nothing waits, no block is recorded, the readings it needs are missing, no program is
 open, or the queue is old or may miss runs; when the Room map's headings, its free block, the line and Memory now give different free
-room with **Reserved room** off or on; or when **What the queue waits for** does not start on and stay per surface. Pass
+room with **Reserved room** off or on; or when **What the queue waits for** does not start off and stay per surface. Pass
 a new directory name to keep pictures.
 
 Run `node short-rail.mjs` from this directory to check the rail's short waiting list in the same offline Chromium, with the

@@ -90,7 +90,7 @@ export type SurfaceDisplaySetting = {
   showReserved: boolean;
   showHistory: boolean;
   groupAsk: boolean;
-  /** One line under Waiting on what the next run lacks. */
+  /** Off by default: one line under Waiting on what the next run lacks. */
   showQueueWait: boolean;
   /** Zen and Room map give a task one waiting row, however many of its runs wait. */
   oneRowPerTask: boolean;
@@ -124,7 +124,7 @@ export const DEFAULT_SURFACE_DISPLAY: SurfaceDisplaySetting = {
   showReserved: false,
   showHistory: false,
   groupAsk: false,
-  showQueueWait: true,
+  showQueueWait: false,
   oneRowPerTask: true,
 };
 
@@ -833,6 +833,27 @@ export function memoryFit(room: MemoryRoom, askBytes: number): MemoryFit {
 
 /** What the next run asks of what it lacks, and the free room for runs it is short against, as each is printed. */
 export type QueueWait = { needs: string[]; free: string[]; verb: "is" | "are" };
+
+/** Full and narrow single-line variants of a wait line so narrow rails keep every figure on one line. */
+export type QueueWaitLines = {
+  fullText: string;
+  shortNeeds: string[];
+  shortFree: string[];
+  tightFree: string[];
+  both: boolean;
+};
+
+const shortWaitUnit = (quantity: string) => quantity.replace(/\s+processors?$/, " CPU");
+
+export function queueWaitLines(lacks: QueueWait): QueueWaitLines {
+  return {
+    fullText: `Next run needs ${lacks.needs.join(" and ")}, ${lacks.free.join(" and ")} ${lacks.verb} free for runs`,
+    shortNeeds: lacks.needs.map(shortWaitUnit),
+    shortFree: lacks.free.map(shortWaitUnit),
+    tightFree: lacks.free.map((quantity) => quantity.replace(/\s+processors?$/, "")),
+    both: lacks.needs.length > 1,
+  };
+}
 
 /**
  * Speaks for the waiting run Infinitary last recorded as unable to start, and names processors, memory or both, whichever

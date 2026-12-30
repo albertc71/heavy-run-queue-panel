@@ -12,7 +12,7 @@ import { longQueue } from "./long-queue.mjs";
 // waiting row, at its first run's place and with that run's ask and wait; a button of its own, "N runs", opens each run's
 // place in line, CPU, memory and wait, by keyboard too. Pressing a row still pins its details. The heading counts the
 // tasks. "One row per task" starts on, per surface. The full list's Zen rows line up in columns, and the Room map drops
-// its reason column; under the heading stands what the next run lacks (HERQ-310, whose cases queue-wait.mjs owns).
+// its reason column; "What the queue waits for" starts off and shows what the next run lacks when enabled (queue-wait.mjs owns its cases).
 // Tiles and the Timeline keep a shape per run. Proved dark and light, at 320 and 800 px wide.
 // node task-rows.mjs [pictures] also saves what it draws.
 const outputDir = process.argv[2];
@@ -71,6 +71,7 @@ try {
     await page.locator("#rail").getByRole("button", { name: "Show details" }).click();
     await page.evaluate((tasks) => window.setBoard(tasks), board);
     await page.locator("#list button[data-block-key]").first().waitFor();
+    await page.evaluate(() => new Promise((done) => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(done)), 0)));
     return page;
   };
   /** The Waiting heading, whose label and summary must each read whole on one line, and by default beside each other. */
@@ -215,7 +216,7 @@ try {
       assert.match(await frame.getByRole("dialog").innerText(), new RegExp(`${own[0].ahead} runs are ahead\\.`), `${at}: the row's details`);
       await page.keyboard.press("Escape");
 
-      assert.deepEqual(await frame.locator(".hrq-queue-wait").allInnerTexts(), [LACKS], `${at}: what the next run lacks`);
+      assert.deepEqual(await frame.locator(".hrq-queue-wait").allInnerTexts(), [], `${at}: wait line starts off`);
       if (view === "room") assert.doesNotMatch(await frame.getByRole("region", { name: "Waiting requests" }).innerText(), /ahead|Why it waits/, `${at}: no reason column`);
     }
 
@@ -342,8 +343,16 @@ try {
   await untick("list", customize, { rail: 152, list: 152 });
   await page.close();
 
-  // A line whose first run has no record says nothing under its heading.
-  const bare = await draw("room", { queue: runs.map(({ block, ...run }) => run) });
+  // Turning What the queue waits for on shows what the next run lacks without layout faults; without a record, nothing shows.
+  const enabledDisplay = { "display.rail": { showQueueWait: true }, "display.list": { showQueueWait: true } };
+  const shown = await draw("room", { display: enabledDisplay });
+  for (const surface of ["rail", "list"]) {
+    const frame = shown.locator(`#${surface}`);
+    assert.deepEqual(await frame.locator(".hrq-queue-wait").allInnerTexts(), [LACKS], `${surface}: wait line when enabled`);
+    assert.deepEqual(await faults(frame), [], `${surface}: wait line enabled`);
+  }
+  await shown.close();
+  const bare = await draw("room", { display: enabledDisplay, queue: runs.map(({ block, ...run }) => run) });
   for (const surface of ["rail", "list"]) assert.equal(await bare.locator(`#${surface} .hrq-queue-wait`).count(), 0, surface);
   await bare.close();
 
