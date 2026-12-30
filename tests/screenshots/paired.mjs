@@ -584,6 +584,7 @@ try {
   await pass(1_000);
   await deliver("mac-air", macRuns(), using({ m1: use(2.2, 3.6) }));
   await pass(5_000);
+  await until(() => words(rail), (text) => /2\.2/.test(text), "the Mac's readings return before opening details");
   await rail.locator(".hrq-seg").first().click();
   assert.match(await rail.getByRole("dialog").innerText(), /A Mac does not say what a program used just before it ended/);
   await picture(rail, "use-details");
