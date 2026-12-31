@@ -33,6 +33,7 @@ Notable changes to the Heavy-run queue panel. Released versions are also on the
 - Labels the **Room map** block for a reading that has not come yet **no reading** instead of **not asked for**. Computers that give no per-run readings keep the old label.
 - Draws a **Room map** bar label whenever its words fit the block, so narrower rails no longer show blank blocks (#61).
 - Adds a computer picker picture to the README, refreshes three others and documents the single-computer layout (#60).
+- Rewrites the README in plain words at about a third of its length: what the panel does, how to install it, its views, its options, another computer's queue and what it reads.
 
 ## 1.4.0 - 2026-12-21
 
