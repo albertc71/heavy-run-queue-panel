@@ -64,8 +64,9 @@ function measure(root, view) {
   });
 }
 
-// Asked for (HERQ-356): in a full-list card 300 px wide, each Running row shows its whole task key. The runs are the
-// widest a row gets: two-digit use and asks, a wait of more than a day, a skipped wait and an ended program.
+// Asked for (HERQ-356): in a full-list card 300 px wide, each Running row shows its whole task key. Every run asks for
+// two-digit CPU and RAM. The longest key's run also reads two-digit CPU use, has run for 25h 13m and skipped the wait,
+// and one run's program has ended.
 const listKeys = ["HERQ-360", "SHOP-1364", "PLATFORM-98765"];
 const lists = [
   { name: "Room map, meters", view: "room", rows: ".hrq-rrow" },
@@ -192,9 +193,9 @@ try {
       const run = (id, taskId, cpu, gb, minutes, more) => ({ id, taskId, state: "running", joined: ago(minutes + 2), admitted: ago(minutes), demand: { cpu, memoryBytes: gb * GB }, ...more });
       window.setBoard(keys.map((key) => ({ key, priority: 0 })));
       window.queueStore.set(window.lineKey, { at: Date.now(), runs: [
-        run("a", keys[0], 12, 16, 1500, { basis: "override" }),
+        run("a", keys[2], 12, 16, 25 * 60 + 13, { basis: "override" }),
         run("b", keys[1], 12, 16, 193),
-        run("c", keys[2], 12, 16, 12, { exitedAt: ago(3) }),
+        run("c", keys[0], 12, 16, 12, { exitedAt: ago(3) }),
       ] });
       window.queueStore.set("view", { view, where: "both" });
     }, { keys: listKeys, view });

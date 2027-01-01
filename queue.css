@@ -1019,9 +1019,13 @@
 .hrq-zen-age { color: var(--fg-3); white-space: nowrap; }
 .hrq-zen-use { grid-column: 1 / -1; padding-left: 16px; color: var(--fg-3); font-variant-numeric: tabular-nums; }
 .hrq-zen-over { color: var(--warn); }
-.hrq-blocks:not(.is-rail) .hrq-zen-row { grid-template-columns: minmax(0, 1fr) auto auto; }
-.hrq-blocks:not(.is-rail) .hrq-zen-use { grid-column: 2; grid-row: 1; padding-left: 0; }
-.hrq-blocks:not(.is-rail) .hrq-zen-age { grid-column: 3; grid-row: 1; }
+/* The full list puts the CPU and RAM words beside the key only from 400 px inside. Narrower, they print over the key, so
+   they keep the second line, as on the rail. */
+@container (width >= 400px) {
+  .hrq-blocks:not(.is-rail) .hrq-zen-row { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .hrq-blocks:not(.is-rail) .hrq-zen-use { grid-column: 2; grid-row: 1; padding-left: 0; }
+  .hrq-blocks:not(.is-rail) .hrq-zen-age { grid-column: 3; grid-row: 1; }
+}
 
 .hrq-priority-slot { display: inline-flex; align-items: center; justify-content: center; width: 14px; flex: 0 0 14px; }
 
@@ -1033,13 +1037,6 @@
   .hrq-blocks:not(.is-rail) .hrq-zen-row:has(.hrq-zen-use.is-meter) { grid-template-columns: minmax(0, 1fr) auto; }
   .hrq-blocks:not(.is-rail) .hrq-zen-use.is-meter { grid-column: 1 / -1; grid-row: 2; width: auto; padding-left: 16px; }
   .hrq-blocks:not(.is-rail) .hrq-zen-row:has(.hrq-zen-use.is-meter) .hrq-zen-age { grid-column: 2; grid-row: 1; }
-}
-/* Beside the CPU and RAM words a narrow card squeezes the key's column until they print over the key, so they take the
-   second line, as on the rail. */
-@container (width < 400px) {
-  .hrq-blocks:not(.is-rail) .hrq-zen-row { grid-template-columns: minmax(0, 1fr) auto; }
-  .hrq-blocks:not(.is-rail) .hrq-zen-use { grid-column: 1 / -1; grid-row: 2; padding-left: 16px; }
-  .hrq-blocks:not(.is-rail) .hrq-zen-age { grid-column: 2; grid-row: 1; }
 }
 
 /* Computer picker shown only when paired work computers exist alongside this computer. */
