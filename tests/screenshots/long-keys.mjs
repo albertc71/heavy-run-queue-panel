@@ -64,6 +64,43 @@ function measure(root, view) {
   });
 }
 
+// Asked for (HERQ-356): in a full-list card 300 px wide, each Running row shows its whole task key. The runs are the
+// widest a row gets: two-digit use and asks, a wait of more than a day, a skipped wait and an ended program.
+const listKeys = ["HERQ-360", "SHOP-1364", "PLATFORM-98765"];
+const lists = [
+  { name: "Room map, meters", view: "room", rows: ".hrq-rrow" },
+  { name: "Room map, recent trends", view: "room", rows: ".hrq-rrow", display: { runDisplay: "trends" } },
+  { name: "Room map, compact", view: "room", rows: ".hrq-rrow", display: { runDisplay: "compact" } },
+  { name: "Room map, no run readings", view: "room", rows: ".hrq-rrow", flags: { givesNoReadings: true } },
+  { name: "Zen, text", view: "zen", rows: ".hrq-zen-row" },
+  { name: "Zen, meters", view: "zen", rows: ".hrq-zen-row", display: { zenUsage: "meters" } },
+  { name: "Zen, no run readings", view: "zen", rows: ".hrq-zen-row", flags: { givesNoReadings: true } },
+  { name: "Tiles", view: "tiles", rows: ".hrq-tile.run" },
+  { name: "Timeline", view: "timeline", rows: ".hrq-tl-row" },
+];
+
+// A key is whole when it is not shortened, lies inside the box that holds it and its row, and nothing else in the row is
+// drawn over it: a Zen key can outgrow its column and slide under the CPU and RAM text without being clipped.
+function measureKeys(elements) {
+  return elements.map((row) => {
+    const key = row.querySelector(".hrq-key");
+    const box = key.getBoundingClientRect();
+    const inside = (outer) => box.left >= outer.left - 0.5 && box.right <= outer.right + 0.5;
+    const covered = [...row.querySelectorAll("*")].filter((other) => {
+      if (other.contains(key) || key.contains(other)) return false;
+      const words = [...other.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
+      if (!words && !other.matches(".hrq-meter, .hrq-trend, svg")) return false;
+      const rect = other.getBoundingClientRect();
+      return rect.width > 0 && rect.left < box.right - 0.5 && rect.right > box.left + 0.5 && rect.top < box.bottom - 0.5 && rect.bottom > box.top + 0.5;
+    }).map((other) => other.getAttribute("class") || other.tagName);
+    return {
+      key: key.textContent,
+      whole: key.scrollWidth <= key.clientWidth + 0.5 && inside(key.parentElement.getBoundingClientRect()) && inside(row.getBoundingClientRect()),
+      covered,
+    };
+  });
+}
+
 const problems = [];
 const check = (where, ok, message) => { if (!ok) problems.push(`${where}: ${message}`); };
 
@@ -139,9 +176,44 @@ try {
       await page.close();
     }
   }
+  for (const { name, view, rows, display = {}, flags = {} } of lists) {
+    const page = await browser.newPage({ viewport: { width: 1200, height: 1200 }, locale: "en-US", timezoneId: "UTC", offline: true });
+    page.setDefaultTimeout(5000);
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.clock.setFixedTime(new Date("2025-01-01T17:15:00Z"));
+    await page.setContent('<main id="root"></main>');
+    await page.evaluate(({ display, flags }) => {
+      Object.assign(window, { logicalCpus: 24, totalGb: 64, memoryUsedGb: 40, appCpu: 10.4, docMemoryGb: 11.2 }, flags);
+      window.initialStore = { "display.list": display };
+    }, { display, flags });
+    await page.addScriptTag({ content: bundle.outputFiles[0].text });
+    await page.evaluate(({ keys, view }) => {
+      const GB = 2 ** 30, ago = (minutes) => Date.now() - minutes * 60_000;
+      const run = (id, taskId, cpu, gb, minutes, more) => ({ id, taskId, state: "running", joined: ago(minutes + 2), admitted: ago(minutes), demand: { cpu, memoryBytes: gb * GB }, ...more });
+      window.setBoard(keys.map((key) => ({ key, priority: 0 })));
+      window.queueStore.set(window.lineKey, { at: Date.now(), runs: [
+        run("a", keys[0], 12, 16, 1500, { basis: "override" }),
+        run("b", keys[1], 12, 16, 193),
+        run("c", keys[2], 12, 16, 12, { exitedAt: ago(3) }),
+      ] });
+      window.queueStore.set("view", { view, where: "both" });
+    }, { keys: listKeys, view });
+    await page.locator("#rail").getByRole("button", { name: "Show details" }).click();
+    const list = page.locator("#list");
+    await list.evaluate((root) => { root.style.width = "300px"; });
+    await list.locator(rows).nth(listKeys.length - 1).waitFor();
+    const read = await list.locator(rows).evaluateAll(measureKeys);
+    const where = `full list ${name} 300px`;
+    check(where, read.map((row) => row.key).sort().join() === [...listKeys].sort().join(), `draws ${read.map((row) => row.key).join(", ")}`);
+    for (const row of read) {
+      check(`${where} ${row.key}`, row.whole, "key is cut or leaves its box");
+      check(`${where} ${row.key}`, row.covered.length === 0, `key is drawn under ${row.covered.join(", ")}`);
+    }
+    await page.close();
+  }
   assert.deepEqual(errors, []);
-  assert.deepEqual(problems, [], "Keys, marks or times are cut off in the rail's Timeline or Tiles");
-  console.log("Long keys, their marks and times fit in the rail's Timeline and Tiles.");
+  assert.deepEqual(problems, [], "Keys, marks or times are cut off");
+  console.log("Long keys, their marks and times fit in the rail's Timeline and Tiles, and Running rows show whole keys at 300 px.");
 } finally {
   await browser.close();
 }

@@ -123,6 +123,9 @@ Run `node long-keys.mjs` from this directory to check long task keys in the same
 or tile that clips it, when a mark overlaps its key, when a Timeline lane is under 80 px wide or the lanes differ in
 extent, when the page or the rail scrolls sideways, when an urgent mark takes a different width from a Normal one, or when a
 run's own button does not name its priority.
+It then draws three running runs in the full list at 300 px, in Zen (text and meters), the Room map in each **Run use**
+style, Tiles and Timeline, and in Zen and the Room map without run readings. It fails when a key is cut short, leaves its
+row or has other words or a meter drawn over it.
 
 Run `node timeline.mjs` from this directory to check the full list's **Timeline** across narrow, mid-width and wide cards
 (300, 320, 400, 438, 500, 598 and 800 px, dark and light) and the 300 px rail. It fails when a card under 400 px inside
