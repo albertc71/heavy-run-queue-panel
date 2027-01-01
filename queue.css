@@ -688,6 +688,14 @@
   .hrq-card .hrq-rrow-name, .hrq-card .hrq-rrow-age, .hrq-card .hrq-cols > span:nth-child(4), .hrq-card .hrq-skip-words { display: none; }
   .hrq-card .hrq-rrow.is-compact, .hrq-card .hrq-cols.is-compact { grid-template-columns: minmax(0, 1fr) 50px 50px; }
 }
+/* Beside two meters and two numbers a 300 px card leaves the key only a few characters, so the key takes a line of its
+   own. Compact rows and requests shown alone (no .hrq-cell) have the room and stay on one line. */
+@container (width < 400px) {
+  .hrq-card .hrq-matrix:has(.hrq-cell):not(:has(.is-compact)) { grid-template-columns: minmax(12px, 1fr) max-content minmax(12px, 1fr) max-content; }
+  .hrq-card .hrq-matrix .hrq-rrow:not(.is-compact):has(.hrq-cell) > .hrq-rrow-pid { grid-column: 1 / -1; }
+  /* One column each for Now / ask and CPU, which would otherwise push RAM onto a second heading line. */
+  .hrq-card .hrq-matrix:has(.hrq-cell) .hrq-cols:not(.is-compact) > span:nth-child(-n + 2) { grid-column: span 1; white-space: nowrap; }
+}
 
 .hrq-tl-couple {
   grid-column: 1 / -1;
@@ -1011,9 +1019,13 @@
 .hrq-zen-age { color: var(--fg-3); white-space: nowrap; }
 .hrq-zen-use { grid-column: 1 / -1; padding-left: 16px; color: var(--fg-3); font-variant-numeric: tabular-nums; }
 .hrq-zen-over { color: var(--warn); }
-.hrq-blocks:not(.is-rail) .hrq-zen-row { grid-template-columns: minmax(0, 1fr) auto auto; }
-.hrq-blocks:not(.is-rail) .hrq-zen-use { grid-column: 2; grid-row: 1; padding-left: 0; }
-.hrq-blocks:not(.is-rail) .hrq-zen-age { grid-column: 3; grid-row: 1; }
+/* The full list puts the CPU and RAM words beside the key only from 400 px inside. Narrower, they print over the key, so
+   they keep the second line, as on the rail. */
+@container (width >= 400px) {
+  .hrq-blocks:not(.is-rail) .hrq-zen-row { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .hrq-blocks:not(.is-rail) .hrq-zen-use { grid-column: 2; grid-row: 1; padding-left: 0; }
+  .hrq-blocks:not(.is-rail) .hrq-zen-age { grid-column: 3; grid-row: 1; }
+}
 
 .hrq-priority-slot { display: inline-flex; align-items: center; justify-content: center; width: 14px; flex: 0 0 14px; }
 
